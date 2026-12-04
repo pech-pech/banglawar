@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="main_title">ReviewCheck</string>
+    <string name="main_clear_history">Clear history</string>
+    <string name="main_link_hint">Paste Amazon link</string>
+    <string name="main_check">Check</string>
+    <string name="main_empty">Share a product from the Amazon app to ReviewCheck.</string>
+    <string name="main_no_grade">No grade</string>
+    <string name="main_item_no_grade_detail">Not graded yet</string>
+    <string name="main_untitled">Product %1$s</string>
+    <string name="main_amazon_rating">Amazon %1$s</string>
+    <string name="main_grade">Grade %1$s</string>
+    <string name="main_trust">Trust %1$d/10</string>
+    <string name="main_delete_title">Delete this check?</string>
+    <string name="main_delete_confirm">Delete</string>
+    <string name="main_clear_title">Clear all history?</string>
+    <string name="main_clear_message">All saved checks will be removed from this phone.</string>
+    <string name="main_clear_confirm">Clear</string>
+    <string name="main_cancel">Cancel</string>
+    <string name="main_open_failed">No app found to open this link.</string>
+    <string name="main_paste_first">Paste an Amazon link first.</string>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rc_primary">#1B6B4A</color>
+    <color name="rc_on_primary">#FFFFFF</color>
+    <color name="rc_primary_night">#7FD6AA</color>
+    <color name="rc_on_primary_night">#00382A</color>
+    <color name="rc_launcher_background">#1B6B4A</color>
+</resources>
