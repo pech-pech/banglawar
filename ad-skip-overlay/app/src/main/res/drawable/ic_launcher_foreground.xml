@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- white play triangle with a skip bar, inside the 66dp safe zone -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M38,34 L38,74 L66,54 Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M69,34 L75,34 L75,74 L69,74 Z" />
+</vector>
