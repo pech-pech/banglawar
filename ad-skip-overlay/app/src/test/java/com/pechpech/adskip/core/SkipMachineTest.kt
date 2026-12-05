@@ -406,4 +406,23 @@ class SkipMachineTest {
         assertTrue(acts.taps().isEmpty())
         assertTrue(acts.logs().contains("refused: pill"))
     }
+
+    @Test fun nullGameClassNeverStartsSpotSession() {
+        val c = FakeClock(1000L)
+        val m = machine(c)
+        m.expectAd(c.now + 10_000, null)
+        val acts = m.onScreen(Screen(game, "com.hitwicket.MainActivity", emptyList(), 1080, 2400))
+        assertFalse(m.inSession)
+        assertTrue(acts.all { it is Action.None })
+    }
+
+    @Test fun differentClassStartsSpotSessionWhenGameClassKnown() {
+        val c = FakeClock(1000L)
+        val m = machine(c)
+        m.expectAd(c.now + 10_000, "com.hitwicket.MainActivity")
+        m.onScreen(Screen(game, "com.hitwicket.MainActivity", emptyList(), 1080, 2400))
+        assertFalse(m.inSession)
+        m.onScreen(Screen(game, "com.vendor.ads.RewardedActivity", emptyList(), 1080, 2400))
+        assertTrue(m.inSession)
+    }
 }

@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.pechpech.adskip.core.Action
 import com.pechpech.adskip.core.AdDetector
+import com.pechpech.adskip.core.AdEvent
 import com.pechpech.adskip.core.Box
 import com.pechpech.adskip.core.Clock
 import com.pechpech.adskip.core.Frame
@@ -296,20 +297,30 @@ class AdSkipService : AccessibilityService() {
         }
     }
 
+    private fun logFailure(where: String, e: Exception) {
+        AppState.log.add(AdEvent(clock.nowMs(), Phase.ROUTE, null, "error in $where: ${e.javaClass.simpleName} ${e.message}", "reset, continuing"))
+        AppState.notifyChanged()
+        busy = false
+    }
+
     private fun grabForRunner() {
         busy = true
         val token = gen
         val landAtGrab = screenW() > screenH()
         ScreenGrab.grab(this) { frame, scale ->
-            if (token != gen || !AppState.armed) { busy = false; return@grab }
-            val landNow = screenW() > screenH()
-            // Orientation guard: never act on a frame whose orientation differs from the current screen.
-            if (frame == null || landNow != landAtGrab || (frame.w > frame.h) != landNow) { busy = false; return@grab }
-            val sr = spotRunner
-            val actions = if (sr != null) sr.onGameFrame(frame) else runner.onGameFrame(frame, landNow)
-            saveCal()
-            busy = false
-            runActions(scaleTaps(actions, scale), true)
+            try {
+                if (token != gen || !AppState.armed) { busy = false; return@grab }
+                val landNow = screenW() > screenH()
+                // Orientation guard: never act on a frame whose orientation differs from the current screen.
+                if (frame == null || landNow != landAtGrab || (frame.w > frame.h) != landNow) { busy = false; return@grab }
+                val sr = spotRunner
+                val actions = if (sr != null) sr.onGameFrame(frame) else runner.onGameFrame(frame, landNow)
+                saveCal()
+                busy = false
+                runActions(scaleTaps(actions, scale), true)
+            } catch (e: Exception) {
+                logFailure("runner frame", e)
+            }
         }
     }
 
@@ -330,9 +341,10 @@ class AdSkipService : AccessibilityService() {
         else null
         val f = if (scale > 0f) scale else 1f
         // SkipMachine's pill guard works in SCREEN px.
-        machine.setPillBox(pillHit?.box?.let {
-            Box((it.l * f).roundToInt(), (it.t * f).roundToInt(), (it.r * f).roundToInt(), (it.b * f).roundToInt())
-        })
+        // Only when found: never overwrite a known pill box with null (SkipMachine clears it at session begin/end).
+        pillHit?.box?.let {
+            machine.setPillBox(Box((it.l * f).roundToInt(), (it.t * f).roundToInt(), (it.r * f).roundToInt(), (it.b * f).roundToInt()))
+        }
         // onLadderFrame args are FRAME px (SkipMachine scales nothing); its taps are scaled by scaleTaps().
         return machine.onLadderFrame(frame, pillHit?.box, xHit?.centre)
     }
@@ -422,17 +434,22 @@ class AdSkipService : AccessibilityService() {
             is Action.NeedFrame -> {
                 val landAtGrab = screenW() > screenH()
                 ScreenGrab.grab(this) { frame, scale ->
-                    if (token != gen || !AppState.armed) return@grab
-                    val landNow = screenW() > screenH()
-                    if (frame != null && landNow == landAtGrab && (frame.w > frame.h) == landNow) {
-                        val raw = if (a.why == "ladder") ladderFrame(frame, scale) else machine.onFrame(frame)
-                        val more = scaleTaps(raw, scale)
-                        val rest = ArrayList<Action>(more)
-                        rest.addAll(queue)
-                        queue = ArrayDeque(rest)
-                        afterMachine()
+                    try {
+                        if (token != gen || !AppState.armed) return@grab
+                        val landNow = screenW() > screenH()
+                        if (frame != null && landNow == landAtGrab && (frame.w > frame.h) == landNow) {
+                            val raw = if (a.why == "ladder") ladderFrame(frame, scale) else machine.onFrame(frame)
+                            val more = scaleTaps(raw, scale)
+                            val rest = ArrayList<Action>(more)
+                            rest.addAll(queue)
+                            queue = ArrayDeque(rest)
+                            afterMachine()
+                        }
+                        step(token)
+                    } catch (e: Exception) {
+                        queue.clear()
+                        logFailure("frame callback", e)
                     }
-                    step(token)
                 }
             }
             Action.LaunchGame -> { launchGame(); step(token) }
@@ -444,7 +461,7 @@ class AdSkipService : AccessibilityService() {
             is Action.ExpectAd -> {
                 val until = clock.nowMs() + a.ms
                 expectUntilMs = until
-                machine.expectAd(until, lastGameClass)
+                machine.expectAd(until, lastGameClass ?: foregroundClass.takeIf { AppState.foregroundPkg == AppState.tweaks.gamePkg })
                 step(token)
             }
             Action.Buzz -> { buzz(); step(token) }

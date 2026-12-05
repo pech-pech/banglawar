@@ -334,4 +334,79 @@ class SpotRunnerTest {
         assertNotNull(r.summary())
         assertTrue(r.summary().contains("daily: 0 ads, stop=ad did not start"))
     }
+
+    @Test fun adSessionAfterLastSpotDoesNotCrash() {
+        val g = Game().apply { dailyLeft = 5 }
+        val tw = tweaks("daily", maxD = 1)
+        val clock = FakeClock()
+        val r = SpotRunner(tw, clock, rngLow, templates)
+        r.start()
+        var n = 0
+        var finished = false
+        while (r.active && n++ < 100 && !finished) {
+            for (a in r.onGameFrame(g.frame())) when (a) {
+                is Action.Tap -> { g.tap(a.x, a.y); if (a.why.startsWith("ad ")) { r.onAdSessionStarted(); clock.t += 5000; g.endAd(); r.onAdSessionEnded() } }
+                is Action.Back -> g.back()
+                else -> {}
+            }
+            if (a_exitTapped(g)) finished = true
+            clock.t += 3000
+        }
+        // spotIdx == spots.size now. A stray ad session must be ignored without exceptions.
+        r.onAdSessionStarted()
+        r.onAdSessionEnded()
+        var m = 0
+        while (r.active && m++ < 50) {
+            for (a in r.onGameFrame(g.frame())) when (a) {
+                is Action.Tap -> g.tap(a.x, a.y)
+                is Action.Back -> g.back()
+                else -> {}
+            }
+            clock.t += 3000
+        }
+        assertFalse(r.active)
+    }
+
+    private fun a_exitTapped(g: Game) = g.tapped.lastOrNull() == "popup_x_red"
+
+    @Test fun dismissTapsCappedThenBackThenBuzz() {
+        val g = Game().apply { s = S.DAILY }       // popup X visible forever, home never reached
+        val clock = FakeClock()
+        val tw = tweaks("daily")
+        val r = SpotRunner(tw, clock, rngLow, templates)
+        r.start()
+        val acts = ArrayList<Action>()
+        var n = 0
+        while (r.active && n++ < 100) {
+            acts += r.onGameFrame(g.frame())      // taps/Back have no effect on the fake screen
+            clock.t += 3000
+        }
+        assertFalse(r.active)
+        assertEquals(6, acts.filterIsInstance<Action.Tap>().count { it.why.startsWith("dismiss") })
+        assertEquals(tw.maxBackPresses, acts.filterIsInstance<Action.Back>().size)
+        assertTrue(acts.contains(Action.Buzz))
+    }
+
+    @Test fun offersScreenBackCappedThenSpotSkipped() {
+        val g = Game().apply { chestLeft = 2; chestsGoesToOffers = true; s = S.OFFERS }
+        val clock = FakeClock()
+        val tw = tweaks("chests")
+        val r = SpotRunner(tw, clock, rngLow, templates)
+        // jump straight to ON_SPOT behaviour: navigate from home first
+        g.s = S.HOME
+        r.start()
+        val acts = ArrayList<Action>()
+        var n = 0
+        while (r.active && n++ < 200) {
+            val a = r.onGameFrame(g.frame())
+            acts += a
+            for (x in a) if (x is Action.Tap) g.tap(x.x, x.y)   // Back ignored: stuck on offers
+            clock.t += 3000
+        }
+        assertFalse(r.active)
+        assertEquals(0, g.tapsOnOffers)
+        val offersBacks = acts.filterIsInstance<Action.Back>().count { it.why.startsWith("offers") }
+        assertEquals(tw.maxBackPresses, offersBacks)
+        assertTrue(r.summary().contains("chests: 0 ads, stop=offers screen stuck"))
+    }
 }

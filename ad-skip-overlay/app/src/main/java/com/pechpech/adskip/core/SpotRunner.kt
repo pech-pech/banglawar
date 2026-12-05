@@ -67,6 +67,8 @@ class SpotRunner(
     private var noButtonWhy = "no button"
     private var fails = 0
     private var dismissTaps = 0
+    private var homeDismissTaps = 0      // dismiss taps in the current GO_HOME (capped)
+    private var offersBacks = 0          // Back presses on the offers screen for the current spot
 
     private var out = ArrayList<Action>()
     private val carry = ArrayList<Action>()   // logs produced by session callbacks, flushed on the next poll
@@ -107,6 +109,8 @@ class SpotRunner(
 
     fun onAdSessionStarted() {
         if (st == St.IDLE || st == St.PAUSE || st == St.IN_AD) return
+        // No spot awaiting/inside (e.g. after the last spot, or heading home): not ours, keep state.
+        if (spots.getOrNull(spotIdx) == null) return
         if (st == St.AWAIT_AD) fails = 0
         carry += log(clock.nowMs(), "ad session started", "waiting for it to end (${spots.getOrNull(spotIdx)?.key})")
         inAdSince = clock.nowMs()
@@ -136,11 +140,16 @@ class SpotRunner(
             // Safety: the ad session never reported its end (SkipMachine gives up after stuckMs). Go home.
             if (now - inAdSince < tweaks.stuckMs + IN_AD_EXTRA_MS) return emptyList()
             carry += log(now, "ad session never ended", "safety timeout, going home")
-            st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L
+            st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0
         }
         out = ArrayList()
         out.addAll(carry)
         carry.clear()
+
+        // Defensive: states that index spots[] need a valid spot, otherwise head home (finishes the lap).
+        if ((st == St.NAV || st == St.ON_SPOT || st == St.AWAIT_AD || st == St.AFTER_AD) && spots.getOrNull(spotIdx) == null) {
+            st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0
+        }
 
         when (st) {
             St.PAUSE -> {
@@ -151,10 +160,17 @@ class SpotRunner(
             St.WAIT -> {
                 if (now < waitUntil) return out
                 st = waitNext; since = now
+                if (st == St.GO_HOME) homeDismissTaps = 0
+                if ((st == St.NAV || st == St.ON_SPOT) && spots.getOrNull(spotIdx) == null) {
+                    st = St.GO_HOME; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0
+                }
             }
             St.SETTLE -> {
                 if (now < settleUntil) return out
                 st = St.AFTER_AD; since = now; dismissTaps = 0
+                if (spots.getOrNull(spotIdx) == null) {
+                    st = St.GO_HOME; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0
+                }
             }
             St.AWAIT_AD -> {
                 if (now < adDeadline) return out
@@ -192,11 +208,14 @@ class SpotRunner(
             nav(frame, now)
             return
         }
-        for (d in HitwicketSpots.DISMISS) {
-            val h = find(frame, d) ?: continue
-            tapHit(h, "dismiss ${h.name}", now)
-            backCount = 0
-            return
+        if (homeDismissTaps < MAX_DISMISS_TAPS) {
+            for (d in HitwicketSpots.DISMISS) {
+                val h = find(frame, d) ?: continue
+                homeDismissTaps++
+                tapHit(h, "dismiss ${h.name}", now)
+                backCount = 0
+                return
+            }
         }
         if (backCount >= tweaks.maxBackPresses) {
             if (now - lastBackMs >= tweaks.afterAdSettleMs) {
@@ -214,7 +233,7 @@ class SpotRunner(
     }
 
     private fun nav(frame: Frame, now: Long) {
-        val spot = spots[spotIdx]
+        val spot = spots.getOrNull(spotIdx) ?: run { st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0; return }
         val name = spot.nav[navIdx]
         val h = find(frame, name)
         if (h != null) {
@@ -239,12 +258,12 @@ class SpotRunner(
             stats.getValue(spot.key).stop = "nav ${navIdx + 1} missing"
             spotIdx++
             beginSpot()
-            st = St.GO_HOME; since = now
+            st = St.GO_HOME; since = now; homeDismissTaps = 0
         }
     }
 
     private fun onSpot(frame: Frame, now: Long, knownMarker: Hit?) {
-        val spot = spots[spotIdx]
+        val spot = spots.getOrNull(spotIdx) ?: run { st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0; return }
         val stat = stats.getValue(spot.key)
         if (stat.ads >= spot.maxAds) {
             finishSpot(frame, now, "maxAds")
@@ -253,6 +272,15 @@ class SpotRunner(
         // offers screen: never tap, only Back
         val offers = find(frame, HitwicketSpots.NO_TAP_SCREEN)
         if (offers != null) {
+            if (offersBacks >= tweaks.maxBackPresses) {
+                out += log(now, hitStr(offers), "offers screen stuck after $offersBacks Back presses, spot skipped")
+                stats.getValue(spot.key).stop = "offers screen stuck"
+                spotIdx++
+                beginSpot()
+                st = St.GO_HOME; since = now; homeDismissTaps = 0
+                return
+            }
+            offersBacks++
             out += Action.Back("offers screen, no taps")
             out += log(now, hitStr(offers), "no-tap screen: Back")
             lastBackMs = now
@@ -265,7 +293,7 @@ class SpotRunner(
             if (!renavUsed) {
                 renavUsed = true
                 out += log(now, "spot ${spot.key} marker ${spot.marker} missing", "re-navigating once")
-                st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L
+                st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0
                 return
             }
             out += log(now, "spot ${spot.key} marker ${spot.marker} missing again", "spot skipped")
@@ -327,7 +355,7 @@ class SpotRunner(
     }
 
     private fun afterAd(frame: Frame, now: Long) {
-        val spot = spots[spotIdx]
+        val spot = spots.getOrNull(spotIdx) ?: run { st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0; return }
         val m = find(frame, spot.marker)
         if (m != null) {
             out += log(now, hitStr(m), "back on ${spot.key}")
@@ -346,7 +374,7 @@ class SpotRunner(
         if (now - since >= tweaks.anchorWaitMs) {
             out += Action.Back("after ad: spot ${spot.key} marker missing")
             out += log(now, "${spot.marker} not found after ad", "Back once, then home and re-nav ${spot.key}")
-            st = St.GO_HOME; since = now; backCount = 1; lastBackMs = now
+            st = St.GO_HOME; since = now; backCount = 1; lastBackMs = now; homeDismissTaps = 0
         }
     }
 
@@ -359,13 +387,15 @@ class SpotRunner(
         noButtonWhy = "no button"
         fails = 0
         dismissTaps = 0
+        homeDismissTaps = 0
+        offersBacks = 0
         backCount = 0
         lastBackMs = -1L
     }
 
     /** Spot finished: tap exit[0] if visible else Back, then go home and on to the next spot. */
     private fun finishSpot(frame: Frame, now: Long, reason: String) {
-        val spot = spots[spotIdx]
+        val spot = spots.getOrNull(spotIdx) ?: run { st = St.GO_HOME; since = now; return }
         stats.getValue(spot.key).stop = reason
         val exit = spot.exit.firstOrNull()?.let { find(frame, it) }
         if (exit != null) {
@@ -437,7 +467,8 @@ class SpotRunner(
         out += log(now, hitStr(h), "tap $why")
     }
 
-    private companion object { const val IN_AD_EXTRA_MS = 30_000L }
+    private companion object { const val IN_AD_EXTRA_MS = 30_000L
+        const val MAX_DISMISS_TAPS = 6 }
 
     private fun overlaps(a: Box, b: Box) = a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b
     private fun contains(b: Box, p: Pt) = p.x >= b.l && p.x < b.r && p.y >= b.t && p.y < b.b

@@ -248,7 +248,7 @@ class SkipMachine(private val tweaks: Tweaks, private val clock: Clock, private 
 
     private fun isSpotClass(screen: Screen): Boolean {
         val cls = screen.activityClass?.trim()
-        if (cls.isNullOrEmpty() || cls == gameClass) return false
+        if (cls.isNullOrEmpty() || gameClass == null || cls == gameClass) return false
         return GENERIC_PREFIXES.none { cls.startsWith(it) }
     }
 
