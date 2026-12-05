@@ -53,3 +53,32 @@ Unit tests only (any machine with JDK 17+ and the SDK): `./gradlew :app:testDebu
 5. Arm the tile: routes run in order whenever the game is on top and no ad session is active. If an anchor is not
    found within the wait time the runner presses Back once, skips that route and logs it.
    Routes are tied to portrait or landscape as recorded. "Copy routes code" / "Paste routes code" moves them between phones.
+
+## Routes from screenshots (offline, no phone)
+
+Builds the code that "Paste routes code" accepts from full-resolution phone screenshots (PNG or JPG) plus the tap point
+of each step in screenshot pixels. It uses the app's own `RouteCodec`, `AnchorMatch` and the same downscale as
+`ScreenGrab` (long side <= 720). Code: `app/src/test/java/com/pechpech/adskip/tools/RoutesFromShots.kt`.
+
+Spec file (JSON; relative image paths are relative to the spec; `waitAfterMs` defaults to 1200; optional `"output"`):
+
+```json
+{"routes":[{"name":"Daily chest","steps":[{"image":"/abs/path/shot1.png","x":812,"y":1630,"waitAfterMs":1500}]}]}
+```
+
+Run (the env var is the switch; without it the test does nothing and passes):
+
+```
+ROUTES_SPEC=/abs/path/spec.json ./gradlew :app:testDebugUnitTest --tests '*RoutesFromShotsRun' --rerun -i
+```
+
+The code is printed between `----- ROUTES CODE BEGIN -----` and `----- ROUTES CODE END -----` and written to
+`output` from the spec, else `<spec name>.routes-code.txt` next to the spec. Paste it under Routes > Paste routes code
+(this replaces the stored routes).
+
+Self-check: every step's anchor is matched against its own screenshot and the score is printed. Any score below 0.95
+fails the run (no file is written). A WARNING means the anchor is nearly flat (gray std-dev < 8): pick a tap point
+with some texture or edges around it, a flat anchor will not match in the app.
+
+Limit: the JVM downscale is a plain bilinear resample like Android's `createScaledBitmap(filter = true)`, but
+Skia's fixed-point rounding differs by about +-1 gray level, so on the phone scores are very slightly below the printed ones.
