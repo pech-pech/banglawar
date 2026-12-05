@@ -316,6 +316,18 @@ class SkipFlowTest {
     }
 
     @Test
+    fun rewardCountdown70s_runningTimerIsProgress_noBuzzThenCloseTapped() {
+        val h = Harness(Tweaks(imageBackup = false))
+        assertTapAt(h.pollUntilTap(Screens.loseRewardDialog()), Screens.LR_RESUME)
+        assertEquals(Phase.AD_WAIT, h.machine.phase)
+        val acts = h.pollN(Screens.admobCountdown(60, withClose = false), 70)   // 70 s of countdown
+        assertTrue("no buzz during countdown", acts.buzzes().isEmpty())
+        assertTrue(h.machine.phase != Phase.STUCK)
+        assertTapAt(h.pollUntilTap(Screens.admobClose()), Screens.ADMOB_CLOSE)
+        assertTrue(endSession(h) > 0)
+    }
+
+    @Test
     fun noBuzzBefore45s() {
         val h = Harness(Tweaks(imageBackup = false))
         val acts = h.pollN(Screens.admobCountdownNoClose(), 40)

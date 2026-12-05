@@ -74,7 +74,7 @@ class RouteRunnerTest {
     }
 
     @Test
-    fun missingStepZeroAnchorLeadsToBackThenRouteSkipped() {
+    fun missingStepZeroAnchorLeadsToBackThenWaitsAgainThenRouteSkipped() {
         val r = runner()
         r.load(listOf(route("A", listOf(1, 2)), route("B", listOf(5))))
         assertTrue(r.onGameFrame(screen(9), false).isEmpty())          // starts the wait
@@ -83,9 +83,70 @@ class RouteRunnerTest {
         clock.t = 5000
         val out = r.onGameFrame(screen(9), false)
         assertEquals(1, out.count { it is Action.Back })
+        assertEquals("route 1/2 step 1/2", r.progress)                  // still waiting for A's anchor
+        clock.t = 9000
+        val mid = r.onGameFrame(screen(9), false)
+        assertTrue(mid.none { it is Action.Back })
+        assertEquals("route 1/2 step 1/2", r.progress)
+        clock.t = 10000
+        val out2 = r.onGameFrame(screen(9), false)
+        assertEquals(0, out2.count { it is Action.Back })               // only one Back per route
         assertEquals("route 2/2 step 1/1", r.progress)                  // route A skipped
-        clock.t = 5100
+        clock.t = 10100
         assertEquals(1, r.onGameFrame(screen(5), false).count { it is Action.Tap })
+    }
+
+    @Test
+    fun anchorAppearingAfterBackStillRunsTheRoute() {
+        val r = runner()
+        r.load(listOf(route("A", listOf(1))))
+        r.onGameFrame(screen(9), false)
+        clock.t = 5000
+        assertEquals(1, r.onGameFrame(screen(9), false).count { it is Action.Back })
+        clock.t = 6000
+        assertEquals(1, r.onGameFrame(screen(1), false).count { it is Action.Tap })
+    }
+
+    @Test
+    fun backCounterResetsForEachRoute() {
+        val r = runner(Tweaks(maxBackPresses = 1))
+        r.load(listOf(route("A", listOf(1)), route("B", listOf(2))))
+        r.onGameFrame(screen(9), false)
+        clock.t = 5000
+        assertEquals(1, r.onGameFrame(screen(9), false).count { it is Action.Back })   // route A
+        clock.t = 10000
+        r.onGameFrame(screen(9), false)                                                // A skipped
+        clock.t = 10100
+        r.onGameFrame(screen(9), false)                                                // B starts waiting
+        clock.t = 15100
+        assertEquals(1, r.onGameFrame(screen(9), false).count { it is Action.Back })   // route B gets its own Back
+    }
+
+    @Test
+    fun adSessionMidRouteDoesNotBurnTheRoute() {
+        val r = runner()
+        r.load(listOf(route("A", listOf(1, 2)), route("B", listOf(5))))
+        r.onGameFrame(screen(1), false)                 // step 1 tapped, route A mid-way
+        assertEquals("route 1/2 step 2/2", r.progress)
+        r.onAdSessionEnded()                            // a stray ad ended
+        assertEquals("route 1/2 step 2/2", r.progress)
+    }
+
+    @Test
+    fun adSessionWithNoRouteInProgressDoesNotBurnARoute() {
+        val r = runner()
+        r.load(listOf(route("A", listOf(1)), route("B", listOf(5))))
+        r.onAdSessionEnded()
+        assertEquals("route 1/2 step 1/1", r.progress)
+    }
+
+    @Test
+    fun adSessionAfterLastStepAdvancesToNextRoute() {
+        val r = runner()
+        r.load(listOf(route("A", listOf(1)), route("B", listOf(5))))
+        r.onGameFrame(screen(1), false)                 // last step tapped, waiting for the ad
+        r.onAdSessionEnded()
+        assertEquals("route 2/2 step 1/1", r.progress)
     }
 
     @Test

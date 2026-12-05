@@ -14,6 +14,7 @@ class RouteRunner(private val tweaks: Tweaks, private val clock: Clock, private 
     private var awaitAdUntilMs = -1L     // last step tapped: wait for an ad session until this time
     private var pauseUntilMs = -1L       // loop pause end (-1 = none)
     private var backPresses = 0          // consecutive Back presses with no anchor found
+    private var backSent = false         // Back already pressed for the current route's missing step-0 anchor
     private var lapFinished = true
 
     fun load(routes: List<Route>) {
@@ -39,12 +40,17 @@ class RouteRunner(private val tweaks: Tweaks, private val clock: Clock, private 
         awaitAdUntilMs = -1L
         pauseUntilMs = -1L
         backPresses = 0
+        backSent = false
         lapFinished = routes.isEmpty()
     }
 
-    /** The ad skipper finished a session: the current route counts as done, move to the next. */
+    /**
+     * The ad skipper finished a session. The current route counts as done only if it had already tapped its
+     * last step (it was waiting for this ad); an ad that appears mid-route or with no route in progress is ignored.
+     */
     fun onAdSessionEnded() {
         if (!active || routeIdx >= routes.size) return
+        if (awaitAdUntilMs < 0) return
         advanceRoute()
     }
 
@@ -81,6 +87,7 @@ class RouteRunner(private val tweaks: Tweaks, private val clock: Clock, private 
 
         if (score >= tweaks.anchorMinScore) {
             backPresses = 0
+            backSent = false
             val jx = jitter()
             val jy = jitter()
             val tx = (expect.x + jx).coerceIn(0, maxOf(0, frame.w - 1))
@@ -100,12 +107,16 @@ class RouteRunner(private val tweaks: Tweaks, private val clock: Clock, private 
 
         if (now - stepStartMs >= tweaks.anchorWaitMs) {
             if (stepIdx == 0) {
-                // probably not on the game's home screen: one Back, then give up on this route
-                if (backPresses < tweaks.maxBackPresses) {
+                // probably not on the game's home screen: one Back, wait for the anchor again, then give up
+                if (!backSent && backPresses < tweaks.maxBackPresses) {
                     backPresses++
+                    backSent = true
+                    stepStartMs = now
                     out += Action.Back("route '${route.name}' start anchor missing")
+                    out += log(now, "route '${route.name}' step 1 anchor missing (best ${"%.2f".format(score)})", "Back, waiting again")
+                    return out
                 }
-                out += log(now, "route '${route.name}' step 1 anchor missing (best ${"%.2f".format(score)})", "Back, route skipped")
+                out += log(now, "route '${route.name}' step 1 anchor still missing (best ${"%.2f".format(score)})", "route skipped")
             } else {
                 out += log(now, "route '${route.name}' step ${stepIdx + 1} anchor missing (best ${"%.2f".format(score)})", "route skipped")
             }
@@ -115,6 +126,8 @@ class RouteRunner(private val tweaks: Tweaks, private val clock: Clock, private 
     }
 
     private fun advanceRoute() {
+        backPresses = 0
+        backSent = false
         routeIdx++
         stepIdx = 0
         stepStartMs = -1L

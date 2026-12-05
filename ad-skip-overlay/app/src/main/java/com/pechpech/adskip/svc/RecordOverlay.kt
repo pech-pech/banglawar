@@ -106,6 +106,11 @@ class RecordOverlay(private val service: AccessibilityService) {
             wm.addView(row, chipParams)
         } catch (e: Exception) {
             try { wm.removeView(v) } catch (_: Exception) {}
+            try { wm.removeView(row) } catch (_: Exception) {}
+            captureParams = null
+            recording = false
+            if (AppState.phase == Phase.RECORDING) AppState.phase = if (AppState.armed) Phase.ARMED else Phase.IDLE
+            AppState.notifyChanged()
             return
         }
         capture = v
@@ -186,15 +191,24 @@ class RecordOverlay(private val service: AccessibilityService) {
                 saveBtn?.text = "Save (${steps.size})"
             }
             // Pass the tap through to the game either way; a failed grab just records nothing.
+            // updateViewLayout only takes effect on the next traversal: let the overlay become
+            // not-touchable first, then inject the tap, then restore touchability.
             passThrough = true
             applyTouchable()
-            AppState.exec?.invoke(Action.Tap(x, y, "record pass-through"))
             main.postDelayed({
-                passThrough = false
-                busy = false
-                applyTouchable()
-            }, 250)
+                AppState.exec?.invoke(Action.Tap(x, y, "record pass-through"))
+                main.postDelayed({
+                    passThrough = false
+                    busy = false
+                    applyTouchable()
+                }, RESTORE_DELAY_MS)
+            }, PASS_THROUGH_DELAY_MS)
         }
         return true
+    }
+
+    private companion object {
+        const val PASS_THROUGH_DELAY_MS = 120L
+        const val RESTORE_DELAY_MS = 450L
     }
 }

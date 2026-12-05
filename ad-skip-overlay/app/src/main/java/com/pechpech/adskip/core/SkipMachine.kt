@@ -130,6 +130,7 @@ class SkipMachine(private val tweaks: Tweaks, private val clock: Clock, private 
 
         if (phase == Phase.AD_WAIT && hasCountdown(screen)) {
             noNodeSince = null
+            lastProgressMs = now   // a running reward timer is progress; a 60 s ad must not trip the stuck guard
             out += Action.None
             return
         }

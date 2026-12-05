@@ -64,6 +64,7 @@ class AdSkipService : AccessibilityService() {
     private var gen = 0
     private var busy = false
     private var queue: ArrayDeque<Action> = ArrayDeque()
+    private var queueFromRunner = false
 
     val isRecording: Boolean get() = recorder?.recording == true
 
@@ -159,10 +160,7 @@ class AdSkipService : AccessibilityService() {
         gen++
         busy = false
         queue.clear()
-        r.start(name)
-        AppState.phase = Phase.RECORDING
-        syncDot()
-        AppState.notifyChanged()
+        r.start(name)   // the overlay sets phase RECORDING itself, only if the window was added
     }
 
     fun stopRecording(save: Boolean) {
@@ -209,7 +207,10 @@ class AdSkipService : AccessibilityService() {
         if (AppState.tweaks != builtFor) rebuildMachines()
 
         val t = AppState.tweaks
+        // No window root (some ad views): on the game, an empty Screen still lets a class-based adHit
+        // start a session and lets the image backup run.
         val screen = buildScreen()
+            ?: if (AppState.foregroundPkg == t.gamePkg) Screen(t.gamePkg, foregroundClass, emptyList(), screenW(), screenH()) else null
         val pkg = screen?.pkg ?: AppState.foregroundPkg
         val onGame = pkg == t.gamePkg
         if (onGame) launchPending = false
@@ -222,7 +223,7 @@ class AdSkipService : AccessibilityService() {
             val s = screen ?: Screen(pkg, foregroundClass, emptyList(), screenW(), screenH())
             val actions = machine.onScreen(s)
             afterMachine()
-            runActions(actions)
+            runActions(actions, false)
             return
         }
 
@@ -266,7 +267,7 @@ class AdSkipService : AccessibilityService() {
             if (frame == null) { busy = false; return@grab }
             val actions = runner.onGameFrame(frame, landscape)
             busy = false
-            runActions(scaleTaps(actions, scale))
+            runActions(scaleTaps(actions, scale), true)
         }
     }
 
@@ -325,8 +326,9 @@ class AdSkipService : AccessibilityService() {
         }
     }
 
-    private fun runActions(list: List<Action>) {
+    private fun runActions(list: List<Action>, fromRunner: Boolean = false) {
         if (list.isEmpty()) return
+        queueFromRunner = fromRunner
         queue = ArrayDeque(list)
         busy = true
         step(gen)
@@ -338,8 +340,18 @@ class AdSkipService : AccessibilityService() {
         if (a == null) { busy = false; return }
         if (!AppState.armed) { queue.clear(); busy = false; return }
         when (a) {
-            is Action.Tap -> dispatchTap(a.x, a.y) { step(token) }
-            is Action.Back -> { performGlobalAction(GLOBAL_ACTION_BACK); step(token) }
+            is Action.Tap -> {
+                // Re-check right before acting: the screen may have changed during Wait / frame grabs.
+                if (AppState.foregroundPkg != AppState.tweaks.gamePkg) { queue.clear(); busy = false; return }
+                dispatchTap(a.x, a.y) { step(token) }
+            }
+            is Action.Back -> {
+                val allowed = machine.inSession ||
+                    (queueFromRunner && AppState.foregroundPkg == AppState.tweaks.gamePkg)
+                if (!allowed) { queue.clear(); busy = false; return }
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                step(token)
+            }
             is Action.Wait -> handler.postDelayed({ step(token) }, max(0L, a.ms))
             is Action.NeedFrame -> {
                 ScreenGrab.grab(this) { frame, scale ->
