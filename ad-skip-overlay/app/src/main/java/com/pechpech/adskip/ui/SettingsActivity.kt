@@ -8,6 +8,9 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -65,6 +68,25 @@ class SettingsActivity : AppCompatActivity() {
             x.copy(extraSkipWords = s.split(',').map { it.trim() }.filter { it.isNotEmpty() })
         }
 
+        addRunner(t.runner)
+        addSpots(t.spots)
+        addNum(R.string.f_matchMinScore, t.matchMinScore.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { x.copy(matchMinScore = it) } }
+        addNum(R.string.f_colorTol, t.colorTol.toString(), false) { x, s -> s.toIntOrNull()?.takeIf { it in 0..255 }?.let { x.copy(colorTol = it) } }
+        addNum(R.string.f_scaleMin, t.scaleMin.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it > 0f }?.let { x.copy(scaleMin = it) } }
+        addNum(R.string.f_scaleMax, t.scaleMax.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it > 0f }?.let { x.copy(scaleMax = it) } }
+        addNum(R.string.f_navWaitMs, t.navWaitMs.toString(), false) { x, s -> s.toLongOrNull()?.let { x.copy(navWaitMs = it) } }
+        addNum(R.string.f_adStartWaitMs, t.adStartWaitMs.toString(), false) { x, s -> s.toLongOrNull()?.let { x.copy(adStartWaitMs = it) } }
+        addNum(R.string.f_afterAdSettleMs, t.afterAdSettleMs.toString(), false) { x, s -> s.toLongOrNull()?.let { x.copy(afterAdSettleMs = it) } }
+        addNum(R.string.f_ladderWaitMs, t.ladderWaitMs.toString(), false) { x, s -> s.toLongOrNull()?.let { x.copy(ladderWaitMs = it) } }
+        addText(R.string.f_glyphCorners, t.glyphCorners) { x, s -> s.trim().uppercase().takeIf { it.isNotEmpty() }?.let { x.copy(glyphCorners = it) } }
+        addNum(R.string.f_maxAdsDaily, t.maxAdsDaily.toString(), false) { x, s -> s.toIntOrNull()?.let { x.copy(maxAdsDaily = it) } }
+        addNum(R.string.f_maxAdsFeatured, t.maxAdsFeatured.toString(), false) { x, s -> s.toIntOrNull()?.let { x.copy(maxAdsFeatured = it) } }
+        addNum(R.string.f_maxAdsChests, t.maxAdsChests.toString(), false) { x, s -> s.toIntOrNull()?.let { x.copy(maxAdsChests = it) } }
+
+        addButton(R.string.reset_calibration) {
+            getSharedPreferences("cal", Context.MODE_PRIVATE).edit().clear().apply()
+            Toast.makeText(this, getString(R.string.calibration_reset), Toast.LENGTH_SHORT).show()
+        }
         addButton(R.string.copy_report) { copyReport() }
         addButton(R.string.save_preset) { savePresetDialog() }
         addButton(R.string.load_preset) { pickPreset(false) }
@@ -110,6 +132,28 @@ class SettingsActivity : AppCompatActivity() {
         }
         list.addView(sw, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         readers += { x -> write(x, sw.isChecked) }
+    }
+
+    private fun addRunner(value: String) {
+        list.addView(label(R.string.f_runner))
+        val rg = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val rs = RadioButton(this).apply { id = View.generateViewId(); text = getString(R.string.runner_spots); minHeight = dp(56) }
+        val rr = RadioButton(this).apply { id = View.generateViewId(); text = getString(R.string.runner_routes); minHeight = dp(56) }
+        rg.addView(rs); rg.addView(rr)
+        rg.check(if (value == "routes") rr.id else rs.id)
+        list.addView(rg)
+        readers += { x -> x.copy(runner = if (rr.isChecked) "routes" else "spots") }
+    }
+
+    private fun addSpots(value: String) {
+        list.addView(label(R.string.f_spots))
+        val on = value.split(',').map { it.trim() }.toSet()
+        val keys = listOf("daily" to R.string.spot_daily, "featured" to R.string.spot_featured, "chests" to R.string.spot_chests)
+        val boxes = keys.map { (k, r) ->
+            CheckBox(this).apply { text = getString(r); isChecked = k in on; minHeight = dp(56) }
+                .also { list.addView(it) }
+        }
+        readers += { x -> x.copy(spots = keys.indices.filter { boxes[it].isChecked }.joinToString(",") { keys[it].first }) }
     }
 
     private fun addButton(res: Int, onClick: () -> Unit) {
@@ -164,7 +208,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun copyReport() {
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
-        val text = AppState.log.report(AppState.tweaks, ver, routesSummary())
+        val text = AppState.log.report(AppState.tweaks, ver, AppState.reportHeader() + "\n" + routesSummary())
         copyText("AdSkip report", text)
     }
 

@@ -82,3 +82,27 @@ with some texture or edges around it, a flat anchor will not match in the app.
 
 Limit: the JVM downscale is a plain bilinear resample like Android's `createScaledBitmap(filter = true)`, but
 Skia's fixed-point rounding differs by about +-1 gray level, so on the phone scores are very slightly below the printed ones.
+
+## 0.2: picture-match spot runner (Hitwicket, landscape)
+
+Arm the tile while Hitwicket shows its **home screen in landscape** (the yellow PLAY button visible). By picture
+matching only (templates in `assets/hitwicket.tpl`, no INTERNET permission) the runner walks 3 spots, one after another:
+
+1. **daily**: home FREE gift -> Daily Rewards popup -> tap the green FREE (clapper icon) row, repeat after each ad until none is left -> red X -> home.
+2. **featured**: Store > Featured Items -> tap every green GET with clapper icon until none -> home.
+3. **chests**: Store > Chests -> OPEN NOW (ad button on Free Chest) until gone -> home.
+
+First match fixes a screen scale (`calScale`, saved); "Reset calibration" in Settings clears it. The `spots`, thresholds
+and ad caps are in the Tweak menu (`runner=routes` brings back the 0.1 route runner).
+
+**Ad session + Try-all ladder**: during an ad the skip logic works as in 0.1. If a "Google Play" pill is on screen and
+no close button can be found it climbs: L1 wait (default 10 s) for a close / end-card X, L2 Android Back, L3 Home and
+relaunch the game, L4 buzz and stop. The report says which level worked ("ladder L2 worked") or "ladder failed".
+
+**Hard limits** (tests enforce them): H1 never tap the Google Play pill or any Install / CTA / store button (a tap inside
+the pill box is dropped and logged "refused: pill"); H2 never tap a price / buy button: a spot tap fires only at the
+centre of a matched ad-button template, is refused if a never-tap template (price, cash price) overlaps it, and on the
+Store Offers screen nothing is tapped; H3 no INTERNET permission, nothing leaves the phone.
+
+**Copy report** (Settings) now starts with runner, calScale and a per-spot summary ("daily: 4 ads, stop=no button").
+Rebuild templates from screenshots: `CUT_TEMPLATES=1 ./gradlew :app:testDebugUnitTest --tests '*TemplateCutter*'`.

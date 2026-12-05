@@ -18,7 +18,18 @@ object GlyphFinder {
     private const val MAX_SIDE_SPREAD = 60
     private const val MAX_DIAG_SPREAD = 90
 
-    fun findClose(frame: Frame, zoneFrac: Float): Pt? {
+    /** Old signature: all four corners, no exclusions. */
+    fun findClose(frame: Frame, zoneFrac: Float): Pt? =
+        findClose(frame, zoneFrac, "TL,TR,BL,BR", emptyList())
+
+    /**
+     * corners: subset of "TL,TR,BL,BR" (comma list, case-insensitive; unknown/empty = all four).
+     * Never returns a point inside an exclude box expanded by 25% of its size on each side (H1: the ad's pill).
+     */
+    fun findClose(frame: Frame, zoneFrac: Float, corners: String, exclude: List<Box>): Pt? {
+        val want = corners.split(',', ' ', ';').map { it.trim().uppercase() }.filter { it in ALL_CORNERS }.toSet()
+            .ifEmpty { ALL_CORNERS }   // admin default: bad corner string = all corners
+        val ex = exclude.map { expand(it) }
         val w = frame.w
         val h = frame.h
         if (w < 40 || h < 40 || frame.px.size < w * h) return null
@@ -31,12 +42,16 @@ object GlyphFinder {
             lum[i] = (((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8
         }
         val shortSide = minOf(w, h)
-        val xs = intArrayOf(0, w - zw)
-        val ys = intArrayOf(0, h - zh)
+        val zones = ArrayList<IntArray>()
+        for (c in ALL_CORNERS) if (c in want) {
+            zones += intArrayOf(if (c.endsWith("L")) 0 else w - zw, if (c.startsWith("T")) 0 else h - zh)
+        }
 
         var bestScore = MIN_CONTRAST - 1
         var best: Pt? = null
-        for (zx in xs) for (zy in ys) for (inv in booleanArrayOf(false, true)) for (sc in SCALES) {
+        for (z in zones) for (inv in booleanArrayOf(false, true)) for (sc in SCALES) {
+            val zx = z[0]
+            val zy = z[1]
             val size = (shortSide * sc).toInt().coerceAtLeast(14)
             val step = (size / 8).coerceAtLeast(1)
             val r = (size / 14).coerceAtLeast(1)
@@ -45,7 +60,7 @@ object GlyphFinder {
             while (cy < zy + zh) {
                 var cx = zx + ext.coerceAtMost(zw / 2)
                 while (cx < zx + zw) {
-                    if (cx - ext >= 0 && cy - ext >= 0 && cx + ext < w && cy + ext < h) {
+                    if (cx - ext >= 0 && cy - ext >= 0 && cx + ext < w && cy + ext < h && !inAny(ex, cx, cy)) {
                         val s = score(lum, w, cx, cy, size, r, inv)
                         if (s > bestScore) {
                             bestScore = s
@@ -59,6 +74,17 @@ object GlyphFinder {
         }
         return best
     }
+
+    private val ALL_CORNERS = setOf("TL", "TR", "BL", "BR")
+
+    private fun expand(b: Box): Box {
+        val dx = b.w / 4
+        val dy = b.h / 4
+        return Box(b.l - dx, b.t - dy, b.r + dx, b.b + dy)
+    }
+
+    private fun inAny(boxes: List<Box>, x: Int, y: Int): Boolean =
+        boxes.any { x >= it.l && x <= it.r && y >= it.t && y <= it.b }
 
     private fun v(lum: IntArray, w: Int, x: Int, y: Int, inv: Boolean): Int {
         val l = lum[y * w + x]

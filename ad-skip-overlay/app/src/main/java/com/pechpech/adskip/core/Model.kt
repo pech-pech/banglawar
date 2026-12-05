@@ -28,6 +28,8 @@ sealed class Action {
     data class Wait(val ms: Long) : Action()
     data class NeedFrame(val why: String) : Action()   // controller grabs a Frame and calls the *Frame method
     object LaunchGame : Action()
+    object Home : Action()                              // GLOBAL_ACTION_HOME
+    data class ExpectAd(val ms: Long) : Action()        // a tap just fired that should start an ad: tell SkipMachine for ms
     object Buzz : Action()
     data class Log(val event: AdEvent) : Action()
     object None : Action()

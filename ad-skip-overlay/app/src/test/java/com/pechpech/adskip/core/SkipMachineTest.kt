@@ -225,4 +225,185 @@ class SkipMachineTest {
         assertTrue(m.onScreen(promptScreen()).taps().isEmpty())
         assertEquals(Phase.AD_WAIT, m.phase)
     }
+
+    // ------------------------------------------------------------ 0.2: pill, ladder, spot sessions
+
+    private fun pillNode() = Node("Google Play", null, null, "android.widget.Button", Box(40, 40, 360, 140), true, true)
+    private fun pillScreen() = adScreen(pillNode())
+    private val ladderTweaks = Tweaks(ladderWaitMs = 10000, imageBackup = false)
+
+    private fun runUntil(m: SkipMachine, c: FakeClock, stepMs: Long, maxSteps: Int, screen: () -> Screen,
+                         stop: (List<Action>) -> Boolean): List<Action> {
+        val all = ArrayList<Action>()
+        repeat(maxSteps) {
+            val a = m.onScreen(screen())
+            all += a
+            if (stop(a)) return all
+            c.now += stepMs
+        }
+        return all
+    }
+
+    private fun List<Action>.logs() = filterIsInstance<Action.Log>().map { it.event.did }
+
+    @Test fun pillNodeIsNeverTapped() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        val acts = ArrayList<Action>()
+        repeat(40) { acts += m.onScreen(pillScreen()); c.now += 1000 }
+        assertTrue(acts.taps().isEmpty())
+    }
+
+    @Test fun pillBoxGuardRefusesTapInsideExpandedBox() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        // a "Skip" node that overlaps the pill: its centre is inside the pill box
+        val skipOnPill = node("Skip", 100, 60, 300, 120)
+        val acts = m.onScreen(adScreen(pillNode(), skipOnPill))
+        assertTrue(acts.taps().isEmpty())
+        assertTrue(acts.logs().any { it == "refused: pill" })
+    }
+
+    @Test fun ladderL1SuccessWhenSkipAppears() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        m.onScreen(pillScreen())
+        c.now += 5000
+        assertTrue(m.onScreen(pillScreen()).taps().isEmpty())
+        c.now += 1000
+        val acts = m.onScreen(adScreen(pillNode(), node("Skip")))
+        assertEquals(1, acts.taps().size)
+        assertTrue(acts.logs().contains("ladder L1 worked"))
+        assertTrue(acts.backs().isEmpty())
+    }
+
+    @Test fun ladderL2BackWorks() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        val first = m.onScreen(pillScreen())
+        assertTrue(first.logs().any { it.startsWith("ladder L1") })
+        c.now += 10000
+        val acts = m.onScreen(pillScreen())
+        assertEquals(1, acts.backs().size)
+        // the game is back: no ad for 2 s -> session ends, L2 credited
+        c.now += 1000
+        m.onScreen(gameScreen())
+        c.now += 2100
+        val end = m.onScreen(gameScreen())
+        assertTrue(end.logs().contains("ladder L2 worked"))
+        assertFalse(m.inSession)
+    }
+
+    @Test fun ladderL3HomeRelaunchWorks() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        m.onScreen(pillScreen())
+        c.now += 10000
+        m.onScreen(pillScreen())              // L2 Back
+        c.now += 2000
+        val acts = m.onScreen(pillScreen())   // L3
+        assertTrue(acts.any { it === Action.Home })
+        assertTrue(acts.any { it === Action.LaunchGame })
+        assertEquals(0, acts.filterIsInstance<Action.Buzz>().size)
+        c.now += 1000
+        m.onScreen(otherScreen("com.sec.android.app.launcher"))
+        c.now += 1000
+        m.onScreen(gameScreen())
+        c.now += 2100
+        val end = m.onScreen(gameScreen())
+        assertTrue(end.logs().contains("ladder L3 worked"))
+        assertFalse(m.inSession)
+    }
+
+    @Test fun ladderAllFailBuzzesOnceAndIsStuck() {
+        val c = FakeClock()
+        val m = machine(c, ladderTweaks)
+        val all = runUntil(m, c, 1000, 60, { pillScreen() }, { false })
+        assertEquals(1, all.filterIsInstance<Action.Buzz>().size)
+        assertEquals(Phase.STUCK, m.phase)
+        assertEquals(1, all.backs().size)
+        assertEquals(1, all.count { it === Action.Home })
+        assertTrue(all.logs().contains("ladder failed"))
+        assertTrue(all.taps().isEmpty())
+    }
+
+    @Test fun expectAdStartsSessionOnNewActivityClass() {
+        val c = FakeClock()
+        val m = machine(c)
+        m.expectAd(c.now + 8000, "com.hitwicket.MainActivity")
+        val spotScreen = Screen(game, "com.unity.AdActivityX", listOf(node("Skip")), 1080, 2400)
+        val acts = m.onScreen(spotScreen)
+        assertTrue(m.inSession)
+        assertEquals(1, acts.taps().size)
+        // stays in session while that class is on top
+        c.now += 3000
+        m.onScreen(spotScreen)
+        assertTrue(m.inSession)
+        c.now += 3000
+        m.onScreen(gameScreen())
+        c.now += 2100
+        m.onScreen(gameScreen())
+        assertFalse(m.inSession)
+    }
+
+    @Test fun expectAdIgnoresGameClassGenericClassAndExpiry() {
+        val c = FakeClock()
+        val m = machine(c)
+        m.expectAd(c.now + 8000, "com.hitwicket.MainActivity")
+        m.onScreen(gameScreen())
+        assertFalse(m.inSession)
+        m.onScreen(Screen(game, "android.widget.FrameLayout", emptyList(), 1080, 2400))
+        m.onScreen(Screen(game, "android.app.Dialog\$X", emptyList(), 1080, 2400))
+        m.onScreen(Screen(game, null, emptyList(), 1080, 2400))
+        assertFalse(m.inSession)
+        c.now += 9000
+        m.onScreen(Screen(game, "com.unity.AdActivityX", emptyList(), 1080, 2400))
+        assertFalse(m.inSession)
+    }
+
+    @Test fun glyphBackupSkipsPillBoxAndHonoursCorners() {
+        val c = FakeClock()
+        val m = machine(c)   // default glyphCorners TR
+        m.onScreen(pillScreen())   // pill node box (40,40,360,140) in a 1080x2400 screen
+        val w = 360; val h = 800
+        val px = IntArray(w * h) { 0xFF5A5A5A.toInt() }
+        fun glyph(cx: Int, cy: Int) {
+            val rad = 14
+            for (y in cy - rad..cy + rad) for (x in cx - rad..cx + rad)
+                if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= rad * rad) px[y * w + x] = 0xFF1E1E1E.toInt()
+            for (i in -7..7) for (t in -1..1) {
+                px[(cy + i + t) * w + cx + i] = -1
+                px[(cy - i + t) * w + cx + i] = -1
+            }
+        }
+        glyph(w - 31, 30)            // TR, real close
+        glyph(60, 30)                // TL, under the pill (screen 180,90 -> frame 60,30)
+        val acts = m.onFrame(Frame(w, h, px))
+        val tap = acts.taps().single()
+        assertTrue("tap must be TR, was ${tap.x}", tap.x > w / 2)
+        // TL-only config + pill covers it: nothing
+        val m2 = machine(FakeClock(), Tweaks(glyphCorners = "TL"))
+        m2.onScreen(pillScreen())
+        assertTrue(m2.onFrame(Frame(w, h, px)).taps().isEmpty())
+    }
+
+    @Test fun ladderFrameTapsAdendXAndCreditsLevel() {
+        val c = FakeClock()
+        val m = machine(c, Tweaks(ladderWaitMs = 10000))
+        m.onScreen(adScreen(node("Install")))
+        val blank = Frame(360, 800, IntArray(360 * 800) { 0xFF000000.toInt() })
+        val acts = m.onLadderFrame(blank, Box(20, 20, 150, 60), Pt(330, 30))
+        assertEquals(Pt(330, 30), acts.taps().single().let { Pt(it.x, it.y) })
+        assertTrue(acts.logs().contains("ladder L1 worked"))
+    }
+
+    @Test fun ladderFrameNeverTapsInsidePill() {
+        val c = FakeClock()
+        val m = machine(c, Tweaks(ladderWaitMs = 10000))
+        m.onScreen(adScreen(node("Install")))
+        val blank = Frame(360, 800, IntArray(360 * 800) { 0xFF000000.toInt() })
+        val acts = m.onLadderFrame(blank, Box(20, 20, 150, 60), Pt(60, 40))
+        assertTrue(acts.taps().isEmpty())
+        assertTrue(acts.logs().contains("refused: pill"))
+    }
 }

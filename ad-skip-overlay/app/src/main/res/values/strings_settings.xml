@@ -50,4 +50,25 @@
     <string name="f_loopPauseMs">Loop pause (ms)</string>
     <string name="f_showDot">Show status dot</string>
     <string name="f_extraSkipWords">Extra skip words (comma separated)</string>
+    <string name="f_runner">Runner</string>
+    <string name="runner_spots">Spots (home screen laps)</string>
+    <string name="runner_routes">Routes (recorded)</string>
+    <string name="f_spots">Spots to visit</string>
+    <string name="spot_daily">Daily</string>
+    <string name="spot_featured">Featured</string>
+    <string name="spot_chests">Chests</string>
+    <string name="f_matchMinScore">Match min score (0 to 1)</string>
+    <string name="f_colorTol">Color tolerance (0 to 255)</string>
+    <string name="f_scaleMin">Template scale min</string>
+    <string name="f_scaleMax">Template scale max</string>
+    <string name="f_navWaitMs">Nav wait (ms)</string>
+    <string name="f_adStartWaitMs">Ad start wait (ms)</string>
+    <string name="f_afterAdSettleMs">After-ad settle (ms)</string>
+    <string name="f_ladderWaitMs">Ladder wait (ms)</string>
+    <string name="f_glyphCorners">Glyph corners (TL TR BL BR, comma separated)</string>
+    <string name="f_maxAdsDaily">Max ads: daily</string>
+    <string name="f_maxAdsFeatured">Max ads: featured</string>
+    <string name="f_maxAdsChests">Max ads: chests</string>
+    <string name="reset_calibration">Reset calibration</string>
+    <string name="calibration_reset">Calibration cleared</string>
 </resources>

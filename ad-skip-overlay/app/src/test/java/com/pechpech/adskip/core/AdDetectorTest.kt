@@ -225,4 +225,19 @@ class AdDetectorTest {
         assertFalse(AdDetector.isDenied(game))
         assertFalse(AdDetector.isDenied("com.android.vending"))
     }
+
+    @Test fun playPillNodeIsDetectedAndNeverASkipNode() {
+        val pill = node(text = "Google Play", box = Box(20, 20, 300, 100))
+        assertTrue(AdDetector.isPlayPill(pill))
+        assertTrue(AdDetector.isPlayPill(node(desc = "Get it on GOOGLE PLAY")))
+        assertFalse(AdDetector.isPlayPill(node(text = "Skip")))
+        assertNull(AdDetector.skipNode(screen("com.google.android.gms.ads.AdActivity", pill), emptyList()))
+    }
+
+    @Test fun storePhrasesAreBlockedEvenWithCloseWord() {
+        for (t in listOf("Close Play Store", "Install now", "App Store close", "Get it on Google Play, skip")) {
+            val n = node(text = t, box = Box(900, 20, 1040, 120))
+            assertNull(t, AdDetector.skipNode(screen("com.google.android.gms.ads.AdActivity", n), emptyList()))
+        }
+    }
 }

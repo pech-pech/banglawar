@@ -3,7 +3,7 @@ package com.pechpech.adskip.core
 import java.util.ArrayDeque
 
 /** Thread-safe ring of the last [cap] events. */
-class EventLog(val cap: Int = 20) {
+class EventLog(val cap: Int = 60) {
     private val lock = Any()
     private val q = ArrayDeque<AdEvent>()
 

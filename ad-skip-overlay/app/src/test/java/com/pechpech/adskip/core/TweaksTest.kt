@@ -42,4 +42,25 @@ class TweaksTest {
         val t = Tweaks(gamePkg = "x;y=z")
         assertEquals(t, Tweaks.fromCode(t.toCode()))
     }
+
+    @Test fun newFieldsRoundTrip() {
+        val t = Tweaks(
+            runner = "routes", spots = "daily,chests", matchMinScore = 0.9f, colorTol = 55,
+            scaleMin = 0.5f, scaleMax = 1.2f, navWaitMs = 1000, adStartWaitMs = 9000,
+            afterAdSettleMs = 2500, ladderWaitMs = 12000, glyphCorners = "TL,TR",
+            maxAdsDaily = 3, maxAdsFeatured = 6, maxAdsChests = 1
+        )
+        assertFalse(t.isDefault())
+        assertEquals(t, Tweaks.fromCode(t.toCode()))
+    }
+
+    @Test fun newDefaultsAndBadValues() {
+        val d = Tweaks()
+        assertEquals("spots", d.runner)
+        assertEquals("daily,featured,chests", d.spots)
+        assertEquals(0.82f, d.matchMinScore)
+        assertEquals("TR", d.glyphCorners)
+        assertEquals(Tweaks(), Tweaks.fromCode("mscore=abc;ctol=x;run=bogus;unknown=1"))
+        assertEquals(Tweaks(maxAdsDaily = 2), Tweaks.fromCode("mxd=2;smin=zz"))
+    }
 }

@@ -19,6 +19,8 @@ import com.pechpech.adskip.core.AdDetector
 import com.pechpech.adskip.core.Box
 import com.pechpech.adskip.core.Clock
 import com.pechpech.adskip.core.Frame
+import com.pechpech.adskip.core.ScaleMatch
+import com.pechpech.adskip.core.SpotRunner
 import com.pechpech.adskip.core.Node
 import com.pechpech.adskip.core.Phase
 import com.pechpech.adskip.core.Rng
@@ -50,7 +52,11 @@ class AdSkipService : AccessibilityService() {
 
     private var machine: SkipMachine = SkipMachine(Tweaks(), clock, rng)
     private var runner: RouteRunner = RouteRunner(Tweaks(), clock, rng)
+    private var spotRunner: SpotRunner? = null
     private var builtFor: Tweaks = Tweaks()
+    private var lastGameClass: String? = null
+    private var expectUntilMs = 0L
+    private var savedCal = 0f
 
     private var dot: StatusDot? = null
     private var dotShown = false
@@ -130,6 +136,7 @@ class AdSkipService : AccessibilityService() {
     fun armNow() {
         if (AppState.armed) return
         rebuildMachines()
+        spotRunner?.start()
         AppState.armed = true
         launchPending = true
         wasSession = false
@@ -149,6 +156,7 @@ class AdSkipService : AccessibilityService() {
         machine.reset()
         wasSession = false
         launchPending = false
+        expectUntilMs = 0L
         AppState.phase = if (isRecording) Phase.RECORDING else Phase.IDLE
         syncDot()
         AppState.notifyChanged()
@@ -179,6 +187,19 @@ class AdSkipService : AccessibilityService() {
         machine = SkipMachine(t, clock, rng)
         runner = RouteRunner(t, clock, rng)
         runner.load(RouteStore.load(this))
+        expectUntilMs = 0L
+        if (t.runner == "spots") {
+            val sr = SpotRunner(t, clock, rng, TemplateStore.load(this))
+            savedCal = getSharedPreferences("cal", Context.MODE_PRIVATE).getFloat("scale_land", 0f)
+            sr.setCalScale(savedCal)
+            AppState.calScale = savedCal
+            spotRunner = sr
+            AppState.spotSummary = { sr.summary() }
+        } else {
+            spotRunner = null
+            AppState.spotSummary = { "" }
+            AppState.calScale = 0f
+        }
         gen++
         busy = false
         queue.clear()
@@ -204,7 +225,7 @@ class AdSkipService : AccessibilityService() {
     private fun poll() {
         if (!AppState.armed || isRecording) return
         if (busy) return
-        if (AppState.tweaks != builtFor) rebuildMachines()
+        if (AppState.tweaks != builtFor) { rebuildMachines(); spotRunner?.start() }
 
         val t = AppState.tweaks
         // No window root (some ad views): on the game, an empty Screen still lets a class-based adHit
@@ -216,25 +237,24 @@ class AdSkipService : AccessibilityService() {
         if (onGame) launchPending = false
 
         val hit = screen != null && onGame && AdDetector.adHit(screen, t.gamePkg) != null
-        val sessionLive = machine.inSession || hit
+        val expecting = onGame && clock.nowMs() < expectUntilMs
 
-        if (sessionLive) {
-            wasSession = true
+        if (machine.inSession || hit || expecting) {
             val s = screen ?: Screen(pkg, foregroundClass, emptyList(), screenW(), screenH())
             val actions = machine.onScreen(s)
             afterMachine()
-            runActions(actions, false)
-            return
+            if (machine.inSession || actions.isNotEmpty() || wasSession) {
+                runActions(actions, false)
+                return
+            }
         }
 
-        if (wasSession) {
-            wasSession = false
-            runner.onAdSessionEnded()
-        }
+        // Last game activity class seen outside a session (passed to expectAd).
+        if (onGame && !machine.inSession && screen?.activityClass != null) lastGameClass = screen.activityClass
 
-        if (onGame && runner.active) {
+        if (onGame && activeRunner()) {
             setPhase(Phase.ROUTE)
-            grabForRunner(screenW() > screenH())
+            grabForRunner()
             return
         }
 
@@ -247,28 +267,74 @@ class AdSkipService : AccessibilityService() {
         setPhase(Phase.ARMED)
     }
 
+    private fun activeRunner(): Boolean = spotRunner?.active ?: runner.active
+
     private fun afterMachine() {
         if (machine.inSession) {
+            if (!wasSession) {
+                wasSession = true
+                expectUntilMs = 0L
+                spotRunner?.onAdSessionStarted()
+            }
             setPhase(machine.phase)
         } else {
             if (wasSession) {
                 wasSession = false
                 runner.onAdSessionEnded()
+                spotRunner?.onAdSessionEnded()
             }
             setPhase(Phase.ARMED)
         }
     }
 
-    private fun grabForRunner(landscape: Boolean) {
+    private fun saveCal() {
+        val c = spotRunner?.calScale ?: return
+        AppState.calScale = c
+        if (c > 0f && c != savedCal) {
+            savedCal = c
+            getSharedPreferences("cal", Context.MODE_PRIVATE).edit().putFloat("scale_land", c).apply()
+        }
+    }
+
+    private fun grabForRunner() {
         busy = true
         val token = gen
+        val landAtGrab = screenW() > screenH()
         ScreenGrab.grab(this) { frame, scale ->
             if (token != gen || !AppState.armed) { busy = false; return@grab }
-            if (frame == null) { busy = false; return@grab }
-            val actions = runner.onGameFrame(frame, landscape)
+            val landNow = screenW() > screenH()
+            // Orientation guard: never act on a frame whose orientation differs from the current screen.
+            if (frame == null || landNow != landAtGrab || (frame.w > frame.h) != landNow) { busy = false; return@grab }
+            val sr = spotRunner
+            val actions = if (sr != null) sr.onGameFrame(frame) else runner.onGameFrame(frame, landNow)
+            saveCal()
             busy = false
             runActions(scaleTaps(actions, scale), true)
         }
+    }
+
+    /** Ladder frame: find gplay_pill (top-left) and adend_x (top-right), hand results to SkipMachine. */
+    private fun ladderFrame(frame: Frame, scale: Float): List<Action> {
+        val t = AppState.tweaks
+        val tpl = TemplateStore.load(this)
+        val cal = spotRunner?.calScale ?: AppState.calScale
+        val scales = if (cal > 0f) ScaleMatch.scales(cal * 0.85f, cal * 1.15f, 5)
+        else ScaleMatch.scales(t.scaleMin, t.scaleMax, 9)
+        val pillT = tpl["gplay_pill"]
+        val xT = tpl["adend_x"]
+        val pillHit = if (pillT != null)
+            ScaleMatch.find(frame, pillT, scales, t.matchMinScore, t.colorTol, Box(0, 0, (frame.w * 0.4f).toInt(), (frame.h * 0.3f).toInt()))
+        else null
+        val xHit = if (xT != null)
+            ScaleMatch.find(frame, xT, scales, t.matchMinScore, t.colorTol, Box((frame.w * 0.7f).toInt(), 0, frame.w, (frame.h * 0.3f).toInt()))
+        else null
+        val f = if (scale > 0f) scale else 1f
+        // SkipMachine's pill guard works in SCREEN px.
+        machine.setPillBox(pillHit?.box?.let {
+            Box((it.l * f).roundToInt(), (it.t * f).roundToInt(), (it.r * f).roundToInt(), (it.b * f).roundToInt())
+        })
+        // onLadderFrame args are FRAME px (SkipMachine scales nothing); its taps are scaled by scaleTaps().
+        return machine.onLadderFrame(frame, pillHit?.box, xHit?.centre)
     }
 
     // ---------------------------------------------------------------- Screen builder
@@ -354,10 +420,13 @@ class AdSkipService : AccessibilityService() {
             }
             is Action.Wait -> handler.postDelayed({ step(token) }, max(0L, a.ms))
             is Action.NeedFrame -> {
+                val landAtGrab = screenW() > screenH()
                 ScreenGrab.grab(this) { frame, scale ->
                     if (token != gen || !AppState.armed) return@grab
-                    if (frame != null) {
-                        val more = scaleTaps(machine.onFrame(frame), scale)
+                    val landNow = screenW() > screenH()
+                    if (frame != null && landNow == landAtGrab && (frame.w > frame.h) == landNow) {
+                        val raw = if (a.why == "ladder") ladderFrame(frame, scale) else machine.onFrame(frame)
+                        val more = scaleTaps(raw, scale)
                         val rest = ArrayList<Action>(more)
                         rest.addAll(queue)
                         queue = ArrayDeque(rest)
@@ -367,6 +436,17 @@ class AdSkipService : AccessibilityService() {
                 }
             }
             Action.LaunchGame -> { launchGame(); step(token) }
+            Action.Home -> {
+                if (!machine.inSession) { queue.clear(); busy = false; return }
+                performGlobalAction(GLOBAL_ACTION_HOME)
+                step(token)
+            }
+            is Action.ExpectAd -> {
+                val until = clock.nowMs() + a.ms
+                expectUntilMs = until
+                machine.expectAd(until, lastGameClass)
+                step(token)
+            }
             Action.Buzz -> { buzz(); step(token) }
             is Action.Log -> { AppState.log.add(a.event); AppState.notifyChanged(); step(token) }
             Action.None -> step(token)

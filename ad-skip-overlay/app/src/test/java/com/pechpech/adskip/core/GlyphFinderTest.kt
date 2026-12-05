@@ -66,4 +66,30 @@ class GlyphFinderTest {
         }
         assertNull(GlyphFinder.findClose(Frame(W, H, px), 0.18f))
     }
+
+    @Test fun cornersFilterLimitsSearch() {
+        val px = blank()
+        glyph(px, 30, 30)   // top-left only
+        val f = Frame(W, H, px)
+        assertNull(GlyphFinder.findClose(f, 0.18f, "TR", emptyList()))
+        assertNotNull(GlyphFinder.findClose(f, 0.18f, "TL", emptyList()))
+        assertNotNull(GlyphFinder.findClose(f, 0.18f, "TR,TL", emptyList()))
+    }
+
+    @Test fun excludeBoxHidesGlyph() {
+        val px = blank()
+        glyph(px, W - 31, 30)
+        val f = Frame(W, H, px)
+        assertNotNull(GlyphFinder.findClose(f, 0.18f, "TR", emptyList()))
+        // box beside the glyph: expanded by 25% it still covers the glyph centre
+        val box = Box(W - 120, 10, W - 40, 50)
+        assertNull(GlyphFinder.findClose(f, 0.18f, "TR", listOf(box)))
+    }
+
+    @Test fun excludeFarAwayKeepsGlyph() {
+        val px = blank()
+        glyph(px, W - 31, 30)
+        val hit = GlyphFinder.findClose(Frame(W, H, px), 0.18f, "TR", listOf(Box(0, 300, 100, 340)))
+        assertNotNull(hit)
+    }
 }

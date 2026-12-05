@@ -27,7 +27,8 @@ object AdDetector {
     private val symbols = listOf("x", "×", "✕", "✖", "✗", "✘", "❌", "⨯", ">>", ">>|", "»")
 
     // Never tap these (matched as whole words/phrases).
-    private val blockedPhrases = listOf("install", "download", "open", "play now", "learn more", "get")
+    private val blockedPhrases = listOf("install", "download", "open", "play now", "learn more", "get",
+        "google play", "play store", "app store", "install now", "get it on")
 
     // Not yet clickable: "skip in 5", "close in 3", "after 5".
     private val countdownLabel = Regex("\\b(in|after)\\s*\\d+")
@@ -135,6 +136,10 @@ object AdDetector {
                 .thenBy { it.node.bounds.w.toLong() * it.node.bounds.h.toLong() }
         ).first().node
     }
+
+    /** The ad's "Google Play" pill (H1: detect only, never tap). */
+    fun isPlayPill(n: Node): Boolean =
+        listOfNotNull(n.text, n.desc).any { it.lowercase().contains("google play") }
 
     // ------------------------------------------------------------------ rewardPrompt
 

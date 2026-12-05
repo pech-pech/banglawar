@@ -38,4 +38,12 @@ class EventLogTest {
         ts.forEach { it.start() }; ts.forEach { it.join() }
         assertEquals(50, log.all().size)
     }
+
+    @Test fun defaultCapIs60() {
+        assertEquals(60, EventLog().cap)
+        val log = EventLog()
+        for (i in 1L..100L) log.add(ev(i))
+        assertEquals(60, log.all().size)
+        assertEquals(41L, log.all().first().atMs)
+    }
 }

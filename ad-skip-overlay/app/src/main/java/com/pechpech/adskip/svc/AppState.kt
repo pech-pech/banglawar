@@ -21,6 +21,19 @@ object AppState {
     var exec: ((Action) -> Unit)? = null
     var service: AdSkipService? = null
 
+    /** Set by the service: SpotRunner.summary() (empty when runner is "routes"). */
+    @Volatile var spotSummary: () -> String = { "" }
+    @Volatile var calScale: Float = 0f
+
+    /** Header lines for Copy report: runner, calScale, spot summary. Prepend/append to the routes summary. */
+    fun reportHeader(): String {
+        val sb = StringBuilder()
+        sb.append("runner=").append(tweaks.runner).append(" calScale=").append(calScale)
+        val sum = try { spotSummary() } catch (_: Exception) { "" }
+        if (sum.isNotEmpty()) sb.append('\n').append(sum)
+        return sb.toString()
+    }
+
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private val main = Handler(Looper.getMainLooper())
 
