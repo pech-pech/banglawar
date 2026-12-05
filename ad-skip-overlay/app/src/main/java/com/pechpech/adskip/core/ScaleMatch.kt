@@ -48,6 +48,27 @@ object ScaleMatch {
         return kept.sortedWith(compareBy<Hit>({ it.centre.y }, { it.centre.x }))
     }
 
+    /** Best hit over several templates (variants of one role). */
+    fun findBest(frame: Frame, ts: List<Template>, scales: FloatArray, minScore: Float, colorTol: Int, region: Box? = null): Hit? {
+        var best: Hit? = null
+        for (t in ts) {
+            val h = find(frame, t, scales, minScore, colorTol, region) ?: continue
+            if (best == null || h.score > best.score) best = h
+        }
+        return best
+    }
+
+    /** findAll over several templates (variants), merged with the same non-max suppression (best score wins). */
+    fun findAllOf(frame: Frame, ts: List<Template>, scales: FloatArray, minScore: Float, colorTol: Int, region: Box? = null, maxHits: Int = 8): List<Hit> {
+        val all = ts.flatMap { findAll(frame, it, scales, minScore, colorTol, region, maxHits) }.sortedByDescending { it.score }
+        val kept = ArrayList<Hit>()
+        for (h in all) {
+            if (kept.size >= maxHits) break
+            if (kept.none { iou(it.box, h.box) > 0.3f }) kept.add(h)
+        }
+        return kept.sortedWith(compareBy<Hit>({ it.centre.y }, { it.centre.x }))
+    }
+
     /** Geometric steps: lo..hi inclusive, about `steps` values. */
     fun scales(lo: Float, hi: Float, steps: Int): FloatArray {
         val l = if (lo > 0.01f) lo else 0.01f

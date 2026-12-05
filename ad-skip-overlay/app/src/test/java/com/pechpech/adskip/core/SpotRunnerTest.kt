@@ -22,9 +22,10 @@ class SpotRunnerTest {
         val cw = (w + cell - 1) / cell
         val ch = (h + cell - 1) / cell
         val tex = IntArray(cw * ch) { 40 + rnd.nextInt(177) }
-        val br = 40 + (idx * 53) % 100
-        val bg = 40 + (idx * 37 + 31) % 100
-        val bb = 40 + (idx * 71 + 17) % 100
+        val ad = name in listOf("daily_free_ad", "featured_get_ad", "chests_open_now")   // ad buttons are green (colour guard)
+        val br = if (ad) 70 else 40 + (idx * 53) % 100
+        val bg = if (ad) 185 else 40 + (idx * 37 + 31) % 100
+        val bb = if (ad) 80 else 40 + (idx * 71 + 17) % 100
         val rgb = IntArray(w * h)
         val gray = ByteArray(w * h)
         var sr = 0L; var sg = 0L; var sb = 0L
@@ -91,11 +92,15 @@ class SpotRunnerTest {
         var tapsOnOffers = 0
         var backs = 0
         var adPending: S? = null
+        var fakeOverride: Fake? = null
 
         fun frame(): Frame {
             val px = IntArray(FW * FH) { 0xFF101010.toInt() }
             layout = LinkedHashMap()
-            fun put(n: String, x: Int, y: Int) { layout[n] = paste(px, fakes.getValue(n), x, y) }
+            fun put(n: String, x: Int, y: Int) {
+                val fk = if (n == "daily_free_ad") fakeOverride ?: fakes.getValue(n) else fakes.getValue(n)
+                layout[n] = paste(px, fk, x, y)
+            }
             when (s) {
                 S.HOME -> { put("home_play", 400, 160); put("home_free", 40, 150); put("home_store", 100, 150) }
                 S.DAILY -> {
@@ -133,7 +138,7 @@ class SpotRunnerTest {
         }
 
         private fun put2(n: String, row: Int, x: Int, px: IntArray) {
-            val b = paste(px, fakes.getValue(n), x, 50 + row * 45)
+            val b = paste(px, (if (n == "daily_free_ad") fakeOverride ?: fakes.getValue(n) else fakes.getValue(n)), x, 50 + row * 45)
             if (!layout.containsKey(n)) layout[n] = b else layout["$n#$row"] = b
         }
 
@@ -182,9 +187,9 @@ class SpotRunnerTest {
         scaleMin = (scale / Math.pow(1.05, 5.0)).toFloat(), scaleMax = (scale * Math.pow(1.05, 5.0)).toFloat()
     )
 
-    private inner class Drive(val tw: Tweaks, val game: Game, cal: Float = 0f) {
+    private inner class Drive(val tw: Tweaks, val game: Game, cal: Float = 0f, tpls: Map<String, Template> = templates) {
         val clock = FakeClock()
-        val runner = SpotRunner(tw, clock, rngLow, templates).also { if (cal > 0f) it.setCalScale(cal) }
+        val runner = SpotRunner(tw, clock, rngLow, tpls).also { if (cal > 0f) it.setCalScale(cal) }
         val actions = ArrayList<Action>()
         val sessions = ArrayList<S>()
         fun run(maxPolls: Int = 500) {
@@ -258,6 +263,29 @@ class SpotRunnerTest {
         d.run()
         assertEquals(0, d.logs().count { it.contains("calibrated") })
         assertEquals(1, d.sessions.size)
+    }
+
+    @Test fun adButtonFoundThroughVariantName() {
+        // only the "_2" variant of the ad button exists in the template map: it must still be used
+        val tpls = templates.filterKeys { it != "daily_free_ad" } + ("daily_free_ad_2" to templates.getValue("daily_free_ad"))
+        val g = Game().apply { dailyLeft = 1 }
+        val d = Drive(tweaks("daily"), g, tpls = tpls)
+        d.run()
+        assertEquals(d.logs().toString(), 1, d.sessions.size)
+        assertTrue(d.logs().any { it.contains("daily_free_ad") })
+    }
+
+    @Test fun nonGreenLookalikeIsNotTapped() {
+        // ad template whose picture is on screen but not green (e.g. a grey locked button): colour guard refuses it
+        val fake = fakes.getValue("daily_free_ad")
+        val grey = Fake(Template("daily_free_ad", fake.w, fake.h, fake.tpl.gray, fake.tpl.meanG, fake.tpl.meanG, fake.tpl.meanG), fake.w, fake.h,
+            IntArray(fake.rgb.size) { val g = (fake.rgb[it] shr 8) and 0xFF; (0xFF shl 24) or (g shl 16) or (g shl 8) or g })
+        val g = Game().apply { dailyLeft = 1; fakeOverride = grey }
+        val d = Drive(tweaks("daily"), g, tpls = templates + ("daily_free_ad" to grey.tpl))
+        d.run()
+        assertEquals(0, d.sessions.size)
+        assertFalse(g.tapped.contains("daily_free_ad"))
+        assertTrue(d.logs().toString(), d.logs().any { it.contains("not green") })
     }
 
     @Test fun absentButtonEndsSpot() {

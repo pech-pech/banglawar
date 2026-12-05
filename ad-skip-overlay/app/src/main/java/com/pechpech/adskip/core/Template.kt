@@ -17,6 +17,14 @@ object TemplateCodec {
         return sb.toString()
     }
 
+    /** The template `name` plus its variants `name_2`, `name_3`, ... (contiguous up to _9), in that order. */
+    fun variants(all: Map<String, Template>, name: String): List<Template> {
+        val out = ArrayList<Template>()
+        all[name]?.let { out += it }
+        for (i in 2..9) out += all["${name}_$i"] ?: break
+        return out
+    }
+
     /** Bad lines skipped. Later duplicates of a name replace earlier ones. */
     fun decode(text: String): Map<String, Template> {
         val out = LinkedHashMap<String, Template>()

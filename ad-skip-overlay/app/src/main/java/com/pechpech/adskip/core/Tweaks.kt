@@ -17,7 +17,9 @@ data class Tweaks(
     // 0.2 spot runner
     val runner: String = "spots",                 // "spots" | "routes"
     val spots: String = "daily,featured,chests",  // comma list
-    val matchMinScore: Float = 0.82f,
+    val matchMinScore: Float = 0.82f,                // dismiss X / exits
+    val adMinScore: Float = 0.70f,                   // ad buttons only (with green + never guards)
+    val markerMinScore: Float = 0.72f,               // markers, nav, home, never-tap templates
     val colorTol: Int = 40,
     val scaleMin: Float = 0.4f, val scaleMax: Float = 1.5f,
     val navWaitMs: Long = 1500, val adStartWaitMs: Long = 8000,
@@ -51,6 +53,8 @@ data class Tweaks(
         if (runner != d.runner) parts += "run=" + esc(runner)
         if (spots != d.spots) parts += "spots=" + esc(spots)
         if (matchMinScore != d.matchMinScore) parts += "mscore=$matchMinScore"
+        if (adMinScore != d.adMinScore) parts += "adms=$adMinScore"
+        if (markerMinScore != d.markerMinScore) parts += "mkms=$markerMinScore"
         if (colorTol != d.colorTol) parts += "ctol=$colorTol"
         if (scaleMin != d.scaleMin) parts += "smin=$scaleMin"
         if (scaleMax != d.scaleMax) parts += "smax=$scaleMax"
@@ -121,6 +125,8 @@ data class Tweaks(
                     "run" -> unesc(v).let { if (it == "spots" || it == "routes") t.copy(runner = it) else t }
                     "spots" -> t.copy(spots = unesc(v))
                     "mscore" -> v.toFloatOrNull()?.let { t.copy(matchMinScore = it) } ?: t
+                    "adms" -> v.toFloatOrNull()?.let { t.copy(adMinScore = it) } ?: t
+                    "mkms" -> v.toFloatOrNull()?.let { t.copy(markerMinScore = it) } ?: t
                     "ctol" -> v.toIntOrNull()?.let { t.copy(colorTol = it) } ?: t
                     "smin" -> v.toFloatOrNull()?.let { t.copy(scaleMin = it) } ?: t
                     "smax" -> v.toFloatOrNull()?.let { t.copy(scaleMax = it) } ?: t

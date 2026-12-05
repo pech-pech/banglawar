@@ -58,6 +58,8 @@
     <string name="spot_featured">Featured</string>
     <string name="spot_chests">Chests</string>
     <string name="f_matchMinScore">Match min score (0 to 1)</string>
+    <string name="f_adMinScore">Ad button min score (0 to 1)</string>
+    <string name="f_markerMinScore">Marker / nav min score (0 to 1)</string>
     <string name="f_colorTol">Color tolerance (0 to 255)</string>
     <string name="f_scaleMin">Template scale min</string>
     <string name="f_scaleMax">Template scale max</string>

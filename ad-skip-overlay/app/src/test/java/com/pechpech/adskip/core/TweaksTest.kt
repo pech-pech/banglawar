@@ -45,7 +45,7 @@ class TweaksTest {
 
     @Test fun newFieldsRoundTrip() {
         val t = Tweaks(
-            runner = "routes", spots = "daily,chests", matchMinScore = 0.9f, colorTol = 55,
+            runner = "routes", spots = "daily,chests", matchMinScore = 0.9f, adMinScore = 0.66f, markerMinScore = 0.75f, colorTol = 55,
             scaleMin = 0.5f, scaleMax = 1.2f, navWaitMs = 1000, adStartWaitMs = 9000,
             afterAdSettleMs = 2500, ladderWaitMs = 12000, glyphCorners = "TL,TR",
             maxAdsDaily = 3, maxAdsFeatured = 6, maxAdsChests = 1
@@ -59,7 +59,12 @@ class TweaksTest {
         assertEquals("spots", d.runner)
         assertEquals("daily,featured,chests", d.spots)
         assertEquals(0.82f, d.matchMinScore)
+        assertEquals(0.70f, d.adMinScore)
+        assertEquals(0.72f, d.markerMinScore)
         assertEquals("TR", d.glyphCorners)
+        assertEquals(Tweaks(adMinScore = 0.6f), Tweaks.fromCode("adms=0.6;mkms=oops"))
+        assertEquals(Tweaks(markerMinScore = 0.8f), Tweaks.fromCode("mkms=0.8;adms=-"))
+        assertEquals("adms=0.6;mkms=0.8", Tweaks(adMinScore = 0.6f, markerMinScore = 0.8f).toCode())
         assertEquals(Tweaks(), Tweaks.fromCode("mscore=abc;ctol=x;run=bogus;unknown=1"))
         assertEquals(Tweaks(maxAdsDaily = 2), Tweaks.fromCode("mxd=2;smin=zz"))
     }

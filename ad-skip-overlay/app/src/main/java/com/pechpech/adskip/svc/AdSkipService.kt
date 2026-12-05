@@ -21,6 +21,7 @@ import com.pechpech.adskip.core.Box
 import com.pechpech.adskip.core.Clock
 import com.pechpech.adskip.core.Frame
 import com.pechpech.adskip.core.ScaleMatch
+import com.pechpech.adskip.core.TemplateCodec
 import com.pechpech.adskip.core.SpotRunner
 import com.pechpech.adskip.core.Node
 import com.pechpech.adskip.core.Phase
@@ -331,13 +332,13 @@ class AdSkipService : AccessibilityService() {
         val cal = spotRunner?.calScale ?: AppState.calScale
         val scales = if (cal > 0f) ScaleMatch.scales(cal * 0.85f, cal * 1.15f, 5)
         else ScaleMatch.scales(t.scaleMin, t.scaleMax, 9)
-        val pillT = tpl["gplay_pill"]
-        val xT = tpl["adend_x"]
-        val pillHit = if (pillT != null)
-            ScaleMatch.find(frame, pillT, scales, t.matchMinScore, t.colorTol, Box(0, 0, (frame.w * 0.4f).toInt(), (frame.h * 0.3f).toInt()))
+        val pillT = TemplateCodec.variants(tpl, "gplay_pill")
+        val xT = TemplateCodec.variants(tpl, "adend_x")
+        val pillHit = if (pillT.isNotEmpty())
+            ScaleMatch.findBest(frame, pillT, scales, t.matchMinScore, t.colorTol, Box(0, 0, (frame.w * 0.4f).toInt(), (frame.h * 0.3f).toInt()))
         else null
-        val xHit = if (xT != null)
-            ScaleMatch.find(frame, xT, scales, t.matchMinScore, t.colorTol, Box((frame.w * 0.7f).toInt(), 0, frame.w, (frame.h * 0.3f).toInt()))
+        val xHit = if (xT.isNotEmpty())
+            ScaleMatch.findBest(frame, xT, scales, t.matchMinScore, t.colorTol, Box((frame.w * 0.7f).toInt(), 0, frame.w, (frame.h * 0.3f).toInt()))
         else null
         val f = if (scale > 0f) scale else 1f
         // SkipMachine's pill guard works in SCREEN px.

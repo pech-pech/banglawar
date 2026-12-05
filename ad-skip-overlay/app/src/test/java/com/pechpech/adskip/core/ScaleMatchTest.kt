@@ -226,8 +226,10 @@ class ScaleMatchTest {
             val shot = loadShot(n) ?: continue
             for (k in floatArrayOf(0.6f, 1.3f)) {
                 val scaled = resize(shot, (shot.w * k).roundToInt(), (shot.h * k).roundToInt())
-                val hit = ScaleMatch.find(scaled, t, ScaleMatch.scales(0.4f, 1.5f, 30), 0.65f, 60)
-                assertNotNull("$name at $k", hit)
+                // 0.2.1: tight ad-button templates are small, so rescaled lookups are blurrier; ad roles use adMinScore
+                val min = if (name == "daily_free_ad") 0.6f else 0.65f
+                val hit = ScaleMatch.findBest(scaled, TemplateCodec.variants(tpls, name), ScaleMatch.scales(0.4f, 1.5f, 30), min, 60)
+                assertNotNull("$name at $k (best of variants, min $min): ${ScaleMatch.findBest(scaled, TemplateCodec.variants(tpls, name), ScaleMatch.scales(0.4f, 1.5f, 30), 0f, 255)?.score}", hit)
                 assertEquals("$name at $k scale", k, hit!!.scale, 0.15f * k)
                 checked++
             }

@@ -9,7 +9,9 @@ data class Spot(
     val marker: String,
     val adButton: String,
     val exit: List<String>,
-    val maxAds: Int
+    val maxAds: Int,
+    /** Extra marker templates (any of marker, its variants or these counts as "on the spot screen"). */
+    val markerAlt: List<String> = emptyList()
 )
 
 object HitwicketSpots {
@@ -17,8 +19,8 @@ object HitwicketSpots {
     fun all(t: Tweaks): List<Spot> {
         val defs = mapOf(
             "daily" to Spot("daily", listOf("home_free"), "daily_title", "daily_free_ad", listOf("popup_x_red"), t.maxAdsDaily),
-            "featured" to Spot("featured", listOf("home_store", "store_tab_featured"), "store_tab_featured_on", "featured_get_ad", listOf("store_home"), t.maxAdsFeatured),
-            "chests" to Spot("chests", listOf("home_store", "store_tab_chests"), "store_tab_chests_on", "chests_open_now", listOf("store_home"), t.maxAdsChests)
+            "featured" to Spot("featured", listOf("home_store", "store_tab_featured"), "featured_deals_title", "featured_get_ad", listOf("store_home"), t.maxAdsFeatured, listOf("store_tab_featured_on")),
+            "chests" to Spot("chests", listOf("home_store", "store_tab_chests"), "chests_free_title", "chests_open_now", listOf("store_home"), t.maxAdsChests, listOf("store_tab_chests_on"))
         )
         return t.spots.split(',').map { it.trim().lowercase(Locale.ROOT) }
             .filter { it.isNotEmpty() }.distinct().mapNotNull { defs[it] }
@@ -28,6 +30,25 @@ object HitwicketSpots {
     val DISMISS = listOf("popup_x_red", "adend_x")
     val NEVER = listOf("never_price_buy", "never_cash_price")
     const val NO_TAP_SCREEN = "store_tab_offers_on"
+
+    /** Ad buttons use the strict colour tolerance (and a green check) on top of adMinScore. */
+    const val AD_COLOR_TOL = 30
+
+    /** Mean colour of a hit box must be green-dominant (real ad buttons: G well above R and B). */
+    fun isGreen(frame: Frame, box: Box): Boolean {
+        val l = maxOf(0, box.l); val t = maxOf(0, box.t); val r = minOf(frame.w, box.r); val b = minOf(frame.h, box.b)
+        if (r <= l || b <= t) return false
+        var sr = 0L; var sg = 0L; var sb = 0L
+        for (y in t until b) for (x in l until r) {
+            val p = frame.px[y * frame.w + x]
+            sr += (p shr 16) and 0xFF; sg += (p shr 8) and 0xFF; sb += p and 0xFF
+        }
+        val n = ((r - l) * (b - t)).toLong()
+        val mr = sr / n; val mg = sg / n; val mb = sb / n
+        return mg - mr >= GREEN_GR && mg - mb >= GREEN_GB
+    }
+    const val GREEN_GR = 20
+    const val GREEN_GB = 40
 }
 
 /**
@@ -246,7 +267,7 @@ class SpotRunner(
             return
         }
         if (navIdx > 0) {
-            val m = find(frame, spot.marker)
+            val m = findMarker(frame, spot)
             if (m != null) {
                 out += log(now, hitStr(m), "already on ${spot.key}, skipping nav")
                 st = St.ON_SPOT; since = now; noButtonSince = -1L
@@ -269,9 +290,12 @@ class SpotRunner(
             finishSpot(frame, now, "maxAds")
             return
         }
+        // The spot marker is looked at first: the offers-tab template also scores ~0.8 on the featured screen, so the
+        // no-tap screen only wins when it matches better than the spot's own marker.
+        val marker = knownMarker ?: findMarker(frame, spot)
         // offers screen: never tap, only Back
         val offers = find(frame, HitwicketSpots.NO_TAP_SCREEN)
-        if (offers != null) {
+        if (offers != null && (marker == null || marker.score <= offers.score)) {
             if (offersBacks >= tweaks.maxBackPresses) {
                 out += log(now, hitStr(offers), "offers screen stuck after $offersBacks Back presses, spot skipped")
                 stats.getValue(spot.key).stop = "offers screen stuck"
@@ -287,7 +311,6 @@ class SpotRunner(
             waitUntil = now + tweaks.navWaitMs; waitNext = St.ON_SPOT; st = St.WAIT
             return
         }
-        val marker = knownMarker ?: find(frame, spot.marker)
         if (marker == null) {
             if (now - since < tweaks.anchorWaitMs) return
             if (!renavUsed) {
@@ -301,16 +324,22 @@ class SpotRunner(
             return
         }
 
-        val adTpl = tpl[spot.adButton]
-        val hits = if (adTpl == null) emptyList() else
-            ScaleMatch.findAll(frame, adTpl, scales(), tweaks.matchMinScore, tweaks.colorTol)
+        val adTpls = TemplateCodec.variants(tpl, spot.adButton)
+        // Ad buttons: adMinScore + strict colour tolerance + must really be green (never weaker than the old 0.82 path
+        // on colour). Variants of the role compete; non-green hits are dropped.
+        val hits = ScaleMatch.findAllOf(frame, adTpls, scales(), tweaks.adMinScore, minOf(tweaks.colorTol, HitwicketSpots.AD_COLOR_TOL))
+            .filter {
+                val g = HitwicketSpots.isGreen(frame, it.box)
+                if (!g) out += log(now, hitStr(it), "ignored: not green")
+                g
+            }
         var chosen: Hit? = null
         var chosenPt: Pt? = null
         if (hits.isNotEmpty()) {
+            // never-tap templates are searched with the LOWER (more sensitive) of the two thresholds
+            val neverMin = minOf(tweaks.matchMinScore, tweaks.markerMinScore)
             val never = HitwicketSpots.NEVER.flatMap { n ->
-                val t = tpl[n]
-                if (t == null) emptyList()
-                else ScaleMatch.findAll(frame, t, scales(), tweaks.matchMinScore, tweaks.colorTol)
+                ScaleMatch.findAllOf(frame, TemplateCodec.variants(tpl, n), scales(), neverMin, tweaks.colorTol)
             }
             for (h in hits) {
                 val bad = never.firstOrNull { overlaps(it.box, h.box) }
@@ -356,7 +385,7 @@ class SpotRunner(
 
     private fun afterAd(frame: Frame, now: Long) {
         val spot = spots.getOrNull(spotIdx) ?: run { st = St.GO_HOME; since = now; backCount = 0; lastBackMs = -1L; homeDismissTaps = 0; return }
-        val m = find(frame, spot.marker)
+        val m = findMarker(frame, spot)
         if (m != null) {
             out += log(now, hitStr(m), "back on ${spot.key}")
             st = St.ON_SPOT; since = now; noButtonSince = -1L
@@ -426,16 +455,31 @@ class SpotRunner(
         }
     }
 
-    /** Calibrating find: the first hit while calScale == 0 fixes calScale (logged once). */
+    private fun minScoreFor(name: String): Float =
+        if (name in HitwicketSpots.DISMISS) tweaks.matchMinScore else tweaks.markerMinScore
+
+    /** Spot screen marker: its variants plus the alternative marker templates; best hit wins. */
+    private fun findMarker(frame: Frame, spot: Spot): Hit? {
+        var best: Hit? = null
+        for (n in listOf(spot.marker) + spot.markerAlt) {
+            val h = find(frame, n) ?: continue
+            if (best == null || h.score > best.score) best = h
+        }
+        return best
+    }
+
+    /** Calibrating find (all variants of the name): the first hit while calScale == 0 fixes calScale (logged once). */
     private fun find(frame: Frame, name: String): Hit? {
-        val t = tpl[name] ?: return null
-        if (calScale != 0f) return ScaleMatch.find(frame, t, scales(), tweaks.matchMinScore, tweaks.colorTol)
+        val ts = TemplateCodec.variants(tpl, name)
+        if (ts.isEmpty()) return null
+        val min = minScoreFor(name)
+        if (calScale != 0f) return ScaleMatch.findBest(frame, ts, scales(), min, tweaks.colorTol)
         // Calibration: coarse scan with a relaxed score (the grid rarely hits the true scale), then a fine pass
-        // around the coarse peak that must reach the full matchMinScore.
-        val coarse = ScaleMatch.find(frame, t, ScaleMatch.scales(tweaks.scaleMin, tweaks.scaleMax, 11),
-            maxOf(0.3f, tweaks.matchMinScore - 0.2f), tweaks.colorTol) ?: return null
-        val hit = ScaleMatch.find(frame, t, ScaleMatch.scales(coarse.scale / 1.09f, coarse.scale * 1.09f, 11),
-            tweaks.matchMinScore, tweaks.colorTol) ?: return null
+        // around the coarse peak that must reach the full threshold.
+        val coarse = ScaleMatch.findBest(frame, ts, ScaleMatch.scales(tweaks.scaleMin, tweaks.scaleMax, 11),
+            maxOf(0.3f, min - 0.2f), tweaks.colorTol) ?: return null
+        val hit = ScaleMatch.findBest(frame, ts, ScaleMatch.scales(coarse.scale / 1.09f, coarse.scale * 1.09f, 11),
+            min, tweaks.colorTol) ?: return null
         calScale = hit.scale
         out += log(clock.nowMs(), hitStr(hit), "calibrated scale ${fmt(calScale)}")
         return hit

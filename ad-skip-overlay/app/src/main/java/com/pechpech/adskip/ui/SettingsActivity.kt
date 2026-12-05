@@ -71,6 +71,8 @@ class SettingsActivity : AppCompatActivity() {
         addRunner(t.runner)
         addSpots(t.spots)
         addNum(R.string.f_matchMinScore, t.matchMinScore.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { x.copy(matchMinScore = it) } }
+        addNum(R.string.f_adMinScore, t.adMinScore.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { x.copy(adMinScore = it) } }
+        addNum(R.string.f_markerMinScore, t.markerMinScore.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it in 0f..1f }?.let { x.copy(markerMinScore = it) } }
         addNum(R.string.f_colorTol, t.colorTol.toString(), false) { x, s -> s.toIntOrNull()?.takeIf { it in 0..255 }?.let { x.copy(colorTol = it) } }
         addNum(R.string.f_scaleMin, t.scaleMin.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it > 0f }?.let { x.copy(scaleMin = it) } }
         addNum(R.string.f_scaleMax, t.scaleMax.toString(), true) { x, s -> s.toFloatOrNull()?.takeIf { it > 0f }?.let { x.copy(scaleMax = it) } }

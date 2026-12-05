@@ -2,6 +2,7 @@ package com.pechpech.adskip.core
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,5 +46,26 @@ class TemplateCodecTest {
         assertEquals(4, t.w); assertEquals(2, t.h)
         val e = TemplateCodec.cut(f, Box(20, 20, 30, 30), "e")
         assertTrue(e.w == 0 && e.h == 0)
+    }
+
+    @Test fun variantsCollectedInOrder() {
+        fun t(n: String) = Template(n, 1, 1, ByteArray(1), 0, 0, 0)
+        val all = listOf("a", "a_2", "a_3", "b", "c_2").associateWith { t(it) }
+        assertEquals(listOf("a", "a_2", "a_3"), TemplateCodec.variants(all, "a").map { it.name })
+        assertEquals(listOf("b"), TemplateCodec.variants(all, "b").map { it.name })
+        assertEquals(listOf("c_2"), TemplateCodec.variants(all, "c").map { it.name })        // base is optional, gaps end the list
+        assertEquals(emptyList<String>(), TemplateCodec.variants(all, "zzz"))
+    }
+
+    @Test fun greenGuard() {
+        fun solid(r: Int, g: Int, b: Int) = frame(10, 10) { _, _ -> argb(r, g, b) }
+        val box = Box(0, 0, 10, 10)
+        assertTrue(HitwicketSpots.isGreen(solid(140, 200, 90), box))     // ad button
+        assertTrue(HitwicketSpots.isGreen(solid(144, 174, 91), box))     // pale GET button from the phone
+        assertFalse(HitwicketSpots.isGreen(solid(220, 230, 245), box))   // CLAIMED row (light blue-white)
+        assertFalse(HitwicketSpots.isGreen(solid(235, 228, 190), box))   // cream cash strip
+        assertFalse(HitwicketSpots.isGreen(solid(130, 130, 130), box))   // grey locked button
+        assertFalse(HitwicketSpots.isGreen(solid(60, 60, 200), box))
+        assertFalse(HitwicketSpots.isGreen(solid(140, 200, 90), Box(50, 50, 60, 60)))  // outside the frame
     }
 }

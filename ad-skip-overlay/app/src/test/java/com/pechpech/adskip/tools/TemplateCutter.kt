@@ -20,11 +20,17 @@ import kotlin.math.sqrt
  * Runs only with env CUT_TEMPLATES=1 (otherwise the test is skipped).
  * Boxes are in 1972x1248 shot pixels (chosen by looking at the shots); the shot is first downscaled to long side 720
  * (area average) and the box is scaled with it. Writes assets/hitwicket.tpl, test resources shotNN.png and the contact sheet.
- * A standalone Python twin (same boxes, same format) lives outside the repo at /tmp/claude-0/m5/cut.py.
+ * 0.2.1: ad-button templates are cut TIGHT (icon + label inside the green button, no row background) and several
+ * variants per role are allowed: names X, X_2, X_3 (see TemplateCodec.variants). Video variants are cut from the
+ * committed phone-recording frames (box coords in 720 px). The old python twin (cut.py) is NOT maintained any more.
  * Env overrides: SHOTS_DIR, CONTACT_OUT, PROJECT_DIR.
  */
 class TemplateCutter {
-    class Spec(val name: String, val shot: Int, val l: Int, val t: Int, val r: Int, val b: Int)
+    /**
+     * shot 1..11: box in 1972x1248 shot px (scaled to the 720 frame). video != null: box in 720-px coords of the
+     * phone-recording frame app/src/test/resources/hitwicket/video/<video>.png (already 720 long side).
+     */
+    class Spec(val name: String, val shot: Int, val l: Int, val t: Int, val r: Int, val b: Int, val video: String? = null)
 
     companion object {
         const val LONG_SIDE = 720
@@ -38,7 +44,9 @@ class TemplateCutter {
             Spec("home_free", 1, 562, 1068, 664, 1220),            // skips red badge
             Spec("home_store", 1, 108, 1072, 205, 1220),           // skips red ! badge
             Spec("daily_title", 2, 775, 275, 1205, 340),
-            Spec("daily_free_ad", 6, 1092, 797, 1257, 857),        // row 4 green FREE + clapper
+            Spec("daily_free_ad", 6, 400, 291, 458, 311, video = "SHOT06"),    // row 4 green FREE + clapper, tight (720 px box on shot06)
+            Spec("daily_free_ad_2", 11, 401, 334, 457, 353, video = "SHOT11"), // row 5 (720 px box on shot11)
+            Spec("daily_free_ad_3", 0, 400, 333, 458, 355, video = "video/daily_16"), // row 5, phone recording
             Spec("popup_x_red", 6, 1284, 226, 1348, 288),
             Spec("store_title", 4, 380, 35, 552, 85),
             Spec("store_tab_featured", 3, 114, 524, 304, 692),     // not selected (includes where the rim would be)
@@ -47,8 +55,13 @@ class TemplateCutter {
             Spec("store_tab_chests_on", 5, 114, 704, 304, 874),
             Spec("store_tab_offers_on", 3, 112, 154, 306, 332),
             Spec("store_home", 4, 1825, 10, 1898, 80),
-            Spec("featured_get_ad", 4, 1070, 652, 1245, 716),      // clapper + GET only, not the yellow bar
+            Spec("featured_get_ad", 4, 392, 236, 451, 260, video = "SHOT04"),   // clapper + GET only, tight (720 px)
+            Spec("featured_get_ad_2", 0, 212, 237, 274, 262, video = "video/feat_37"),  // phone recording
+            Spec("featured_deals_title", 4, 328, 74, 440, 100, video = "SHOT04"),  // "DAILY DEALS" header
+            Spec("featured_deals_title_2", 0, 150, 75, 264, 100, video = "video/feat_37"),
             Spec("chests_open_now", 5, 450, 1013, 815, 1118),
+            Spec("chests_open_now_2", 5, 172, 376, 294, 402, video = "SHOT05"),  // tighter: icon + label (720 px)
+            Spec("chests_free_title", 5, 172, 95, 284, 120, video = "SHOT05"),   // "FREE CHEST" header (720 px)
             Spec("gplay_pill", 8, 255, 35, 495, 88),
             Spec("adend_x", 10, 1848, 30, 1932, 112),
             Spec("never_price_buy", 3, 1460, 1045, 1823, 1170),
@@ -134,16 +147,28 @@ class TemplateCutter {
             small.add(d); origSize.add(img.width to img.height)
         }
         val frames = small.map { toFrame(it) }
+        val videoImgs = HashMap<String, BufferedImage>()
+        fun srcOf(s: Spec): Triple<BufferedImage, Frame, Boolean> {   // image, frame, box already in 720 px
+            val v = s.video
+            if (v == null) return Triple(small[s.shot - 1], frames[s.shot - 1], false)
+            if (v.startsWith("SHOT")) { val n = v.substring(4).toInt(); return Triple(small[n - 1], frames[n - 1], true) }
+            val img = videoImgs.getOrPut(v) { ImageIO.read(File(resDir, "$v.png")) ?: error("cannot read $v") }
+            return Triple(img, toFrame(img), true)
+        }
+        val specFrames = SPECS.map { srcOf(it) }
         val templates = ArrayList<Template>(); val crops = ArrayList<Pair<Template, BufferedImage>>(); val boxes = ArrayList<Box>()
-        for (s in SPECS) {
-            val d = small[s.shot - 1]; val (ow, oh) = origSize[s.shot - 1]
-            val kx = d.width.toDouble() / ow; val ky = d.height.toDouble() / oh
-            val box = Box(floor(s.l * kx).toInt(), floor(s.t * ky).toInt(), ceil(s.r * kx).toInt(), ceil(s.b * ky).toInt())
-            val t = cut(frames[s.shot - 1], box, s.name)
+        SPECS.forEachIndexed { si, s ->
+            val (d, fr, native) = specFrames[si]
+            val box = if (native) Box(s.l, s.t, s.r, s.b) else {
+                val (ow, oh) = origSize[s.shot - 1]
+                val kx = d.width.toDouble() / ow; val ky = d.height.toDouble() / oh
+                Box(floor(s.l * kx).toInt(), floor(s.t * ky).toInt(), ceil(s.r * kx).toInt(), ceil(s.b * ky).toInt())
+            }
+            val t = cut(fr, box, s.name)
             templates.add(t); boxes.add(box); crops.add(t to d.getSubimage(box.l, box.t, box.w, box.h))
         }
         val asset = File(project, "app/src/main/assets/hitwicket.tpl"); asset.parentFile.mkdirs()
-        asset.writeText("# hitwicket templates v1, ref long side 720\n" + TemplateCodec.encode(templates).trimEnd() + "\n")
+        asset.writeText("# hitwicket templates v2 (0.2.1, variants X/X_2/X_3), ref long side 720\n" + TemplateCodec.encode(templates).trimEnd() + "\n")
 
         // contact sheet: crop 3x with name beneath
         val cols = 4; val cw = crops.maxOf { it.second.width } * 3 + 20; val ch = crops.maxOf { it.second.height } * 3 + 40
@@ -160,7 +185,7 @@ class TemplateCutter {
         // self-test: each template re-found in its own shot at its own place (search +-6 px around the cut position)
         val fails = ArrayList<String>()
         templates.forEachIndexed { i, t ->
-            val f = frames[SPECS[i].shot - 1]; val b = boxes[i]
+            val f = specFrames[i].second; val b = boxes[i]
             var best = -2.0; var bx = 0; var by = 0
             for (dy in -6..6) for (dx in -6..6) {
                 val x = b.l + dx; val y = b.t + dy

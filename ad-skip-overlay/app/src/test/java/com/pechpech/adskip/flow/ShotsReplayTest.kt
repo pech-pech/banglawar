@@ -4,6 +4,7 @@ import com.pechpech.adskip.core.Action
 import com.pechpech.adskip.core.Box
 import com.pechpech.adskip.core.Frame
 import com.pechpech.adskip.core.Hit
+import com.pechpech.adskip.core.HitwicketSpots
 import com.pechpech.adskip.core.ScaleMatch
 import com.pechpech.adskip.core.SpotRunner
 import com.pechpech.adskip.core.Template
@@ -133,9 +134,13 @@ class ShotsReplayTest {
     private fun scales() = ScaleMatch.scales(0.5f, 0.75f, 25)
 
     private fun hits(frame: Frame, name: String, max: Int = 8): List<Hit> {
-        val t = tpl[name] ?: return emptyList()
+        val ts = TemplateCodec.variants(tpl, name)
+        if (ts.isEmpty()) return emptyList()
         val tw = Tweaks()
-        return ScaleMatch.findAll(frame, t, scales(), tw.matchMinScore, tw.colorTol, null, max)
+        val ad = name in listOf("daily_free_ad", "featured_get_ad", "chests_open_now")
+        if (ad) return ScaleMatch.findAllOf(frame, ts, scales(), tw.adMinScore, minOf(tw.colorTol, HitwicketSpots.AD_COLOR_TOL), null, max)
+            .filter { HitwicketSpots.isGreen(frame, it.box) }
+        return ScaleMatch.findAllOf(frame, ts, scales(), minOf(tw.matchMinScore, tw.markerMinScore), tw.colorTol, null, max)
     }
 
     private fun need(vararg names: String) {
@@ -193,7 +198,7 @@ class ShotsReplayTest {
 
     @Test
     fun shot04_featured_tapsAGet_neverThe800K() {
-        need("home_play", "home_store", "store_tab_featured", "store_tab_featured_on", "featured_get_ad")
+        need("home_play", "home_store", "store_tab_featured", "featured_deals_title", "featured_get_ad")
         val home = shot(1); val offers = shot(3); val f = shot(4)
         val d = Drive(Tweaks(spots = "featured"), tpl)
         assertInHit(home, d.feedUntilTap(home), "home_store", "shot01 nav")
@@ -205,7 +210,7 @@ class ShotsReplayTest {
 
     @Test
     fun shot05_chests_tapsOpenNow() {
-        need("home_play", "home_store", "store_tab_chests", "store_tab_chests_on", "chests_open_now")
+        need("home_play", "home_store", "store_tab_chests", "chests_free_title", "chests_open_now")
         val home = shot(1); val offers = shot(3); val f = shot(5)
         val d = Drive(Tweaks(spots = "chests"), tpl)
         assertInHit(home, d.feedUntilTap(home), "home_store", "shot01 nav")
