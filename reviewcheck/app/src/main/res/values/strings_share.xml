@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_checking_default">Checking…</string>
+    <string name="share_adjusted_label">Adjusted rating</string>
+    <string name="share_row_amazon_rating">Amazon rating %1$s</string>
+    <string name="share_row_amazon_rating_count">Amazon rating %1$s (%2$s)</string>
+    <string name="share_row_grade">Grade %1$s</string>
+    <string name="share_row_trust">Trust %1$d/10</string>
+    <string name="share_row_fake">Fake reviews %1$s%%</string>
+    <string name="share_row_checked">Checked %1$s</string>
+    <string name="share_row_source">Source: %1$s</string>
+    <string name="share_untitled_product">Product %1$s</string>
+    <string name="share_no_grade_title">No grade yet</string>
+    <string name="share_no_grade_reason">Neither Null Fake nor FakeFind has a grade for this product yet. Open a report to start or view an analysis, or retry in a minute.</string>
+    <string name="share_unsupported">Store not supported: %1$s. ReviewCheck handles amazon.com and amazon.co.uk.</string>
+    <string name="share_no_link">No Amazon link found in shared text.</string>
+    <string name="share_failed_title">Check failed</string>
+    <string name="share_failed_generic">Something went wrong while checking this product.</string>
+    <string name="share_btn_open_report">Open full report</string>
+    <string name="share_btn_open_nullfake">Open Null Fake</string>
+    <string name="share_btn_open_fakefind">Open FakeFind</string>
+    <string name="share_btn_retry">Retry</string>
+    <string name="share_btn_copy">Copy report</string>
+    <string name="share_btn_close">Close</string>
+    <string name="share_copied">Report copied</string>
+    <string name="share_no_browser">No app found to open this link</string>
+    <string name="share_clip_label">ReviewCheck report</string>
+    <string name="share_report_header">ReviewCheck %1$s</string>
+    <string name="share_report_success">Result: %1$s %2$s, adjusted rating %3$s</string>
+    <string name="share_report_nograde">Result: no grade</string>
+    <string name="share_report_unsupported">Result: unsupported store %1$s</string>
+    <string name="share_report_nolink">Result: no link found</string>
+    <string name="share_report_failed">Result: failed - %1$s</string>
+    <string name="share_report_product">Product: %1$s</string>
+    <string name="share_report_url">Report: %1$s</string>
+</resources>

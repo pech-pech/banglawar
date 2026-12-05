@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ReviewCheck" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/rc_primary_night</item>
+        <item name="colorOnPrimary">@color/rc_on_primary_night</item>
+    </style>
+
+    <style name="Theme.ReviewCheck.Dialog" parent="Theme.Material3.DayNight.Dialog">
+        <item name="colorPrimary">@color/rc_primary_night</item>
+        <item name="colorOnPrimary">@color/rc_on_primary_night</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowMinWidthMajor">90%</item>
+        <item name="android:windowMinWidthMinor">90%</item>
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="android:windowBackground">@drawable/rc_dialog_background</item>
+    </style>
+</resources>
