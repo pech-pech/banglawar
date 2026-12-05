@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AdSkip</string>
+    <string name="accessibility_description">AdSkip reads the screen of the game you chose, taps the skip or close button on its video ads, and replays routes you recorded. It does nothing in other apps and never uses the network.</string>
+</resources>
