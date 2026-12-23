@@ -31,7 +31,7 @@ export function render(root, app) {
       h('div', { class: v.title ? 'verdict sel' : 'verdict' },
         h('div', {},
           h('div', { class: 'word' }, v.title ? 'Title won' : `${PLACE[v.place] || v.place} place`),
-          h('div', { class: 'gain' }, `${v.pts} points · ${won} won, ${lost} lost`))),
+          h('div', { class: 'gain' }, `${v.pts} ${v.pts === 1 ? 'point' : 'points'} · ${won} won, ${lost} lost`))),
       h('ul', { class: 'rounds' }, v.rounds.map((r) => h('li', {},
         h('span', {}, `Round ${r.round}`), h('b', {}, WORD[r.won]), h('span', {}, `vs ${r.foe?.name ?? r.foe}`)))),
       h('h2', { class: 'meta-h' }, 'Standings'),
