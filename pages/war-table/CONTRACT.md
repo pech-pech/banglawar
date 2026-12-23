@@ -139,7 +139,7 @@ DOM ids screens must give: `#draft-cards .card[data-index]`, `.card.sel`, `#take
 `ui/draft.js` may export `select(index)` and `ui/battle.js` `seek(stepIndex)` for the test hook (required).
 
 ## 10. Look
-Look E pottery frieze (../2026-12-23-look/look-E.html). M's colour pick is OPEN: every colour is a CSS variable in css/tokens.css only, names from look-E4.html (`--gnd --ink --acc --name --text --band --band-fg --band-hi --line --line2 --pill --pill-fg --pill-line --plate --plate-fg --foe --foe-fg --c-BLADE --c-GUARD --c-BOW --c-BEAST --c-LORE`). Start with E values. Silhouettes `ui/figures.js`: `figure(cardId) -> svg string` using var(--ink)/var(--acc); every one of the 25 cards gets its own; lords `lordFigure(lordId)`.
+Look E pottery frieze (../2026-12-23-look/look-E.html). COLOURS LOCKED by M 09:02 UTC: E1 Red-figure (black ground, terracotta figures, white accents), values from look-E1.html. Card LAYOUT pick is OPEN (3 variants coming from the design thread): keep card layout in css/draft.css + one cardHtml() so it can swap. Every colour is a CSS variable in css/tokens.css only, names from look-E4.html (`--gnd --ink --acc --name --text --band --band-fg --band-hi --line --line2 --pill --pill-fg --pill-line --plate --plate-fg --foe --foe-fg --c-BLADE --c-GUARD --c-BOW --c-BEAST --c-LORE`). Silhouettes `ui/figures.js`: `figure(cardId) -> svg string` using var(--ink)/var(--acc); every one of the 25 cards gets its own; lords `lordFigure(lordId)`.
 Sizes: 344x882 and 475x638 first; also no break at 624x912, 704x783, 816x568. All 7 cards visible without scrolling. Tap targets 44px+ (56 for main buttons). Tap selects, tap again (after 300 ms) or #take takes.
 
 ## 11. Done when
