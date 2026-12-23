@@ -140,7 +140,7 @@ test('BOW tier: each BOW card adds to a volley at the enemy front, relics count'
 test('LORE tier raises own relic power', () => {
   const k = [troop(0, 5, { tags: ['LORE'] }), troop(0, 5, { tags: ['LORE'] }),
     relic('HIT_FRONT', 2, { tags: ['LORE'] })];
-  const log = fight(k, [troop(0, 20)], cfg({ duskRamp: 0 }));
+  const log = fight(k, [troop(0, 20)], cfg({ duskRamp: 0, lore1: 1 }));
   assert.equal(log.b.units[0].hp - log.hpB, 3);
 });
 
@@ -148,7 +148,7 @@ test('BEAST chain: falls set off falls, then ends', () => {
   const beast = () => troop(0, 1, { tags: ['BEAST'] });
   const a = [beast(), beast(), beast()];
   const b = [beast(), beast(), beast()];
-  const log = fight([...a, relic('HIT_FRONT', 1)], b, cfg());
+  const log = fight([...a, relic('HIT_FRONT', 1)], b, cfg({ beast1: 1 }));
   assert.equal(log.winner, 'draw');
   assert.deepEqual([log.hpA, log.hpB, log.beats], [0, 0, 0]);
   assert.equal(log.steps.filter((s) => s.kind === 'tag').length, 5);

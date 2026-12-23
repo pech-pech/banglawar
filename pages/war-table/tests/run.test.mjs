@@ -125,10 +125,11 @@ test('views: shapes, plain JSON, read only', () => {
 
 test('views use live cfg and fill relic numbers', () => {
   const run = make({ cfg: { blade1: 12, lore1: 2, tier1: 1 } });
-  assert.equal(view.cardView('mjolnir').power, 2);
+  const base = CARD.mjolnir.power;
+  assert.equal(view.cardView('mjolnir').power, base);
   run.kingdoms[0] = ['anubis'];
-  assert.equal(view.cardView('mjolnir', run).power, 4);
-  assert.match(view.cardView('mjolnir', run).text, /4 damage/);
+  assert.equal(view.cardView('mjolnir', run).power, base + 2);
+  assert.match(view.cardView('mjolnir', run).text, new RegExp(`${base + 2} damage`));
   assert.equal(view.kingdomView(run, 0).tags[0].effect, 'BLADE cards +12 attack');
 });
 

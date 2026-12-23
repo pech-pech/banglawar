@@ -2,7 +2,7 @@
 // Exit 1 on any FAIL. Never edits js/.
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
-import { createRun, pickCard, endBattle, nextRound, autoPick } from '../js/run.js';
+import { createRun, pickCard, endBattle, nextRound, autoPick, picksOf } from '../js/run.js';
 import { chooseCard, botWeights } from '../js/bots.js';
 import { defaultCfg } from '../js/config.js';
 import { unlockedFrom } from '../js/unlocks.js';
@@ -55,7 +55,7 @@ function botPick(run, forceTag) {
     weights: L.weights ?? botWeights(personality, run.cfg, makeRng(run.seed).fork('sim0w')),
     round: run.round, pickNo: run.pickNo, kingdoms: run.kingdoms,
     foeSeat: pair ? pair.find(s => s !== 0) : 1,
-    nextSeat: (passDir(run.round) + 4) % 4, cfg: run.cfg, rng, forceTag,
+    nextSeat: (passDir(run.round) + 4) % 4, cfg: { ...run.cfg, picks: picksOf(run.cfg) }, rng, forceTag,
   });
 }
 const statValue = id => (CARD[id].atk || 0) + (CARD[id].hp || 0) + 3 * (CARD[id].power || 0);
@@ -208,7 +208,7 @@ function seatRuns(pick, n, group) {
   }
   return { league: rate(league), battle: rate(battle), runs: league.n };
 }
-const nForce = Math.max(1, Math.round(RUNS / 2));
+const nForce = RUNS;
 const forced = Object.fromEntries(TAGS.map(t => [t, seatRuns(r => botPick(r, t), nForce, 'F')]));
 const skill = Object.fromEntries(['zealot', 'random', 'greedy'].map(s => [s, seatRuns(STRAT[s], nForce, 'S')]));
 

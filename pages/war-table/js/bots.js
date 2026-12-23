@@ -5,8 +5,8 @@ const PERSONALITIES = ['zealot', 'warden', 'magpie'];
 
 // admin default: tuning constants that have no cfg key
 const ATK_WORTH = 1.5;        // 1 atk is worth this much hp
-const STAT_SCALE = 12;        // a solid troop scores about 1
-const RELIC_WORTH = 3;        // 1 relic power in the same units as hp
+const STAT_SCALE = 16;        // a solid troop scores about 1
+const RELIC_WORTH = 1.3;        // 1 relic power in the same units as hp
 const CHASE = 0.5;            // zealot: flat extra for a favTag card
 const OFF_TAG = 0.15;         // zealot: how much other tags still count
 const TIER_BONUS = 1;

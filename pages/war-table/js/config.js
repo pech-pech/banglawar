@@ -15,8 +15,8 @@ const GROUPS = {
     ['tier1', 'Cards for tag step 1', 3, 1, 18, 1],
     ['tier2', 'Cards for tag step 2', 6, 1, 18, 1],
     ['tier3', 'Cards for tag step 3', 9, 1, 18, 1],
-    ...[['blade', 'Blade', [1, 2, 3]], ['guard', 'Guard', [2, 4, 6]], ['bow', 'Bow', [1, 2, 3]],
-      ['beast', 'Beast', [1, 2, 4]], ['lore', 'Lore', [1, 2, 3]]]
+    ...[['blade', 'Blade', [1, 2, 3]], ['guard', 'Guard', [2, 4, 7]], ['bow', 'Bow', [1, 1, 2]],
+      ['beast', 'Beast', [2, 4, 6]], ['lore', 'Lore', [2, 4, 7]]]
       .flatMap(([k, name, defs]) => defs.map((d, i) => [k + (i + 1), `${name} bonus at step ${i + 1}`, d, 0, 12, 1])),
   ],
   Battle: [
@@ -48,7 +48,7 @@ const GROUPS = {
     ['botNoise', 'How random lord picks are', 1, 0, 10, 0.1],
   ],
   Unlocks: [['unlockAll', 'Unlock everything (earns no marks)', 0, 0, 1, 1]],
-  Playback: [['beatMs', 'Time for each battle beat (ms)', 1600, 200, 4000, 100]],
+  Playback: [['beatMs', 'Time for each battle beat (ms)', 2400, 200, 4000, 100]],
 };
 
 export const CFG_DEFS = Object.entries(GROUPS).flatMap(([group, rows]) =>
