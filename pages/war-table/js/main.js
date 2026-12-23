@@ -102,6 +102,8 @@ function render() {
 function renderOverlay() {
   leave(overlayOff);
   overlayOff = null;
+  // Kingdom and Settings cover everything: hide the screen behind them from taps and readers.
+  root.style.visibility = app.overlay ? 'hidden' : '';
   if (!app.overlay) {
     over.hidden = true;
     over.textContent = '';

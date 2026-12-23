@@ -6,7 +6,7 @@ import { createRun, pickCard, endBattle, nextRound, autoPick, picksOf } from '..
 import { chooseCard, botWeights } from '../js/bots.js';
 import { defaultCfg } from '../js/config.js';
 import { unlockedFrom } from '../js/unlocks.js';
-import { CARDS, CARD } from '../js/cards.js';
+import { CARDS, CARD, PAIRS, activePairs } from '../js/cards.js';
 import { LORDS } from '../js/lords.js';
 import { lintFigures } from '../js/lint.js';
 import { standings } from '../js/league.js';
@@ -106,6 +106,9 @@ const cardWin = {}, cardOffer = {}, cardTake = {};
 const leader = { all: acc(), 1: acc(), 2: acc(), 3: acc() };
 let leaderTies = 0;
 const beatsList = [];
+let pairTotal = 0;
+const pairSeen = Object.fromEntries(PAIRS.map(p => [p.id, 0]));
+const pairChamp = Object.fromEntries(PAIRS.map(p => [p.id, 0]));
 let draws = 0, battles = 0;
 let r1LoserChamp = 0, r1Losers = 0, leagues = 0;
 let packsSeen = 0, deadPacks = 0;
@@ -145,6 +148,14 @@ for (let i = 0; i < RUNS; i++) {
     const champ = champion(run);
     leagues++;
     seatWins[champ]++;
+    for (let seat = 0; seat < 4; seat++) {
+      const act = activePairs(run.kingdoms[seat]);
+      pairTotal += act.length;
+      for (const p of act) {
+        pairSeen[p.id]++;
+        if (seat === champ) pairChamp[p.id]++;
+      }
+    }
     for (const L of run.lords) if (L.personality) persSeated[L.personality]++;
     const cp = run.lords.find(l => l.seat === champ)?.personality;
     if (cp) persWins[cp]++;
@@ -228,6 +239,8 @@ const mean = sorted.reduce((s, x) => s + x, 0) / Math.max(1, sorted.length);
 const sec = b => +(b * cfg.beatMs / 1000).toFixed(1);
 const deadRate = deadPacks / Math.max(1, packsSeen);
 const r1Share = r1LoserChamp / n1;
+// how much more often a pair sits in the winning kingdom than in any kingdom (1 = no effect)
+const lifts = PAIRS.map(p => (pairChamp[p.id] / leagues) / (pairSeen[p.id] / (leagues * 4) || 1)).sort((x, y) => x - y);
 const bestTag = TAGS.reduce((a, t) => (forced[t].battle > forced[a].battle ? t : a), TAGS[0]);
 
 const rows = [
@@ -237,6 +250,7 @@ const rows = [
   ['6 battles, each pair once', `${shapeBad.length} bad runs`, '0', shapeBad.length === 0 && leagues > 0],
   ['seat league win share', seatShare.map(pct).join(' '), 'each 20-30%', seatShare.every(s => s >= 0.2 && s <= 0.3)],
   ['personality share (per seating)', PERS.map(p => `${p} ${pct(persNorm[p])}`).join(', '), 'max 40%', PERS.every(p => persNorm[p] <= 0.4) && leagues > 0],
+  ['each pair: winner share / all share', `${lifts[0].toFixed(2)} to ${lifts.at(-1).toFixed(2)}`, '0.8 to 1.25', lifts[0] >= 0.8 && lifts.at(-1) <= 1.25],
   ['forced single tag battle wins', `best ${bestTag} ${pct(forced[bestTag].battle)}`, 'max 65%', TAGS.every(t => forced[t].battle <= 0.65 && forced[t].runs > 0)],
   ['champion lost round 1', pct(r1Share), '>= 15%', r1Share >= 0.15],
   ['dead packs', `${pct(deadRate)} (${deadPacks}/${packsSeen})`, '< 2%', deadRate < 0.02 && packsSeen > 0],
@@ -262,6 +276,8 @@ say('forced tag seat 0: ' + TAGS.map(t => `${t} battle ${pct(forced[t].battle)} 
 say('dominant tag, natural battle wins: ' + TAGS.map(t => `${t} ${pct(rate(domTag[t]))} (n${domTag[t].n})`).join('; '));
 say(`battle beats: min ${q(0)} p10 ${q(0.1)} median ${q(0.5)} p90 ${q(0.9)} max ${q(1)} mean ${mean.toFixed(1)}; seconds at ${cfg.beatMs} ms: ${sec(q(0))} / ${sec(q(0.1))} / ${sec(q(0.5))} / ${sec(q(0.9))} / ${sec(q(1))}, mean ${sec(mean)}`);
 say(`draw rate: ${pct(draws / Math.max(1, battles))}`);
+say(`pairs (${cfg.pairsOn ? 'on' : 'off'}), id: in % of kingdoms / in % of champions: ` + PAIRS.map(p => `${p.id} ${pct(pairSeen[p.id] / (leagues * 4))} / ${pct(pairChamp[p.id] / leagues)}`).join('; '));
+say(`mean active pairs per final kingdom: ${(pairTotal / (leagues * 4)).toFixed(2)}`);
 say('kind share of kingdom -> battle wins:');
 for (const kind in kindMix) say(`  ${kind}: ` + Object.keys(kindMix[kind]).sort().map(b => `${b.slice(2)} ${pct(rate(kindMix[kind][b]))} (n${kindMix[kind][b].n})`).join('; '));
 const cards = Object.keys(cardOffer).map(id => ({

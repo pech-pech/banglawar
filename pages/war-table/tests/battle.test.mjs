@@ -30,7 +30,7 @@ function replay(log) {
   let beat = 0;
   for (const step of log.steps) {
     assert.ok(step.text.length > 0 && step.text.length <= 60, `caption length: ${step.text}`);
-    assert.ok(['tag', 'relic', 'rule', 'beat', 'end'].includes(step.kind));
+    assert.ok(['tag', 'pair', 'relic', 'rule', 'beat', 'end'].includes(step.kind));
     assert.ok(step.beat >= beat);
     beat = step.beat;
     for (const act of step.acts) {
@@ -282,7 +282,7 @@ test('relics act oldest first', () => {
   const k = [relic('HIT_FRONT', 1, { name: 'Old' }), relic('HIT_FRONT', 2, { name: 'New' }), troop(0, 9)];
   const log = fight(k, [troop(0, 9)], cfg());
   const texts = log.steps.filter((s) => s.kind === 'relic').map((s) => s.text);
-  assert.deepEqual(texts.map((t) => t.split(':')[0]), ['Old', 'New']);
+  assert.deepEqual(texts.map((t) => t.split(' ')[1]), ['Old', 'New']);
 });
 
 test('dusk adds damage from duskFrom, more each beat', () => {

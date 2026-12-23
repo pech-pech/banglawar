@@ -1,0 +1,81 @@
+/* Battle: theirs on top, yours below, front rows face each other. Colours from tokens.css only. */
+.battle .bt-body{flex:1;min-height:0;display:flex;flex-direction:column;width:100%;max-width:560px;margin:0 auto;overflow:hidden}
+
+.battle .bt-hud{flex:none;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-rows:22px 10px;column-gap:8px;row-gap:2px;align-content:center;align-items:center;height:42px;padding:0 8px;font-size:14px;font-weight:bold;color:var(--name)}
+.battle .bt-hud-b{background:var(--foe);color:var(--foe-fg)}
+.battle .bt-lord{grid-column:1;grid-row:1/3;width:40px;height:34px;background:var(--gnd)}
+.battle .bt-lord svg{display:block}
+.battle .bt-who{grid-column:2;grid-row:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-variant:small-caps;font-size:15px}
+.battle .bt-hud-a .bt-who{grid-column:1/3}
+.battle .bt-bar{grid-column:2/5;grid-row:2;position:relative;height:8px;border:1px solid currentColor;overflow:hidden}
+.battle .bt-hud-a .bt-bar{grid-column:1/5}
+.battle .bt-fill,.battle .bt-lag{position:absolute;inset:0;transform-origin:left center;background:currentColor;transition:transform calc(var(--bt-dur,500ms) * .6) cubic-bezier(.2,.8,.2,1)}
+.battle .bt-lag{opacity:.4;transition-duration:var(--bt-dur,500ms);transition-delay:calc(var(--bt-dur,500ms) * .5)}
+.battle .bt-fill{transition-delay:calc(var(--bt-dur,500ms) * .3)}
+.battle .bt-total{grid-column:4;grid-row:1;min-width:24px;text-align:right;font-size:15px;font-variant-numeric:tabular-nums}
+.battle .bt-tags{grid-column:3;grid-row:1;display:flex;gap:3px;align-items:center}
+.battle .bt-tag{display:flex;align-items:center;gap:1px;font-size:12px;background:var(--gnd);color:var(--name);padding:1px 3px}
+.battle .bt-tag svg{display:block}
+
+/* field: 6 a row (7 when one would be left over); theirs wraps upward so both front rows meet in the middle */
+.battle .bt-field{--gap:4px;flex:1 1 0;min-height:0;display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:var(--gap);padding:5px;pointer-events:none}
+.battle .bt-field.bt-b{flex-wrap:wrap-reverse}
+.battle .bt-cell{position:relative;width:calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));height:calc((100% - (var(--rows) - 1) * var(--gap)) / var(--rows));max-height:92px}
+.battle .bt-body-in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;border:1px solid var(--line);background:var(--gnd);overflow:hidden}
+.battle .bt-tower .bt-body-in{border-top-width:5px}
+.battle .bt-relic .bt-body-in{border:3px double var(--line);border-radius:10px}
+.battle .bt-art{flex:1;min-height:0;width:100%;display:block;padding:1px;transition:opacity var(--bt-dur,500ms),transform var(--bt-dur,500ms) cubic-bezier(.5,0,.8,.5)}
+.battle .bt-art svg{display:block}
+.battle .bt-num{flex:none;align-self:stretch;display:flex;justify-content:center;align-items:baseline;font-size:13px;line-height:15px;font-weight:bold;background:var(--plate);color:var(--plate-fg);font-variant-numeric:tabular-nums;white-space:nowrap}
+.battle .bt-num i{font-style:normal;padding:0 1px}
+.battle .bt-relic .bt-num{font-size:12px}
+.battle .bt-cell.up .bt-atk,.battle .bt-cell.hurt .bt-hp{text-decoration:underline;text-underline-offset:2px}
+.battle .bt-flash{position:absolute;inset:0;background:var(--acc);opacity:0}
+
+.battle .bt-cell.front .bt-body-in{outline:2px solid var(--acc);outline-offset:0;border-color:var(--acc)}
+
+/* fallen: figure tips over, cell dims, a cross stays */
+.battle .bt-cell.fell .bt-body-in{border-style:dashed}
+.battle .bt-cell.fell .bt-art{opacity:.22;transform:rotate(80deg) scale(.7)}
+.battle .bt-cell.fell .bt-num{opacity:.4}
+.battle .bt-cell.fell .bt-body-in::before,.battle .bt-cell.fell .bt-body-in::after{content:'';position:absolute;left:50%;top:calc(50% - 8px);width:3px;height:70%;max-height:40px;background:var(--acc);opacity:.75;transform:translate(-50%,-50%) rotate(45deg);animation:bt-cross var(--bt-dur,500ms) ease-out}
+.battle .bt-cell.fell .bt-body-in::after{transform:translate(-50%,-50%) rotate(-45deg)}
+@keyframes bt-cross{from{opacity:0}to{opacity:.75}}
+.battle .bt-cell.spent .bt-art,.battle .bt-cell.spent .bt-num{opacity:.4}
+
+.battle .bt-float{position:absolute;left:50%;top:18%;z-index:2;white-space:nowrap;pointer-events:none;font-weight:bold;line-height:1.1;padding:1px 4px;border:1px solid var(--gnd)}
+.battle .bt-dmg{font-size:18px;background:var(--acc);color:var(--gnd)}
+.battle .bt-buff{font-size:13px;background:var(--plate);color:var(--plate-fg)}
+
+.battle .bt-mid{flex:none;display:flex;flex-direction:column}
+.battle .bt-mid>*{flex:none}
+.battle .bt-log{display:flex;align-items:center;gap:8px;height:52px;padding:0 8px;overflow:hidden}
+.battle .bt-beat{flex:none;min-width:62px;text-align:center;font-size:14px;font-weight:bold;font-variant:small-caps;background:var(--plate);color:var(--plate-fg);padding:3px 6px}
+.battle.done .bt-beat{font-size:18px}
+.battle .bt-lines{flex:1;min-width:0}
+.battle .bt-tab{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px}
+.battle .bt-link{display:none;color:var(--name)}
+.battle .bt-link svg{display:block}
+/* named pair step */
+.battle.pairing .bt-link{display:block}
+.battle.pairing .bt-log{box-shadow:inset 0 2px 0 var(--acc),inset 0 -2px 0 var(--acc)}
+.battle.pairing .bt-prev{display:none}
+.battle.pairing .bt-now{font-size:15px;line-height:17px;font-variant:small-caps}
+.battle .bt-cell.linked .bt-body-in{outline:3px dashed var(--acc);outline-offset:0;border-color:var(--acc)}
+.battle .bt-now{margin:0;font-size:14px;line-height:17px;font-weight:bold;color:var(--text)}
+.battle .bt-prev{margin:0;font-size:12px;line-height:15px;color:var(--name);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.battle .bt-controls{flex:none;display:flex;gap:8px;padding:6px 8px 8px}
+.battle .bt-controls .btn{flex:2;margin:0;min-width:0}
+.battle .bt-controls #battle-speed{flex:1}
+.battle .bt-controls [hidden]{display:none}
+
+.battle.still *,.battle.still *::before,.battle.still *::after{transition:none!important;animation:none!important}
+@media (prefers-reduced-motion:reduce){.battle *,.battle *::before,.battle *::after{transition:none!important;animation:none!important}}
+@media (max-height:640px){
+  .battle .bt-log{height:40px}
+  .battle .bt-hud{height:34px;grid-template-rows:18px 8px}
+  .battle .bt-lord{height:28px}
+  .battle .bt-field{padding:3px 5px}
+  .battle .bt-controls{padding:4px 8px}
+}

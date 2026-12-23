@@ -118,6 +118,17 @@ resultView(run) -> {round, won:'win'|'loss'|'draw', foe, pts, other, standings:[
 endView(run, unlockInfo) -> {place, pts, title:bool, rounds:[{round,foe,won}], standings, marks, unlocked:[{type:'card'|'lord'|'modifier',id,name}], next:{name?,need}|null, seedText}
 ```
 
+### Named pairs (M's must-have 14, spec ../2026-12-23-concept/PAIRS.md)
+```
+cards.js: PAIRS=[{id,name,a,b,target,atk,hp,power}] (8), activePairs(ids)->[Pair], pairsOf(cardId)->[Pair], pairText(pair,cfg)->'Minotaur +3 health'
+config: pairsOn 1 (0/1), pairMult 1 (group Pairs)
+BattleLog: Step kind 'pair', one per side that has pairs, after tag buffs, before start rules; text 'Your Maze and Beast pair: Minotaur +3 health.' or, for more than one, 'Your pairs: A, B.'
+cardView(...).pairs = [{id,name,withId,withName,owned,text}]            // empty when pairsOn = 0
+draftView(run).cards[k].pairReady = [name]                        // pairs this pick would complete now ([] = none): show the link mark
+previewPick(run,i).pairs = [{name,text}]                          // same pairs, with text
+kingdomView(run,seat).pairs = [{name,text}]                       // active pairs
+```
+
 ## 8. Unlocks and save
 unlocks.js: `TRACK=[{marks:1,type:'card',id:'fenrir'},{marks:3,type:'lord',id:'boudica'},{marks:5,type:'modifier',id:'siege'}]`, `MODIFIERS={siege:{id,name,text}}`, `unlockedFrom(marks, cfg) -> {cards:[],lords:[],modifiers:[]}`, `awardRun(store, run) -> {marksEarned, unlocked:[TRACK row], next:{type,id,name,need}|null}`. Marks: 1 per battle won, +2 for the title; 0 on replay, unlockAll or a run with no wins. Award once per run.
 save.js: `makeStore(storage) -> {get marks(), addMarks(n), saveRun(run), loadRun(), clearRun(), cfg(), setCfg(cfg), presets() -> [{name,cfg}], savePreset(name,cfg), deletePreset(name), prefs(), setPrefs({sound,motion,seenHelp}), records(), addRecord(r)}`. Key prefix `wt.`; all try/catch; corrupt data = defaults.
