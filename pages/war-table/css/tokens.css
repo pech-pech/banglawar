@@ -1,0 +1,20 @@
+/* The only file with colour values. M picked E1 red-figure (look-E1.html). */
+:root{
+  --gnd:#0e0907;--ink:#e07f41;--acc:#fff4e0;--name:#e07f41;--text:#fff4e0;
+  --band:#e07f41;--band-fg:#0e0907;--band-hi:#0e0907;--mbg:#e07f41;--mfg:#0e0907;
+  --line:#e07f41;--line2:#e07f41;--pill:#e07f41;--pill-fg:#0e0907;--pill-line:#fff4e0;
+  --plate:#e07f41;--plate-fg:#0e0907;--foe:#e07f41;--foe-fg:#0e0907;
+  --frame:#fff4e0;--frame2:#e07f41;--take:#0e0907;--take-fg:#fff4e0;--khi:#e07f41;
+  color-scheme:dark;
+}
+/* selected card or panel: orange ground, black figure */
+.sel{
+  --gnd:#e07f41;--ink:#0e0907;--acc:#fff4e0;--name:#0e0907;--text:#0e0907;
+  --pill:#0e0907;--pill-fg:#fff4e0;--plate:#0e0907;--plate-fg:#e07f41;
+  --line:#0e0907;--line2:#0e0907;--band:#0e0907;--band-fg:#e07f41;--band-hi:#e07f41;--khi:#0e0907;
+}
+/* kingdom strip; .d = a count that is about to change */
+.king{--gnd:#e07f41;--ink:#0e0907;--acc:#fff4e0;--name:#0e0907;--text:#0e0907;--line:#0e0907;--line2:#0e0907;--khi:#0e0907}
+.king .d,.king.d{--gnd:#0e0907;--ink:#e07f41;--acc:#fff4e0;--name:#fff4e0;--text:#fff4e0;--line:#e07f41;--line2:#e07f41;--khi:#fff4e0}
+/* redeclared wherever --ink changes, so the tag colours follow it */
+:root,.sel,.king,.king .d{--c-BLADE:var(--ink);--c-GUARD:var(--ink);--c-BOW:var(--ink);--c-BEAST:var(--ink);--c-LORE:var(--ink)}

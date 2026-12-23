@@ -1,0 +1,53 @@
+/* Card faces (stand-in frieze). Colours come from tokens.css only. */
+#draft-cards{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:6px}
+.card-group{--rows:var(--r2);flex:var(--rows) 1 0;min-height:0;max-height:calc(var(--rows) * 200px);display:flex;flex-wrap:wrap;align-content:stretch;gap:6px}
+.card{flex:1 1 calc(50% - 3px);min-width:0;min-height:0;container-type:size;position:relative;background:var(--gnd);color:var(--name);border:2px solid var(--line);cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent;user-select:none}
+@media (min-width:420px){
+  .card-group{--rows:var(--r3)}
+  .card{flex-basis:calc(33.333% - 4px)}
+}
+.card-troop{box-shadow:inset 0 0 0 3px var(--gnd),inset 0 0 0 4px var(--line2)}
+.card-tower{border-top-width:6px}
+.card-relic{border:4px double var(--line);border-radius:16px}
+.card.sel{outline:3px solid var(--acc);outline-offset:0;z-index:1}
+.card-body{position:absolute;inset:0;display:flex;flex-direction:column;padding:4px}
+.card-art{position:relative;flex:1 1 0;min-height:0}
+.card-fig{position:absolute;inset:0}
+.card-fig svg{display:block;width:100%;height:100%}
+.card-info{flex:none;min-width:0}
+.card-name{font-size:15px;line-height:17px;font-weight:bold;font-variant:small-caps;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .tags{display:flex;justify-content:center;align-items:center;gap:6px;font-size:12px;line-height:15px;font-weight:bold;white-space:nowrap}
+.card-rule{font-size:12px;line-height:13px;color:var(--text);min-height:26px;padding:0 2px;text-wrap:balance}
+.card-num{position:absolute;top:3px;right:3px;min-width:34px;padding:0 4px;height:22px;line-height:20px;border-radius:11px;border:1px solid var(--pill-line);background:var(--pill);color:var(--pill-fg);font-size:15px;font-weight:bold;z-index:2;pointer-events:none}
+.card-kind{position:absolute;top:3px;left:3px;padding:0 4px;background:var(--plate);color:var(--plate-fg);font-size:12px;line-height:16px;font-weight:bold;pointer-events:none}
+.card-relic .card-kind{left:8px;border-radius:8px}
+.card-relic .card-num{right:6px}
+/* TAKE sits over the figure so selecting never moves the grid */
+#take{position:absolute;z-index:1;left:0;right:0;bottom:0;height:100%;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--acc);background:var(--plate);color:var(--plate-fg);font:inherit;font-size:12px;line-height:14px;cursor:pointer;padding:0 2px}
+#take b{font-size:17px;line-height:18px;letter-spacing:2px}
+/* tall card: room for a bigger name and rule */
+@container (min-height:150px){
+  .card-name{font-size:16px;line-height:19px}
+  .card-rule{font-size:13px;line-height:15px;min-height:30px}
+  .card-art{margin-top:16px}
+  #take{height:auto;top:auto;min-height:48px}
+}
+/* wide, short card: figure left, words right */
+@container (min-aspect-ratio:19/10) and (min-width:230px){
+  .card-body{flex-direction:row;align-items:stretch;gap:4px}
+  .card-art{flex:0 0 clamp(64px,28cqw,120px);margin:16px 0 0}
+  .card-info{flex:1;display:flex;flex-direction:column;justify-content:center;padding-right:2px}
+  .card-name{padding:0 4px}
+  .card-rule{min-height:0}
+  #take{height:100%;top:0}
+}
+/* very short card: keep the words on TAKE clear of the number */
+@container (max-height:120px) and (max-aspect-ratio:189/100){
+  #take{padding-right:34px}
+}
+@container (max-height:99px){
+  .card-rule{min-height:0}
+}
+@container (max-height:99px) and (min-aspect-ratio:19/10) and (min-width:230px){
+  .card-name{padding:0 36px 0 0}
+}
