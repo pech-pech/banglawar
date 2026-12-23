@@ -282,7 +282,7 @@ test('relics act oldest first', () => {
   const k = [relic('HIT_FRONT', 1, { name: 'Old' }), relic('HIT_FRONT', 2, { name: 'New' }), troop(0, 9)];
   const log = fight(k, [troop(0, 9)], cfg());
   const texts = log.steps.filter((s) => s.kind === 'relic').map((s) => s.text);
-  assert.deepEqual(texts.map((t) => t.split(':')[0]), ['Old', 'New']);
+  assert.deepEqual(texts.map((t) => t.split(' ')[1]), ['Old', 'New']);
 });
 
 test('dusk adds damage from duskFrom, more each beat', () => {

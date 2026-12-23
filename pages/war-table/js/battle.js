@@ -2,7 +2,7 @@
 // Both sides act at the same moment: whatever a moment does is worked out from the state
 // before it, so swapping the two kingdoms mirrors the result.
 
-import { CARD, TAGS, activePairs, countTags, pairBonus, tierOf } from './cards.js';
+import { CARD, TAGS, activePairs, countTags, pairBonus, pairText, tierOf } from './cards.js';
 
 const SIDES = ['a', 'b'];
 const TEXT_MAX = 60;
@@ -125,11 +125,11 @@ function fallClause(fallen, named) {
   return [long, `: ${lost.join(', ')}.`];
 }
 
-/** "Volley. You deal 4, They 2: their Thor down." */
+/** "Volley. You deal 4, they deal 2: their Thor down." */
 function damageText(prefix, acts, fallen) {
   const live = acts.filter((x) => x.total > 0);
   if (!live.length) return fit(`${prefix}No blows land.`);
-  const head = live.map((x, k) => `${who(x.side)} ${k ? '' : 'deal '}${x.total}`).join(', ');
+  const head = live.map((x, k) => `${k ? who(x.side).toLowerCase() : who(x.side)} deal ${x.total}`).join(', ');
   const [long, short] = fallClause(fallen, live.length > 1);
   return fit(prefix + head + long, prefix + head + short, head + short);
 }
@@ -223,6 +223,7 @@ export function fight(idsA, idsB, cfg) {
   if (cfg.pairsOn) {
     for (const [s, ids] of [['a', idsA], ['b', idsB]]) {
       const names = [];
+      const gains = [];
       const src = [];
       const buffs = [];
       let total = 0;
@@ -237,9 +238,12 @@ export function fight(idsA, idsB, cfg) {
         src.push(u.i);
         total += atk + hp + power;
         names.push(p.name);
+        gains.push(pairText(p, cfg));
       }
       if (names.length) {
-        push('pair', fit(`${Whose(s)} pairs: ${names.join(', ')}.`, `${Whose(s)} pairs: ${names.length} active.`),
+        push('pair', fit(
+          ...(names.length === 1 ? [`${Whose(s)} ${names[0]} pair: ${gains[0]}.`] : []),
+          `${Whose(s)} pairs: ${names.join(', ')}.`, `${Whose(s)} pairs: ${names.length} active.`),
           [act(s, src, total, [], buffs)]);
       }
     }
@@ -333,7 +337,7 @@ export function fight(idsA, idsB, cfg) {
       const before = fallen.length;
       pour(S, foe, relic.power, hits, fallen, line);
       const down = fallen.slice(before);
-      const head = `${relic.name}: ${who(s)} deal ${relic.power}`;
+      const head = `${Whose(s)} ${relic.name} deals ${relic.power}`;
       const [long, short] = fallClause(down, false);
       push('relic', fit(head + long, head + short, `${who(s)} deal ${relic.power}${short}`),
         [act(s, [relic.i], relic.power, hits)]);

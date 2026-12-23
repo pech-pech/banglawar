@@ -34,11 +34,12 @@ const PLAIN = { pairsOn: 1, pairMult: 1 };
 const pairLine = (p, cfg) => ({ name: p.name, text: pairText(p, cfg) });
 const pairRows = (ids, cfg) => (cfg.pairsOn ? activePairs(ids).map((p) => pairLine(p, cfg)) : []);
 
-function cardPairs(id, cfg) {
+// `own` is the player's kingdom, also on a rival's card: it answers "do I hold the partner?"
+function cardPairs(id, cfg, own) {
   if (!cfg.pairsOn) return [];
   return pairsOf(id).map((p) => {
     const withId = p.a === id ? p.b : p.a;
-    return { id: p.id, withId, withName: CARD[withId].name, ...pairLine(p, cfg) };
+    return { id: p.id, withId, withName: CARD[withId].name, owned: own.includes(withId), ...pairLine(p, cfg) };
   });
 }
 
@@ -56,7 +57,7 @@ export function cardView(id, run, seat = 0) {
   return {
     id, name: c.name, kind: c.kind, kindLetter: KIND_LETTER[c.kind], tags: c.tags.slice(),
     atk: c.atk, hp: c.hp, power, text: c.text.replace('{p}', power),
-    culture: c.culture, source: c.source, pairs: cardPairs(id, run?.cfg ?? PLAIN),
+    culture: c.culture, source: c.source, pairs: cardPairs(id, run?.cfg ?? PLAIN, run?.kingdoms[0] ?? []),
   };
 }
 

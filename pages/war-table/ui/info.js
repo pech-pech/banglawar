@@ -74,7 +74,7 @@ export function showInfo(card) {
     h('p', { class: 'info-rule' }, card.text || ''),
     (card.pairs || []).map((p) => h('p', { class: 'info-pair', 'data-pair': p.id },
       h('span', { html: linkIcon() }),
-      h('span', {}, `Pairs with ${p.withName}: ${p.text}`))),
+      h('span', {}, `Pairs with ${p.withName}${p.owned ? ' (you own it)' : ''}: ${p.text}`))),
     h('p', { class: 'info-meta' }, `${card.culture} · ${cap(card.source)}`),
     h('p', { class: 'info-role' }, role(card))));
   document.body.append(pop);

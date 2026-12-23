@@ -17,10 +17,10 @@
 .battle .bt-tag{display:flex;align-items:center;gap:1px;font-size:12px;background:var(--gnd);color:var(--name);padding:1px 3px}
 .battle .bt-tag svg{display:block}
 
-/* field: 6 a row; theirs wraps upward so both front rows meet in the middle */
+/* field: 6 a row (7 when one would be left over); theirs wraps upward so both front rows meet in the middle */
 .battle .bt-field{--gap:4px;flex:1 1 0;min-height:0;display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:var(--gap);padding:5px;pointer-events:none}
 .battle .bt-field.bt-b{flex-wrap:wrap-reverse}
-.battle .bt-cell{position:relative;width:calc((100% - 5 * var(--gap)) / 6);height:calc((100% - (var(--rows) - 1) * var(--gap)) / var(--rows));max-height:92px}
+.battle .bt-cell{position:relative;width:calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));height:calc((100% - (var(--rows) - 1) * var(--gap)) / var(--rows));max-height:92px}
 .battle .bt-body-in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;border:1px solid var(--line);background:var(--gnd);overflow:hidden}
 .battle .bt-tower .bt-body-in{border-top-width:5px}
 .battle .bt-relic .bt-body-in{border:3px double var(--line);border-radius:10px}
@@ -63,7 +63,7 @@
 .battle.pairing .bt-now{font-size:15px;line-height:17px;font-variant:small-caps}
 .battle .bt-cell.linked .bt-body-in{outline:3px dashed var(--acc);outline-offset:0;border-color:var(--acc)}
 .battle .bt-now{margin:0;font-size:14px;line-height:17px;font-weight:bold;color:var(--text)}
-.battle .bt-prev{margin:0;font-size:12px;line-height:15px;color:var(--name);opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.battle .bt-prev{margin:0;font-size:12px;line-height:15px;color:var(--name);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .battle .bt-controls{flex:none;display:flex;gap:8px;padding:6px 8px 8px}
 .battle .bt-controls .btn{flex:2;margin:0;min-width:0}

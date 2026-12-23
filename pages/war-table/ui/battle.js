@@ -3,7 +3,8 @@
 import { h, header, meander, zigzag, btn, tagIcon, linkIcon } from './common.js';
 import { figure, lordFigure } from './figures.js';
 
-const PER_ROW = 6;
+// 6 a row; one more fits the row too, so a single relic never sits alone on a second line
+const perRow = (n) => (n % 6 === 1 && n > 1 ? 7 : 6);
 let speed = 1;              // kept between battles
 let idx = 0;                // number of steps applied
 let key = null, keyRun = null;
@@ -100,7 +101,9 @@ function tick() {
 function buildSide(side, data, name, lordId) {
   const cells = new Map();
   const field = h('div', { class: `bt-field bt-${side}`, 'aria-label': `${name} kingdom` });
-  field.style.setProperty('--rows', String(Math.max(1, Math.ceil(data.units.length / PER_ROW))));
+  const cols = perRow(data.units.length);
+  field.style.setProperty('--cols', String(cols));
+  field.style.setProperty('--rows', String(Math.max(1, Math.ceil(data.units.length / cols))));
   for (const u of data.units) {
     const relic = u.row === 'relic';
     const atk = h('b', { class: 'bt-atk' });

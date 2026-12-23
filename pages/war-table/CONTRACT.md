@@ -122,8 +122,8 @@ endView(run, unlockInfo) -> {place, pts, title:bool, rounds:[{round,foe,won}], s
 ```
 cards.js: PAIRS=[{id,name,a,b,target,atk,hp,power}] (8), activePairs(ids)->[Pair], pairsOf(cardId)->[Pair], pairText(pair,cfg)->'Minotaur +3 health'
 config: pairsOn 1 (0/1), pairMult 1 (group Pairs)
-BattleLog: Step kind 'pair', one per side that has pairs, after tag buffs, before start rules; text 'Your pairs: Maze and Beast.'
-cardView(...).pairs = [{id,name,withId,withName,text}]            // empty when pairsOn = 0
+BattleLog: Step kind 'pair', one per side that has pairs, after tag buffs, before start rules; text 'Your Maze and Beast pair: Minotaur +3 health.' or, for more than one, 'Your pairs: A, B.'
+cardView(...).pairs = [{id,name,withId,withName,owned,text}]            // empty when pairsOn = 0
 draftView(run).cards[k].pairReady = [name]                        // pairs this pick would complete now ([] = none): show the link mark
 previewPick(run,i).pairs = [{name,text}]                          // same pairs, with text
 kingdomView(run,seat).pairs = [{name,text}]                       // active pairs
