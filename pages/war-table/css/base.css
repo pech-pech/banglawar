@@ -14,12 +14,16 @@ h1,h2,h3{font-variant:small-caps;letter-spacing:.4px}
 .scroll{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 #overlay{position:fixed;inset:0;z-index:20;background:var(--gnd)}
 #overlay[hidden]{display:none}
+/* the screen under an open sheet is not on show */
+#app:has(~ #overlay:not([hidden])){visibility:hidden}
+/* sheets and meta screens scroll inside .scroll, which does its own clipping */
+.sheet,.screen.meta{overflow:visible}
 .sel,.king,.king .d{background-color:var(--gnd);color:var(--name)}
 
 .head{position:relative;flex:none;height:48px;display:flex;align-items:center;gap:6px;padding:0 2px 0 10px;background:var(--band);color:var(--band-fg);white-space:nowrap}
-.head h1{flex:0 0 auto;max-width:calc(100% - 52px);overflow:hidden;text-overflow:ellipsis;font-size:clamp(17px,4.4vw,19px);line-height:24px}
+.head h1{flex:0 0 auto;max-width:calc(100% - 56px);overflow:hidden;text-overflow:ellipsis;font-size:clamp(17px,4.4vw,19px);line-height:24px}
 .head-right{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;font-size:clamp(12px,3.6vw,14px);font-weight:bold;color:var(--band-hi)}
-#gear{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--band-fg);margin-left:auto}
+#gear{flex:none;width:48px;height:48px;display:flex;align-items:center;justify-content:center;color:var(--band-fg);margin-left:auto}
 #dev-badge{position:absolute;right:8px;bottom:0;background:var(--band-fg);color:var(--band);font-size:12px;line-height:13px;font-weight:bold;padding:0 4px;letter-spacing:1px;pointer-events:none}
 
 .meander,.zigzag{display:block;flex:none;width:100%;overflow:hidden}

@@ -1,12 +1,16 @@
 // Kingdom sheet (overlay). arg = seat; tabs switch between the four kingdoms.
 import { h, miniCard, tagIcon, meander } from './common.js';
+import { longPress, showInfo, closeInfo } from './info.js';
 
 let lastOverlay = null; // a new overlay object = a fresh open
 let tab = 0;
 let scrollTop = 0;
 const shown = new Set(); // cards whose rule is showing
 
+export function leave() { closeInfo(); }
+
 export function render(root, app) {
+  closeInfo();
   if (app.overlay !== lastOverlay) {
     lastOverlay = app.overlay;
     tab = app.overlay?.arg ?? 0;
@@ -27,6 +31,7 @@ export function render(root, app) {
           if (shown.has(k)) shown.delete(k); else shown.add(k);
           el.setAttribute('aria-expanded', String(el.classList.toggle('open')));
         });
+        longPress(el, () => showInfo(card));
         el.classList.toggle('open', shown.has(k));
         el.setAttribute('aria-expanded', String(shown.has(k)));
         return el;

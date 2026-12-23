@@ -1,53 +1,62 @@
-/* Card faces (stand-in frieze). Colours come from tokens.css only. */
-#draft-cards{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:6px}
-.card-group{--rows:var(--r2);flex:var(--rows) 1 0;min-height:0;max-height:calc(var(--rows) * 200px);display:flex;flex-wrap:wrap;align-content:stretch;gap:6px}
-.card{flex:1 1 calc(50% - 3px);min-width:0;min-height:0;container-type:size;position:relative;background:var(--gnd);color:var(--name);border:2px solid var(--line);cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent;user-select:none}
-@media (min-width:420px){
-  .card-group{--rows:var(--r3)}
-  .card{flex-basis:calc(33.333% - 4px)}
-}
-.card-troop{box-shadow:inset 0 0 0 3px var(--gnd),inset 0 0 0 4px var(--line2)}
+/* Card faces (tall figure cards) and the long-press popup. Colours come from tokens.css only. */
+#draft-cards{flex:1 1 0;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:6px;padding:8px 3px}
+.card-row{flex:1 1 0;min-height:0;max-height:272px;display:flex;justify-content:center;gap:3px}
+.card{flex:0 0 calc((100% - 9px) / 4);min-width:0;min-height:0;display:flex;flex-direction:column;position:relative;background:var(--gnd);color:var(--name);border:2px solid var(--line);cursor:pointer;text-align:center}
 .card-tower{border-top-width:6px}
-.card-relic{border:4px double var(--line);border-radius:16px}
-.card.sel{outline:3px solid var(--acc);outline-offset:0;z-index:1}
-.card-body{position:absolute;inset:0;display:flex;flex-direction:column;padding:4px}
-.card-art{position:relative;flex:1 1 0;min-height:0}
-.card-fig{position:absolute;inset:0}
+.card-relic{border:4px double var(--line);border-radius:14px;overflow:hidden}
+/* selected: inverted (tokens .sel), framed and lifted; it grows into the gap so the figure keeps its room */
+.card.sel{border:3px solid var(--acc);outline:2px solid var(--khi);box-shadow:0 0 0 2px var(--acc),0 8px 0 0 var(--line);margin:-8px 0 -1px;z-index:5;overflow:visible}
+
+.card-stage{position:relative;flex:1 1 0;min-height:0}
+.card-fig{position:absolute;left:1px;right:1px;top:30px;bottom:19px}
 .card-fig svg{display:block;width:100%;height:100%}
-.card-info{flex:none;min-width:0}
-.card-name{font-size:15px;line-height:17px;font-weight:bold;font-variant:small-caps;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .tags{display:flex;justify-content:center;align-items:center;gap:6px;font-size:12px;line-height:15px;font-weight:bold;white-space:nowrap}
-.card-rule{font-size:12px;line-height:13px;color:var(--text);min-height:26px;padding:0 2px;text-wrap:balance}
-.card-num{position:absolute;top:3px;right:3px;min-width:34px;padding:0 4px;height:22px;line-height:20px;border-radius:11px;border:1px solid var(--pill-line);background:var(--pill);color:var(--pill-fg);font-size:15px;font-weight:bold;z-index:2;pointer-events:none}
-.card-kind{position:absolute;top:3px;left:3px;padding:0 4px;background:var(--plate);color:var(--plate-fg);font-size:12px;line-height:16px;font-weight:bold;pointer-events:none}
-.card-relic .card-kind{left:8px;border-radius:8px}
-.card-relic .card-num{right:6px}
-/* TAKE sits over the figure so selecting never moves the grid */
-#take{position:absolute;z-index:1;left:0;right:0;bottom:0;height:100%;min-height:44px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--acc);background:var(--plate);color:var(--plate-fg);font:inherit;font-size:12px;line-height:14px;cursor:pointer;padding:0 2px}
-#take b{font-size:17px;line-height:18px;letter-spacing:2px}
-/* tall card: room for a bigger name and rule */
-@container (min-height:150px){
-  .card-name{font-size:16px;line-height:19px}
-  .card-rule{font-size:13px;line-height:15px;min-height:30px}
-  .card-art{margin-top:16px}
-  #take{height:auto;top:auto;min-height:48px}
+.card-med{position:absolute;top:2px;width:30px;height:30px;border-radius:50%;background:var(--pill);color:var(--pill-fg);border:2px solid var(--pill-line);font-weight:bold;font-size:17px;line-height:26px;z-index:2}
+.med-l{left:2px}
+.med-r{right:2px}
+.card-kind{position:absolute;left:50%;bottom:1px;transform:translateX(-50%);width:72px;height:18px;background:var(--plate);color:var(--plate-fg);font-size:12px;line-height:18px;font-weight:bold;letter-spacing:1px}
+.card-troop .card-kind{clip-path:polygon(0 0,89% 0,100% 50%,89% 100%,0 100%,8% 50%)}
+.card-tower .card-kind{clip-path:polygon(0 0,17% 0,17% 22%,33% 22%,33% 0,50% 0,50% 22%,67% 22%,67% 0,83% 0,83% 22%,100% 22%,100% 100%,0 100%)}
+.card-tower .card-kind{padding-top:1px}
+.card-relic .card-kind{border-radius:9px}
+
+/* tag icons take the band's text colour */
+.card-band{--c-BLADE:var(--band-fg);--c-GUARD:var(--band-fg);--c-BOW:var(--band-fg);--c-BEAST:var(--band-fg);--c-LORE:var(--band-fg);flex:none;display:flex;flex-direction:column;padding:2px 0;background:var(--band);color:var(--band-fg);border-block:1px solid var(--pill-line)}
+.card-name{min-height:32px;display:flex;align-items:center;justify-content:center;font-size:15px;line-height:16px;font-weight:bold;font-variant:small-caps;text-wrap:balance}
+.card .tags{justify-content:center;align-content:center;gap:0 4px;min-height:16px;font-size:12px;line-height:14px;letter-spacing:-.3px}
+.card .tags span{gap:1px}
+.card .tags svg{width:11px;height:11px}
+.card-rule{flex:none;min-height:48px;display:flex;align-items:center;justify-content:center;padding:3px 1px;font-size:12px;line-height:14px;color:var(--text);text-wrap:balance}
+#take{flex:none;min-height:48px;display:flex;flex-direction:column;align-items:center;justify-content:center;border:0;border-top:2px solid var(--acc);background:var(--plate);color:var(--acc);font:inherit;font-size:13px;line-height:16px;font-weight:bold;font-variant:small-caps;text-transform:uppercase;letter-spacing:.5px;cursor:pointer}
+/* narrow phones: four columns of about 82px, so two tags stack and rules take four lines */
+@media (max-width:419px){
+  .card .tags{flex-direction:column;align-items:center;min-height:28px}
+  .card-rule{min-height:62px}
 }
-/* wide, short card: figure left, words right */
-@container (min-aspect-ratio:19/10) and (min-width:230px){
-  .card-body{flex-direction:row;align-items:stretch;gap:4px}
-  .card-art{flex:0 0 clamp(64px,28cqw,120px);margin:16px 0 0}
-  .card-info{flex:1;display:flex;flex-direction:column;justify-content:center;padding-right:2px}
-  .card-name{padding:0 4px}
-  .card-rule{min-height:0}
-  #take{height:100%;top:0}
+
+/* short phones: the selected card gives its spare text room to the figure */
+@media (max-height:760px){
+  .card.sel{margin:-8px 0 -6px}
+  .card.sel .card-name,.card.sel .card-rule{min-height:0}
+  .card.sel .card-fig{top:23px;bottom:18px}
+  .card.sel .tags{gap:0 1px;letter-spacing:-.6px}
 }
-/* very short card: keep the words on TAKE clear of the number */
-@container (max-height:120px) and (max-aspect-ratio:189/100){
-  #take{padding-right:34px}
-}
-@container (max-height:99px){
-  .card-rule{min-height:0}
-}
-@container (max-height:99px) and (min-aspect-ratio:19/10) and (min-width:230px){
-  .card-name{padding:0 36px 0 0}
-}
+
+.holdable{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+
+/* long-press popup; the veil is a see-through layer of the ground colour */
+#card-info{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:16px;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:pointer}
+#card-info::before{content:'';position:absolute;inset:0;background:var(--gnd);opacity:.85}
+.info-panel{position:relative;width:100%;max-width:320px;max-height:100%;overflow-y:auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 14px 16px;background:var(--gnd);color:var(--name);border:3px solid var(--line);outline:2px solid var(--acc);text-align:center}
+.info-close{position:absolute;top:2px;right:2px;width:48px;height:48px;font-size:22px;color:var(--name)}
+.info-fig{flex:none;width:192px;height:144px;max-height:24vh}
+.info-fig svg{display:block;width:100%;height:100%}
+.info-kind{font-size:13px;line-height:16px;font-weight:bold;letter-spacing:2px}
+.info-name{font-size:24px;line-height:28px}
+.info-panel .tags{justify-content:center;font-size:14px;line-height:18px}
+.info-stats{display:flex;gap:24px}
+.info-stat{display:flex;flex-direction:column;align-items:center}
+.info-stat b{min-width:44px;height:44px;border-radius:22px;background:var(--pill);color:var(--pill-fg);border:2px solid var(--pill-line);font-size:22px;line-height:40px;padding:0 6px}
+.info-stat span{font-size:13px;line-height:18px;font-weight:bold;letter-spacing:1px}
+.info-rule{font-size:16px;line-height:21px;color:var(--text)}
+.info-meta{font-size:13px;line-height:17px}
+.info-role{align-self:stretch;border-top:1px solid var(--line);padding-top:8px;font-size:13px;line-height:17px;color:var(--text)}

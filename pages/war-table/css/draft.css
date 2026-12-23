@@ -5,14 +5,14 @@
 .draft .modline{font-size:12px;line-height:16px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
 
 #rivals{display:flex;flex-direction:column;background:var(--gnd)}
-#rivals .rival{height:44px;display:flex;align-items:center;gap:6px;padding:0 12px;border:0;border-bottom:1px solid var(--line);background:var(--gnd);color:var(--name);font:inherit;font-size:13px;font-weight:bold;text-align:left;white-space:nowrap;cursor:pointer;min-width:0}
+#rivals .rival{height:48px;display:flex;align-items:center;gap:6px;padding:0 12px;border:0;border-bottom:1px solid var(--line);background:var(--gnd);color:var(--name);font:inherit;font-size:13px;font-weight:bold;text-align:left;white-space:nowrap;cursor:pointer;min-width:0}
 #rivals .rival.foe{background:var(--foe);color:var(--foe-fg)}
 /* icons sit in a ground-coloured chip so they stay visible on the highlighted row */
 #rivals .rv-what{display:flex;align-items:center;gap:4px;min-width:0}
 #rivals .rv-tags{display:inline-flex;gap:2px;padding:2px 3px;background:var(--gnd)}
 #rivals .rv-tags svg{display:block}
 #rivals .rv-next{margin-left:auto;background:var(--foe-fg);color:var(--foe);font-size:12px;line-height:16px;padding:0 6px;letter-spacing:1px}
-/* short screens: the same three lines sit side by side, each still 44px+ to tap */
+/* short screens: the same three lines sit side by side, each still 48px+ to tap */
 @media (max-height:760px){
   #rivals{flex-direction:row}
   #rivals .rival{flex:1 1 0;height:52px;flex-direction:column;justify-content:center;gap:0;padding:0 2px;line-height:16px;text-align:center;border-right:1px solid var(--line)}
