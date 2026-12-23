@@ -118,14 +118,14 @@ function pour(S, s, amount, hits, fallen, line = targets(S[s])) {
 function fallClause(fallen, named) {
   if (!fallen.length) return ['.', '.'];
   const names = fallen.map((f) => (named ? `${whose(f.side)} ${f.unit.name}` : f.unit.name));
-  const long = `: ${names.join(', ')} ${fallen.length > 1 ? 'fall' : 'falls'}.`;
+  const long = `: ${names.join(', ')} down.`;
   const lost = SIDES.map((s) => [s, fallen.filter((f) => f.side === s).length])
     .filter(([, n]) => n)
     .map(([s, n]) => `${who(s).toLowerCase()} lose ${n}`);
   return [long, `: ${lost.join(', ')}.`];
 }
 
-/** "Volley. You deal 4, They 2: their Thor falls." */
+/** "Volley. You deal 4, They 2: their Thor down." */
 function damageText(prefix, acts, fallen) {
   const live = acts.filter((x) => x.total > 0);
   if (!live.length) return fit(`${prefix}No blows land.`);

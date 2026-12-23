@@ -303,7 +303,7 @@ test('beat cap: most health wins, then most cards, else draw', () => {
 test('a side with nothing standing loses', () => {
   const log = fight([troop(9, 9)], [troop(0, 3, { name: 'Minotaur' })], cfg());
   assert.deepEqual([log.winner, log.margin, log.beats], ['a', 9, 1]);
-  assert.equal(beatSteps(log)[0].text, 'You deal 9: Minotaur falls.');
+  assert.equal(beatSteps(log)[0].text, 'You deal 9: Minotaur down.');
 });
 
 test('long names and many falls still fit the caption', () => {
