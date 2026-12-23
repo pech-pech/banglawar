@@ -30,7 +30,7 @@ function replay(log) {
   let beat = 0;
   for (const step of log.steps) {
     assert.ok(step.text.length > 0 && step.text.length <= 60, `caption length: ${step.text}`);
-    assert.ok(['tag', 'relic', 'rule', 'beat', 'end'].includes(step.kind));
+    assert.ok(['tag', 'pair', 'relic', 'rule', 'beat', 'end'].includes(step.kind));
     assert.ok(step.beat >= beat);
     beat = step.beat;
     for (const act of step.acts) {

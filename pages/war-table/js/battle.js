@@ -2,7 +2,7 @@
 // Both sides act at the same moment: whatever a moment does is worked out from the state
 // before it, so swapping the two kingdoms mirrors the result.
 
-import { CARD, TAGS, countTags, tierOf } from './cards.js';
+import { CARD, TAGS, activePairs, countTags, pairBonus, tierOf } from './cards.js';
 
 const SIDES = ['a', 'b'];
 const TEXT_MAX = 60;
@@ -217,6 +217,32 @@ export function fight(idsA, idsB, cfg) {
       if (v && bows.length) shots[s].push({ src: bows.map((u) => u.i), amt: v * bows.length });
     }
     volley('tag', 'Bow volley. ', shots);
+  }
+
+  // --- named pairs: the newest standing copy of the target gets the bonus ---
+  if (cfg.pairsOn) {
+    for (const [s, ids] of [['a', idsA], ['b', idsB]]) {
+      const names = [];
+      const src = [];
+      const buffs = [];
+      let total = 0;
+      for (const p of activePairs(ids)) {
+        const { atk, hp, power } = pairBonus(p, cfg);
+        const [u] = S[s].units
+          .filter((x) => x.cardId === p.target && (x.row === 'relic' || x.hp > 0))
+          .sort((x, y) => y.order - x.order);
+        if (!u || !(atk || hp || power)) continue;
+        u.power += power;
+        if (atk || hp) buffs.push(buff(S, s, u, atk, hp));
+        src.push(u.i);
+        total += atk + hp + power;
+        names.push(p.name);
+      }
+      if (names.length) {
+        push('pair', fit(`${Whose(s)} pairs: ${names.join(', ')}.`, `${Whose(s)} pairs: ${names.length} active.`),
+          [act(s, src, total, [], buffs)]);
+      }
+    }
   }
 
   // --- start rules: own buffs, then weakening, then volleys ---

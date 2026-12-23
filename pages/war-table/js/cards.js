@@ -89,3 +89,33 @@ export function tierOf(n, cfg) {
   if (n >= cfg.tier1) return 1;
   return 0;
 }
+
+// ---------- named pairs (must-have 14) ----------
+// Both cards in one kingdom = bonus for the target card. Copies never stack.
+const pair = (id, name, a, b, target, atk, hp, power = 0) => ({ id, name, a, b, target, atk, hp, power });
+
+export const PAIRS = [
+  pair('wooden-horse', 'Wooden Horse', 'trojan-horse', 'spartans', 'trojan-horse', 0, 0, 3),
+  pair('maze-beast', 'Maze and Beast', 'minotaur', 'labyrinth', 'minotaur', 0, 3),
+  pair('thunder-hammer', 'Thunder Hammer', 'thor', 'mjolnir', 'thor', 2, 0),
+  pair('simurgh-call', "Simurgh's Call", 'rostam', 'simurgh', 'rostam', 0, 3),
+  pair('giza-guard', 'Giza Guard', 'sphinx', 'pyramid', 'pyramid', 0, 3),
+  pair('troy-allies', 'Allies of Troy', 'amazons', 'troy', 'amazons', 1, 2),
+  pair('alexandria', "Alexander's City", 'alexander', 'pharos', 'pharos', 0, 3),
+  pair('tomb-keeper', 'Tomb Keeper', 'anubis', 'pyramid', 'anubis', 0, 3),
+];
+
+export const activePairs = (ids) => PAIRS.filter((p) => ids.includes(p.a) && ids.includes(p.b));
+export const pairsOf = (cardId) => PAIRS.filter((p) => p.a === cardId || p.b === cardId);
+
+/** Bonus after the Tweak multiplier, rounded half up. */
+export function pairBonus(p, cfg) {
+  const x = (v) => Math.floor(v * cfg.pairMult + 0.5);
+  return { atk: x(p.atk), hp: x(p.hp), power: x(p.power) };
+}
+
+export function pairText(p, cfg) {
+  const { atk, hp, power } = pairBonus(p, cfg);
+  const parts = [[atk, 'attack'], [hp, 'health'], [power, 'power']].filter(([v]) => v).map(([v, w]) => `+${v} ${w}`);
+  return `${CARD[p.target].name} ${parts.join(', ') || 'no bonus'}`;
+}

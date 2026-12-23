@@ -47,6 +47,10 @@ const GROUPS = {
     ['botJitter', 'How much lords differ from war to war', 0.2, 0, 1, 0.05],
     ['botNoise', 'How random lord picks are', 1, 0, 10, 0.1],
   ],
+  Pairs: [
+    ['pairsOn', 'Named pairs (1 on, 0 off)', 1, 0, 1, 1],
+    ['pairMult', 'Named pair bonus multiplier', 1, 0, 5, 0.5],
+  ],
   Unlocks: [['unlockAll', 'Unlock everything (earns no marks)', 0, 0, 1, 1]],
   Playback: [['beatMs', 'Time for each battle beat (ms)', 2400, 200, 4000, 100]],
 };

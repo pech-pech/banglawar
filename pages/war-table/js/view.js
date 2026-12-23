@@ -1,5 +1,5 @@
 // Plain-JSON views of a run for the screens (CONTRACT.md section 7). Reads only, never changes it.
-import { CARD, TAGS, countTags, tierOf } from './cards.js';
+import { CARD, TAGS, activePairs, countTags, pairText, pairsOf, tierOf } from './cards.js';
 import { passDir } from './draft.js';
 import { standings } from './league.js';
 import { MODIFIERS } from './unlocks.js';
@@ -29,6 +29,26 @@ function loreBonus(run, seat) {
   return tier ? run.cfg['lore' + tier] : 0;
 }
 
+// Runs saved before pairs existed have no pairsOn, so their pairs stay off.
+const PLAIN = { pairsOn: 1, pairMult: 1 };
+const pairLine = (p, cfg) => ({ name: p.name, text: pairText(p, cfg) });
+const pairRows = (ids, cfg) => (cfg.pairsOn ? activePairs(ids).map((p) => pairLine(p, cfg)) : []);
+
+function cardPairs(id, cfg) {
+  if (!cfg.pairsOn) return [];
+  return pairsOf(id).map((p) => {
+    const withId = p.a === id ? p.b : p.a;
+    return { id: p.id, withId, withName: CARD[withId].name, ...pairLine(p, cfg) };
+  });
+}
+
+/** Pairs that taking `id` would complete right now. */
+function readyPairs(run, id) {
+  const own = run.kingdoms[0];
+  const now = pairRows(own, run.cfg).map((p) => p.name);
+  return pairRows([...own, id], run.cfg).filter((p) => !now.includes(p.name));
+}
+
 /** Relic numbers include the LORE bonus of `seat` (the player unless said). */
 export function cardView(id, run, seat = 0) {
   const c = CARD[id];
@@ -36,7 +56,7 @@ export function cardView(id, run, seat = 0) {
   return {
     id, name: c.name, kind: c.kind, kindLetter: KIND_LETTER[c.kind], tags: c.tags.slice(),
     atk: c.atk, hp: c.hp, power, text: c.text.replace('{p}', power),
-    culture: c.culture, source: c.source,
+    culture: c.culture, source: c.source, pairs: cardPairs(id, run?.cfg ?? PLAIN),
   };
 }
 
@@ -62,7 +82,9 @@ export function draftView(run) {
     pickNo: run.pickNo,
     picks,
     passTo: { seat: passSeat, name: nameOf(run, passSeat) },
-    cards: run.packs[0].map((id, index) => ({ ...cardView(id, run), index })),
+    cards: run.packs[0].map((id, index) => ({
+      ...cardView(id, run), index, pairReady: readyPairs(run, id).map((p) => p.name),
+    })),
     rivals: [1, 2, 3].map((seat) => {
       const last = run.lastTakes.find((t) => t.seat === seat);
       return {
@@ -99,6 +121,7 @@ export function previewPick(run, index) {
       };
     }),
     place: PLACE[card.kind],
+    pairs: readyPairs(run, card.id),
   };
 }
 
@@ -113,6 +136,7 @@ export function kingdomView(run, seat) {
     towers: of('TOWER').reverse(),
     relics: of('RELIC'), // oldest first, as they act
     tags: tagRows(run, seat, true),
+    pairs: pairRows(ids, run.cfg),
   };
 }
 
