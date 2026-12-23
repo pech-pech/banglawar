@@ -1,5 +1,6 @@
 import { h, header, tagIcon, meander, zigzag } from './common.js';
 import { cardGrid } from './card.js';
+import { longPress, showInfo, closeInfo } from './info.js';
 
 const ARM_MS = 300;
 let sel = null;      // selected card.index
@@ -16,7 +17,7 @@ export function select(index) {
   if (host && host.querySelector('#draft-cards')) render(host, theApp);
 }
 
-export function leave() { sel = null; key = ''; host = null; theApp = null; }
+export function leave() { closeInfo(); sel = null; key = ''; host = null; theApp = null; }
 
 function tap(index) {
   if (sel !== index) { sel = index; selAt = Date.now(); render(host, theApp); return; }
@@ -27,6 +28,7 @@ function take(index) { sel = null; theApp.act.pick(index); }
 
 export function render(root, app) {
   host = root; theApp = app;
+  closeInfo();
   const v = app.view.draftView(app.run);
   const k = packKey(app, v);
   if (k !== key) { key = k; sel = null; }
@@ -53,7 +55,7 @@ export function render(root, app) {
 }
 
 function rivals(app, v) {
-  return h('div', { id: 'rivals' }, v.rivals.map((r) => h('button', {
+  const line = (r) => h('button', {
     class: `rival${r.isNextFoe ? ' foe' : ''}`, type: 'button', 'data-seat': r.seat,
     onclick: () => app.act.open('kingdom', r.seat),
   },
@@ -61,7 +63,13 @@ function rivals(app, v) {
   h('span', { class: 'rv-what' },
     r.lastCard ? `took ${r.lastCard.name}` : 'has not picked yet',
     r.lastCard ? h('span', { class: 'rv-tags', html: r.lastCard.tags.map((t) => tagIcon(t, 12)).join('') }) : null),
-  r.isNextFoe ? h('span', { class: 'rv-next' }, 'NEXT FOE') : null)));
+  r.isNextFoe ? h('span', { class: 'rv-next' }, 'NEXT FOE') : null);
+  return h('div', { id: 'rivals' }, v.rivals.map((r) => {
+    const el = line(r);
+    // held with no card yet: nothing happens, and the sheet stays shut
+    longPress(el, () => { if (r.lastCard) showInfo(r.lastCard); });
+    return el;
+  }));
 }
 
 function strip(app, v) {
