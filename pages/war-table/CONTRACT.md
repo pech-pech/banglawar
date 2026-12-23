@@ -31,35 +31,35 @@ Seats 0..3. Seat 0 = the player. Rounds 1..3. Picks 1..6.
 ## 4. Card data (js/cards.js)
 `export const CARDS = [Card]`, `export const CARD = {id: Card}`, `export const STARTER_IDS` (24), `export const UNLOCK_CARD_IDS = ['fenrir']`.
 Card = `{id, name (<=16 chars), kind, tags:[1..2], atk, hp, power, rule:{id,n,tag?}, text (<=40 chars), culture, year (number, negative = BC, null for myth), source:'history'|'myth'|'epic', isGod:bool}`. Troop/tower: power 0. Relic: atk 0, hp 0.
-Stats below are starts; the lead tunes them after the headless run.
+Stats are the tuned values of 2026-12-23 (3,000-run check).
 
 | id | name | kind | tags | atk/hp or power | rule |
 |---|---|---|---|---|---|
-| alexander | Alexander | TROOP | BLADE | 4/5 | ADJ_ATK 1 |
-| thor | Thor | TROOP | BLADE LORE | 4/4 | VOLLEY 2 |
-| spartans | Spartan Hoplites | TROOP | GUARD BLADE | 3/5 | TOUGH 1 |
-| mongols | Mongol Riders | TROOP | BOW | 4/5 | RESERVE 1 |
-| amazons | Amazons | TROOP | BOW BLADE | 4/4 | VANGUARD 1 |
-| minotaur | Minotaur | TROOP | BEAST | 3/6 | RAGE 2 |
-| elephants | War Elephants | TROOP | BEAST GUARD | 3/5 | VANGUARD 1 |
-| rostam | Rostam | TROOP | GUARD | 4/5 | BANE 2 BEAST |
-| anubis | Anubis | TROOP | LORE BEAST | 3/5 | WEAKEN 1 |
-| great-wall | Great Wall | TOWER | GUARD | 1/10 | TAUNT |
-| sphinx | Sphinx | TOWER | LORE BEAST | 2/7 | WEAKEN 2 |
-| pharos | Pharos | TOWER | BOW LORE | 2/7 | AURA_ATK 1 BOW |
-| troy | Walls of Troy | TOWER | GUARD BOW | 2/7 | WARD 2 |
-| pyramid | Great Pyramid | TOWER | LORE GUARD | 1/8 | MEND 1 |
-| himeji | Himeji Castle | TOWER | BOW BLADE | 3/6 | RAPID |
-| zimbabwe | Great Zimbabwe | TOWER | BEAST | 3/8 | WARD 2 |
-| labyrinth | Labyrinth | TOWER | BEAST | 3/8 | WEAKEN 1 |
-| hadrian | Hadrian's Wall | TOWER | BOW GUARD | 2/7 | VOLLEY 2 |
-| excalibur | Excalibur | RELIC | BLADE | 3 | STRONG_ATK |
-| fleece | Golden Fleece | RELIC | LORE GUARD | 3 | WEAK_HP |
-| trojan-horse | Trojan Horse | RELIC | BEAST | 3 | HIT_TOWER |
-| mjolnir | Mjolnir | RELIC | BLADE LORE | 2 | HIT_FRONT |
-| greek-fire | Greek Fire | RELIC | BOW | 3 | HIT_FRONT |
-| simurgh | Simurgh Feather | RELIC | LORE | 3 | FRONT_HP |
-| fenrir (unlock) | Fenrir | TROOP | BEAST BLADE | 4/4 | RAGE 1 |
+| alexander | Alexander | TROOP | BLADE | 4/11 | ADJ_ATK 1 |
+| thor | Thor | TROOP | BLADE LORE | 4/10 | VOLLEY 2 |
+| spartans | Spartan Hoplites | TROOP | GUARD BLADE | 3/11 | TOUGH 1 |
+| mongols | Mongol Riders | TROOP | BOW | 4/11 | RESERVE 1 |
+| amazons | Amazons | TROOP | BOW BLADE | 4/10 | VANGUARD 1 |
+| minotaur | Minotaur | TROOP | BEAST | 3/13 | RAGE 2 |
+| elephants | War Elephants | TROOP | BEAST GUARD | 3/12 | VANGUARD 1 |
+| rostam | Rostam | TROOP | GUARD | 4/10 | BANE 2 BEAST |
+| anubis | Anubis | TROOP | LORE BEAST | 3/12 | WEAKEN 1 |
+| great-wall | Great Wall | TOWER | GUARD | 1/14 | TAUNT |
+| sphinx | Sphinx | TOWER | LORE BEAST | 2/11 | WEAKEN 2 |
+| pharos | Pharos | TOWER | BOW LORE | 2/9 | AURA_ATK 1 BOW |
+| troy | Walls of Troy | TOWER | GUARD BOW | 2/9 | WARD 2 |
+| pyramid | Great Pyramid | TOWER | LORE GUARD | 2/12 | MEND 1 |
+| himeji | Himeji Castle | TOWER | BOW BLADE | 2/8 | RAPID |
+| zimbabwe | Great Zimbabwe | TOWER | BEAST | 3/12 | WARD 2 |
+| labyrinth | Labyrinth | TOWER | BEAST | 3/12 | WEAKEN 1 |
+| hadrian | Hadrian's Wall | TOWER | BOW GUARD | 2/9 | VOLLEY 2 |
+| excalibur | Excalibur | RELIC | BLADE | 6 | STRONG_ATK |
+| fleece | Golden Fleece | RELIC | LORE GUARD | 12 | WEAK_HP |
+| trojan-horse | Trojan Horse | RELIC | BEAST | 15 | HIT_TOWER |
+| mjolnir | Mjolnir | RELIC | BLADE LORE | 11 | HIT_FRONT |
+| greek-fire | Greek Fire | RELIC | BOW | 11 | HIT_FRONT |
+| simurgh | Simurgh Feather | RELIC | LORE | 13 | FRONT_HP |
+| fenrir (unlock) | Fenrir | TROOP | BEAST BLADE | 4/10 | RAGE 1 |
 
 ### Rule ids (battle.js implements all; cards.js writes the text)
 Start of battle: `ADJ_ATK n` troop directly behind gets +n atk. `VOLLEY n` deals n to enemy front. `WEAKEN n` enemy front troop -n atk (min 0). `AURA_ATK n tag` your cards with tag +n atk. `WARD n` your front troop +n hp. `TAUNT` this tower is hit before anything else.
@@ -75,7 +75,7 @@ A run seats 3 different lords, one per personality (seeded choice among unlocked
 
 ## 6. Config (js/config.js)
 `export const CFG_DEFS=[{key,label,group,def,min,max,step}]`, `defaultCfg() -> {key:value}`, `isDev(cfg) -> bool`, `diffCfg(cfg) -> {key:value}`, `encodePreset(name,cfg) -> 'WT1.'+base64url(JSON{n,d})`, `decodePreset(code) -> {name,cfg}|null` (clamps, ignores unknown keys).
-Keys (group: def): Draft: packSize 7, picks 6, copies 4, minTroops 2, minTowers 1, minRelics 1. Tags: tier1 3, tier2 6, tier3 9, blade1 1, blade2 2, blade3 3, guard1 2, guard2 4, guard3 6, bow1 1, bow2 2, bow3 3, beast1 1, beast2 2, beast3 4, lore1 1, lore2 2, lore3 3. Battle: strikers 3, towerEvery 2, duskFrom 9, duskRamp 2, beatCap 12, levyTo 2, levyAtk 1, levyHp 3. League: pts1 2, pts2 3, pts3 4. Bots: zealotStats 1, zealotTag 3, zealotDeny 0.5, wardenStats 1, wardenTag 1, wardenDeny 2.5, magpieStats 2, magpieTag 1, magpieDeny 0.5, botJitter 0.2, botNoise 1. Unlocks: unlockAll 0 (1 = all unlocked, earns no marks). Playback: beatMs 1600.
+Keys (group: def): Draft: packSize 7, picks 6, copies 4, minTroops 2, minTowers 1, minRelics 1. Tags: tier1 3, tier2 6, tier3 9, blade1 1, blade2 2, blade3 3, guard1 2, guard2 4, guard3 7, bow1 1, bow2 1, bow3 2, beast1 2, beast2 4, beast3 6, lore1 2, lore2 4, lore3 7. Battle: strikers 3, towerEvery 2, duskFrom 9, duskRamp 2, beatCap 12, levyTo 2, levyAtk 1, levyHp 3. League: pts1 2, pts2 3, pts3 4. Bots: zealotStats 1, zealotTag 3, zealotDeny 0.5, wardenStats 1, wardenTag 1, wardenDeny 2.5, magpieStats 2, magpieTag 1, magpieDeny 0.5, botJitter 0.2, botNoise 1. Unlocks: unlockAll 0 (1 = all unlocked, earns no marks). Playback: beatMs 2400.
 
 ## 7. Engine API (exact)
 rng.js: `makeRng(seed:int) -> {next(),int(n),shuffle(arr)->new arr,pick(arr),fork(label)->rng}`; `seedFromText(s)->int`; `seedToText(int)->6 chars A-Z0-9`. fork depends on seed+label only.

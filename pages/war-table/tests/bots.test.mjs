@@ -33,7 +33,7 @@ test('zealot chases favTag', () => {
 });
 
 test('zealot takes the clearly better card when nothing matches', () => {
-  assert.equal(took(args('zealot', ['mjolnir', 'mongols'], { favTag: 'BEAST' })), 'mongols');
+  assert.equal(took(args('zealot', ['excalibur', 'mongols'], { favTag: 'BEAST' })), 'mongols');
 });
 
 test('warden denies a tier to the foe', () => {
@@ -49,7 +49,7 @@ test('warden denies the next seat, but not on the last pick', () => {
 });
 
 test('magpie takes the biggest stats', () => {
-  assert.equal(took(args('magpie', ['simurgh', 'alexander', 'mjolnir'])), 'alexander');
+  assert.equal(took(args('magpie', ['simurgh', 'alexander', 'excalibur'])), 'alexander');
 });
 
 test('every personality takes a troop when troops are short', () => {
