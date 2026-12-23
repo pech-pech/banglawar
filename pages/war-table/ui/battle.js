@@ -1,6 +1,6 @@
 // Battle playback. Display only: nothing here changes the outcome.
 // The DOM is built once per render and then patched in place, so transitions stay smooth.
-import { h, header, meander, zigzag, btn, tagIcon } from './common.js';
+import { h, header, meander, zigzag, btn, tagIcon, linkIcon } from './common.js';
 import { figure, lordFigure } from './figures.js';
 
 const PER_ROW = 6;
@@ -27,6 +27,7 @@ export function render(root, app) {
   const now = h('p', { class: 'bt-now', 'aria-live': 'polite' });
   const prev = h('p', { class: 'bt-prev', 'aria-hidden': 'true' });
   const beat = h('span', { class: 'bt-beat' });
+  const link = h('span', { class: 'bt-link', 'aria-hidden': 'true', html: linkIcon(16) });
   const speedBtn = btn(speedLabel(), () => {
     speed = speed === 1 ? 2 : 1;
     speedBtn.textContent = speedLabel();
@@ -41,7 +42,7 @@ export function render(root, app) {
       foe.hud, foe.field,
       h('div', { class: 'bt-mid' },
         meander(8),
-        h('div', { class: 'bt-log' }, beat, h('div', { class: 'bt-lines' }, now, prev)),
+        h('div', { class: 'bt-log' }, h('div', { class: 'bt-tab' }, link, beat), h('div', { class: 'bt-lines' }, now, prev)),
         zigzag()),
       you.field, you.hud,
       h('div', { class: 'bt-controls' }, speedBtn, skip, next)));
@@ -212,7 +213,19 @@ function paint() {
   cur.prev.textContent = idx > 1 ? log.steps[idx - 2].text : '';
   cur.beat.textContent = done
     ? ({ a: 'Won', b: 'Lost', draw: 'Draw' }[log.winner])
-    : step && step.beat ? `Beat ${step.beat}` : 'Muster';
+    : step && step.beat ? `Beat ${step.beat}` : step && step.kind === 'pair' ? 'Pair' : 'Muster';
+  // the pair step: linked badge, inverted log and a dashed ring on the cards it buffs
+  const pairing = !done && step?.kind === 'pair';
+  cur.screen.classList.toggle('pairing', pairing);
+  const linked = new Set();
+  if (pairing) {
+    for (const act of step.acts || []) {
+      for (const t of act.buffs || []) linked.add(cur.sides[t.side].cells.get(t.i));
+    }
+  }
+  for (const side of ['a', 'b']) {
+    for (const c of cur.sides[side].cells.values()) c.cell.classList.toggle('linked', linked.has(c));
+  }
   cur.screen.classList.toggle('done', done);
   cur.skip.hidden = done;
   cur.next.hidden = !done;

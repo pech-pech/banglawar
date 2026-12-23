@@ -1,5 +1,5 @@
 // Kingdom sheet (overlay). arg = seat; tabs switch between the four kingdoms.
-import { h, miniCard, tagIcon, meander } from './common.js';
+import { h, miniCard, tagIcon, meander, linkIcon } from './common.js';
 import { longPress, showInfo, closeInfo } from './info.js';
 
 let lastOverlay = null; // a new overlay object = a fresh open
@@ -8,6 +8,18 @@ let scrollTop = 0;
 const shown = new Set(); // cards whose rule is showing
 
 export function leave() { closeInfo(); }
+
+// active named pairs; nothing at all when there are none
+function pairList(pairs) {
+  if (!pairs.length) return [];
+  return [
+    h('h2', { class: 'meta-h' }, `Pairs · ${pairs.length}`),
+    h('ul', { class: 'pair-rows' }, pairs.map((p) => h('li', {},
+      h('span', { class: 'pair-ic', html: linkIcon() }),
+      h('b', { class: 'nm' }, p.name),
+      h('span', { class: 'small' }, p.text || '')))),
+  ];
+}
 
 export function render(root, app) {
   closeInfo();
@@ -43,6 +55,7 @@ export function render(root, app) {
       h('span', { class: 'tag-name', html: tagIcon(t.tag) }, t.tag),
       h('b', {}, t.next == null ? String(t.n) : `${t.n}/${t.next}`),
       h('span', { class: 'effect' }, t.effect || '')))),
+    ...pairList(v.pairs || []),
     ...[group('Troops', v.troops, 't'), group('Towers', v.towers, 'w'), group('Relics', v.relics, 'r')].flat());
 
   root.innerHTML = '';

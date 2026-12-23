@@ -41,6 +41,9 @@ export function tagChips(tags) {
 
 const GEAR = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--band-fg)" fill-rule="evenodd" d="M10 1h4l.6 3 2 .9 2.6-1.7 2.8 2.8-1.7 2.6.9 2 3 .6v4l-3 .6-.9 2 1.7 2.6-2.8 2.8-2.6-1.7-2 .9-.6 3h-4l-.6-3-2-.9-2.6 1.7-2.8-2.8 1.7-2.6-.9-2-3-.6v-4l3-.6.9-2-1.7-2.6 2.8-2.8 2.6 1.7 2-.9zM12 8a4 4 0 100 8 4 4 0 000-8z"/></svg>';
 
+// two chain links: the named-pair mark (a shape, so it reads without colour)
+export const linkIcon = (w = 18) => `<svg class="link-icon" width="${w}" height="${(w * 2) / 3}" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="1.2" y="2.5" width="10" height="7" rx="3.5"/><rect x="6.8" y="2.5" width="10" height="7" rx="3.5"/></svg>`;
+
 export function header(app, title, rightText = '') {
   return h('header', { class: 'head' },
     h('h1', {}, title),

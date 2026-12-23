@@ -1,5 +1,5 @@
 // ALL card-face drawing (with css/card.css). Tall figure cards (look L1).
-import { h, tagChips, meander } from './common.js';
+import { h, tagChips, meander, linkIcon } from './common.js';
 import { figure } from './figures.js';
 import { longPress, showInfo } from './info.js';
 
@@ -7,6 +7,7 @@ const medal = (side, label, n) => h('div', { class: `card-med med-${side}`, 'ari
 
 export function cardFace(card, { selected = false, onclick, onTake } = {}) {
   const relic = card.kind === 'RELIC';
+  const ready = card.pairReady || [];
   const el = h('div', {
     class: `card card-${card.kind.toLowerCase()}${selected ? ' sel' : ''}`,
     'data-index': card.index, role: 'button', tabindex: '0',
@@ -22,7 +23,11 @@ export function cardFace(card, { selected = false, onclick, onTake } = {}) {
     h('div', { class: 'card-fig', html: figure(card.id) }),
     relic ? null : medal('l', 'attack', card.atk),
     relic ? medal('r', 'power', card.power) : medal('r', 'health', card.hp),
-    h('div', { class: 'card-kind' }, card.kind)),
+    h('div', { class: 'card-kind' }, card.kind),
+    ready.length ? h('span', {
+      class: 'card-link', role: 'img', 'aria-label': `Completes pair: ${ready.join(', ')}`,
+      title: ready.join(', '), html: linkIcon(),
+    }) : null),
   h('div', { class: 'card-band' },
     h('div', { class: 'card-name' }, card.name),
     tagChips(card.tags)),

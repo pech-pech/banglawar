@@ -53,6 +53,15 @@
 .battle .bt-beat{flex:none;min-width:62px;text-align:center;font-size:14px;font-weight:bold;font-variant:small-caps;background:var(--plate);color:var(--plate-fg);padding:3px 6px}
 .battle.done .bt-beat{font-size:18px}
 .battle .bt-lines{flex:1;min-width:0}
+.battle .bt-tab{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px}
+.battle .bt-link{display:none;color:var(--name)}
+.battle .bt-link svg{display:block}
+/* named pair step */
+.battle.pairing .bt-link{display:block}
+.battle.pairing .bt-log{box-shadow:inset 0 2px 0 var(--acc),inset 0 -2px 0 var(--acc)}
+.battle.pairing .bt-prev{display:none}
+.battle.pairing .bt-now{font-size:15px;line-height:17px;font-variant:small-caps}
+.battle .bt-cell.linked .bt-body-in{outline:3px dashed var(--acc);outline-offset:0;border-color:var(--acc)}
 .battle .bt-now{margin:0;font-size:14px;line-height:17px;font-weight:bold;color:var(--text)}
 .battle .bt-prev{margin:0;font-size:12px;line-height:15px;color:var(--name);opacity:.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 

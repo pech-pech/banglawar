@@ -177,6 +177,49 @@ async function fullRun(page, where) {
   await cardCount(page, 7, `${where} same seed`);
 }
 
+// A real touch held still past the long-press time, then released.
+async function hold(page, sel) {
+  await page.waitForTimeout(370);
+  const el = page.locator(sel).first();
+  await el.scrollIntoViewIfNeeded();
+  const box = await el.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const at = { x: box.x + box.width / 2, y: box.y + Math.min(box.height / 2, 50) };
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+  await page.waitForTimeout(700);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+}
+
+// Long press opens the info popup on an offer, a kingdom card and a rival line, and does nothing else.
+async function longPresses(page, where) {
+  await page.evaluate(async () => { await window.__test.goto('kingdom'); }); // pick 4, sheet open
+  const state = () => page.evaluate(() => ({
+    head: document.querySelector('.draft .head h1').textContent,
+    cards: [...document.querySelectorAll('#draft-cards .card[data-index]')].map((c) => c.dataset.index),
+    selected: document.querySelectorAll('.card.sel, #take').length,
+    kingdom: document.querySelector('#kingdom-strip .ks-title b').textContent,
+    openRules: document.querySelectorAll('.mini.open').length,
+    sheet: !!document.querySelector('#overlay .kingdom') && document.querySelector('#overlay').checkVisibility(),
+  }));
+  const check = async (sel, what) => {
+    const at = `${where} long press on ${what}`;
+    const before = await state();
+    await hold(page, sel);
+    await shown(page, '#card-info').catch(() => assert.fail(`${at}: no popup`));
+    assert.ok((await page.locator('#card-info .info-name').textContent()).trim(), `${at}: popup has no name`);
+    await tap(page, '#card-info .info-close');
+    await page.locator('#card-info').waitFor({ state: 'detached', timeout: WAIT });
+    await page.waitForTimeout(400);
+    assert.deepEqual(await state(), before, `${at}: something was selected, taken or opened`);
+  };
+  await shown(page, '#overlay .mini');
+  await check('#overlay .mini', 'a kingdom card');
+  await closeSheet(page);
+  await check('#draft-cards .card[data-index="0"]', 'a draft offer');
+  await check('#rivals .rival:has(.rv-tags) >> nth=0', 'a rival line');
+}
+
 async function allStates(page, where) {
   const states = await page.evaluate(async () => await window.__test.states());
   for (const name of STATES) assert.ok(states.includes(name), `${where}: __test.states() lacks ${name}`);
@@ -213,6 +256,7 @@ async function main() {
         await ready(page);
         await fullRun(page, where);
         await allStates(page, where);
+        await longPresses(page, where);
       } catch (e) {
         if (errors.length) console.error(`console errors so far:\n${errors.join('\n')}`);
         throw e;

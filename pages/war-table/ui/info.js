@@ -1,5 +1,5 @@
 // Long press on a card shows an enlarged popup of it. Styles are in css/card.css.
-import { h, tagChips } from './common.js';
+import { h, tagChips, linkIcon } from './common.js';
 import { figure } from './figures.js';
 
 const HOLD_MS = 450;
@@ -72,6 +72,9 @@ export function showInfo(card) {
       ? stat('POWER', card.power)
       : [stat('ATK', card.atk), stat('HP', card.hp)]),
     h('p', { class: 'info-rule' }, card.text || ''),
+    (card.pairs || []).map((p) => h('p', { class: 'info-pair', 'data-pair': p.id },
+      h('span', { html: linkIcon() }),
+      h('span', {}, `Pairs with ${p.withName}: ${p.text}`))),
     h('p', { class: 'info-meta' }, `${card.culture} · ${cap(card.source)}`),
     h('p', { class: 'info-role' }, role(card))));
   document.body.append(pop);

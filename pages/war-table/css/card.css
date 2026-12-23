@@ -19,6 +19,10 @@
 .card-tower .card-kind{padding-top:1px}
 .card-relic .card-kind{border-radius:9px}
 
+/* named pair ready: chain links hung under the right medal, clear of medals and name */
+.card-link{position:absolute;right:1px;top:34px;z-index:2;display:flex;align-items:center;justify-content:center;width:24px;height:18px;border-radius:9px;background:var(--pill);color:var(--pill-fg);border:1px solid var(--pill-line)}
+.card-link svg{display:block}
+
 /* tag icons take the band's text colour */
 .card-band{--c-BLADE:var(--band-fg);--c-GUARD:var(--band-fg);--c-BOW:var(--band-fg);--c-BEAST:var(--band-fg);--c-LORE:var(--band-fg);flex:none;display:flex;flex-direction:column;padding:2px 0;background:var(--band);color:var(--band-fg);border-block:1px solid var(--pill-line)}
 .card-name{min-height:32px;display:flex;align-items:center;justify-content:center;font-size:15px;line-height:16px;font-weight:bold;font-variant:small-caps;text-wrap:balance}
@@ -58,5 +62,7 @@
 .info-stat b{min-width:44px;height:44px;border-radius:22px;background:var(--pill);color:var(--pill-fg);border:2px solid var(--pill-line);font-size:22px;line-height:40px;padding:0 6px}
 .info-stat span{font-size:13px;line-height:18px;font-weight:bold;letter-spacing:1px}
 .info-rule{font-size:16px;line-height:21px;color:var(--text)}
+.info-pair{font-size:14px;line-height:18px;font-weight:bold;color:var(--text)}
+.info-pair svg{display:inline-block;margin-right:6px;vertical-align:-1px;color:var(--name)}
 .info-meta{font-size:13px;line-height:17px}
 .info-role{align-self:stretch;border-top:1px solid var(--line);padding-top:8px;font-size:13px;line-height:17px;color:var(--text)}
