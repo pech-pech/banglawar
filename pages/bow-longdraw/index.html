@@ -1,0 +1,13 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="pgs-build" content="__PGS_BUILD__"><script src="../_shared/update.js" defer></script>
+<title>Longdraw</title><link rel="manifest" href="manifest.webmanifest"><meta name="theme-color" content="#BFE8FF">
+<link rel="icon" href="icon-192.png"><link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/ui.css">
+</head><body>
+<div id="app">
+  <header id="hud"></header>          <!-- core fills; height 56px fixed (base.css) -->
+  <main id="stage"><canvas id="cv"></canvas></main>   <!-- fills rest; core sizes canvas to #stage box -->
+</div>
+<div id="overlay" hidden></div>       <!-- core fills: menu, how, settings, perk, end. full screen fixed, above app -->
+<script src="js/core.js"></script><script src="js/game.js"></script><script>LD.boot()</script>
+</body></html>
