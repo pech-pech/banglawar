@@ -1,0 +1,16 @@
+/* Longdraw shell (M0). Overlay contents are styled in ui.css. */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #BFE8FF; font-family: system-ui, sans-serif; color: #1F2A44; }
+body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+button, input, textarea, select { font: inherit; color: inherit; }
+input, textarea { -webkit-user-select: text; user-select: text; } /* admin default: seed and preset fields stay editable */
+#app {
+  display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+#hud { height: 56px; flex: 0 0 56px; display: flex; flex-direction: row; align-items: center; }
+#stage { flex: 1; position: relative; min-height: 0; }
+/* absolute: the canvas backing size must never push #stage */
+#cv { display: block; position: absolute; top: 0; left: 0; width: 100%; height: 100%; touch-action: none; }
+#overlay { position: fixed; inset: 0; z-index: 10; }
+#overlay[hidden] { display: none !important; }
