@@ -7,13 +7,18 @@ html, body { height: 100%; overflow: hidden; background: #BFE8FF; color: #1F2A44
 #hud { flex: none; padding: 4px 10px 8px; background: #fff; border-bottom: 3px solid #1F2A44; }
 .hudrow { display: flex; align-items: center; gap: 8px; }
 .hudname { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; column-gap: 10px; }
-.scoreline { display: flex; justify-content: space-between; gap: 8px; font-weight: 700; }
-#hSeed { font-size: 12px; font-weight: 400; }
-.bar { height: 10px; margin: 4px 0; background: #E4E8F0; border-radius: 6px; overflow: hidden; }
-.bar i { display: block; height: 100%; width: 0; background: #FF7A00; }
-.bar i.full { background: #1FA35C; }
-#hPips { display: flex; flex-wrap: wrap; gap: 5px; min-height: 18px; }
+.trow { display: flex; align-items: center; gap: 8px; min-height: 22px; }
+.tlabel { font-size: 13px; font-weight: 700; }
+#hTargets { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 3px; }
+#hTargets i { width: 17px; height: 17px; border-radius: 50%; border: 1.5px solid #1F2A44;
+  background: radial-gradient(circle closest-side, #FFD23F 0 30%, #EF4B4B 30% 55%, #3FA7F5 55% 78%, #fff 78%); }
+#hTargets i.down { background: none; border: 2px dashed #1F2A44; opacity: .35; }
+#hPips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; max-width: 55%; }
 #hPips i { width: 7px; height: 18px; border-radius: 4px 4px 1px 1px; background: #B9793F; border-top: 6px solid #1F2A44; }
+.scoreline { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-weight: 700; line-height: 20px; }
+#hSeed { font-size: 12px; font-weight: 400; }
+#hGoal { font-size: 13px; line-height: 17px; font-weight: 700; }
+#hGoal.twist { color: #B0182C; }
 #play { flex: 1; min-height: 0; position: relative; }
 #cv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
@@ -50,3 +55,7 @@ input[type=range] { width: 100%; height: 56px; accent-color: #FF7A00; }
 .perkbtn span { font-weight: 400; font-size: 14px; }
 .presetrow { display: flex; gap: 8px; align-items: center; }
 .presetrow span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.stars { display: flex; justify-content: center; gap: 8px; }
+.star { width: 48px; height: 48px; fill: #fff; stroke: #1F2A44; stroke-width: 1.6; stroke-linejoin: round; opacity: .35; }
+.star.on { fill: #FFD23F; opacity: 1; }
+p.twist { font-weight: 800; color: #B0182C; }

@@ -1,13 +1,15 @@
-/* Ricochet Range (bow proto, game 'b'): top-down yard, drag and pull, arrows bounce, pierce ring discs. */
+/* Ricochet Range (bow proto, game 'b'): top-down yard, drag and pull, arrows bounce, knock out every target. */
 (function () {
   'use strict';
 
-  var INSET = 10, ZONE = 0.18, LAG = 0.06, FADE = 0.7, MAX_FLIGHT_S = 5.5;
+  var INSET = 10, ZONE = 0.18, LAG = 0.06, FADE = 0.7, MAX_FLIGHT_S = 5.5, FALL = 0.35, GREY = '#6B7280';
+  var ARMOR_RING = 5, SHRINK = 0.04, LATE_FROM = 7, SHRINK_LATE = 0.08;
   var still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   var S = fresh();
 
   function fresh() {
-    return { seed: 1, key: '', aspect: 0, discs: [], blocks: [], shots: [], drag: null, flash: [], fired: false, clock: 0 };
+    return { seed: 1, key: '', aspect: 0, discs: [], blocks: [], shots: [], drag: null, flash: [], fired: false, clock: 0,
+      up: [], crown: -1, goldUsed: false };
   }
 
   function yardOf(ctx) {
@@ -16,21 +18,44 @@
     return { x: x, y: y, w: w, h: h, r: x + w, b: y + h, zoneY: zoneY, bx: x + w / 2, by: zoneY + h * ZONE * 0.5 };
   }
 
+  /* Target size as a share of the base: SHRINK a stage up to LATE_FROM, then SHRINK_LATE, down to minSize. */
+  function sizeOf(ctx) {
+    var n = ctx.stage - 1, early = Math.min(n, LATE_FROM - 1);
+    return Math.max(ctx.tw('minSize'), 1 - SHRINK * early - SHRINK_LATE * (n - early));
+  }
   function radiusOf(ctx, Y) {
-    return ctx.tw('discR') * (Y.w / 324) * Math.max(0.6, 1 - 0.04 * (ctx.stage - 1));
+    return ctx.tw('discR') * (Y.w / 324) * sizeOf(ctx);
   }
   function discTotal(ctx) {
     var base = ctx.tw('discCount');
-    return Math.min(Math.max(6, base), base + Math.floor((ctx.stage - 1) / 2));
+    return Math.min(Math.max(ctx.tw('maxTargets'), base), base + Math.floor((ctx.stage - 1) / 2));
   }
   function blockTotal(ctx) {
     return Math.min(4, Math.floor(ctx.stage / 2)) + ctx.tw('blockerCount');
   }
-  function layoutKey(ctx) { return discTotal(ctx) + '/' + blockTotal(ctx) + '/' + ctx.tw('discR'); }
+  function layoutKey(ctx) { return [discTotal(ctx), blockTotal(ctx), ctx.tw('discR'), sizeOf(ctx)].join('/'); }
 
   function rectDist(px, py, b) {
     var dx = Math.max(b.x - px, 0, px - b.x - b.w), dy = Math.max(b.y - py, 0, py - b.y - b.h);
     return Math.hypot(dx, dy);
+  }
+
+  function overlaps(p, discs, Y, R) {
+    return discs.some(function (d) { return Math.hypot((d.u - p.u) * Y.w, (d.v - p.v) * Y.h) < 2 * R; });
+  }
+  /* Grid search for the roomiest place clear of every target; null when the yard is full. */
+  function freeSpot(discs, blocks, Y, R, fieldH) {
+    var best = null, bestGap = -Infinity;
+    for (var y = Y.y + R; y <= Y.y + fieldH - R + 1e-6; y += 4) {
+      for (var x = Y.x + R; x <= Y.r - R + 1e-6; x += 4) {
+        var p = { u: (x - Y.x) / Y.w, v: (y - Y.y) / Y.h }, gap = Infinity;
+        if (overlaps(p, discs, Y, R)) continue;
+        discs.forEach(function (d) { gap = Math.min(gap, Math.hypot(d.u * Y.w + Y.x - x, d.v * Y.h + Y.y - y) - 2 * R - 14); });
+        blocks.forEach(function (o) { gap = Math.min(gap, rectDist(x, y, o) - R - 8); });
+        if (gap > bestGap) { bestGap = gap; best = p; }
+      }
+    }
+    return best;
   }
 
   /* Static layout, seeded per stage. Stored as yard fractions so small resizes only rescale. */
@@ -74,11 +99,15 @@
         if (gap > bestGap) { bestGap = gap; best = { u: (x - Y.x) / Y.w, v: (y - Y.y) / Y.h }; }
         if (gap >= 0) break;
       }
-      discs.push(best);
+      if (overlaps(best, discs, Y, R)) best = freeSpot(discs, blocks, Y, R, fieldH);
+      if (best) discs.push(best);
     }
     S.discs = discs;
     S.blocks = blocks.map(function (o) { return { u: (o.x - Y.x) / Y.w, v: (o.y - Y.y) / Y.h, uw: o.w / Y.w, vh: o.h / Y.h }; });
     S.flash = discs.map(function () { return 0; });
+    S.up = discs.map(function () { return true; });
+    /* own stream, so the layout itself does not shift */
+    S.crown = Math.floor(BOW.mulberry32((S.seed ^ 0x2545F491) >>> 0)() * discs.length);
     S.key = layoutKey(ctx);
     S.aspect = Y.w / Y.h;
   }
@@ -140,32 +169,39 @@
     return { x: g.x + g.dx * k, y: g.y + g.dy * k, a: Math.atan2(g.dy, g.dx) };
   }
 
-  /* For each disc: closest approach of the whole path, and the path length at which the arrow leaves it there. */
-  function hitsFor(path, G, ctx) {
+  /* One pass per segment per target that comes within reach: closest distance on that segment, and
+     the path length at which the arrow leaves it. Sorted in path order. */
+  function passesFor(path, G, ctx) {
     var k = 1 - 0.2 * ctx.perk('wide'), reach = G.R / k, out = [];
-    G.discs.forEach(function (c, i) {
-      var best = Infinity, bestS = 0, exitS = 0;
-      path.segs.forEach(function (g) {
+    path.segs.forEach(function (g, seg) {
+      G.discs.forEach(function (c, i) {
         var along = (c.x - g.x) * g.dx + (c.y - g.y) * g.dy;
         var n = Math.max(0, Math.min(g.len, along));
         var d = Math.hypot(g.x + g.dx * n - c.x, g.y + g.dy * n - c.y);
-        if (d < best - 1e-6) {
-          best = d;
-          bestS = g.s0 + n;
-          var perp = Math.abs((c.x - g.x) * g.dy - (c.y - g.y) * g.dx);
-          var half = Math.sqrt(Math.max(0, reach * reach - perp * perp));
-          exitS = g.s0 + Math.max(0, Math.min(g.len, along + half));
-        }
+        var ring = BOW.ringScore(d * k, G.R);
+        if (ring <= 0) return;
+        var perp = Math.abs((c.x - g.x) * g.dy - (c.y - g.y) * g.dx);
+        var half = Math.sqrt(Math.max(0, reach * reach - perp * perp));
+        var exitS = g.s0 + Math.max(0, Math.min(g.len, along + half));
+        out.push({ disc: i, seg: seg, ring: ring, at: exitS, done: false });
       });
-      var pts = BOW.ringScore(best * k, G.R);
-      if (pts <= 0) return;
-      var banked = ctx.perk('bank') > 0 && path.bounces > 0 && bestS > path.lastBounce + 1e-6;
-      out.push({ disc: i, d: best / G.R, pts: banked ? pts * 2 : pts, banked: banked, at: exitS, done: false });
     });
-    return out;
+    return out.sort(function (a, b) { return a.at - b.at || a.seg - b.seg || a.disc - b.disc; });
+  }
+
+  function standing() { return S.up.filter(Boolean).length; }
+
+  /* Multiplier of one arrow after `bounces` bounces and its own knock-outs so far. */
+  function multAt(ar, bounces) { return ar.start + ar.perBounce * bounces + ar.perHit * ar.knocks; }
+  function bouncesAt(ar) {
+    var n = 0;
+    for (var i = 1; i < ar.path.segs.length && ar.path.segs[i].s0 < ar.s - 1e-9; i++) n = i;
+    return n;
   }
 
   function bounceCount(ctx) { return ctx.tw('bounces') + ctx.perk('bounce'); }
+  /* Only the first arrow of a stage has a twin; a refund does not bring it back. */
+  function twinNext(ctx) { return ctx.perk('twin') > 0 && !S.fired; }
 
   /* Launch direction is start - finger; null inside the cancel zone. */
   function aimAngle(ctx, at) {
@@ -184,46 +220,91 @@
 
   function loose(angle, ctx) {
     var G = geom(ctx), Y = G.Y;
-    var maxLen = ctx.tw('flightLen') * Y.h * (1 + 0.3 * ctx.perk('long'));
+    var maxLen = ctx.tw('flightLen') * Y.h * (1 + 0.3 * ctx.perk('bounce'));
     var angles = [angle];
-    if (ctx.perk('twin') > 0) angles.push(Math.PI - angle);
+    if (twinNext(ctx)) angles.push(Math.PI - angle);
     var arrows = angles.map(function (a) {
       var path = trace(Y.bx, Y.by, a, bounceCount(ctx), maxLen, Y, G.blocks);
-      return { path: path, hits: hitsFor(path, G, ctx), s: 0 };
+      return {
+        path: path, hits: passesFor(path, G, ctx), s: 0, knocks: 0,
+        start: 1 + ctx.perk('head'),
+        perBounce: ctx.tw('bounceMult') * (ctx.perk('bank') > 0 ? 2 : 1),
+        perHit: ctx.tw('hitMult')
+      };
     });
     var longest = Math.max.apply(null, arrows.map(function (a) { return a.path.len; }));
     /* never outlast core's 6 s watchdog */
     var speed = Math.max(ctx.tw('speed'), longest / MAX_FLIGHT_S);
-    S.shots.push({ arrows: arrows, speed: speed, pts: 0, hits: 0, banked: 0, best: null, reported: false, fade: FADE, W: ctx.W, H: ctx.H });
+    S.shots.push({ arrows: arrows, speed: speed, t0: S.clock, pts: 0, rings: [], blocked: 0, reported: false, fade: FADE });
     S.fired = true;
   }
 
+  function popAt(ctx, x, y, text, color) {
+    BOW.pop(Math.max(56, Math.min(ctx.W - 56, x)), Math.max(48, y), text, color);
+  }
+
+  function blockedBy(ctx, h) {
+    if (ctx.twist === 'bank') return h.seg < 1;
+    if (ctx.twist === 'armor') return h.ring < ARMOR_RING;
+    if (ctx.twist === 'crown') return h.disc === S.crown && standing() > 1;
+    return false;
+  }
+
+  function resolve(shot, ar, h, ctx, G) {
+    h.done = true;
+    if (!S.up[h.disc]) return;
+    var c = G.discs[h.disc];
+    if (blockedBy(ctx, h)) {
+      shot.blocked++;
+      if (c) popAt(ctx, c.x, c.y - G.R * 0.5, 'blocked', GREY);
+      return;
+    }
+    var mult = multAt(ar, h.seg), pts = h.ring * mult;
+    S.up[h.disc] = false;
+    S.flash[h.disc] = FALL;
+    ar.knocks++;
+    shot.pts += pts;
+    shot.rings.push(h.ring);
+    if (c) {
+      popAt(ctx, c.x, c.y - G.R * 0.5, mult === 1 ? '+' + pts : h.ring + ' x' + mult + ' = ' + pts,
+        mult >= 3 ? BOW.pal.accent : BOW.pal.ink);
+    }
+    if (h.ring === 10 && ctx.perk('gold') > 0 && !S.goldUsed) {
+      S.goldUsed = true;
+      ctx.refund();
+      if (c) popAt(ctx, c.x, c.y + G.R, 'arrow back', BOW.pal.accent);
+    }
+    ctx.hud();
+  }
+
   function step(dt, ctx, G) {
-    var i;
+    var i, due = [];
     for (i = 0; i < S.flash.length; i++) S.flash[i] = Math.max(0, S.flash[i] - dt);
-    S.shots.forEach(function (shot) {
+    S.shots.forEach(function (shot, si) {
       if (shot.reported) { shot.fade -= dt; return; }
-      var flying = false;
-      shot.arrows.forEach(function (ar) {
+      shot.arrows.forEach(function (ar, ai) {
         ar.s = Math.min(ar.path.len, ar.s + shot.speed * dt);
         var end = ar.s >= ar.path.len - 1e-6;
-        ar.hits.forEach(function (h) {
+        ar.hits.forEach(function (h, n) {
           if (h.done || (!end && ar.s < h.at)) return;
-          h.done = true;
-          shot.pts += h.pts;
-          shot.hits++;
-          if (h.banked) shot.banked++;
-          if (shot.best === null || h.d < shot.best) shot.best = h.d;
-          S.flash[h.disc] = 0.35;
-          var c = G.discs[h.disc];
-          if (c) BOW.pop(c.x, c.y - G.R * 0.5, (h.banked ? 'x2 +' : '+') + h.pts, h.pts >= 9 ? BOW.pal.accent : BOW.pal.ink);
+          due.push({ t: shot.t0 + h.at / shot.speed, si: si, ai: ai, n: n, shot: shot, ar: ar, h: h });
         });
-        if (!end) flying = true;
       });
-      if (!flying) {
-        shot.reported = true;
-        ctx.shot(shot.pts, { hits: shot.hits, d: shot.best === null ? null : Math.round(shot.best * 100) / 100, bank: shot.banked, twin: shot.arrows.length > 1 });
-      }
+    });
+    /* across all arrows in the air, strictly by the moment each one reached the target */
+    due.sort(function (a, b) { return a.t - b.t || a.si - b.si || a.ai - b.ai || a.n - b.n; });
+    due.forEach(function (e) { resolve(e.shot, e.ar, e.h, ctx, G); });
+    S.shots.forEach(function (shot) {
+      if (shot.reported || shot.arrows.some(function (ar) { return ar.s < ar.path.len - 1e-6; })) return;
+      shot.reported = true;
+      var mult = 0, bounces = 0;
+      shot.arrows.forEach(function (ar) {
+        var b = ar.path.segs.length - 1;
+        bounces = Math.max(bounces, b);
+        mult = Math.max(mult, multAt(ar, b));
+      });
+      ctx.shot(shot.pts, { hits: shot.rings.length, mult: mult, bounces: bounces, rings: shot.rings.slice(),
+        blocked: shot.blocked, twin: shot.arrows.length > 1 });
     });
     S.shots = S.shots.filter(function (s) { return !s.reported || s.fade > 0; });
   }
@@ -257,6 +338,52 @@
     g.restore();
   }
 
+  /* Twist markings on a standing target. */
+  function drawMark(g, ctx, c, R, i) {
+    var P = BOW.pal;
+    g.save();
+    g.strokeStyle = P.ink;
+    if (ctx.twist === 'armor') {
+      g.lineWidth = 6;
+      g.beginPath(); g.arc(c.x, c.y, R + 2, 0, Math.PI * 2); g.stroke();
+    } else if (ctx.twist === 'bank') {
+      g.lineWidth = 3;
+      g.setLineDash([7, 5]);
+      g.beginPath(); g.arc(c.x, c.y, R + 5, 0, Math.PI * 2); g.stroke();
+    } else if (ctx.twist === 'crown' && i === S.crown) {
+      var b = c.y - R + 5, t = b - 17;
+      g.beginPath();
+      g.moveTo(c.x - 14, b);
+      g.lineTo(c.x - 14, t);
+      g.lineTo(c.x - 7, t + 8);
+      g.lineTo(c.x, t - 2);
+      g.lineTo(c.x + 7, t + 8);
+      g.lineTo(c.x + 14, t);
+      g.lineTo(c.x + 14, b);
+      g.closePath();
+      g.fillStyle = P.ringGold;
+      g.fill();
+      g.lineWidth = 2;
+      g.stroke();
+    }
+    g.restore();
+  }
+
+  function drawMult(g, ctx, p, mult) {
+    if (mult <= 1) return;
+    var x = Math.max(20, Math.min(ctx.W - 20, p.x + 18)), y = Math.max(14, Math.min(ctx.H - 6, p.y - 10));
+    g.save();
+    g.font = 'bold 16px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.lineJoin = 'round';
+    g.lineWidth = 4;
+    g.strokeStyle = BOW.pal.white;
+    g.strokeText('x' + mult, x, y);
+    g.fillStyle = BOW.pal.ink;
+    g.fillText('x' + mult, x, y);
+    g.restore();
+  }
+
   function draw(ctx, G) {
     var g = ctx.g, Y = G.Y, P = BOW.pal;
     g.save();
@@ -272,13 +399,17 @@
     g.setLineDash([]);
 
     G.discs.forEach(function (c, i) {
-      var f = S.flash[i] / 0.35;
-      BOW.drawTarget(g, c.x, c.y, G.R * (still ? 1 : 1 + 0.12 * f), {});
-      if (f > 0) {
-        g.strokeStyle = 'rgba(255,255,255,' + f.toFixed(3) + ')';
-        g.lineWidth = 5;
-        g.beginPath(); g.arc(c.x, c.y, G.R + 4 + (still ? 0 : (1 - f) * 12), 0, Math.PI * 2); g.stroke();
+      var f = S.flash[i] / FALL;
+      if (S.up[i]) {
+        BOW.drawTarget(g, c.x, c.y, G.R, {});
+        drawMark(g, ctx, c, G.R, i);
+        return;
       }
+      if (f <= 0) return;
+      BOW.drawTarget(g, c.x, c.y, G.R * (still ? 1 : 0.35 + 0.65 * f), { alpha: f });
+      g.strokeStyle = 'rgba(255,255,255,' + f.toFixed(3) + ')';
+      g.lineWidth = 5;
+      g.beginPath(); g.arc(c.x, c.y, G.R + 4 + (still ? 0 : (1 - f) * 12), 0, Math.PI * 2); g.stroke();
     });
 
     G.blocks.forEach(function (b) {
@@ -303,6 +434,7 @@
         g.lineTo(p.x, p.y);
         g.stroke();
         BOW.drawArrow(g, p.x, p.y, p.a, 34);
+        if (ar.s < ar.path.len - 1e-6) drawMult(g, ctx, p, multAt(ar, bouncesAt(ar)));
       });
       g.globalAlpha = 1;
     });
@@ -315,7 +447,7 @@
       g.strokeStyle = P.ink;
       g.lineWidth = 2;
       drawAim(g, ctx, G, angle);
-      if (ctx.perk('twin') > 0) {
+      if (twinNext(ctx)) {
         g.globalAlpha = 0.4;
         drawAim(g, ctx, G, Math.PI - angle);
         g.globalAlpha = 1;
@@ -345,11 +477,12 @@
     id: 'b',
     name: 'Ricochet Range',
     view: 'Top-down',
-    blurb: 'Bank arrows off the walls and pierce several targets at once.',
+    blurb: 'Knock out every target. Bounce and pierce to raise the multiplier.',
     how: [
+      'Knock out every target before your arrows run out.',
       'Drag back anywhere and release. Short pull cancels.',
-      'Arrows bounce off walls and wood and pass through targets.',
-      'Closer to the centre scores more. Each target counts once a shot.'
+      'Each bounce and each target down raises that arrow\'s multiplier.',
+      'A hit scores ring (1 to 10) times multiplier. Spare arrows pay extra.'
     ],
     tweaks: [
       { key: 'speed', label: 'Arrow speed', min: 400, max: 1600, step: 50, def: 900 },
@@ -359,28 +492,47 @@
       { key: 'discCount', label: 'Target count', min: 1, max: 8, step: 1, def: 3 },
       { key: 'blockerCount', label: 'Extra blockers', min: 0, max: 4, step: 1, def: 0 },
       { key: 'aimLen', label: 'Aim line length', min: 80, max: 600, step: 20, def: 260 },
-      { key: 'pullMin', label: 'Cancel zone (px)', min: 10, max: 80, step: 2, def: 40 }
+      { key: 'pullMin', label: 'Cancel zone (px)', min: 10, max: 80, step: 2, def: 40 },
+      { key: 'bounceMult', label: 'Multiplier per bounce', min: 0, max: 3, step: 1, def: 1 },
+      { key: 'hitMult', label: 'Multiplier per target', min: 0, max: 3, step: 1, def: 1 },
+      { key: 'maxTargets', label: 'Most targets', min: 3, max: 10, step: 1, def: 8 },
+      { key: 'minSize', label: 'Smallest target size', min: 0.3, max: 1, step: 0.05, def: 0.35 }
     ],
     perks: [
-      { id: 'bounce', name: 'Spring tip', desc: 'One more bounce', max: 3 },
-      { id: 'twin', name: 'Twin shot', desc: 'A mirrored arrow flies too', max: 1 },
-      { id: 'wide', name: 'Broadhead', desc: 'Distance to centre counts 20% less', max: 2 },
-      { id: 'long', name: 'Long shaft', desc: '30% longer flight', max: 2 },
-      { id: 'bank', name: 'Bank bonus', desc: 'Hits after the last bounce score x2', max: 1 }
+      { id: 'bounce', name: 'Spring tip', desc: 'One more bounce and 30% longer flight', max: 2 },
+      { id: 'twin', name: 'Twin shot', desc: 'First arrow each stage gets a mirrored twin', max: 1 },
+      { id: 'wide', name: 'Broadhead', desc: 'Distance to centre counts 20% less', max: 1 },
+      { id: 'bank', name: 'Bank bonus', desc: 'Each bounce adds +2, not +1', max: 1 },
+      { id: 'head', name: 'Head start', desc: 'Arrows start at x2', max: 1 },
+      { id: 'gold', name: 'Gold return', desc: 'Ring 10 gives the arrow back, once a stage', max: 1 }
     ],
-    /* points per arrow for a good player: measured with a best-of-40 aim bot, then rounded down */
-    par: function (stage) {
-      var t = [13, 14, 15, 16, 16, 17];
-      return t[Math.max(1, Math.min(stage, t.length)) - 1];
-    },
+    twists: [
+      { id: 'bank', name: 'Bank only', desc: 'Targets fall only after a bounce.' },
+      { id: 'armor', name: 'Armoured', desc: 'Targets fall only on ring 5 or better.' },
+      { id: 'crown', name: 'Crown last', desc: 'The crowned target falls only when it is the last one.' },
+      { id: 'short', name: 'Short quiver', desc: 'One arrow less.' }
+    ],
+    left: function () { return standing(); },
+    total: function () { return S.discs.length; },
     stage: function (ctx) {
       S = fresh();
       S.seed = (Math.floor(ctx.rng() * 4294967296) >>> 0) || 1;
       build(ctx);
+      ctx.hud();
     },
     frame: function (dt, ctx) {
       var Y = yardOf(ctx), idle = S.shots.every(function (s) { return s.reported; });
-      if (idle && (S.key !== layoutKey(ctx) || Math.abs(Y.w / Y.h / S.aspect - 1) > 0.15)) build(ctx);
+      if (idle && S.key !== layoutKey(ctx)) {
+        /* a tweak changed the layout: every target stands again */
+        build(ctx);
+        ctx.hud();
+      } else if (idle && Math.abs(Y.w / Y.h / S.aspect - 1) > 0.15) {
+        /* screen shape changed: new layout, fallen targets stay fallen */
+        var up = S.up;
+        build(ctx);
+        S.up = S.up.map(function (v, i) { return i < up.length ? up[i] : v; });
+        ctx.hud();
+      }
       var G = geom(ctx);
       if (!ctx.paused) { S.clock += dt; step(dt, ctx, G); }
       else S.drag = null;

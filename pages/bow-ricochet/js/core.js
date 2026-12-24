@@ -1,4 +1,4 @@
-/* Ricochet Range core (bow-ricochet-1): window.BOW, run frame, HUD, overlays, tweaks, test hook. */
+/* Ricochet Range core (bow-ricochet-2): window.BOW, run frame, HUD, overlays, tweaks, test hook. */
 (function () {
   'use strict';
   var SAVE_KEY = 'bow-ricochet-v1';
@@ -68,6 +68,16 @@
 
   var pops = [];
   function pop(x, y, text, color) {
+    // stack above a fresh pop that would print over this one
+    for (var n = 0; n < 4; n++) {
+      var hit = null;
+      for (var i = 0; i < pops.length && !hit; i++) {
+        var p = pops[i];
+        if (p.t < 0.45 && Math.abs(p.x - x) < 120 && Math.abs(p.y - 40 * p.t - y) < 26) hit = p;
+      }
+      if (!hit) break;
+      y = Math.max(20, hit.y - 40 * hit.t - 28);
+    }
     pops.push({ x: x, y: y, text: String(text), color: color || pal.ink, t: 0 });
     if (pops.length > 40) pops.shift();
   }
@@ -76,23 +86,24 @@
   function registerGame(game) { games.push(game); }
 
   var COMMON = [
-    { key: 'arrows', label: 'Arrows per stage', min: 3, max: 10, step: 1, def: 5 },
-    { key: 'quotaMul', label: 'Quota multiplier', min: 0.3, max: 1.2, step: 0.05, def: 0.6 },
-    { key: 'quotaStep', label: 'Quota ramp per stage', min: 0, max: 0.15, step: 0.01, def: 0.06 },
+    { key: 'arrows', label: 'Arrows per stage', min: 2, max: 10, step: 1, def: 4 },
+    { key: 'spareBonus', label: 'Points per spare arrow', min: 0, max: 50, step: 5, def: 15 },
+    { key: 'twistEvery', label: 'Twist every N stages (0 = off)', min: 0, max: 5, step: 1, def: 3 },
     { key: 'startStage', label: 'Start stage', min: 1, max: 12, step: 1, def: 1 }
   ];
   var QUIVER = { id: 'quiver', name: 'Quiver', desc: '+1 arrow every stage', max: 1 };
 
   // ---- state ----
-  var save = { tweaks: {}, presets: {}, best: 0 };
+  var save = { tweaks: {}, presets: {}, best: 0, best2: 0 }; // best = slice 1 score, kept, never shown
   var game = null;
-  var run = null; // { seed, stage, startStage, arrows, score, total, quota, base, perks, shots, flights, endT, rng, perkRng }
+  var run = null; // { seed, stage, startStage, arrows, stageScore, total, twist, lastTwist, perks, stages, shots, bestArrow, flights, endT, rng, perkRng }
   var overlay = null; // 'perk' | 'end' | null
   var settingsOpen = false;
   var howOpen = false;
   var seedText = '';
   var testSeed = null;
-  var endShownAt = 0;
+  var endShownAt = 0; // when the current card appeared
+  var hudKey = '';
   var el = {};
   var cv, g2d, W = 0, H = 0, dpr = 1;
   var last = 0;
@@ -107,6 +118,7 @@
         save.tweaks = s.tweaks && typeof s.tweaks === 'object' ? s.tweaks : {};
         save.presets = s.presets && typeof s.presets === 'object' ? s.presets : {};
         save.best = +s.best || 0;
+        save.best2 = +s.best2 || 0;
       }
     } catch (_) {}
   }
@@ -156,7 +168,6 @@
   }
   function tweaksChanged() {
     store();
-    if (run) run.quota = quotaFor(run.base);
     paintDev();
     paintHud();
   }
@@ -177,7 +188,14 @@
     get paused() { return !!overlay || settingsOpen || !run; },
     perk: function (id) { return (run && run.perks[id]) || 0; },
     tw: tw,
-    canFire: function () { return !!run && run.arrows > 0 && run.endT === null && !ctx.paused; },
+    get twist() { return run ? run.twist : null; },
+    canFire: function () { return !!run && run.arrows > 0 && run.endT === null && !ctx.paused && count('left') !== 0; },
+    refund: function () {
+      if (!run || run.endT !== null) return;
+      run.arrows++;
+      paintHud();
+    },
+    hud: function () { paintHud(); },
     fire: function () {
       if (!ctx.canFire()) return false;
       run.arrows--;
@@ -189,21 +207,46 @@
       if (!run || !run.flights.length) return;
       run.flights.shift();
       var p = Math.max(0, Math.round(Number(points) || 0));
-      run.score += p;
+      var i = info || {};
+      run.stageScore += p;
       run.total += p;
-      run.shots.push({ stage: run.stage, pts: p, info: info || {} });
+      run.shots.push({ stage: run.stage, pts: p, info: i });
       if (run.shots.length > 60) run.shots.shift();
-      if (run.arrows === 0 && !run.flights.length) run.endT = 0;
+      if (p > 0 && (!run.bestArrow || p > run.bestArrow.pts)) run.bestArrow = { pts: p, mult: Number(i.mult) || 1 };
+      if (!run.flights.length && run.endT === null && (count('left') === 0 || run.arrows === 0)) run.endT = 0;
       paintHud();
     }
   };
 
   // ---- run ----
-  function quotaFor(base) {
-    var par = 0;
-    try { par = Number(game.par(run.stage, ctx)) || 0; } catch (e) { console.error(e); }
-    return Math.ceil(base * par * (tw('quotaMul') + tw('quotaStep') * (run.stage - 1)) - 1e-9);
+  // targets standing ('left') or at stage start ('total'); null if the game cannot say
+  function count(fn) {
+    try { var n = Number(game[fn](ctx)); return isFinite(n) ? Math.max(0, Math.floor(n)) : null; }
+    catch (e) { console.error(e); return null; }
   }
+
+  // ---- twists ----
+  function twistById(id) {
+    var list = (game && game.twists) || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  // twist of a stage, given the twist of the last twisted stage (never the same twice running)
+  function twistFor(seed, stage, prev) {
+    var every = tw('twistEvery');
+    if (!every || stage % every !== 0) return null;
+    var pool = ((game && game.twists) || []).filter(function (t) { return t.id !== prev; });
+    if (!pool.length) return null;
+    return pool[Math.floor(mulberry32((seed + stage * 104729) >>> 0)() * pool.length)].id;
+  }
+  // the last twist before a start stage, so a late start picks what a full run would
+  function twistBefore(seed, stage) {
+    var prev = null;
+    for (var s = 1; s < stage; s++) prev = twistFor(seed, s, prev) || prev;
+    return prev;
+  }
+  function twistText(t) { return t.name + '. ' + t.desc; }
+
   function parseSeed(text) {
     var t = String(text || '').trim();
     if (!t) return ((Date.now() % 999983) + 1) >>> 0;
@@ -230,8 +273,8 @@
     if (!game) return;
     leaveRun();
     var s = tw('startStage');
-    run = { seed: seed >>> 0, stage: s, startStage: s, arrows: 0, score: 0, total: 0, quota: 0, base: 0,
-      perks: {}, shots: [], flights: [], endT: null,
+    run = { seed: seed >>> 0, stage: s, startStage: s, arrows: 0, stageScore: 0, total: 0,
+      twist: null, lastTwist: twistBefore(seed >>> 0, s), perks: {}, stages: [], shots: [], bestArrow: null, flights: [], endT: null,
       rng: null, perkRng: mulberry32((seed ^ 0x9E3779B9) >>> 0) };
     overlay = null;
     settingsOpen = false;
@@ -242,40 +285,76 @@
     cancelDrag();
     // per-stage stream: a stage layout does not depend on earlier shots or perk picks
     run.rng = mulberry32((run.seed + run.stage * 7919) >>> 0);
-    run.base = tw('arrows');
-    run.arrows = run.base + (run.perks.quiver || 0);
-    run.score = 0;
+    run.twist = twistFor(run.seed, run.stage, run.lastTwist);
+    if (run.twist) run.lastTwist = run.twist;
+    run.arrows = Math.max(1, tw('arrows') + (run.perks.quiver || 0) - (run.twist === 'short' ? 1 : 0));
+    run.stageScore = 0;
     run.flights = [];
     run.endT = null;
     pops.length = 0;
-    run.quota = quotaFor(run.base);
     render();
     fit();
     try { game.stage(ctx); } catch (e) { console.error(e); }
+    paintHud();
   }
   function finishStage() {
-    if (run.score >= run.quota) openPerk(); else openEnd();
+    var left = count('left');
+    if (left === 0) clearStage(); else openEnd(left || 0);
   }
-  function openPerk() {
+  // score = hits only; bonus = spare-arrow points, kept apart as on the cleared card
+  function record(left, spare, stars, bonus) {
+    run.stages.push({ stage: run.stage, twist: run.twist, targets: count('total') || 0, left: left, spare: spare, stars: stars,
+      score: run.stageScore, bonus: bonus });
+  }
+  function clearStage() {
+    var spare = run.arrows;
+    var bonus = spare * tw('spareBonus');
+    var stars = Math.min(3, spare + 1);
+    run.total += bonus;
+    record(0, spare, stars, bonus);
+    openPerk(bonus, stars);
+  }
+  function starRow(n) {
+    var ns = 'http://www.w3.org/2000/svg';
+    var box = h('div', { class: 'stars', role: 'img', 'aria-label': n + ' of 3 stars' });
+    for (var i = 0; i < 3; i++) {
+      var svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('class', i < n ? 'star on' : 'star');
+      var path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', 'M12 2l3 6.6 7 .8-5.2 4.8 1.4 7.1L12 17.7l-6.2 3.6 1.4-7.1L2 9.4l7-.8z');
+      svg.appendChild(path);
+      box.appendChild(svg);
+    }
+    return box;
+  }
+  function openPerk(bonus, stars) {
     cancelDrag();
     var all = (game.perks || []).concat(run.stage >= QUIVER_FROM_STAGE ? [QUIVER] : []);
     var pool = all.filter(function (p) { return (run.perks[p.id] || 0) < (p.max || 1); });
     var picks = [];
-    while (pool.length && picks.length < 3) picks.push(pool.splice(Math.floor(run.perkRng() * pool.length), 1)[0]);
+    while (pool.length && picks.length < stars + 1) picks.push(pool.splice(Math.floor(run.perkRng() * pool.length), 1)[0]);
     overlay = 'perk';
+    endShownAt = performance.now();
+    var next = twistById(twistFor(run.seed, run.stage + 1, run.lastTwist));
     var card = h('div', { class: 'card' }, [
       h('h2', {}, 'Stage ' + run.stage + ' cleared'),
-      h('p', {}, run.score + ' of ' + run.quota + ' points. Pick one perk.')
+      starRow(stars),
+      h('p', { id: 'stageScore' }, 'Stage score ' + run.stageScore + ', spare arrows +' + bonus),
+      next ? h('p', { id: 'nextTwist', class: 'twist' }, 'Next stage: ' + twistText(next)) : null,
+      h('p', {}, picks.length ? 'Pick one perk.' : 'No perks left.')
     ]);
     picks.forEach(function (p) {
-      card.appendChild(btn('', function () { pickPerk(p.id); }, { class: 'perkbtn', 'data-perk': p.id },
+      card.appendChild(btn('', guard(function () { pickPerk(p.id); }), { class: 'perkbtn', 'data-perk': p.id },
         [h('b', {}, p.name), h('span', {}, p.desc)]));
     });
-    if (!picks.length) card.appendChild(btn('Next stage', function () { pickPerk(null); }, { class: 'go' }));
+    if (!picks.length) card.appendChild(btn('Next stage', guard(function () { pickPerk(null); }), { class: 'go' }));
     el.perk.replaceChildren(card);
     el.perk.scrollTop = 0;
     render();
   }
+  // taps right after a card appears are ignored (a finger still shooting)
+  function guard(fn) { return function () { if (performance.now() - endShownAt >= END_GUARD_MS) fn(); }; }
   function pickPerk(id) {
     if (overlay !== 'perk') return;
     if (id) run.perks[id] = (run.perks[id] || 0) + 1;
@@ -290,20 +369,22 @@
     });
     return out.length ? out.join(', ') : 'none';
   }
-  function openEnd() {
+  function openEnd(left) {
     cancelDrag();
     overlay = 'end';
     endShownAt = performance.now();
-    var newBest = run.total > save.best;
-    if (newBest) { save.best = run.total; store(); }
+    record(left, 0, 0, 0);
+    var newBest = run.total > save.best2;
+    if (newBest) { save.best2 = run.total; store(); }
     var note = h('div', { class: 'small', id: 'endNote' });
-    var guard = function (fn) { return function () { if (performance.now() - endShownAt >= END_GUARD_MS) fn(); }; };
+    var b = run.bestArrow;
     el.end.replaceChildren(h('div', { class: 'card' }, [
       h('h2', {}, 'Run over'),
-      h('p', {}, 'Stage ' + run.stage + ': ' + run.score + ' of ' + run.quota + ' points.'),
+      h('p', { id: 'leftLine', class: 'twist' }, left + (left === 1 ? ' target left' : ' targets left')),
       h('p', {}, 'Stages cleared: ' + (run.stage - run.startStage)),
-      h('p', {}, 'Total points: ' + run.total),
-      h('p', {}, 'Best: ' + save.best + (newBest ? ' (new)' : '')),
+      h('p', {}, 'Score: ' + run.total),
+      h('p', {}, 'Best score: ' + save.best2 + (newBest ? ' (new)' : '')),
+      h('p', {}, 'Best arrow: ' + (b ? b.pts + ' points, x' + b.mult : 'none')),
       h('p', {}, 'Perks: ' + perkList()),
       btn('Retry (same seed)', guard(function () { startRun(run.seed); }), { class: 'go', id: 'retry' }),
       h('div', { class: 'row' }, [
@@ -326,9 +407,9 @@
 
   // ---- report / clipboard ----
   function reportText() {
-    return JSON.stringify({ game: SLUG, build: window.PGS_BUILD || 'dev',
+    return JSON.stringify({ game: SLUG, build: window.PGS_BUILD || 'dev', rules: 2,
       seed: run ? run.seed : null, stage: run ? run.stage : null, total: run ? run.total : 0,
-      perks: run ? run.perks : {}, tweaksChanged: changedTweaks(), shots: run ? run.shots.slice(-60) : [] });
+      perks: run ? run.perks : {}, tweaksChanged: changedTweaks(), stages: run ? run.stages : [], shots: run ? run.shots.slice(-60) : [] });
   }
   function copy(text, note) {
     function fallback() {
@@ -390,7 +471,7 @@
     play.disabled = !game;
     card.appendChild(play);
     card.appendChild(btn('Settings', openSettings, { id: 'settingsBtn' }));
-    card.appendChild(h('p', { class: 'small' }, 'Best: ' + save.best));
+    card.appendChild(h('p', { class: 'small' }, 'Best score: ' + save.best2));
     card.appendChild(h('span', { class: 'small', 'data-pgs-build': '' }, 'build ' + (window.PGS_BUILD || 'dev')));
     el.menu.replaceChildren(card);
   }
@@ -493,16 +574,24 @@
     if (!run || !el.hud) return;
     el.hName.textContent = game.name;
     el.hStage.textContent = 'Stage ' + run.stage;
-    el.hScore.textContent = 'Score ' + run.score + ' / ' + run.quota;
+    el.hScore.textContent = 'Score ' + run.total;
     el.hSeed.textContent = 'seed ' + run.seed;
-    el.hBar.style.width = (run.quota > 0 ? Math.min(100, run.score / run.quota * 100) : 100) + '%';
-    el.hBar.classList.toggle('full', run.score >= run.quota);
+    var t = twistById(run.twist);
+    el.hGoal.textContent = t ? twistText(t) : 'Knock out every target';
+    el.hGoal.classList.toggle('twist', !!t);
+    var total = count('total') || 0, left = Math.min(total, count('left') || 0);
+    hudKey = left + '/' + total;
+    el.hTargets.setAttribute('aria-label', left + ' of ' + total + ' targets standing');
+    icons(el.hTargets, total);
+    for (var j = 0; j < total; j++) el.hTargets.children[j].className = j < left ? '' : 'down';
     el.hPips.setAttribute('aria-label', run.arrows + ' arrows left');
-    if (el.hPips.childElementCount !== run.arrows) {
-      var kids = [];
-      for (var i = 0; i < run.arrows; i++) kids.push(document.createElement('i'));
-      el.hPips.replaceChildren.apply(el.hPips, kids);
-    }
+    icons(el.hPips, run.arrows);
+  }
+  function icons(box, n) {
+    if (box.childElementCount === n) return;
+    var kids = [];
+    for (var i = 0; i < n; i++) kids.push(document.createElement('i'));
+    box.replaceChildren.apply(box, kids);
   }
   function render() {
     el.hud.hidden = !run;
@@ -542,9 +631,12 @@
       g2d.lineJoin = 'round';
       g2d.lineWidth = 4;
       g2d.strokeStyle = pal.white;
-      g2d.strokeText(p.text, p.x, y);
+      // keep the whole text on the canvas, however wide
+      var half = g2d.measureText(p.text).width / 2 + 4;
+      var x = Math.max(half, Math.min(W - half, p.x));
+      g2d.strokeText(p.text, x, y);
       g2d.fillStyle = p.color;
-      g2d.fillText(p.text, p.x, y);
+      g2d.fillText(p.text, x, y);
       g2d.restore();
     }
   }
@@ -555,6 +647,8 @@
       for (var i = 0; i < run.flights.length; i++) run.flights[i].age += dt;
     }
     try { game.frame(dt, ctx); } catch (e) { console.error(e); }
+    // a tweak can rebuild the layout mid-stage: keep the target icons true
+    if (run && hudKey !== count('left') + '/' + count('total')) paintHud();
     drawPops(ctx.paused ? 0 : dt);
     if (!run || ctx.paused) return;
     while (run.flights.length && run.flights[0].age >= WATCHDOG_S) ctx.shot(0, { watchdog: true });
@@ -609,8 +703,16 @@
       if (name === 'settings') openSettings();
       else if (name === 'play' || name === 'perk' || name === 'end') {
         startRun(seed);
-        if (name === 'perk') { run.score = run.quota; openPerk(); }
-        if (name === 'end') openEnd();
+        if (name === 'perk') {
+          // 3 stars, and a stage whose next one has a twist (when twists are on)
+          var every = tw('twistEvery');
+          if (every > 1) { run.stage = every - 1; run.lastTwist = twistBefore(run.seed, run.stage); beginStage(); }
+          run.stageScore = run.total = 84;
+          run.arrows = 2;
+          run.endT = END_DELAY_S;
+          clearStage();
+        }
+        if (name === 'end') { run.endT = END_DELAY_S; openEnd(2); }
         step(0);
       }
       resolve();
@@ -620,7 +722,7 @@
   function boot() {
     if (booted) return;
     booted = true;
-    ['hud', 'hName', 'hStage', 'hScore', 'hSeed', 'hBar', 'hPips', 'menu', 'perk', 'end', 'settings', 'gear'].forEach(function (id) {
+    ['hud', 'hName', 'hStage', 'hScore', 'hSeed', 'hTargets', 'hPips', 'hGoal', 'menu', 'perk', 'end', 'settings', 'gear'].forEach(function (id) {
       el[id] = document.getElementById(id);
     });
     cv = document.getElementById('cv');
