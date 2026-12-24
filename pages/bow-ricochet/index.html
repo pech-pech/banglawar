@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="pgs-build" content="__PGS_BUILD__">
+<meta name="theme-color" content="#BFE8FF">
+<title>Ricochet Range</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="css/base.css">
+<script src="../_shared/update.js" defer></script>
+</head>
+<body>
+<div id="app">
+  <header id="hud" hidden>
+    <div class="hudrow">
+      <div class="hudname"><b id="hName"></b><span id="hStage"></span></div>
+      <span class="devbadge" hidden>DEV</span>
+      <button id="gear" type="button" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L14.9 3h-4l-.4 2.9a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.4 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1l.4 2.9h4l.4-2.9a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>
+      </button>
+    </div>
+    <div class="scoreline"><span id="hScore"></span><span id="hSeed"></span></div>
+    <div class="bar"><i id="hBar"></i></div>
+    <div id="hPips" role="img"></div>
+  </header>
+  <main id="play"><canvas id="cv"></canvas></main>
+</div>
+<div id="menu" class="screen" hidden></div>
+<div id="perk" class="screen dim" hidden></div>
+<div id="end" class="screen dim" hidden></div>
+<div id="settings" class="screen" hidden></div>
+<script src="js/core.js"></script>
+<script src="js/game-b.js"></script>
+<script>BOW.boot();</script>
+</body>
+</html>
