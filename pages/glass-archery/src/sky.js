@@ -90,8 +90,7 @@ void main() {
 
   // ---------- silhouettes: one atlas, three strips (far hills, mid school, near towers) ----------
   // R = lit window, G = stone detail, B = distance to an edge (for the sun rim), A = coverage
-  const TW = 3072, TH = 512, LAYERS = 3;
-  const tex = paintTowers(TW, TH, rnd);
+  const tex = paintTowers(3072, 512, rnd, [0.25, 0.375, 0.5, 1][ctx.tier] ?? 0.5);   // boot cost goes with the square
   const strips = [   // far to near: radius, bottom y, top y, haze
     { r: 172, y0: -17, y1: 62, haze: 0.80 }, { r: 118, y0: -17, y1: 58, haze: 0.50 }, { r: 74, y0: -17, y1: 47, haze: 0.22 }];
   const pos = [], uv = [], lay = [], idx = [], SEG = 40, ARC = 1.95;     // half arc: ends far behind the side glass
@@ -188,12 +187,14 @@ void main() { vec3 d = normalize(vP - cameraPosition); gl_FragColor = vec4(mix(v
 }
 
 // Paints the school: three strips stacked in one atlas (strip 0 = far, at v 0..1/3).
-function paintTowers(W, H, rnd) {
-  const px = new Uint8Array(W * H * 3 * 4);
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+// Drawn in W x H units; Q = real pixels per unit.
+function paintTowers(W, H, rnd, Q) {
+  const PW = Math.round(W * Q), PH = Math.round(H * Q), px = new Uint8Array(PW * PH * 3 * 4);
+  const cv = document.createElement('canvas'); cv.width = PW; cv.height = PH;
   const g = cv.getContext('2d', { willReadFrequently: true });
-  const wcv = document.createElement('canvas'); wcv.width = W; wcv.height = H;
+  const wcv = document.createElement('canvas'); wcv.width = PW; wcv.height = PH;
   const wg = wcv.getContext('2d', { willReadFrequently: true });
+  g.scale(Q, Q); wg.scale(Q, Q);
   const HALF = 1.95, U = (deg) => (deg * Math.PI / 180 / HALF * 0.5 + 0.5) * W;   // bearing from -z, + = right
 
   for (let k = 0; k < 3; k++) {
@@ -204,7 +205,7 @@ function paintTowers(W, H, rnd) {
     const poly = (pts) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.fill(); };
     const ridge = (base, amp, f, s, trees) => {
       g.beginPath(); g.moveTo(0, H);
-      for (let x = 0; x <= W; x += 1) {
+      for (let x = 0; x <= W; x += 1 / Q) {
         let m = base + amp * (fbm2(x / W * f, s, 5, s) - 0.45) * 2;
         if (trees) m += trees * (0.35 + 0.65 * noise2(x * 0.045, s, 5)) * Math.abs(((x * 0.075 + noise2(x * 0.1, 3, s) * 2) % 1) - 0.5) * 2;
         g.lineTo(x, Y(m));
@@ -275,21 +276,22 @@ function paintTowers(W, H, rnd) {
       tower(-66, 6, 17, 12, { vane: true }); bridge(-65, -46, 1, 8); tower(-45, 4, 9, 8); tower(74, 6, 15, 12); hall(76, 90, 5, 5); tower(-104, 6, 15, 11);
     }
 
-    const A = g.getImageData(0, 0, W, H).data, L = wg.getImageData(0, 0, W, H).data;
-    // distance to the nearest sky pixel above/left/right, up to 10 px, gives the rim
-    const RM = 10, dist = new Uint8Array(W * H).fill(RM);
-    for (let i = 0; i < W * H; i++) if (A[i * 4 + 3] < 128) dist[i] = 0;
-    for (let y = 0; y < H; y++) for (let x = 1; x < W; x++) { const i = y * W + x; dist[i] = Math.min(dist[i], dist[i - 1] + 1); }
-    for (let y = 0; y < H; y++) for (let x = W - 2; x >= 0; x--) { const i = y * W + x; dist[i] = Math.min(dist[i], dist[i + 1] + 1); }
-    for (let y = 1; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; dist[i] = Math.min(dist[i], dist[i - W] + 1); }
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const s = y * W + x, o = ((k * H + (H - 1 - y)) * W + x) * 4, a = A[s * 4 + 3];
+    const A = g.getImageData(0, 0, PW, PH).data, L = wg.getImageData(0, 0, PW, PH).data;
+    // distance to the nearest sky pixel above/left/right, up to 10 units, gives the rim
+    const RM = 10, ST = 1 / Q, dist = new Float32Array(PW * PH).fill(RM);
+    for (let i = 0; i < PW * PH; i++) if (A[i * 4 + 3] < 128) dist[i] = 0;
+    for (let y = 0; y < PH; y++) for (let x = 1, i = y * PW + 1; x < PW; x++, i++) { const d = dist[i - 1] + ST; if (d < dist[i]) dist[i] = d; }
+    for (let y = 0; y < PH; y++) for (let x = PW - 2, i = y * PW + x; x >= 0; x--, i--) { const d = dist[i + 1] + ST; if (d < dist[i]) dist[i] = d; }
+    for (let i = PW; i < PW * PH; i++) { const d = dist[i - PW] + ST; if (d < dist[i]) dist[i] = d; }
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      const s = y * PW + x, a = A[s * 4 + 3]; if (!a) continue;                 // open sky stays zero
+      const o = ((k * PH + (PH - 1 - y)) * PW + x) * 4, X = x * ST, Y = y * ST;
       px[o] = a > 100 ? L[s * 4 + 3] : 0;
-      px[o + 1] = 255 * Math.min(1, 0.25 + 0.75 * noise2(x * 0.16, y * 0.22, 60 + k) * noise2(x * 0.03, y * 0.03, 70 + k) * 1.6);
+      px[o + 1] = 255 * Math.min(1, 0.25 + 0.75 * noise2(X * 0.16, Y * 0.22, 60 + k) * noise2(X * 0.03, Y * 0.03, 70 + k) * 1.6);
       px[o + 2] = dist[s] * 25; px[o + 3] = a;
     }
   }
-  const t = new THREE.DataTexture(px, W, H * 3);
+  const t = new THREE.DataTexture(px, PW, PH * 3);
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4;
   t.needsUpdate = true;
   return t;

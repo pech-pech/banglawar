@@ -170,7 +170,7 @@ if (kind == 1.) {
     vec4 r = textureGrad(uRunes, uvR, dFdx(vec2(v * .078, u)), dFdy(vec2(v * .078, u)));
     float on = smoothstep(cell * .14, cell * .14 + .2, uPull), beat = .85 + .15 * sin(uT * 2.1 - cell * .8);
     diffuseColor.rgb *= 1. - up * max(.8 * r.r, r.g * (.4 + .5 * on));
-    bEm += up * uDim * (arc * r.r * (.75 * beat + 3.2 * on + 3. * uWake) + vec3(.01, .62, .50) * r.g * (.05 + 1.1 * on + uWake));
+    bEm += up * uDim * (arc * vec3(.35, 1., 1.) * r.r * (.75 * beat + 1.0 * on + .8 * uWake) + vec3(.01, .62, .50) * r.g * (.05 + .55 * on + .4 * uWake));
   }
 }
 if (kind == 2.) bEm += diffuseColor.rgb * vM.z * mix(.5, 1.4, vFx.x);`;

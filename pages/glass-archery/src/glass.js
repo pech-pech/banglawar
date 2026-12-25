@@ -82,8 +82,8 @@ function cutDisc(di, rnd) {
 }
 
 /* ---------- painting ---------- */
-function paint(cuts, rnd) {
-  const S = 1024, cv = document.createElement('canvas'); cv.width = cv.height = S * 2;
+function paint(cuts, rnd, S = 1024) {          // S = pixels per disc design
+  const cv = document.createElement('canvas'); cv.width = cv.height = S * 2;
   const g = cv.getContext('2d'), col = new THREE.Color(), hsl = {};
   const css = (hex, dh, ds, dl) => { col.setHex(hex).getHSL(hsl); return col.setHSL((hsl.h + dh + 1) % 1, clamp(hsl.s + ds, 0, 1), clamp(hsl.l + dl, 0, 1)).getStyle(); };
   const path = (p) => { g.beginPath(); p.forEach((q, i) => (i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1]))); };
@@ -159,9 +159,10 @@ function detailTex() { // rg = ream normal, b = streak, a = bubbles
 
 /* ---------- geometry ---------- */
 class Buf {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.a = []; }
+  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; this.a = []; this.low = []; this.sh = []; }   // i: seen from above only, low: also needed from below, sh: shadow stand-in
   v(x, y, z, nx, ny, nz, cx, cy, id, tile, e, kind) { const l = Math.hypot(nx, ny, nz) || 1; this.p.push(x, y, z); this.n.push(nx / l, ny / l, nz / l); this.c.push(cx, cy, tile, id); this.a.push(e, kind); return this.p.length / 3 - 1; }
-  geo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(this.c, 4)); g.setAttribute('aE', new THREE.Float32BufferAttribute(this.a, 2)); g.setIndex(this.i); return g; }
+  geo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('aC', new THREE.Float32BufferAttribute(this.c, 4)); g.setAttribute('aE', new THREE.Float32BufferAttribute(this.a, 2)); const i = this.i, n = i.length, l = this.low, s = this.sh; g.setIndex(new THREE.Uint32BufferAttribute(i.concat(l, s), 1));
+    g.userData.ranges = { main: [0, n + l.length], mirror: [n, l.length], shadow: s.length ? [n + l.length, s.length] : [0, n + l.length] }; return g; }
 }
 // kinds: 0 top, 1 bevel, 2 ground edge under lead, 3 fracture wall, 4 bottom ; +10 when the face edge is a fracture
 function addGlass(B, poly, cc, dome, id, tile, h = HT, bev = 0.02) {
@@ -180,15 +181,15 @@ function addGlass(B, poly, cc, dome, id, tile, h = HT, bev = 0.02) {
     B.i.push(V(cx, cy, h, ...o, 1, cut), V(a[0], a[1], h, ...s, 0, cut), V(b[0], b[1], h, ...t, 0, cut));
     if (cut) {
       const pts = [[a, h], [P, w], [P, -h], [R, -h], [R, w], [b, h]], id0 = pts.map(([q, z]) => V(q[0], q[1], z, nx, ny, 0, z / h, 3));
-      for (let k = 1; k < 5; k++) B.i.push(id0[0], id0[k], id0[k + 1]);
+      for (let k = 1; k < 5; k++) B.low.push(id0[0], id0[k], id0[k + 1]);
     } else {
       const A = V(P[0], P[1], w, nx, ny, 0.75, 0, 1), C = V(R[0], R[1], w, nx, ny, 0.75, 0, 1), F = V(a[0], a[1], h, nx, ny, 0.95, 1, 1), G = V(b[0], b[1], h, nx, ny, 0.95, 1, 1);
       B.i.push(A, C, G, A, G, F);
       const q0 = V(P[0], P[1], w, nx, ny, 0, 1, 2), q1 = V(P[0], P[1], -h, nx, ny, 0, 0, 2), q2 = V(R[0], R[1], -h, nx, ny, 0, 0, 2), q3 = V(R[0], R[1], w, nx, ny, 0, 1, 2);
-      B.i.push(q0, q1, q2, q0, q2, q3);
+      B.low.push(q0, q1, q2, q0, q2, q3);
     }
   }
-  const b0 = poly.map((p) => V(p[0], p[1], -h, 0, 0, -1, .5, 4)); for (let i = 1; i < n - 1; i++) B.i.push(b0[0], b0[i + 1], b0[i]);
+  const b0 = poly.map((p) => V(p[0], p[1], -h, 0, 0, -1, .5, 4)); for (let i = 1; i < n - 1; i++) B.low.push(b0[0], b0[i + 1], b0[i]);
 }
 // bar swept along a polyline; sec = [[side, up]...] ; kind: 0 lead, 1 brass
 function addBar(B, pts, sec, cc, id, tile, kind) {
@@ -198,12 +199,14 @@ function addBar(B, pts, sec, cc, id, tile, kind) {
     for (let k = 0; k < m; k++) { const [s, u] = sec[k], ln = Math.hypot(s * 1.0, u * 0.8) || 1; r.push(B.v(pts[i][0] + nx * s - cx, pts[i][1] + ny * s - cy, u, nx * s / ln, ny * s / ln, u * 0.8 / ln, cx, cy, id, tile, i / (pts.length - 1), kind)); }
     rows.push(r);
   }
-  for (let i = 0; i < rows.length - 1; i++) for (let k = 0; k < m; k++) { const a = rows[i][k], b = rows[i][(k + 1) % m], c = rows[i + 1][(k + 1) % m], d = rows[i + 1][k]; B.i.push(a, b, c, a, c, d); }
+  for (let i = 0; i < rows.length - 1; i++) for (let k = 0; k < m; k++) { const a = rows[i][k], b = rows[i][(k + 1) % m], c = rows[i + 1][(k + 1) % m], d = rows[i + 1][k]; (k < 3 ? B.i : B.low).push(a, b, c, a, c, d); }
+  for (let i = 0; i < rows.length - 1; i++) { const a = rows[i][0], b = rows[i][3], c = rows[i + 1][3], d = rows[i + 1][0]; B.sh.push(a, b, c, a, c, d); }   // a flat ribbon throws the same shadow
   for (const [r, f] of [[rows[0], 1], [rows[rows.length - 1], 0]]) for (let k = 1; k < m - 1; k++) f ? B.i.push(r[0], r[k + 1], r[k]) : B.i.push(r[0], r[k], r[k + 1]);
 }
-function addStand(B, id) { // local z up here is world y (posed with identity quat: x, y up, z)
+function addStand(B0, id) { // local z up here is world y (posed with identity quat: x, y up, z)
   const top = AH - 0.13, prof = [[.0, .0], [.17, .0], [.175, .018], [.12, .035], [.05, .055], [.026, .1], [.017, .2], [.014, .42], [.03, .46], [.034, .485], [.016, .52], [.012, .74], [.02, .8], [.036, .84], [.02, .87], [.0, .88]].map(([r, y]) => [r, y / .88 * top]);
-  const R = 10, V = (x, y, z, a, b, c) => B.v(x, y, z, a, b, c, 0, 0, id, 0, .5, 2);
+  const tri = [], B = { i: tri };
+  const R = 10, V = (x, y, z, a, b, c) => B0.v(x, y, z, a, b, c, 0, 0, id, 0, .5, 2);
   let prev = null;
   prof.forEach(([r, y], j) => { const a = prof[Math.max(0, j - 1)], b = prof[Math.min(prof.length - 1, j + 1)], nr = b[1] - a[1], ny = a[0] - b[0], row = []; for (let i = 0; i <= R; i++) { const t = i / R * TAU, c = Math.cos(t), s = Math.sin(t); row.push(V(r * c, y, r * s, nr * c, ny, nr * s)); } if (prev) for (let i = 0; i < R; i++) B.i.push(prev[i], row[i], row[i + 1], prev[i], row[i + 1], prev[i + 1]); prev = row; });
   for (let l = 0; l < 3; l++) { // cup of three leaves, two sided
@@ -211,6 +214,7 @@ function addStand(B, id) { // local z up here is world y (posed with identity qu
     for (let i = 0; i <= N; i++) { const t = i / N, r = .02 + .19 * Math.sin(t * 1.5), y = top - .035 + .115 * t * t, w = .062 * Math.sin(Math.PI * Math.pow(t, .75)) + .002; rows.push([-1, 0, 1].map((s) => { const x = r, z = s * w, yy = y + Math.abs(s) * w * .35; return [x * Math.cos(a) - z * Math.sin(a), yy, x * Math.sin(a) + z * Math.cos(a), -Math.cos(a) * t * .8 - s * -Math.sin(a) * .4, 1, -Math.sin(a) * t * .8 - s * Math.cos(a) * .4]; })); }
     for (const f of [1, -1]) { const id0 = rows.map((r) => r.map((q) => V(q[0], q[1] - (f < 0 ? .004 : 0), q[2], q[3] * f, q[4] * f, q[5] * f))); for (let i = 0; i < N; i++) for (let k = 0; k < 2; k++) { const a0 = id0[i][k], b0 = id0[i][k + 1], c0 = id0[i + 1][k + 1], d0 = id0[i + 1][k]; f > 0 ? B.i.push(a0, b0, c0, a0, c0, d0) : B.i.push(a0, c0, b0, a0, d0, c0); } }
   }
+  B0.low.push(...tri); B0.sh.push(...tri);
 }
 
 /* ---------- shaders ---------- */
@@ -230,7 +234,7 @@ vec3 applyFog(vec3 c, vec3 p, vec3 o){ return mix(uFogCol,c,exp(-uFogDen*distanc
 export async function createGlass(ctx) {
   const { scene, bus, U, stage } = ctx, tw = (k, d) => { const v = ctx.tw?.(k); return v == null ? d : v; };
   let A = ctx.api?.atmos; if (!A?.ATMOS_GLSL) { try { A = await import('./atmos.js'); } catch (e) { A = null; } }
-  const rnd = mulberry32(40417), cuts = [0, 1, 2, 3].map((i) => cutDisc(i, rnd)), tex = paint(cuts, rnd), detail = detailTex();
+  const rnd = mulberry32(40417), cuts = [0, 1, 2, 3].map((i) => cutDisc(i, rnd)), tex = paint(cuts, rnd, (ctx.tier ?? 2) <= 1 ? 512 : 1024), detail = detailTex();
   U.uGlassTex.value = tex.shared;
 
   /* pieces */
@@ -360,7 +364,7 @@ void main(){
   };
   patch(omat, true);
   const dmat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); patch(dmat, false);
-  const glass = new THREE.Mesh(GB.geo(), gmat), metal = new THREE.Mesh(OB.geo(), omat); metal.customDepthMaterial = dmat; metal.castShadow = true; metal.receiveShadow = true; glass.renderOrder = 5;
+  const glass = new THREE.Mesh(GB.geo(), gmat), metal = new THREE.Mesh(OB.geo(), omat); omat.shadowSide = THREE.DoubleSide; for (const m of [glass, metal]) A?.passRanges?.(m, m.geometry.userData.ranges); metal.customDepthMaterial = dmat; metal.castShadow = true; metal.receiveShadow = true; glass.renderOrder = 5;
   // coloured light that loose shards throw on the wet floor: slides in to meet each shard as it lands
   const cq = { p: [], c: [], i: [] }; for (const p of P) if (p.kind === GLASS) { const b = cq.p.length / 3; for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { cq.p.push(x, y, rad[p.id]); cq.c.push(p.c[0], p.c[1], p.d, p.id); } cq.i.push(b, b + 2, b + 1, b, b + 3, b + 2); }
   const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cq.p, 3)); cg.setAttribute('aC', new THREE.Float32BufferAttribute(cq.c, 4)); cg.setIndex(cq.i);

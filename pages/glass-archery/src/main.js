@@ -53,6 +53,7 @@ async function boot() {
   await load('ui');
   for (const [name, label, share] of MODULES) { bar(label); await frame(); await load(name); done += share; }
 
+  eng.modulesUp();
   const call = (n, fn, ...a) => { try { return api[n]?.[fn]?.(...a); } catch (e) { console.error(`[glass] ${n}.${fn} failed`, e); } };
   if (!staged) call('play', 'newStage', ctx.seed);
   call('play', 'toMenu');

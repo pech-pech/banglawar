@@ -135,7 +135,8 @@ export async function createProps(ctx) {
   const flick = { value: 1 }, slosh = { value: new THREE.Vector3() }, wake = { value: 0 };
   const shared = { pTime: U.uTime, pSunDir: U.uSunDir, pSunCol: U.uSunCol, pSky: U.uSkyCol, pGnd: U.uGndCol, pFlick: flick };
   const group = new THREE.Group(); group.name = 'props'; ctx.scene.add(group);
-  const put = (mesh, { mirror = true, cast = false, receive = true, order = 0 } = {}) => {
+  const put = (mesh, { mirror = false,   // the floor mirror shows drifting books and flames only; the rest stands behind the balustrade
+     cast = false, receive = true, order = 0 } = {}) => {
     if (mirror) mesh.layers.enable(1); mesh.castShadow = cast; mesh.receiveShadow = receive; mesh.renderOrder = order; group.add(mesh); return mesh;
   };
 
@@ -329,8 +330,9 @@ export async function createProps(ctx) {
   // More time is spent on the far side, so the portrait aim view always has some.
   const N_T = 512, track = new Float32Array(N_T * 3);
   {
-    const c = new THREE.CatmullRomCurve3([[5.95, 2.1, 5.2], [5.95, 2.35, 1.5], [5.95, 2.1, -2.5], [5.85, 2.3, -5.9], [4.4, 2.35, -7.35], [1.5, 2.2, -7.4], [-1.6, 2.4, -7.4], [-4.2, 2.25, -7.3], [-5.95, 2.35, -5.6], [-5.95, 2.15, -2], [-5.95, 2.4, 2], [-5.95, 2.1, 5.2],
-      [-6.9, 2.6, 6.6], [-7.8, 3.0, 4.5], [-7.75, 2.9, 0], [-7.75, 3.1, -4.5], [-7.4, 3.3, -8.2], [-4.2, 3.0, -8.75], [-1, 2.8, -8.6], [2.4, 3.05, -8.7], [5.4, 3.3, -8.3], [7.6, 3.1, -6.2], [7.75, 2.9, -2], [7.75, 3.0, 3], [7.0, 2.6, 6.4]].map((a) => V(...a)), true, 'centripetal');
+    // both lanes pass behind and above the watcher flowers as the aim camera sees them: books must never hide those
+    const c = new THREE.CatmullRomCurve3([[7.0, 3.3, 5.2], [7.0, 3.6, 1.5], [7.0, 3.3, -2.5], [6.9, 3.5, -6.6], [5.2, 3.7, -8.4], [1.7, 3.5, -8.5], [-1.8, 3.8, -8.5], [-5.0, 3.6, -8.4], [-6.95, 3.6, -6.4], [-7.0, 3.35, -2], [-7.0, 3.65, 2], [-7.0, 3.3, 5.2],
+      [-7.4, 3.1, 6.6], [-7.9, 2.7, 4.5], [-7.95, 2.6, 0], [-7.9, 2.8, -4.5], [-7.7, 3.9, -8.2], [-4.4, 4.5, -9.2], [-1, 4.3, -9.2], [2.5, 4.6, -9.2], [5.5, 4.5, -9.0], [7.7, 3.6, -7.2], [7.95, 2.6, -2], [7.95, 2.7, 3], [7.4, 3.0, 6.4]].map((a) => V(...a)), true, 'centripetal');
     const K = 1500, acc = [0], pts = [c.getPoint(0)];
     for (let j = 1; j <= K; j++) { const q = c.getPoint(j / K); acc.push(acc[j - 1] + q.distanceTo(pts[j - 1]) * (q.z < -6.2 ? 2 : q.z < -1 ? 1.25 : 1)); pts.push(q); }
     for (let j = 0, k = 0; j < N_T; j++) { const s = acc[K] * j / N_T; while (acc[k + 1] < s) k++; const f = (s - acc[k]) / (acc[k + 1] - acc[k]); pts[k].clone().lerp(pts[k + 1], f).toArray(track, j * 3); }
@@ -390,7 +392,7 @@ export async function createProps(ctx) {
         else { bool face=vQ.x>=0.; vec3 t=face?texture2D(pPage,vQ).rgb:vec3(.8,.68,.46)*(.7+.3*step(.5,fract(vQ.y*2.6))); pc=t; pr=.9; float ink=face?smoothstep(.55,.2,t.g):0.;
           float gut=face?smoothstep(.0,.13,abs(vQ.x-.5)):1.; pc*=.45+.55*gut; float wave=.5+.5*sin(vPo.z*16.-pTime*3.);
           pe=pc*vec3(1.,.74,.42)*(.30+.34*vG)+ink*vec3(.10,.85,.75)*(.12+1.6*vG*wave); }` });
-    tomes = new THREE.InstancedMesh(g, mat, NB); tomes.instanceMatrix.setUsage(THREE.DynamicDrawUsage); tomes.frustumCulled = false; put(tomes, { cast: true });
+    tomes = new THREE.InstancedMesh(g, mat, NB); tomes.instanceMatrix.setUsage(THREE.DynamicDrawUsage); tomes.frustumCulled = false; put(tomes, { cast: true, mirror: true });
   }
 
   // ---- winged candle cups + every flame -------------------------------------------------------------------------------------
@@ -424,7 +426,7 @@ export async function createProps(ctx) {
           vec3 c=mix(vec3(2.6,.72,.10),vec3(5.2,3.3,1.25),smoothstep(w,w*.1,abs(b))*smoothstep(1.,.25,h))*f; c+=vec3(.05,.16,.9)*f*smoothstep(.22,-.05,h);
           float r=length(vQ-vX.xy*H*.45),halo=max(0.,1.-r/.92); halo*=halo; c+=vec3(1.,.46,.13)*life*(halo*halo*.34+.020/(r*r*8.+.05)*halo);
           gl_FragColor=vec4(c*pFlick*smoothstep(0.,.12,life),1.); }` }), NF);
-    flames.frustumCulled = false; put(flames, { receive: false, order: 10 });
+    flames.frustumCulled = false; put(flames, { receive: false, order: 10, mirror: true });
   }
 
   // ---- sky globe ---------------------------------------------------------------------------------------------------------------
@@ -440,9 +442,9 @@ export async function createProps(ctx) {
     ball.setAttribute('aCol', fill([0.018, 0.035, 0.13])); ball.setAttribute('aM', fill([0.22, 0, 0]));
     const vary = 'varying vec2 vQ;', bm = hard('ball', { uniforms: { pStar: { value: star }, pWake: wake }, vHead: vary, vBody: 'vQ=uv;', fHead: `uniform sampler2D pStar; uniform float pWake; ${vary}`,
       fBody: 'vec3 st=texture2D(pStar,vQ).rgb; float neb=pN(vPo*5.+3.)*pN(vPo*11.); pc+=vec3(.10,.03,.16)*neb; pe=st*(1.3+pWake*1.4)*(.75+.35*sin(pTime*2.+vQ.x*70.+vQ.y*40.))+vec3(.05,.10,.26)*(.35+neb);' });
-    const b = new THREE.Mesh(ball, bm); b.layers.enable(1); globe.add(b); rings.push(b);
+    const b = new THREE.Mesh(ball, bm); globe.add(b); rings.push(b);
     const GL = [V(0, 0, 0)];
-    const mk = (build) => { const k = new Kit(GL); build(k); const m = new THREE.Mesh(k.build(), hardM); m.layers.enable(1); globe.add(m); rings.push(m); };
+    const mk = (build) => { const k = new Kit(GL); build(k); const m = new THREE.Mesh(k.build(), hardM); globe.add(m); rings.push(m); };
     mk((k) => { k.add(ringGeo(0.72, 0.07, 0.035, 56), null, BRASS, 0.22, 1); for (let j = 0; j < 24; j++) k.add(bar(0.05, 0.02, 0.012, 0.003), M(cos(j * TAU / 24) * 0.72, 0.024, sin(j * TAU / 24) * 0.72, 0, -j * TAU / 24, 0), IRON, 0.4, 1); for (const s of [-1, 1]) k.add(lathe([[0.016, 0], [0.016, 0.2], [0.04, 0.22], [0, 0.3]], 6), M(s * 0.55, 0, 0, 0, 0, -s * PI / 2), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.075, 10, 8), M(0, 0, 0.72), lin(0xe06a4a), 0.25, 0.3); });
     mk((k) => { k.add(ringGeo(0.88, 0.05, 0.07, 60), null, BRASS, 0.22, 1); k.add(new THREE.SphereGeometry(0.1, 12, 8), M(0.88, 0, 0), lin(0x5fd0b8), 0.25, 0.2); k.add(ringGeo(0.15, 0.03, 0.01, 18), M(0.88, 0, 0, 0.5), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.055, 10, 8), M(-0.5, 0, 0.724), WAX, 0.3, 0.2);
       for (let j = 0; j < 8; j++) k.add(petal(0.13, 0.03, 0.02, 2), M(cos(j * TAU / 8 + 0.4) * 0.9, 0, sin(j * TAU / 8 + 0.4) * 0.9, 0, -j * TAU / 8 - 0.4, 0), BRASS, 0.3, 1); });

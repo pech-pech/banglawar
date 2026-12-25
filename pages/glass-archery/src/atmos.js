@@ -236,6 +236,18 @@ function inject(shader, o) {
   shader.fragmentShader = f; shader.vertexShader = v;
 }
 
+/**
+ * One mesh, three index ranges [start, count]: what the eye sees, what the low mirror pass needs, what casts the shadow.
+ * Cheap stand-ins sit in the same buffer, so they add no draw call.
+ */
+export function passRanges(mesh, { main, mirror = main, shadow = main }) {
+  const g = mesh.geometry, use = (r) => g.setDrawRange(r[0], r[1]);
+  use(main);
+  mesh.onBeforeRender = (r, s, cam) => use(cam.layers.mask === 2 ? mirror : main);   // the mirror camera sees layer 1 only
+  mesh.onBeforeShadow = () => use(shadow);
+  mesh.onAfterShadow = () => use(main);
+}
+
 const done = new WeakSet();
 /**
  * Patch a built-in material (Standard, Physical, Lambert, Phong, Toon; Basic and Points get fog only). Returns the material.

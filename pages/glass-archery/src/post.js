@@ -53,7 +53,7 @@ const FILM = HEAD + COC + /* glsl */`
 uniform sampler2D uTex, uBloom, uVol, uDof;
 uniform vec4 uDisc[4], uDiscX[4], uDiscY[4];
 uniform mat4 uCamW; uniform vec3 uCam; uniform vec2 uRes, uVolRes, uCtr;
-uniform float uBloomK, uVolOn, uSlow, uExp, uSeed, uAspect;
+uniform float uBloomK, uVolOn, uSlow, uExp, uSeed, uAspect, uLow;
 vec3 shafts(float z){                                                                  // depth-aware upsample
   vec2 p = vUv * uVolRes - .5, f = fract(p); ivec2 b = ivec2(floor(p)), m = ivec2(uVolRes) - 1; vec3 s = vec3(0.); float w = 0.;
   for (int i = 0; i < 4; i++) { ivec2 k = ivec2(i & 1, i >> 1); vec4 t = texelFetch(uVol, clamp(b + k, ivec2(0), m), 0);
@@ -78,7 +78,7 @@ void main(){
   vec2 e = vUv - .5; float r2 = dot(e * vec2(min(uAspect, 1.), min(1. / uAspect, 1.)), e * vec2(min(uAspect, 1.), min(1. / uAspect, 1.))) * 4.;
   vec3 c = safe(textureLod(uTex, vUv, 0.).rgb); float disc = 0.;
   if (uSlow > .01) {                                                                   // slow motion: soft zoom blur and a hair of colour split at the rim
-    vec2 d = vUv - uCtr; float k = smoothstep(.12, .75, length(d * vec2(uAspect, 1.) / max(uAspect, 1.))) * uSlow; d *= -.05 * k; vec3 s = c, w = vec3(1.);
+    vec2 d = vUv - uCtr; float k = smoothstep(.12, .75, length(d * vec2(uAspect, 1.) / max(uAspect, 1.))) * uSlow; d *= -.022 * k; vec3 s = c, w = vec3(1.);
     float j = hash(gl_FragCoord.xy) * .8;
     for (int i = 1; i <= 6; i++) { float t = (float(i) - j) / 6.; vec3 g = vec3(1.25 - t, .75, .25 + t); s += safe(textureLod(uTex, vUv + d * t, 0.).rgb) * g; w += g; }
     c = s / w;
@@ -94,6 +94,8 @@ void main(){
   }
   if (uBloomK > 0.) c += safe(textureLod(uBloom, vUv, 0.).rgb) * uBloomK * (1. - .5 * disc);
   c *= uExp * (1. - .34 * smoothstep(.25, 1.7, r2));
+  // low and into the sun: deepen round a mid pivot, so dusk stone stays dark behind the glass
+  if (uLow > 0.) c *= pow(max(lum(c), 1e-4) / .5, uLow * .32) * (1. - .08 * uLow);
   // grade: teal-violet shade, amber light
   float l = lum(c), sh = 1. - smoothstep(0., .42, l), hl = smoothstep(.45, 1.8, l);
   c *= mix(vec3(1.), vec3(.66, .72, .98), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(1.05, 1.0, .92), hl);
@@ -163,7 +165,7 @@ export function createPost(ctx) {
   const film = mat(FILM, { uTex: zero(), uBloom: zero(), uDof: zero(), uVol, uVolOn, uDepth, uProjInv, uFocus,
     uDisc: U?.uDisc || v4s(), uDiscX: U?.uDiscX || v4s(), uDiscY: U?.uDiscY || v4s(), uCamW: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
     uRes: { value: V2() }, uVolRes: { value: new THREE.Vector2(1, 1) }, uCtr: { value: new THREE.Vector2(0.5, 0.5) },
-    uBloomK: { value: 0 }, uSlow: { value: 0 }, uExp: { value: 1.0 }, uSeed: { value: 0 }, uAspect: { value: 1 } });
+    uBloomK: { value: 0 }, uSlow: { value: 0 }, uExp: { value: 1.0 }, uSeed: { value: 0 }, uAspect: { value: 1 }, uLow: { value: 0 } });
 
   // A 1x1 stand-in, so no sampler is ever unbound (some mobile drivers warn or read junk)
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true;
@@ -225,6 +227,7 @@ export function createPost(ctx) {
         const f = film.uniforms, depth = main.depthTexture || null;
         uDepth.value = depth || black; uProjInv.value.copy(cam.projectionMatrixInverse);
         f.uCamW.value.copy(cam.matrixWorld); f.uCam.value.setFromMatrixPosition(cam.matrixWorld);
+        cam.getWorldDirection(v3); { const y = f.uCam.value.y, t = THREE.MathUtils.smoothstep(y, 3.5, 9); f.uLow.value = U?.uSunDir ? (1 - t) * THREE.MathUtils.clamp(0.35 + v3.dot(U.uSunDir.value), 0, 1) : 0; }
         let vol = null;
         if (api.volReady && depth && ctx.api?.vol?.render) try { vol = ctx.api.vol.render(depth, W, H); } catch (e) { volBad = true; console.error('[glass] vol off', e); }
         uVol.value = vol?.texture || black; uVolOn.value = vol ? 1 : 0; if (vol) f.uVolRes.value.set(vol.w, vol.h);

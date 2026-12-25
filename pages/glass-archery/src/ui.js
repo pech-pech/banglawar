@@ -453,6 +453,7 @@ export function createUI(ctx) {
   return {
     progress, pop, drag, show, hide, error, setHud, save,
     screen: () => current,
+    overlay: () => current === 'settings' || current === 'how',
     report,
     update() {
       if (!audioSeen && api().audio) applyAudio();

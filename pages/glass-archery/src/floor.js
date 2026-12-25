@@ -227,8 +227,8 @@ void main(){
 }`;
 
 /* ---------- painted once ---------- */
-function inlayCanvas() {
-  const S = 2048, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
+function inlayCanvas(S) {
+  const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d');
   g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.translate(S / 2, S / 2); const m = S / INLAY; g.scale(m, m);
   g.strokeStyle = g.fillStyle = '#fff'; g.lineCap = 'round'; g.lineJoin = 'round';
   const ring = (r, w) => { g.lineWidth = w; g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke(); };
@@ -266,9 +266,10 @@ function tileTexture() {                                              // rg = st
   for (const [n, a] of [[16, .4], [32, .5], [64, .6], [128, .55]]) { const l = Float32Array.from({ length: n * n }, () => r()); const k = n / S;
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const X = x * k, Y = y * k, i = X | 0, j = Y | 0; let u = X - i, v = Y - j; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v); const i1 = (i + 1) % n, j1 = (j + 1) % n;
       g[y * S + x] += a / (n / 16) * ((l[j * n + i] * (1 - u) + l[j * n + i1] * u) * (1 - v) + (l[j1 * n + i] * (1 - u) + l[j1 * n + i1] * u) * v); } }
-  const W = Array.from({ length: 22 }, () => { const a = r() * 6.283, f = 2 + r() * r() * 13; const kx = Math.round(Math.cos(a) * f), ky = Math.round(Math.sin(a) * f); return [kx, ky, r() * 6.283, 1 / Math.max(1, Math.hypot(kx, ky)) ** .75]; });
+  const W = Array.from({ length: 22 }, () => { const a = r() * 6.283, f = 2 + r() * r() * 13; const kx = Math.round(Math.cos(a) * f), ky = Math.round(Math.sin(a) * f); const ph = r() * 6.283, l = Math.hypot(kx, ky), am = 1 / Math.max(1, l) ** .75; return { kx, ky, c: Math.cos(ph) * am, s: Math.sin(ph) * am, ux: kx / (l || 1), uy: ky / (l || 1) }; });
+  const cs = new Float32Array(S), sn = new Float32Array(S); for (let i = 0; i < S; i++) { cs[i] = Math.cos(i / S * 2 * Math.PI); sn[i] = Math.sin(i / S * 2 * Math.PI); }   // whole waves per tile: a table is enough
   const q = (v) => Math.max(0, Math.min(255, Math.round((v * .5 + .5) * 255)));
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let a = 0, b = 0; for (const [kx, ky, ph, am] of W) { const c = Math.cos((kx * x + ky * y) / S * 6.28318 + ph) * am, l = Math.hypot(kx, ky) || 1; a += c * kx / l; b += c * ky / l; }
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { let a = 0, b = 0; for (const w of W) { const xi = (w.kx * x % S + S) % S, yi = (w.ky * y % S + S) % S, c = w.c * (cs[xi] * cs[yi] - sn[xi] * sn[yi]) - w.s * (sn[xi] * cs[yi] + cs[xi] * sn[yi]); a += c * w.ux; b += c * w.uy; }
     const at = (X, Y) => g[((Y + S) % S) * S + (X + S) % S];
     d.set([q((at(x - 1, y) - at(x + 1, y)) * 4), q((at(x, y - 1) - at(x, y + 1)) * 4), q(a * .45), q(b * .45)], 4 * (y * S + x)); }
   const t = new THREE.DataTexture(d, S, S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t;
@@ -276,7 +277,7 @@ function tileTexture() {                                              // rg = st
 
 export function createFloor(ctx) {
   const { renderer, scene, U } = ctx;
-  const res = ctx.tier === 0 ? 1024 : 2048;
+  const res = ctx.tier <= 1 ? 1024 : 2048;
 
   /* bake */
   const quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
@@ -285,7 +286,7 @@ export function createFloor(ctx) {
   const bakeRT = () => new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
     wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
   const hRT = new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  const aRT = bakeRT(), nRT = bakeRT(), inlay = inlayCanvas();
+  const aRT = bakeRT(), nRT = bakeRT(), inlay = inlayCanvas(res);
   const bm = (fragmentShader, uniforms) => new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
   const mh = bm(BAKE_H, { tInlay: { value: inlay } }), ma = bm(BAKE_A, { tH: { value: hRT.texture }, uPx: { value: 1 / res }, uOut: { value: 0 } });
   const sa = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;

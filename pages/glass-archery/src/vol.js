@@ -23,7 +23,7 @@ const float ZW = ${f(ROOM.z0)};
 float lum(vec3 c){ return dot(c, vec3(.2126, .7152, .0722)); }
 vec3 vivid(vec3 c, float k){ return max(mix(vec3(lum(c)), c, k), 0.); }
 // Looking toward the sun flares, but a broad floor keeps the shafts alive from the high aim camera.
-float phase(float c){ c = max(c, 0.); return .72 + 1.0 * c * c + 1.3 * pow(c, 14.); }
+float phase(float c){ c = max(c, 0.); return .72 + .45 * c * c + .55 * pow(c, 14.); }
 void clipSlab(float a, float b, float lo, float hi, inout float t0, inout float t1){
   if (abs(b) < 1e-5) b = b < 0. ? -1e-5 : 1e-5;
   float ta = (lo - a) / b, tb = (hi - a) / b;
@@ -92,9 +92,9 @@ void main(){
       vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
       acc += vivid(s.rgb, 2.9) * s.a * den;
     }
-    acc *= dt * .0165 * ph * mix(1., 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
+    acc *= dt * .0165 * ph * mix(2.1, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
     float la = lum(acc * sunW);
-    sum += acc * sunW * la / (la + .11);                         // toe: thin haze falls to black, only real shafts remain
+    sum += acc * sunW * la / (la + mix(.2, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
   }
 
   // 2. one coloured beam per standing disc: exact interval, so thin beams never fall between march steps
@@ -124,9 +124,9 @@ void main(){
     sum += uPuffCol[i] * (blob(ro, rd, uPuff[i].xyz, 1.7 - .9 * uPuff[i].w, tm, -.25) * uPuff[i].w * (.3 + 1.4 * n) * .1 * uDust * min(ph, 1.));   // cut < 0: a halo behind the shards, never over them
     }
   for (int i = 0; i < 8; i++) { float r = uGlow[i].w * .22; if (uGlow[i].y < -50. || r <= 0.) continue;
-    sum += uGlowCol[i] * blob(ro, rd, uGlow[i].xyz, r, tm, 1.) * .035; }
+    sum += uGlowCol[i] * blob(ro, rd, uGlow[i].xyz, r, tm, 1.) * .012; }
 
-  sum *= uRays; sum = sum / (1. + lum(sum) * .9);              // soft shoulder, long low rays must not white out
+  sum *= uRays; sum = sum / (1. + lum(sum) * 1.4);              // soft shoulder, long low rays must not white out
   if (!(lum(sum) >= 0. && lum(sum) < 1e3)) sum = vec3(0.);
   o = vec4(sum, min(z, 500.));
 }`;

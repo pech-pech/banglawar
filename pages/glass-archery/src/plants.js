@@ -311,7 +311,7 @@ export async function createPlants(ctx) {
       vec3 c=vgShade(a,N,vP,thin,vAo,gl)+e;
       gl_FragColor=vec4(applyFog(c,vP,cameraPosition),1.);
     }`);
-  const watchers = add(new THREE.Mesh(wgeo, wmat), true);
+  const watchers = add(new THREE.Mesh(wgeo, wmat));
   const place = [];
   for (const x of [-5, -3, -1.05, 1.05, 3, 5]) place.push([x, -7.45, 0, 1]);
   for (const z of [-4.9, -2.5, .2, 3.4]) for (const s of [-1, 1]) place.push([s * 6.2, z, -s, 0]);
@@ -370,7 +370,7 @@ export async function createPlants(ctx) {
       vP=c+(sd*position.x+n*position.y+o*position.z)*s; vN=n; vI=vec4(iL.x,0.,iR.z,1.);
       gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
     }`, tfs, {}, tU);
-  const tubes = add(new THREE.Mesh(tgeo, tubeMat), true);
+  const tubes = add(new THREE.Mesh(tgeo, tubeMat));
   const LS = 6, LV = 9, lgeo = new THREE.InstancedBufferGeometry(), nl = 8 * LS + (ROWS - 8) * LV;
   { const src = build(ivy); lgeo.setAttribute('position', src.getAttribute('position')); lgeo.setIndex(src.getIndex());
     const a = new Float32Array(nl * 4), b = new Float32Array(nl * 4); let q = 0;
@@ -379,7 +379,7 @@ export async function createPlants(ctx) {
       b.set([(i + .5 + rnd() * .4) / n * .93, i % 2 ? 1 : -1, r < 8 ? .11 + rnd() * .05 : (rowAttr[r * 4 + 2] === 1 ? .24 : .19) * (.8 + rnd() * .5), rnd() * TAU], q * 4);
     }
     lgeo.setAttribute('iR', new THREE.InstancedBufferAttribute(a, 4)); lgeo.setAttribute('iL', new THREE.InstancedBufferAttribute(b, 4)); }
-  const tleaves = add(new THREE.Mesh(lgeo, leafMatT), true);
+  const tleaves = add(new THREE.Mesh(lgeo, leafMatT));
 
   function layCurves() {
     const st = ctx.stage; if (!st) return; const r2 = mulberry32((st.seed | 0) ^ 0x7e2d), R = st.R || .93, ct = Math.cos(DISC_TILT), sT = Math.sin(DISC_TILT);

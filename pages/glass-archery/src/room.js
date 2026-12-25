@@ -145,8 +145,8 @@ function paintWindows(W, aniso) {
   });
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = aniso; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t;
 }
-function stoneTextures() { // 3 m tile, 6 courses of worn ashlar: colour + normal, roughness in colour alpha is not needed
-  const S = 512, h = new Float32Array(S * S), col = new Uint8Array(S * S * 4), nor = new Uint8Array(S * S * 4), rnd = mulberry32(99), rows = 6, cols = 4;
+function stoneTextures(S) { // 3 m tile, 6 courses of worn ashlar: colour + normal, roughness in colour alpha is not needed
+  const h = new Float32Array(S * S), col = new Uint8Array(S * S * 4), nor = new Uint8Array(S * S * 4), rnd = mulberry32(99), rows = 6, cols = 4;
   const tone = Array.from({ length: rows * cols }, () => rnd()), off = Array.from({ length: rows }, (_, r) => (r % 2) * .5 + rnd() * .25);
   const wrapN = (x, y, f, s) => { // tileable value noise via blend at the seam
     const u = x / S * f, v = y / S * f, bx = smooth(.86, 1, x / S), by = smooth(.86, 1, y / S), a = noise2(u, v, s), b = noise2(u - f, v, s), c = noise2(u, v - f, s), d = noise2(u - f, v - f, s); return (a + (b - a) * bx) * (1 - by) + (c + (d - c) * bx) * by; };
@@ -224,7 +224,7 @@ export function createRoom(ctx) {
     uRune: { value: new Float32Array(NRUNE) }, uOver: { value: 1 }, uPull: { value: 0 },
   };
   U.uWinTex.value = paintWindows(1024, aniso);
-  const winHi = paintWindows(2048, aniso);
+  const winHi = ctx.tier === 0 ? U.uWinTex.value : paintWindows(2048, aniso);
   const room = new THREE.Group(); room.name = 'room'; const overhead = new THREE.Group(); overhead.name = 'overhead'; room.add(overhead); scene.add(room);
 
   /* materials */
@@ -245,7 +245,7 @@ export function createRoom(ctx) {
     const ck = mat.customProgramCacheKey; mat.customProgramCacheKey = function () { return 'room-' + key + '|' + ck.call(this); };
     return mat;
   };
-  const [stC, stN] = stoneTextures();
+  const [stC, stN] = stoneTextures(ctx.tier === 0 ? 256 : 512);
   const stoneMat = patch(new THREE.MeshStandardMaterial({ map: stC, normalMap: stN, normalScale: new THREE.Vector2(.9, .9), vertexColors: true, roughness: .86, metalness: 0 }), 'stone', /* glsl */`
     float farK=smoothstep(-8.6,-10.2,vRoomP.z); vec2 wuv=vec2((vRoomP.x+10.5)/21.,vRoomP.y/13.);
     vec4 wb=textureLod(uWinTexR,wuv,5.2), wc=textureLod(uWinTexR,wuv,6.6);   // light bleeding round the windows
@@ -265,12 +265,12 @@ export function createRoom(ctx) {
   const add = (geo, mat, o = {}) => { geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.castShadow = !!o.cast; m.receiveShadow = !!o.recv; m.renderOrder = o.order || 0; if (o.mirror) m.layers.enable(1); (o.parent || room).add(m); m.matrixAutoUpdate = !!o.move; m.updateMatrix(); return m; };
 
   /* ---- far wall ---- */
-  const S = new Build(), M = new Build(), K = new Build(), B = new Build(), O = new Build(); // stone far, metal walls, stone sides, balustrade metal, overhead metal
+  const S = new Build(), M = new Build(), K = new Build(), B = new Build(), O = new Build(), W = new Build(), C = new Build(); // W: flat wall for the mirror only, C: plain boxes that cast the balustrade's shadow; stone far, metal walls, stone sides, balustrade metal, overhead metal
   {
     const sh = new THREE.Shape([[-10.7, -.1], [10.7, -.1], [10.7, 9.1], [0, 13.2], [-10.7, 9.1]].map((p) => new THREE.Vector2(...p)));
     const hole = (pts) => sh.holes.push(new THREE.Path(pts.map((p) => new THREE.Vector2(p[0], p[1]))));
     hole(circle(WIN.rose.x, WIN.rose.y, 0, WIN.rose.r, 56)); OPEN.forEach((o) => hole(arch(o.x, o.w / 2, o.y0, o.y1, o.H, 9)));
-    S.at(0, 0, Z0 - .7); S.geo(new THREE.ExtrudeGeometry(sh, { depth: .7, bevelEnabled: false }), STONE);
+    S.at(0, 0, Z0 - .7); S.geo(new THREE.ExtrudeGeometry(sh, { depth: .7, bevelEnabled: false }), STONE); W.at(0, 0, Z0); W.geo(new THREE.ShapeGeometry(sh), STONE);
     const z = Z0, F = [0, 0, 1], R = WIN.rose, zt = Z0 - .42; S.at();
     // rose: deep stepped rim, then tracery
     S.sweep(circle(R.x, R.y, z, R.r + .16, 56), F, mould(.19, .24), true, STONE); S.sweep(circle(R.x, R.y, z - .2, R.r - .02, 56), F, poly(.09, 6), true, STONE_D);
@@ -389,7 +389,8 @@ export function createRoom(ctx) {
     B.box(0, .3, zc, .93, .05, .08, BRASS_D, .012); B.box(0, .83, zc - .02, .93, .045, .08, IRON, .012); B.box(0, 1.3, zc + .08, .93, .04, .07, IRON, .012);
     B.sweep([[-.5, WALL_H - .04, zc], [.5, WALL_H - .04, zc]], F, [[-.035, -.07], [-.045, 0], [-.035, .07], [.015, .09], [.045, .05], [.055, 0], [.045, -.05], [.015, -.09]], false, BRASS); // hand rail
     B.sweep(circle(0, 1.485, zc, .135, 12), F, poly(.014, 3), true, BRASS); for (const s of [-1, 1]) B.sweep([[s * .14, 1.485, zc], [s * .24, 1.6, zc], [s * .36, 1.58, zc], [s * .4, 1.47, zc], [s * .33, 1.4, zc], [s * .27, 1.45, zc], [s * .3, 1.5, zc]], F, poly(.012, 3), false, BRASS_D);
-    B.at(x, 0, z, ry); mtx.makeRotationX(TILT).setPosition(0, AH + .02, .14); B.m.multiply(mtx); B.box(0, 0, 0, .86, .46, .05, BRONZE, .014); // plate, leaning back
+    C.at(x, 0, z, ry); C.box(-.5, .92, zc, .08, 1.84, .1, IRON, 0); C.box(0, WALL_H - .02, zc, 1, .1, .16, IRON, 0); for (const y of [.3, .83, 1.3]) C.box(0, y, zc, .93, .05, .08, IRON, 0); C.box(0, 1.485, zc, .2, .22, .02, IRON, 0);
+    B.at(x, 0, z, ry); mtx.makeRotationX(TILT).setPosition(0, AH + .02, .14); B.m.multiply(mtx); B.box(0, 0, 0, .86, .46, .05, BRONZE, .014); C.m.multiply(mtx); C.box(0, 0, 0, .88, .46, .05, IRON, 0); // plate, leaning back
     for (const s of [-1, 1]) { B.box(0, s * .215, -.032, .88, .026, .02, BRASS, .006); B.box(s * .425, 0, -.032, .026, .43, .02, BRASS, .006); B.box(s * .36, 0, -.03, .05, .05, .015, BRASS, .012); }
     let gl; do gl = runeRnd() * GLYPHS.length | 0; while (gl === lastG); lastG = gl;
     const base = [[1, -1], [-1, -1], [-1, 1], [1, -1], [-1, 1], [1, 1]]; for (const [a, c] of base) { vv.set(a * .41, c * .205, -.0285).applyMatrix4(B.m); RU.p.push(vv.x, vv.y, vv.z); RU.u.push(-a, c, gl % 8, gl / 8 | 0); RU.id.push(id); vv.set(0, 0, -1).transformDirection(B.m); RU.n.push(vv.x, vv.y, vv.z); }
@@ -398,13 +399,14 @@ export function createRoom(ctx) {
     pane(G, at(.565), U1, [0, 1, 0], .92, .5, 1, 40 + id); pane(G, at(1.485), U1, [0, 1, 0], .92, .32, 1, 90 + id);
   });
   for (const [x, z] of [[-5.2, -6.7], [5.2, -6.7], [-5.2, 6.62], [5.2, 6.62]]) { // newels
-    K.at(); K.box(x, .2, z, .5, .4, .5, STONE, .06); B.at(); B.box(x, .95, z, .2, 1.5, .2, IRON, .04); for (const y of [.5, 1.05, 1.6]) B.box(x, y, z, .25, .07, .25, BRASS, .02);
+    K.at(); K.box(x, .2, z, .5, .4, .5, STONE, .06); C.at(); C.box(x, 1.1, z, .22, 2.2, .22, IRON, 0); B.at(); B.box(x, .95, z, .2, 1.5, .2, IRON, .04); for (const y of [.5, 1.05, 1.6]) B.box(x, y, z, .25, .07, .25, BRASS, .02);
     B.lathe([[.17, 1.7], [.19, 1.76], [.07, 1.83], [.1, 1.9], [.15, 2.0], [.14, 2.1], [.06, 2.24], [.03, 2.34], [0, 2.4]], x, z, 10, BRASS);
   }
   B.at(); B.bar([-5.1, AH, 6.56], [5.1, AH, 6.56], .032, BRASS, 8); B.bar([-5.1, AH - .14, 6.56], [5.1, AH - .14, 6.56], .012, BRASS_D, 5); // near rail
   for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) { B.lathe([[.07, 0], [.07, .04], [.025, .09], [.018, .5], [.032, .53], [.018, .56], [.018, AH - .1], [.04, AH - .03], [0, AH]], x, 6.56, 7, BRASS_D); }
 
-  add(S.done(), stoneMat, { mirror: true }); add(K.done(), stoneMat, { recv: true }); add(M.done(), metalMat); add(B.done(), metalMat, { mirror: true, cast: true }); add(O.done(), overMat, { parent: overhead });
+  C.at(); C.box(0, AH, 6.56, 10.2, .06, .06, IRON, 0); C.box(0, AH - .14, 6.56, 10.2, .025, .025, IRON, 0); for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) C.box(x, AH / 2, 6.56, .045, AH, .045, IRON, 0);
+  add(S.done(), stoneMat); add(W.done(), stoneMat).layers.set(1); add(K.done(), stoneMat, { recv: true }); add(M.done(), metalMat); { const n = B.i.length, o = B.p.length / 3; B.p.push(...C.p); B.n.push(...C.n); B.u.push(...C.u); B.c.push(...C.c); for (const i of C.i) B.i.push(i + o); const m = add(B.done(), metalMat, { mirror: true, cast: true }); A?.passRanges?.(m, { main: [0, n], shadow: [n, C.i.length] }); } add(O.done(), overMat, { parent: overhead });
 
   /* ---- glass shaders ---- */
   const base = { uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uSkyCol: U.uSkyCol, ...own };

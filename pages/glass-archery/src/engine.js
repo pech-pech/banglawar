@@ -251,9 +251,12 @@ export function createEngine(THREE, canvas, query) {
     ctx.focus.lerp(focusTo, 1 - Math.exp(-dt * 8));
     for (let i = 0; i < ORDER.length; i++) guard(ORDER[i], 'update', dt);
   }
+  /** Settings or How opened over a live shot: the world holds its breath, the picture stays live. */
+  const paused = () => { const s = ctx.state; return (s === 'flight' || s === 'regrow') && !!api.ui?.overlay?.(); };
   function advance(rdt) {
     rdt = Math.min(0.05, rdt);
     if (sizeDirty) sizeAll();
+    if (paused()) return;
     ctx.scale = ctx.reduced ? Math.max(1, ctx.timeScale) : easeScale(ctx.scale, ctx.timeScale, rdt);
     const dt = rdt * ctx.scale, n = Math.min(8, Math.max(1, Math.ceil(dt / 0.05 - 1e-6)));  // fast-forward in safe slices
     for (let i = 0; i < n; i++) tick(Math.min(0.05, dt / n), rdt / n);
@@ -303,7 +306,7 @@ export function createEngine(THREE, canvas, query) {
 
   function start(displayMs) {
     if (displayMs > 0) { cadence = displayMs; gov.setCadence(cadence); }
-    running = true; test.ready = true; kick();
+    running = true; test.booted = test.ready = true; bootDone(); kick();
   }
 
   /** Compile every program for the kind of target post.js draws into, so nothing hitches on first sight. */
@@ -376,19 +379,25 @@ export function createEngine(THREE, canvas, query) {
     },
     regrow() { ui('hide'); play('toAim'); play('newStage', ctx.seed); ui('show', 'hud'); run(Math.round(get('regrow') * 0.45 * 60)); },
   };
+  let bootDone, builtDone;
+  const boot = new Promise((r) => { bootDone = r; }), built = new Promise((r) => { builtDone = r; });
+  const whenUp = (fn) => (test.booted ? fn() : boot.then(fn));     // answers at once when up, else a promise
   const test = {
-    ready: false, ctx, states: () => STATES.slice(),
+    /** A promise until every module stands (then true). Shaders may still be warming: goto, step and seed wait for that. */
+    ready: built.then(() => true), booted: false, ctx, states: () => STATES.slice(),
     /** Fixed 1/60 s frames, only the last is drawn. Leaves the loop frozen. */
-    step(n = 1) { freeze(); run(n); draw(F); return ctx.state; },
+    step(n = 1) { return whenUp(() => { freeze(); run(n); draw(F); return ctx.state; }); },
     goto(name) {
       if (!scenes[name]) throw new Error('unknown state ' + name);
-      freeze();
-      if (fakeDrag) { pointer('pointercancel', ...fakeDrag); fakeDrag = null; }
-      shots = 0; ctx.time = (Math.floor(ctx.time / 100) + 1) * 100;   // same clock phase on every run
-      scenes[name](); draw(F); draw(F);                            // twice: mirror and history buffers settle
-      return ctx.state;
+      return whenUp(() => {
+        freeze();
+        if (fakeDrag) { pointer('pointercancel', ...fakeDrag); fakeDrag = null; }
+        shots = 0; ctx.time = (Math.floor(ctx.time / 100) + 1) * 100;   // same clock phase on every run
+        scenes[name](); draw(F); draw(F);                            // twice: mirror and history buffers settle
+        return ctx.state;
+      });
     },
-    seed(n) { ctx.seed = n >>> 0; play('newStage', ctx.seed); if (frozen) test.step(1); return ctx.stage.seed; },
+    seed(n) { return whenUp(() => { ctx.seed = n >>> 0; play('newStage', ctx.seed); if (frozen) test.step(1); return ctx.stage.seed; }); },
     /** Let the live loop go on after step/goto. */
     run() { frozen = false; kick(); },
   };
@@ -396,7 +405,7 @@ export function createEngine(THREE, canvas, query) {
 
   setQuality('auto'); sizeAll();
   Object.assign(api, { engine: { setQuality, get quality() { return quality; }, soft } });
-  return { ctx, addModule, advance, draw, start, precompile, still };
+  return { ctx, addModule, modulesUp: () => { test.ready = true; builtDone(); }, advance, draw, start, precompile, still };
 }
 
 /** ui.js draws the message; if that is missing too, a plain one. */

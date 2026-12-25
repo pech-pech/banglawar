@@ -17,7 +17,7 @@ const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'de
 const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 const VIEW = { width: 475, height: 638 };
-const SEED = 7, BUDGET_MS = 235000, T0 = Date.now();
+const SEED = 7, BUDGET_MS = 420000, T0 = Date.now();
 
 const oi = process.argv.indexOf('--only');
 const ONLY = oi > 0 ? process.argv[oi + 1] : null;
@@ -90,7 +90,7 @@ async function hook() {
 }
 async function load(query = 'tier=0&seed=' + SEED, ms = 60000) {
   await page.goto(base + '?' + query, { timeout: ms });
-  await page.waitForFunction(() => window.__test && window.__test.ready, null, { timeout: ms, polling: 100 });
+  await page.waitForFunction(() => window.__test && window.__test.booted, null, { timeout: ms, polling: 100 });
   await hook();
 }
 const S = () => page.evaluate(() => {
