@@ -1,0 +1,51 @@
+// Live tweak values (owner: E engine). Pure data, no three, no DOM: also runs in node.
+const T = (key, label, group, min, max, step, def) => ({ key, label, group, min, max, step, def });
+export const TWEAKS = [
+  T('gravity', 'Gravity', 'Arrow', 0, 20, 0.1, 9.8),
+  T('powerMax', 'Full power speed (m/s)', 'Arrow', 40, 120, 1, 80),
+  T('windMax', 'Strongest wind (m/s)', 'Arrow', 0, 12, 0.5, 5),
+  T('windK', 'Wind push on arrow', 'Arrow', 0, 2, 0.05, 0.5),
+  T('pullMax', 'Pull length (px)', 'Aim', 80, 220, 5, 140),
+  T('aimSensX', 'Aim speed sideways', 'Aim', 0.02, 0.3, 0.01, 0.09),
+  T('aimSensY', 'Aim speed up/down', 'Aim', 0.02, 0.3, 0.01, 0.1),
+  T('lookSens', 'Look around speed', 'Aim', 0.05, 0.5, 0.01, 0.2),
+  T('preview', 'Aim dots (seconds)', 'Aim', 0, 3, 0.1, 0.9),
+  T('slowmo', 'Slow motion speed', 'Camera', 0.1, 1, 0.05, 0.25),
+  T('followCam', 'Camera follows arrow', 'Camera', 0, 1, 1, 1),
+  T('rideSec', 'Arrow ride time (s)', 'Camera', 2, 12, 0.5, 6),
+  T('shake', 'Camera shake', 'Camera', 0, 2, 0.1, 1),
+  T('targetR', 'Target size', 'World', 0.5, 2, 0.1, 1),
+  T('targetsUp', 'Targets lit', 'World', 1, 9, 1, 5),
+  T('dayMin', 'Day length (minutes)', 'World', 0.5, 20, 0.5, 5),
+  T('dinoSpeed', 'Dinosaur speed', 'World', 0, 3, 0.1, 1),
+  T('bloom', 'Glow', 'Look', 0, 2, 0.1, 1),
+  T('rays', 'Sun rays', 'Look', 0, 2, 0.1, 1),
+  T('grass', 'Grass amount', 'Look', 0, 1.5, 0.1, 1),
+  T('showFps', 'Show fps', 'Look', 0, 1, 1, 0), // admin default: used by the HUD fps chip
+];
+const BY = new Map(TWEAKS.map((t) => [t.key, t]));
+const values = Object.create(null);
+for (const t of TWEAKS) values[t.key] = t.def;
+const listeners = new Set();
+const tell = (key, v) => { for (const fn of [...listeners]) { try { fn(key, v); } catch (e) { console.error('[skyward] tweak listener failed', e); } } };
+
+export const get = (key) => values[key];
+/** Clamp + snap to step. Unknown keys and non-numbers are ignored. Returns the stored value. */
+export function set(key, v) {
+  const t = BY.get(key); if (!t) return undefined;
+  v = typeof v === 'boolean' ? +v : typeof v === 'string' && !v.trim() ? NaN : Number(v);
+  if (v == null || !Number.isFinite(v)) return values[key];
+  v = Math.min(t.max, Math.max(t.min, v));
+  v = Math.min(t.max, +(t.min + Math.round((v - t.min) / t.step) * t.step).toFixed(4));
+  if (v !== values[key]) { values[key] = v; tell(key, v); }
+  return v;
+}
+/** reset('key') one value, reset() all. */
+export function reset(key) { if (key == null) for (const t of TWEAKS) set(t.key, t.def); else if (BY.has(key)) set(key, BY.get(key).def); }
+/** Only the values that differ from default. */
+export function diff() { const d = {}; for (const t of TWEAKS) if (values[t.key] !== t.def) d[t.key] = values[t.key]; return d; }
+/** Apply a preset or diff object: listed keys set, all others back to default. */
+export function apply(obj) { for (const t of TWEAKS) set(t.key, obj && obj[t.key] != null ? obj[t.key] : t.def); }
+/** fn(key, value). Returns an unsubscribe function. */
+export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export default { TWEAKS, get, set, reset, diff, apply, onChange };
