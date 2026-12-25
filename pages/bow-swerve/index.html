@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Swerve</title>
+<meta name="theme-color" content="#BFE8FF">
+<meta name="pgs-build" content="__PGS_BUILD__">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script src="../_shared/update.js" defer></script>
+<link rel="stylesheet" href="css/base.css">
+</head>
+<body>
+<div id="app">
+  <div id="hud"></div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+</div>
+<div id="menu"></div>
+<div id="perk"></div>
+<div id="end"></div>
+<script src="js/core.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/sw-stroke.js"></script>
+<script src="js/sw-layout.js"></script>
+<script src="js/sw-draw.js"></script>
+<script src="js/game-swerve.js"></script>
+<script>BOW.boot();</script>
+</body>
+</html>
