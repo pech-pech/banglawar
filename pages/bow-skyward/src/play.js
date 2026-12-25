@@ -122,6 +122,7 @@ export function createPlay(ctx) {
   const stats = { shots: 0, hits: 0, best: 0, last: 0, longest: 0, streak: 0, bestStreak: 0, bulls: 0, rides: 0, dinos: 0 };
   const shots = [], timers = [], broken = new Set();
   let state = null, acc = 0, flown = 0, slow = false, impT = 0, impHold = 0, impSlow = 0, lastRt = null, held = null, freeze = false, arcOn = false, shot = null, ride = null;
+  let turnDue = false, turnR = 0, turnV = 0;                                    // auto turn to the next target: what is left to turn, and its speed
   let placed = -1, ptr = null;                                                               // {id,x0,y0,x,y,gain,draw,moved,t0,early,hist}
 
   // ----- helpers
@@ -168,10 +169,23 @@ export function createPlay(ctx) {
     ctx.timeScale = 1; slow = false; freeze = false; arrow.live = false; ride = null;
     api().archer?.setVisible?.(true); api().archer?.setArrow?.(arrow.pos, arrow.vel, false);
     want.pitch = IDLE; want.power = 0; held = null;
-    setState('aim'); api().cam?.set?.('aim', { cut });
+    setState('aim'); api().cam?.set?.('aim', { cut }); faceNext();
     if (ptr) { rebase(ptr); }                                                   // a thumb already down starts drawing at once
   }
+  // After a hit or a landing the view turns to the next target. A miss keeps the player's own aim.
+  function faceNext() {
+    if (!turnDue) return; turnDue = false; turnR = turnV = 0;
+    const g = tw('autoCenter') >= 0.5 ? api().targets?.goal?.() : null; if (!g?.pos) return;
+    const m = muzzleOf(ctx.station); turnR = wrap(want.yaw - Math.atan2(-(g.pos.x - m.x), -(g.pos.z - m.z)));
+  }
+  function turnStep(rdt) {                                                       // added on top of the thumb, so a pull during the turn still counts
+    if (!turnR) return;
+    const w = 6, q = turnV + w * turnR, e = Math.exp(-w * rdt); let r = (turnR + q * rdt) * e; turnV = (turnV - w * q * rdt) * e;
+    if (Math.abs(r) < 1e-4) r = turnV = 0;
+    const d = r - turnR; turnR = r; want.yaw += d; aim.yaw += d; if (ptr) for (const h of ptr.hist) h.yaw += d;
+  }
   function toStation(i) {
+    turnDue = true;
     ctx.station = placed = i; broken.clear(); timers.length = 0;
     fallback = spotTargets(i, tw('targetR')).slice(0, tw('targetsUp'));
     api().archer?.setStation?.(i); api().targets?.activate?.(i);
@@ -185,7 +199,7 @@ export function createPlay(ctx) {
     api().archer?.setArrow?.(arrow.pos, arrow.vel, false); setState('menu'); api().cam?.set?.('menu', { cut });
   }
   function fire(yaw, pitch, power) {
-    aim.yaw = want.yaw = yaw; aim.pitch = want.pitch = pitch; aim.power = power; aimV.yaw = aimV.pitch = aimV.power = 0;
+    turnR = turnV = 0; aim.yaw = want.yaw = yaw; aim.pitch = want.pitch = pitch; aim.power = power; aimV.yaw = aimV.pitch = aimV.power = 0;
     api().archer?.setAim?.(yaw, pitch, power);
     muzzle(from); const d = dirOf(yaw, pitch, {}), sp = power * tw('powerMax');
     arrow.pos.copy(from); p0.copy(from); p1.copy(from); sv.set(d.x * sp, d.y * sp, d.z * sp); arrow.vel.copy(sv); arrow.live = true;
@@ -217,7 +231,7 @@ export function createPlay(ctx) {
       const c = ev.T.pos, r = ev.T.r;
       impact(bull ? 1.7 : 1.3, bull ? 0.75 : 0.45);
       camImpact({ pos: { x: c.x, y: c.y, z: c.z }, normal: normalOf(ev.T), r, kind: 'target' });
-      A.targets?.hit?.(ev.T.id, pos, ev.score);
+      A.targets?.hit?.(ev.T.id, pos, ev.score); turnDue = true;
       timers.push({ t: 3, id: ev.T.id });
       ctx.bus?.emit?.('hit', { pos, score: ev.score, kind: 'target', id: ev.T.id, dist, bull });
       return;
@@ -337,6 +351,7 @@ export function createPlay(ctx) {
     p.moved = Math.max(p.moved, Math.hypot(x - p.x0, y - p.y0));
     if (p.early || state !== 'aim') return;
     p.draw = dyRaw >= DRAW_PX;
+    if (!p.draw && Math.abs(x - p.x0) > 14) turnR = turnV = 0;                    // looking around by hand wins
     want.yaw -= dx * (p.draw ? tw('aimSensX') : tw('lookSens')) * D2R;
     if (p.draw) { const a = pullToAim(gearDy(dyRaw, p.gain), opts); want.pitch = a.pitch * D2R; want.power = a.power; }
     else { want.pitch = IDLE; want.power = 0; }
@@ -390,6 +405,7 @@ export function createPlay(ctx) {
     if (state !== ctx.state) {                                                  // ui or engine changed the state directly
       if (ctx.state === 'menu' || ctx.state == null) toMenu(state == null); else if (ctx.state === 'aim') start(); else ctx.state = state || 'menu';
     }
+    if (state === 'aim' && !held) turnStep(rdt);
     if (state === 'aim' && !held) { spring('yaw', 45, rdt); spring('pitch', 45, rdt); spring('power', 45, rdt); }
     else if (held) { aim.yaw = want.yaw = held.yaw; aim.pitch = want.pitch = held.pitch; aim.power = want.power = held.power; }
     else if (state !== 'menu') spring('power', 16, rdt);
