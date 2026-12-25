@@ -222,7 +222,8 @@ export function createUI(ctx) {
       el('ol', null,
         el('li', { text: 'Drag down to draw. Let go to shoot.' }),
         el('li', { text: 'Swipe left or right to look around.' }),
-        el('li', { text: 'Hit the glowing beacon to fly to the other island.' })),
+        el('li', { text: 'Hit every target. The arrow points to the next one.' }),
+        el('li', { text: 'Then hit the glowing beacon to fly to the other island.' })),
       btn('Play', 'sk-play', play, 'sk-primary'),
       btn('Back', 'sk-back', () => show('menu')));
   }
@@ -393,15 +394,14 @@ export function createUI(ctx) {
   function refreshBadges() { dev.hidden = Object.keys(changed()).length === 0; }
 
   function frameBeacon() {
-    const to = 1 - (ctx.station | 0);
-    const I = ISLANDS[to], here = ISLANDS[1 - to].station;
-    const b = ctx.api?.targets?.beacon?.(to)?.pos;
-    const bx = b ? b.x : I.beacon.x, by = b ? b.y : I.beacon.cy, bz = b ? b.z : I.beacon.z;
+    const here = ISLANDS[ctx.station | 0].station, g = ctx.api?.targets?.goal?.(); // next target, or the beacon once all are hit
+    if (!g?.pos) { beacon.hidden = true; return; }
+    const bx = g.pos.x, by = g.pos.y + (g.kind === 'target' ? g.r : 0), bz = g.pos.z;
     if (ctx.state !== 'aim' || !project(bx, by, bz)) { beacon.hidden = true; return; }
     beacon.hidden = false;
     const W = innerWidth, H = innerHeight;
     const inside = screenPos.front && screenPos.x > 28 && screenPos.x < W - 28 && screenPos.y > 84 && screenPos.y < H - 40;
-    let x = screenPos.x, y = screenPos.y - 40, a = Math.PI; // on screen: a small marker above the beacon, pointing down
+    let x = screenPos.x, y = screenPos.y - (g.kind === 'target' ? 24 : 40), a = Math.PI; // on screen: a small marker above the goal, pointing down
     if (!inside) {
       let dx = screenPos.vx, dy = -screenPos.vy;
       if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = 1;
@@ -412,7 +412,8 @@ export function createUI(ctx) {
     beacon.classList.toggle('sk-on', inside);
     beacon.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     beaconArrow.style.transform = `rotate(${a.toFixed(2)}rad)`;
-    text(beaconText, 'Beacon ' + Math.round(Math.hypot(bx - here.x, bz - here.z)) + ' m');
+    const m = Math.round(Math.hypot(bx - here.x, bz - here.z)) + ' m';
+    text(beaconText, g.kind === 'target' ? `Target ${m} \u00b7 ${g.left} left` : 'Beacon ' + m);
   }
 
   let windAngle = 0;
