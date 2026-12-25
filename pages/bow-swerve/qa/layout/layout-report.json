@@ -1,0 +1,39 @@
+{
+  "gate": "pgs-layout-gate",
+  "version": 1,
+  "game": "bow-swerve",
+  "gameHash": "sha256:5a0fdeaefccbccb99d2bd07fc88789ee42fb66cbed741d891dd932ec336e09f3",
+  "commit": "02e216aa2008ff2109ef46c7fbe0b81d944b4c0e",
+  "createdAt": "2026-12-25T08:52:03.965Z",
+  "verdict": "PASS",
+  "sizes": [
+    "fold-cover-344x882",
+    "fold-cover-475x638",
+    "fold-open-704x823",
+    "fold-open-882x704",
+    "s23u-384x824",
+    "desk-1366x768",
+    "desk-1920x1080"
+  ],
+  "states": [
+    "menu",
+    "how",
+    "settings",
+    "play",
+    "aim",
+    "flight",
+    "perk",
+    "end",
+    "lab"
+  ],
+  "counts": {
+    "hard": 0,
+    "soft": 0,
+    "waived": 0,
+    "ignored": 0
+  },
+  "issues": [],
+  "waivers": [],
+  "notChecked": [],
+  "summary": "Layout gate: PASS, 7 sizes x 9 states, 0 fail, 0 soft, 0 waived"
+}
