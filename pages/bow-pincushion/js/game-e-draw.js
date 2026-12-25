@@ -342,9 +342,12 @@
       var gy = L.panelY + (pillH ? pillH + 28 : 34);
       var gdy = S.ghost ? Math.max(0, num(obj(S.ghost).dy, 0) * L.k) : 0;
       gy = Math.max(L.panelY + 14, Math.min(gy, L.H - 22 - gdy));
-      drawGhost(g, L, S, L.cx, gy, 0);
+      /* short deck (lab): no room under the result pill, so the ghost moves left of it */
+      var side = pillH && gy < L.panelY + 8 + pillH + 10;
+      if (side) gy = Math.max(L.panelY + 14, Math.min(L.panelY + 40, L.H - 22 - gdy));
+      drawGhost(g, L, S, side ? L.W * 0.14 : L.cx, gy, 0);
       if (!S.flight && !S.hint) {
-        if (S.ghost) text(g, 'pull down \u2193', L.W * 0.23, Math.max(gy + 44, L.H - 40), 15, P.ink);
+        if (S.ghost) text(g, 'pull down \u2193', L.W * (side ? 0.77 : 0.23), Math.max(gy + 44, L.H - 40), 15, P.ink);
         else text(g, 'pull down \u2193', L.cx, (L.panelY + L.H) / 2 + 10, 18, P.ink);
       }
     }
