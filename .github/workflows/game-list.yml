@@ -1,0 +1,18 @@
+name: Game list check
+# Fails a PR that commits pages/index.html (the home page is built at deploy)
+# or adds a game folder without a valid pages/<game>/game.json.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check game list
+        run: python3 tools/build_index.py pages --check
+      - name: Test the home page builder
+        run: python3 tests/game-list/test_build_index.py
