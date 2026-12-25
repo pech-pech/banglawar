@@ -35,7 +35,7 @@ void main(){ vec3 s = T(-2., 0.) + T(2., 0.) + T(0., -2.) + T(0., 2.) + 2. * (T(
 const COC = /* glsl */`
 uniform sampler2D uDepth; uniform mat4 uProjInv; uniform vec2 uFocus;                  // focus distance, strength
 float viewZ(vec2 uv){ vec4 p = uProjInv * vec4(uv * 2. - 1., textureLod(uDepth, uv, 0.).r * 2. - 1., 1.); return -p.z / p.w; }
-float coc(float z){ return clamp((abs(z - uFocus.x) - uFocus.x * .12) / max(z, .3), 0., 1.) * uFocus.y; }
+float coc(float z){ return clamp((abs(z - uFocus.x) - uFocus.x * .2) / max(z, .3), 0., 1.) * uFocus.y; }
 `;
 const DOF = HEAD + COC + /* glsl */`
 uniform sampler2D uTex; uniform vec2 uPx;                                              // uPx = blur radius in uv
@@ -76,7 +76,7 @@ vec3 film(vec3 c){                                                              
 float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
 void main(){
   vec2 e = vUv - .5; float r2 = dot(e * vec2(min(uAspect, 1.), min(1. / uAspect, 1.)), e * vec2(min(uAspect, 1.), min(1. / uAspect, 1.))) * 4.;
-  vec3 c = safe(textureLod(uTex, vUv, 0.).rgb);
+  vec3 c = safe(textureLod(uTex, vUv, 0.).rgb); float disc = 0.;
   if (uSlow > .01) {                                                                   // slow motion: soft zoom blur and a hair of colour split at the rim
     vec2 d = vUv - uCtr; float k = smoothstep(.12, .75, length(d * vec2(uAspect, 1.) / max(uAspect, 1.))) * uSlow; d *= -.05 * k; vec3 s = c, w = vec3(1.);
     float j = hash(gl_FragCoord.xy) * .8;
@@ -89,14 +89,14 @@ void main(){
     if (uVolOn > 0.) {
       vec4 fp = uProjInv * vec4(vUv * 2. - 1., 1., 1.); vec3 vd = normalize(fp.xyz / fp.w);
       float hi = smoothstep(4., 10., uCam.y), m = discMask(normalize(mat3(uCamW) * vd), z / max(-vd.z, 1e-3));
-      c = c * (1. + .1 * m * hi) + shafts(z) * uVolOn * (1. - m * mix(.4, .75, hi));   // READABILITY LAW: no veil over a disc
+      disc = m * hi; c = c * (1. + .1 * disc) + shafts(z) * uVolOn * (1. - m * mix(.4, .88, hi));   // READABILITY LAW: no veil over a disc
     }
   }
-  if (uBloomK > 0.) c += safe(textureLod(uBloom, vUv, 0.).rgb) * uBloomK;
+  if (uBloomK > 0.) c += safe(textureLod(uBloom, vUv, 0.).rgb) * uBloomK * (1. - .5 * disc);
   c *= uExp * (1. - .34 * smoothstep(.25, 1.7, r2));
   // grade: teal-violet shade, amber light
   float l = lum(c), sh = 1. - smoothstep(0., .42, l), hl = smoothstep(.45, 1.8, l);
-  c *= mix(vec3(1.), vec3(.88, .98, 1.2), sh); c += vec3(.0035, .0035, .0085) * sh; c *= mix(vec3(1.), vec3(1.05, 1.0, .92), hl);
+  c *= mix(vec3(1.), vec3(.66, .72, .98), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(1.05, 1.0, .92), hl);
   c = max(mix(vec3(lum(c)), c, 1.08), 0.);
   c = film(c);
   c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1. / 2.4)) - .055, step(.0031308, c));
@@ -233,7 +233,7 @@ export function createPost(ctx) {
         f.uBloom.value = bk > 0.001 ? bloom(main.texture) : black; f.uBloomK.value = bk * 0.2;
 
         uFocus.value.set(focusZ, depth && dof > 0.02 ? dof : 0);
-        if (uFocus.value.y > 0) { const r = 0.013; dofM.uniforms.uTex.value = main.texture; dofM.uniforms.uPx.value.set(r * Math.min(1, H / W), r * Math.min(1, W / H)); draw(dofM, dofT); f.uDof.value = dofT.texture; }
+        if (uFocus.value.y > 0) { const r = 0.009; dofM.uniforms.uTex.value = main.texture; dofM.uniforms.uPx.value.set(r * Math.min(1, H / W), r * Math.min(1, W / H)); draw(dofM, dofT); f.uDof.value = dofT.texture; }
 
         f.uTex.value = main.texture; f.uSlow.value = slow > 0.01 ? slow : 0;
         if (f.uSlow.value && ctx.focus) { v3.copy(ctx.focus).project(cam); if (v3.z < 1) f.uCtr.value.set(THREE.MathUtils.clamp(v3.x * 0.5 + 0.5, 0.2, 0.8), THREE.MathUtils.clamp(v3.y * 0.5 + 0.5, 0.2, 0.8)); }

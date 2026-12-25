@@ -23,7 +23,7 @@ const float ZW = ${f(ROOM.z0)};
 float lum(vec3 c){ return dot(c, vec3(.2126, .7152, .0722)); }
 vec3 vivid(vec3 c, float k){ return max(mix(vec3(lum(c)), c, k), 0.); }
 // Looking toward the sun flares, but a broad floor keeps the shafts alive from the high aim camera.
-float phase(float c){ c = max(c, 0.); return .72 + .55 * c * c + 1.5 * pow(c, 14.); }
+float phase(float c){ c = max(c, 0.); return .72 + 1.0 * c * c + 1.3 * pow(c, 14.); }
 void clipSlab(float a, float b, float lo, float hi, inout float t0, inout float t1){
   if (abs(b) < 1e-5) b = b < 0. ? -1e-5 : 1e-5;
   float ta = (lo - a) / b, tb = (hi - a) / b;
@@ -53,9 +53,9 @@ uniform mat4 uProjInv, uCamW; uniform vec3 uCam; uniform vec2 uRes;
 uniform float uTime, uRays, uDust; uniform int uSteps, uDSteps;
 uniform vec4 uHit, uPuff[4], uGlow[8]; uniform vec3 uPuffCol[4], uGlowCol[8];
 float viewZ(vec2 ndc, float d){ vec4 p = uProjInv * vec4(ndc, d * 2. - 1., 1.); return -p.z / p.w; }
-float blob(vec3 ro, vec3 rd, vec3 c, float r, float tm){  // line integral of a gaussian ball, cut at the surface
+float blob(vec3 ro, vec3 rd, vec3 c, float r, float tm, float cut){  // line integral of a gaussian ball, cut at the surface
   float tc = dot(c - ro, rd); vec3 q = ro + rd * tc - c;
-  return exp(-dot(q, q) / (r * r)) * r * 1.77 * smoothstep(-r, r, tm - tc) * smoothstep(-r, r, tc);
+  return exp(-dot(q, q) / (r * r)) * r * 1.77 * smoothstep(-r * cut, r, tm - tc) * smoothstep(-r, r, tc);
 }
 void main(){
   ivec2 px = ivec2(gl_FragCoord.xy), sz = textureSize(uDepth, 0);
@@ -85,14 +85,16 @@ void main(){
       float t = t0 + (float(i) + jit) * dt; vec3 p = ro + rd * t; vec2 w = w0 + dw * t;
       vec4 s = winAt(w); if (s.a < .02) continue;
       // streaks are fixed in the window plane, so they run exactly along the light
-      float st = texture(uNoise, vec3(w * vec2(.21, .13), uTime * .006)).r;
+      float st = texture(uNoise, vec3(w * vec2(.25, .035), uTime * .006)).r;
       float dust = texture(uNoise, p * .085 + drift).r;
-      float den = pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03;
+      float den = pow(smoothstep(.34, .74, st), 1.8) * 2.1 + .015;
       den *= (.45 + 1.1 * dust) * exp(-max(p.y, 0.) * .07) * exp((ZW - p.z) * .035) * smoothstep(${f(ROOM.z1)}, 7., p.z);
-      vec3 h = p - uHit.xyz; den *= 1. + 2.2 * exp(-dot(h, h) * .7 - uHit.w * 1.6);
-      acc += vivid(s.rgb, 1.7) * s.a * den;
+      vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
+      acc += vivid(s.rgb, 2.9) * s.a * den;
     }
-    sum += acc * dt * sunW * .0105 * ph;
+    acc *= dt * .0165 * ph * mix(1., 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
+    float la = lum(acc * sunW);
+    sum += acc * sunW * la / (la + .11);                         // toe: thin haze falls to black, only real shafts remain
   }
 
   // 2. one coloured beam per standing disc: exact interval, so thin beams never fall between march steps
@@ -119,9 +121,10 @@ void main(){
   // 3. glass dust of fresh breaks, and the magic glows, light the air round them
   for (int i = 0; i < 4; i++) { if (uPuff[i].w < .004) continue;
     float n = texture(uNoise, (ro + rd * dot(uPuff[i].xyz - ro, rd)) * .3 + drift * 3.).r;
-    sum += uPuffCol[i] * (blob(ro, rd, uPuff[i].xyz, 2.3 - 1.4 * uPuff[i].w, tm) * uPuff[i].w * (.3 + 1.4 * n) * .42 * uDust * ph); }
+    sum += uPuffCol[i] * (blob(ro, rd, uPuff[i].xyz, 1.7 - .9 * uPuff[i].w, tm, -.25) * uPuff[i].w * (.3 + 1.4 * n) * .1 * uDust * min(ph, 1.));   // cut < 0: a halo behind the shards, never over them
+    }
   for (int i = 0; i < 8; i++) { float r = uGlow[i].w * .22; if (uGlow[i].y < -50. || r <= 0.) continue;
-    sum += uGlowCol[i] * blob(ro, rd, uGlow[i].xyz, r, tm) * .035; }
+    sum += uGlowCol[i] * blob(ro, rd, uGlow[i].xyz, r, tm, 1.) * .035; }
 
   sum *= uRays; sum = sum / (1. + lum(sum) * .9);              // soft shoulder, long low rays must not white out
   if (!(lum(sum) >= 0. && lum(sum) < 1e3)) sum = vec3(0.);
@@ -175,13 +178,13 @@ void main(){
       c += vivid(s.rgb, 1.7) * s.a * (pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03) * smoothstep(0., .25, e) * exp((ZW - (ro + rd * t).z) * .035); }
   }
   c *= len / 3. * ph * on * uRays;
-  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * .0095;
+  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * .008;
   // readability: shafts step back in front of a standing disc
   float m = 0.;
   for (int k = 0; k < 4; k++) { if (uDiscY[k].w < .01) continue; vec3 n = cross(uDiscY[k].xyz, uDiscX[k].xyz); float dn = dot(rd, n);
     if (abs(dn) < .02) continue; float t = dot(uDisc[k].xyz - ro, n) / dn; vec3 q = ro + rd * t - uDisc[k].xyz;
     if (t > 0.) m = max(m, smoothstep(1.06, .98, length(q) / max(uDisc[k].w, .01)) * uDiscY[k].w); }
-  c *= 1. - m * mix(.4, .75, smoothstep(4., 10., ro.y));
+  c *= 1. - m * mix(.4, .88, smoothstep(4., 10., ro.y));
   c = c / (1. + lum(c) * .9); if (!(lum(c) >= 0. && lum(c) < 1e3)) c = vec3(0.);
   gl_FragColor = vec4(c * uDirect, 1.);
   #include <tonemapping_fragment>

@@ -1,7 +1,7 @@
 // Wrenlight's enchanted school things (owner X): tomes that fly like birds, winged candle cups, a brass sky globe,
 // potion shelves, bookcases, a slate that chalks up your last shot, pennants. All outside the balustrade.
 import * as THREE from 'three';
-import { AH, ARCANE, YARD, clamp, hash2, mulberry32, noise2, smooth } from './layout.js';
+import { clamp, hash2, mulberry32, smooth } from './layout.js';
 
 const { sin, cos, PI, sqrt, abs, max, min, hypot, exp, floor } = Math, TAU = PI * 2;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -196,7 +196,7 @@ export async function createProps(ctx) {
       const y = 0.2 + r * gap;
       if (r) { k.add(bar(W - 0.1, 0.055, D - 0.03, 0.012, 4), at(0, y, 0.01), OAK, 0.5); k.add(bar(W - 0.1, 0.025, 0.02, 0.005, 2), at(0, y + 0.012, D / 2 + 0.005), BRASS, 0.3, 1); }
       if (potions) {
-        const n = 6 + floor(rnd() * 2);
+        const n = 5 + floor(rnd() * 2);
         for (let b = 0; b < n; b++) if (rnd() > 0.07) bottles.push({ p: V((b + 0.5 + R(-0.18, 0.18)) / n * (W - 0.3) - (W - 0.3) / 2, y + 0.03, R(-0.06, 0.1)).applyMatrix4(base), s: R(0.8, 1.15) * gap / 0.62 });
       } else {
         let px = -W / 2 + 0.1; const stop = W / 2 - 0.12;
@@ -238,9 +238,9 @@ export async function createProps(ctx) {
   // Far potion bench: low, right under the windows, so the glass is lit from behind and shows in the portrait aim view.
   function bench(x0, x1, seed) {
     const k = kits.F, w = x1 - x0, cx = (x0 + x1) / 2, z = -9.72;
-    for (const [y, d] of [[1.62, 0.46], [2.1, 0.26]]) { k.add(bar(w, 0.07, d, 0.02, 6), M(cx, y, z - (d < 0.3 ? 0.1 : 0)), OAK, 0.45); k.add(bar(w, 0.03, 0.03, 0.008, 6), M(cx, y - 0.01, z + (d < 0.3 ? 0.04 : 0.24)), BRASS, 0.3, 1); }
-    for (let j = 0; j <= 2; j++) { const x = x0 + 0.1 + (w - 0.2) * j / 2; k.add(bar(2.1, 0.09, 0.12, 0.025, 3), M(x, 1.05, z - 0.1, 0, 0, PI / 2), WALNUT, 0.5); k.add(bar(0.34, 0.05, 0.05, 0.012), M(x, 1.47, z + 0.04, 0, PI / 2, 0.7), BRASS, 0.4, 1); }
-    const n = floor(w / 0.33); for (let j = 0; j < n; j++) { const x = x0 + 0.2 + (w - 0.4) * (j + 0.5) / n; if (!lamps.some((l) => abs(l.x - x) < 0.2 && l.z < -9)) bottles.push({ p: V(x, 2.14, z - 0.1), s: R(0.95, 1.3) }); if (j % 2 === seed) bottles.push({ p: V(x + 0.1, 1.66, z + 0.08), s: R(0.8, 0.95) }); }
+    for (const [y, d] of [[1.74, 0.46], [2.1, 0.26]]) { k.add(bar(w, 0.07, d, 0.02, 6), M(cx, y, z - (d < 0.3 ? 0.1 : 0)), OAK, 0.45); k.add(bar(w, 0.03, 0.03, 0.008, 6), M(cx, y - 0.01, z + (d < 0.3 ? 0.04 : 0.24)), BRASS, 0.3, 1); }
+    for (let j = 0; j <= 2; j++) { const x = x0 + 0.1 + (w - 0.2) * j / 2; k.add(bar(2.1, 0.09, 0.12, 0.025, 3), M(x, 1.05, z - 0.1, 0, 0, PI / 2), WALNUT, 0.5); k.add(bar(0.34, 0.05, 0.05, 0.012), M(x, 1.6, z + 0.04, 0, PI / 2, 0.7), BRASS, 0.4, 1); }
+    const n = floor(w / 0.33); for (let j = 0; j < n; j++) { const x = x0 + 0.2 + (w - 0.4) * (j + 0.5) / n; if (!lamps.some((l) => abs(l.x - x) < 0.2 && l.z < -9)) bottles.push({ p: V(x, 2.14, z - 0.1), s: R(0.95, 1.3) }); if (j % 2 === seed) bottles.push({ p: V(x + 0.1, 1.78, z + 0.08), s: R(0.8, 0.95) }); }
   }
   bench(-4.3, -0.6, 0); bench(0.9, 4.1, 1);
 
@@ -294,10 +294,10 @@ export async function createProps(ctx) {
     ];
     const p = [], n = [], col = [], cen = [], dat = [], ix = [];
     bottles.forEach((b, j) => {
-      const kind = floor(rnd() * 4), g = lathe(S[kind].filter((_, i, a) => i !== a.length - 2), 9), P = g.attributes.position, N = g.attributes.normal, o = p.length / 3, hue = HUES[(j * 5 + floor(rnd() * 3)) % 8], H = S[kind].at(-1)[1] * b.s, lvl = R(0.42, 0.66) * H, sd = rnd(), rr = 0.15 * b.s;
+      const kind = floor(rnd() * 4), g = lathe(S[kind].filter((_, i, a) => i !== a.length - 2 && i !== 1), 7), P = g.attributes.position, N = g.attributes.normal, o = p.length / 3, hue = HUES[(j * 5 + floor(rnd() * 3)) % 8], H = S[kind].at(-1)[1] * b.s, lvl = R(0.42, 0.66) * H, sd = rnd(), rr = 0.15 * b.s;
       const push = (GP, GN, GI, cork) => { const o2 = p.length / 3; for (let k = 0; k < GP.count; k++) { p.push(b.p.x + GP.getX(k) * b.s, b.p.y + GP.getY(k) * b.s, b.p.z + GP.getZ(k) * b.s); n.push(GN.getX(k), GN.getY(k), GN.getZ(k)); col.push(...hue); cen.push(b.p.x, b.p.y, b.p.z, sd); dat.push(lvl, cork, rr); } for (let k = 0; k < GI.count; k++) ix.push(o2 + GI.getX(k)); };
       push(P, N, g.index, 0);
-      const ck = lathe([[0.036, 0], [0.05, 0.05], [0, 0.075]], 6).translate(0, H / b.s - 0.02, 0); push(ck.attributes.position, ck.attributes.normal, ck.index, 1);
+      const ck = lathe([[0.036, 0], [0.045, 0.07], [0, 0.075]], 5).translate(0, H / b.s - 0.02, 0); push(ck.attributes.position, ck.attributes.normal, ck.index, 1);
     });
     const g = mkGeo(p, n, ix, { aCol: [col, 3], aC: [cen, 4], aD: [dat, 3] }); g.computeBoundingSphere();
     potionMesh = put(new THREE.Mesh(g, raw({
@@ -312,7 +312,7 @@ export async function createProps(ctx) {
             vec3 rf=refract(-v,n,.75); vec3 inn=l+rf*vD.z*(.5+nv);                       // look a bit into the bottle
             float wob=.006*sin(t*2.2+sd*40.+l.x*30.)+dot(l.xz,pSlosh.xz)*(.8+.5*sd)*sin(t*9.+sd*9.);
             float lv=vD.x+wob,d=lv-l.y,liq=smoothstep(0.,.006,d);
-            float hit=exp(-pHit.w*1.6)*smoothstep(16.,2.,distance(vW,pHit.xyz)),glow=(.62+.2*sin(t*(.7+sd)+sd*30.))*(1.+.5*pWake+2.2*hit);
+            float hit=exp(-pHit.w*1.6)*smoothstep(16.,2.,distance(vW,pHit.xyz)),glow=(.46+.15*sin(t*(.7+sd)+sd*30.))*(1.+.5*pWake+1.4*hit);
             float sw=pN(vec3(inn.xz*13.,inn.y*9.-t*.35)+sd*50.); sw=smoothstep(.25,.8,sw);
             vec3 core=vC*(.35+1.1*sw)*(.35+.9*nv)+vC*vC*.5*(1.-nv);
             float bub=0.; for(int k=0;k<3;k++){float s=30.+float(k)*17.;vec2 q=vec2(inn.x*.8+inn.z*.6,inn.y-t*(.05+.03*float(k))*(1.+3.*hit))*s;vec2 i=floor(q),f=fract(q)-.5;float h=pH(vec3(i,sd*31.+float(k)));f+=(vec2(h,fract(h*7.))-.5)*.5;float r=length(f);bub+=step(.72,h)*(smoothstep(.26,.2,r)*.35+smoothstep(.05,.0,abs(r-.2))*.7);}
@@ -343,7 +343,7 @@ export async function createProps(ctx) {
   const movers = [];
   for (let j = 0, b = 0, c = 0; j < NB + NC; j++) {
     const isBook = c >= NC || (j * NB) / (NB + NC) >= b; if (isBook) b++; else c++;
-    movers.push({ book: isBook, id: isBook ? b - 1 : c - 1, u: (j + (jit() - 0.5) * 0.4) / (NB + NC), rate: 1, ph: jit() * TAU, size: isBook ? 0.95 + jit() * 0.4 : 0.95 + jit() * 0.25, menu: j % 3 !== 2,
+    movers.push({ book: isBook, id: isBook ? b - 1 : c - 1, u: (j + (jit() - 0.5) * 0.4) / (NB + NC), rate: 1, ph: jit() * TAU, size: isBook ? 1.08 + jit() * 0.4 : 0.95 + jit() * 0.25, menu: j % 3 !== 2,
       p: V(), prev: V(), o: V(), v: V(), dir: V(0, 0, -1), vel: V(), wait: -1, kick: 0, fear: 0, flap: jit() * TAU, roll: 0, ready: false });
   }
 
@@ -369,8 +369,8 @@ export async function createProps(ctx) {
       for (const z of [-zh, zh]) { const o = p.length / 3; for (let k = 0; k <= seg; k++) { const f = k / seg, r = r0 + (r1 - r0) * f; for (const y of [ya, yb * (1 - 0.35 * f * f * (kind === 1))]) { p.push(side * r, y, z); n.push(0, 0, Math.sign(z)); uv.push(-1, y * 40); aB.push(kind, side, r, id); } } for (let k = 0; k < seg; k++) { const q = o + k * 2; ix.push(q, q + 1, q + 3, q, q + 3, q + 2); } }
       const o = p.length / 3; for (const y of [ya, yb * (kind === 1 ? 0.65 : 1)]) for (const z of [-zh, zh]) { p.push(side * r1, y, z); n.push(side, 0, 0); uv.push(-1, y * 40); aB.push(kind, side, r1, id); } ix.push(o, o + 1, o + 3, o, o + 3, o + 2);
     };
-    for (const s of [-1, 1]) { slab(0, s, 0, 0.5, -0.022, 0.006, 0.36, 8); slab(1, s, 0.004, 0.465, 0.006, 0.075, 0.33, 8); }
-    for (let k = 0; k < 3; k++) slab(2, 1, 0.004, 0.455, 0.078, 0.08, 0.325, 8, k + 1);
+    for (const s of [-1, 1]) { slab(0, s, 0, 0.5, -0.022, 0.006, 0.36, 6); slab(1, s, 0.004, 0.465, 0.006, 0.075, 0.33, 6); }
+    for (let k = 0; k < 3; k++) slab(2, 1, 0.004, 0.455, 0.078, 0.08, 0.325, 6, k + 1);
     const g = mkGeo(p, n, ix, { uv: [uv, 2], aB: [aB, 4], aCol: [p.map(() => 1), 3], aM: [p.map(() => 0.5), 3] });
     const ic = new Float32Array(NB * 3); movers.filter((m) => m.book).forEach((m) => ic.set(LEATHER[m.id % 10].map((v) => v * 1.5), m.id * 3));
     g.setAttribute('iC', new THREE.InstancedBufferAttribute(ic, 3)); tomeA = new THREE.InstancedBufferAttribute(new Float32Array(NB * 4), 4).setUsage(THREE.DynamicDrawUsage); g.setAttribute('iA', tomeA); // flap phase, amplitude, leaf clock, glow
@@ -397,12 +397,12 @@ export async function createProps(ctx) {
   let cups, cupA, flames, flP, flL;
   {
     const k = new Kit([V(0, 0.42, 0)]);
-    k.add(lathe([[0, -0.17], [0.03, -0.16], [0.015, -0.11], [0.05, -0.07], [0.14, -0.03], [0.185, 0.05], [0.2, 0.13], [0.212, 0.135], [0.2, 0.14], [0.17, 0.05], [0, 0.03]], 14), null, BRASS, 0.28, 1);
-    k.add(lathe([[0.085, 0.03], [0.088, 0.3], [0.075, 0.335], [0.05, 0.32], [0, 0.315]], 10), null, WAX, 0.6);
-    for (let j = 0; j < 4; j++) { const a = j * 1.7 + 0.4; k.add(lathe([[0, -0.09], [0.018, -0.07], [0.014, 0], [0, 0.03]], 5), M(cos(a) * 0.085, 0.27 - 0.03 * (j % 3), sin(a) * 0.085), WAX, 0.55); }
+    k.add(lathe([[0, -0.17], [0.03, -0.16], [0.015, -0.11], [0.05, -0.07], [0.14, -0.03], [0.185, 0.05], [0.2, 0.13], [0.212, 0.135], [0.2, 0.14], [0.17, 0.05], [0, 0.03]], 10), null, BRASS, 0.28, 1);
+    k.add(lathe([[0.085, 0.03], [0.088, 0.3], [0.075, 0.335], [0.05, 0.32], [0, 0.315]], 8), null, WAX, 0.6);
+    for (let j = 0; j < 3; j++) { const a = j * 1.7 + 0.4; k.add(lathe([[0, -0.09], [0.018, -0.07], [0.014, 0], [0, 0.03]], 4), M(cos(a) * 0.085, 0.27 - 0.03 * (j % 3), sin(a) * 0.085), WAX, 0.55); }
     k.add(lathe([[0.008, 0.31], [0.007, 0.37]], 4), null, DARK, 0.9);
     const body = k.p.length / 3;
-    for (const s of [-1, 1]) for (let f = 0; f < 4; f++) k.add(petal(0.46 - f * 0.055, 0.075, 0.09 - f * 0.05, 5), M(s * 0.17, 0.09 - f * 0.025, 0.02, 0, (s < 0 ? PI : 0) + s * (0.42 - f * 0.36), 0).multiply(M(0, 0, 0, 0, 0, 0.35 - f * 0.12)), BRASS, 0.3, 1);
+    for (const s of [-1, 1]) for (let f = 0; f < 4; f++) k.add(petal(0.46 - f * 0.055, 0.075, 0.09 - f * 0.05, 3), M(s * 0.17, 0.09 - f * 0.025, 0.02, 0, (s < 0 ? PI : 0) + s * (0.42 - f * 0.36), 0).multiply(M(0, 0, 0, 0, 0, 0.35 - f * 0.12)), BRASS, 0.3, 1);
     const g = k.build(), wing = new Float32Array(k.p.length / 3); wing.fill(1, body); g.setAttribute('aW', new THREE.BufferAttribute(wing, 1));
     cupA = new THREE.InstancedBufferAttribute(new Float32Array(NF * 3), 3).setUsage(THREE.DynamicDrawUsage); g.setAttribute('iA', cupA); // wing angle, wing size, flame life
     cups = new THREE.InstancedMesh(g, hard('cups', { side: THREE.DoubleSide, vHead: 'attribute float aW; attribute vec3 iA;',
@@ -418,7 +418,7 @@ export async function createProps(ctx) {
         void main(){ vec3 up=vec3(iL.x,1.,iL.z); vec2 ax=(viewMatrix*vec4(up,0.)).xy; float l=length(ax); ax=l<.001?vec2(0.,1.):ax/l; vX=vec4(ax,clamp(l,.45,1.4),iL.w); vQ=position.xy*.95*iP.w;
           vW=iP.xyz; vec4 mv=viewMatrix*vec4(iP.xyz,1.); mv.xyz*=1.-.22/max(length(mv.xyz),.5); mv.xy+=vQ; vQ/=iP.w; gl_Position=projectionMatrix*mv; }`,
       fragmentShader: `varying vec2 vQ; varying vec4 vX; varying vec3 vW;
-        void main(){ float life=vX.w,sd=fract(vW.x*3.7+vW.z*1.9)*0.+life; float a=dot(vQ,vX.xy),b=vQ.x*vX.y-vQ.y*vX.x; float H=(.12+.25*life)*vX.z,h=a/H;
+        void main(){ float life=vX.w; float a=dot(vQ,vX.xy),b=vQ.x*vX.y-vQ.y*vX.x; float H=(.12+.25*life)*vX.z,h=a/H;
           b+=(pN(vec3(a*9.-pTime*4.2,vW.xz*.7+pTime*.6))-.5)*.10*clamp(h,0.,1.)*(1.4-life*.6);
           float w=.062*(.45+.55*life)*pow(clamp(h+.08,0.,1.),.45)*pow(clamp(1.-h,0.,1.),.75)*1.55; float f=smoothstep(w,w*.35,abs(b))*step(-.08,h)*step(h,1.);
           vec3 c=mix(vec3(2.6,.72,.10),vec3(5.2,3.3,1.25),smoothstep(w,w*.1,abs(b))*smoothstep(1.,.25,h))*f; c+=vec3(.05,.16,.9)*f*smoothstep(.22,-.05,h);
@@ -466,9 +466,9 @@ export async function createProps(ctx) {
           for(int i=0;i<4;i++){vec4 d=pDiscs[i];float r=length(q-d.xy);k=max(k,d.w*smoothstep(aw+.08,.04,abs(r-d.z))); k=max(k,d.w*.7*smoothstep(aw+.05,.03,abs(r-d.z*.4)));}
           for(int i=0;i<3;i++){vec4 b=pBlk[i];vec2 e=abs(q-b.xy)-b.zw;float d=max(e.x,e.y);if(b.z>0.)k=max(k,max(smoothstep(aw+.06,.03,abs(d)),d<0.?.5*step(.6,fract((q.x+q.y)*2.2)):0.));}
           float tr=0.,hd=0.,s=0.; for(int i=0;i<8;i++){ if(float(i)>=pNum)break; vec4 g=pSeg[i];vec2 v=g.zw-g.xy;float l=max(length(v),.001),t=clamp(dot(q-g.xy,v)/(l*l),0.,1.),m=s+t*l;float d=length(q-g.xy-v*t);
-            if(m<=pS){tr=max(tr,smoothstep(aw+.11,.05,d)); if(pS-m<.6)hd=max(hd,smoothstep(.9,0.,d));} s+=l; }
+            if(m<=pS){tr=max(tr,smoothstep(aw+.11,.05,d)); } if(pS>=s&&pS<=s+l)hd=smoothstep(.55,0.,length(q-g.xy-v*(pS-s)/l)); s+=l; }
           vec3 slate=vec3(.022,.034,.040)*(.7+.6*pN(vec3(px*.03,4.))); vec3 L=sunAt(vW)*pSunCol*max(dot(vN,pSunDir),0.)*.3+pSky*.8+glowAt(vW,vN)+CANDLE*.35*pFlick;
-          vec3 c=slate*L*2.+vec3(.9,.92,.86)*k*grit*(L*.30+.10)+vec3(.42,1.,.88)*tr*grit*(.55+1.1*pLive)+vec3(.4,1.,.9)*hd*pLive*2.;
+          vec3 c=slate*L*2.+vec3(.9,.92,.86)*k*grit*(L*.34+.20)+vec3(.42,1.,.88)*tr*grit*(.55+1.1*pLive)+vec3(.4,1.,.9)*hd*pLive*2.;
           vec3 v=normalize(cameraPosition-vW);c+=pEnv(reflect(-v,vN))*.02; gl_FragColor=vec4(applyFog(c,vW,cameraPosition),1.); }` }));
     m.applyMatrix4(boardM); m.translateZ(0.03); put(m, { receive: false });
   }
@@ -527,7 +527,7 @@ export async function createProps(ctx) {
   // ---- life -------------------------------------------------------------------------------------------------------------------------------
   const hitP = V(), fl = Array.from({ length: NF }, (_, j) => ({ lean: V(), lv: V(), life: 1, dip: 0, wait: -1, kick: 0, ph: j * 2.39, p: V() }));
   const T = V(), T2 = V(), X = V(), Y = V(), Z = V(), Q = new THREE.Quaternion(), S = V(), W4 = new THREE.Matrix4(), UP = V(0, 1, 0);
-  let menuK = ctx.state === 'menu' ? 1 : 0, tier = 2, clock = 0, spin = 0, spinV = 0, pull = 0, joy = 0, kSlosh = 0;
+  let menuK = ctx.state === 'menu' ? 1 : 0, clock = 0, spin = 0, spinV = 0, pull = 0, joy = 0, kSlosh = 0;
   const ra = [0, 1.0, 2.2, 0];
   /** Everything loose hears it: the shock runs outward at 28 m/s. */
   function shock(pos, power) {
@@ -548,7 +548,7 @@ export async function createProps(ctx) {
   function moveAll(dt) {
     const rate = (ctx.reduced ? 0.45 : 1) * (1 + joy * 1.6) / 190; // a full round in about three minutes
     for (const m of movers) {
-      m.u += dt * rate * m.rate; route(m.u, T); T.y += sin(clock * 0.8 + m.ph) * 0.16;
+      m.u += dt * rate * m.rate; route(m.u, T); T.y += 0.2 + sin(clock * 0.8 + m.ph) * 0.16;
       if (menuK > 0.001 && m.menu) { // menu: some wander through the hall itself, past the lens
         const a = (m.u * 3 + m.id * 0.13) * TAU, k = smooth(0, 1, menuK); X.set(sin(a) * 3.3 + 0.2, (m.book ? 2.9 : 2.5) + 0.9 * sin(a * 2 + m.ph), -2.6 + cos(a) * 4.6); T.lerp(X, k);
       }
@@ -613,7 +613,7 @@ export async function createProps(ctx) {
     } else if (chalk.seen) { chalk.live.value *= exp(-0.8 * dt); chalk.s.value = 1e3; } else { chalk.s.value += dt * 2.4; chalk.live.value = chalk.s.value < chalk.len ? 0.45 : chalk.live.value * exp(-2 * dt); if (chalk.s.value > chalk.len + 16) chalk.s.value = 0; }
   }
   function setTier(t) {
-    tier = t; tomes.castShadow = t >= 2; still[2].castShadow = t >= 1; // the globe casts no shadow: a dark ring on the floor would read as a target
+    tomes.castShadow = t >= 2; still[2].castShadow = t >= 1; // the globe casts no shadow: a dark ring on the floor would read as a target
     still.books.count = t >= 1 ? shelfBooks.length : floor(shelfBooks.length * 0.6); leafMesh.geometry.instanceCount = t >= 1 ? NL : 20;
   }
   setTier(ctx.tier ?? 2); update(1 / 60);

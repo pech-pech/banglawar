@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { BOW, AH, YARD, ARCANE, EMBER, mulberry32, clamp, smooth } from './layout.js';
 
-const L = 1.06, PTS = 24, BRACE_Y = -0.055, DRAW = 0.40, ARROW = 1.04;   // limb length, centre line samples, bow drop, draw length, arrow length
+const L = 1.06, PTS = 24, BRACE_Y = -0.055, DRAW = 0.36, SIZE = 1.2, ARROW = 1.04;   // limb length, centre line samples, bow drop, draw length, bow scale, arrow length
 const MAX_ARROWS = 10, MAX_DOTS = 96, GLYPHS = 8;
 const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (a, b, k, dt) => lerp(a, b, 1 - Math.exp(-k * dt));
@@ -221,7 +221,7 @@ export function createBow(ctx) {
 
   // bow
   const bow = noCull(new THREE.Mesh(bowGeometry(), dress(ctx, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), uni, true)));
-  bow.position.y = BRACE_Y; bow.castShadow = true; root.add(bow);
+  bow.position.y = BRACE_Y; bow.scale.setScalar(SIZE); bow.castShadow = true; root.add(bow);
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
   depth.onBeforeCompile = (sh) => {
     sh.uniforms.uBend = uBend;
@@ -319,7 +319,7 @@ export function createBow(ctx) {
       const a = 0.42 * smooth(0.02, 0.16, t) - 1.18 * smooth(0.16, 0.5, t) + 1.55 * smooth(0.68, 1, t) - pull * (0.40 * smooth(0.10, 0.62, t) + 0.10 * smooth(0.8, 1, t));
       u[i].set(x, f, a, 0); x += Math.cos(a) * h; f += Math.sin(a) * h;
     }
-    const e = u[PTS]; uTip.value.set(e.x, BRACE_Y + 0.01, -e.y + 0.012);
+    const e = u[PTS]; uTip.value.set(e.x * SIZE, BRACE_Y + 0.012, (-e.y + 0.012) * SIZE);
   }
   solve(0);
   const nockZ = (pull) => uTip.value.z + 0.01 + DRAW * pull;

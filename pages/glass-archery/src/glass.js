@@ -329,13 +329,13 @@ void main(){
  // cracks: a spider of spokes and rungs running out from the hit
  vec4 hl=uHitL[ti]; float cr=0.; 
  if(hl.z>0.&&vK!=3.){ vec2 q=l-hl.xy; float rr=length(q)+1e-4, an=atan(q.y,q.x)/6.2831853+.5; float NS=23.; float wk=rr*9.+hl.w; float wob=(mix(h11(floor(wk)),h11(floor(wk)+1.),fract(wk))-.5)*.05;
-  float u=(an+wob*.35/(rr+.25))*NS, id=floor(u), f=abs(fract(u)-.5); float ds=(.5-f)*6.28*rr/NS; float aa=min(fwidth(rr)*.8+.0009,.012); float keep=step(h11(id+hl.w)*.45,1.15-rr);
+  float u=(an+wob*.35/(rr+.25))*NS, id=floor(u), f=abs(fract(u)-.5); float ds=(.5-f)*6.28*rr/NS; float aa=min(fwidth(rr)*.6+.0007,.012); float keep=step(h11(id+hl.w)*.45,1.15-rr);
   cr=(1.-smoothstep(aa*.5,aa*1.6,ds))*keep; float g=rr*7.+h11(id*3.1+hl.w)*1.; float dr=abs(fract(g)-.5); cr=max(cr,(1.-smoothstep(aa*.5,aa*1.8,(.5-dr)/7.))*step(h11(floor(g)*7.7+id),.62)*smoothstep(1.1,.2,rr));
-  float ahead=step(rr,hl.z), hot=exp(-max(hl.z-rr,0.)*5.); vec3 cc=mix(vec3(1.,.93,.8),T,.25); c+=cc*cr*ahead*(mix(.5,.05,loose)*(lamp+dot(light,vec3(.2)))+3.2*hot*max(vD.z,lamp)); 
+  float ahead=step(rr,hl.z), hot=exp(-max(hl.z-rr,0.)*5.); vec3 cc=mix(vec3(1.,.93,.8),T,.25); float held=step(.2,vD.y); c*=1.+cr*ahead*held*.45; c+=cc*cr*ahead*(.5*(1.-held)*(lamp+dot(light,vec3(.2)))+3.2*hot*max(vD.z,lamp)); 
   float impact=exp(-rr*rr*90.); c=mix(c,vec3(1.,.95,.88)*(light*.6+.3),impact*ahead*.4*(.5+dt.b)); }
  // seams: fresh fracture edge, and the knitting glow of a regrown one
- float ed=1.-smoothstep(0.,.16,vE); if(vK==0.||vK==10.){ if(vK==10.) c+=mix(T,vec3(1.),.5)*ed*loose*(.18+.25*light); c+=vec3(1.5,.75,.28)*vD.x*(ed*2.6+.22)+T*vD.x*.9; } else if(vK<3.5) c+=vec3(1.6,.8,.3)*vD.x*1.3;
- c+=mix(T,vec3(1.),.1)*vD.z*loose*.55;
+ float ed=1.-smoothstep(0.,.16,vE); if(vK==0.||vK==10.){ if(vK==10.) c+=mix(T,vec3(1.),.25)*ed*loose*(.18+.25*light); c+=vec3(1.5,.75,.28)*vD.x*(ed*2.6+.22)+T*vD.x*.9; } else if(vK<3.5) c+=vec3(1.6,.8,.3)*vD.x*1.3;
+ c+=mix(T,vec3(1.),.1)*vD.z*loose*.3;
  c+=spec; float al=mix(.92,.8,loose); if(wall) al=.9; al=min(1.,al+F*.4);
  c=applyFog(c,vW,cameraPosition); c=min(c,vec3(24.)); if(!(c.r+c.g+c.b<1e4)) c=vec3(0.);
  gl_FragColor=vec4(c*mix(al,1.,.35),al); }`,
@@ -351,9 +351,10 @@ void main(){
         .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
       if (lit) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGl; varying vec3 vGp;')
         .replace('#include <color_fragment>', `#include <color_fragment>
- float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.035,.037,.055),vec3(.10,.105,.14),gn*.7); else diffuseColor.rgb=mix(vec3(.62,.36,.12),vec3(.95,.63,.26),gn);`)
+ float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.018,.02,.032),vec3(.03,.033,.05),gn); else diffuseColor.rgb=mix(vec3(.44,.23,.07),vec3(.62,.35,.115),gn);`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vGl.y<.5 ? .66 : .36+.14*gn;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vGl.y<.5 ? .25 : .9;')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
- float gh=vGl.x; totalEmissiveRadiance+=vec3(2.6,.95,.22)*gh*gh+vec3(.7,.12,.02)*gh; if(vGl.y>.5) totalEmissiveRadiance+=vec3(.95,.5,.16)*vGl.w*.34; totalEmissiveRadiance+=vec3(1.,.8,.5)*vGl.z*.5;`);
+ float gh=vGl.x; totalEmissiveRadiance+=vec3(2.6,.95,.22)*gh*gh+vec3(.7,.12,.02)*gh; if(vGl.y>.5) totalEmissiveRadiance+=vec3(.8,.36,.09)*max(vGl.w-.55,0.)*.8; totalEmissiveRadiance+=vec3(1.,.62,.3)*vGl.z*vGl.z*.12;`);
     };
     m.customProgramCacheKey = () => 'glassP' + (lit ? 1 : 0) + (key ? key() : '');
   };
@@ -482,7 +483,7 @@ void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoo
     const grav = tw('gravity', 9.8), kd = Math.exp(-.12 * dt), kw = Math.exp(-.35 * dt); let awake = 0;
     for (let i = 0; i < N; i++) {
       const m = mode[i];
-      if (m === WAIT) { if ((timer[i] -= dt) <= 0) { if (parent[i] >= 0) mode[i] = FOLLOW; else { mode[i] = FLY; crk[i] = 1; const t = -timer[i]; seat(i); px[i] += vx[i] * t; py[i] += vy[i] * t; pz[i] += vz[i] * t; } glint[i] = 1; } continue; }
+      if (m === WAIT) { if ((timer[i] -= dt) <= 0) { if (parent[i] >= 0) { mode[i] = FOLLOW; crk[i] = .3; } else { mode[i] = FLY; crk[i] = 1; const t = -timer[i]; seat(i); px[i] += vx[i] * t; py[i] += vy[i] * t; pz[i] += vz[i] * t; } glint[i] = 1; } continue; }
       if (m === SETTLE) {
         awake++; age[i] += dt; const k = 1 - Math.exp(-13 * dt), fr = Math.exp(-6 * dt); vx[i] *= fr; vz[i] *= fr; wy[i] *= fr; px[i] += vx[i] * dt; pz[i] += vz[i] * dt; py[i] += (sy[i] - py[i]) * k;
         // ease the plate normal onto its rest normal, keep turning about up a little
@@ -496,6 +497,7 @@ void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoo
       let x = qx[i], y = qy[i], z = qz[i], w = qw[i]; const nx = 2 * (x * z + w * y), ny = 2 * (y * z - w * x), nz = 1 - 2 * (x * x + y * y);
       if (K !== LEAD && K !== RIM) { const vn = vx[i] * nx + vy[i] * ny + vz[i] * nz, dr = -vn * Math.min(.5, .1 * Math.abs(vn) * dt * 2); vx[i] += nx * dr; vy[i] += ny * dr; vz[i] += nz * dr; }   // plates plane on the air
       const opx = px[i], opz = pz[i]; px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; spin(i, wx[i], wy[i], wz[i], dt);
+      if (pz[i] < -9.9) { pz[i] = -9.9; vz[i] = Math.abs(vz[i]) * .3; } if (Math.abs(px[i]) > 9.8) { px[i] = Math.sign(px[i]) * 9.8; vx[i] *= -.3; }
       // balustrade and blockers
       const pad = .1 + r * .35, e = REST[K];
       if (py[i] < WALL_H) { let hit = 0; if (Math.abs(opx) < YARD.x1 && Math.abs(px[i]) > YARD.x1 - pad) { hit = Math.abs(vx[i]); px[i] = Math.sign(px[i]) * (YARD.x1 - pad); if (vx[i] * px[i] > 0) vx[i] *= -e; } if (opz > YARD.z0 && pz[i] < YARD.z0 + pad) { hit = Math.max(hit, Math.abs(vz[i])); pz[i] = YARD.z0 + pad; if (vz[i] < 0) vz[i] *= -e; } if (hit > 1.2) { knock(i, hit); if (K === CELL && mode[i] === HIDE) continue; } }
@@ -517,9 +519,9 @@ void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoo
         if (-cvy > 1.1) { knock(i, -cvy); land(i, -cvy, r); if (mode[i] !== FLY) continue; }
       }
       // topple and lose energy on the wet stone
-      const s = Ny < 0 ? -1 : 1, tq = 16 * dt, g2 = Math.exp(-2.2 * dt); wx[i] = (wx[i] - nz * s * tq) * g2; wz[i] = (wz[i] + nx * s * tq) * g2; wy[i] *= g2; vx[i] *= g2; vz[i] *= g2;
+      const s = Ny < 0 ? -1 : 1, tq = (16 + 45 * Math.max(0, age[i] - .8)) * clamp(.13 / r, 1, 4) * dt, g2 = Math.exp(-(2.2 + 7 * Math.max(0, age[i] - .8)) * dt); wx[i] = (wx[i] - nz * s * tq) * g2; wz[i] = (wz[i] + nx * s * tq) * g2; wy[i] *= g2; vx[i] *= g2; vz[i] *= g2;
       const v2 = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i], ww = (wx[i] * wx[i] + wz[i] * wz[i]) * r * r;
-      if ((Math.abs(Ny) > .93 && v2 + ww < .35) || age[i] > 6) {
+      if ((Math.abs(Ny) > .93 && v2 + ww < .35) || age[i] > 3.2) {
         if (K === CELL) { split(i, .3); continue; }
         mode[i] = SETTLE; age[i] = 0; const g = cellAt(px[i], pz[i]); let ly = 0; if (g >= 0) { ly = Math.min(3, grid[g]); if (grid[g] < 250) grid[g]++; gcell[i] = g; } layer[i] = ly;
         sy[i] = hh[i] * R + ly * .011 + rnB[i] * .006 + (K === LEAD ? Math.abs(bendT[i]) * rad[i] * rad[i] * .4 * R : 0); const tl = ly ? .04 + .07 * rnA[i] : .012, ta = rnB[i] * TAU; s0x[i] = Math.sin(tl) * Math.cos(ta); s0z[i] = Math.sin(tl) * Math.sin(ta);
@@ -565,7 +567,7 @@ void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoo
   bus.on('arrowmove', (e) => { // slipstream: loose glass under the arrow stirs
     for (let i = 0; i < NP; i++) if (mode[i] === SLEEP) { const dx = px[i] - e.pos.x, dz = pz[i] - e.pos.z; if (dx * dx + dz * dz < .3 && rnA[i] < .55) wakeUp(i, e.dir.x * .7 * rnB[i] + dx, .25 + .5 * rnA[i], e.dir.z * .7 * rnB[i] + dz, .8); }
   });
-  if (stage?.discs?.length) place(stage);
+  if (stage?.discs?.length) place(stage); else { for (let i = 0; i < NP; i++) if (kind[i] === 9) scl[i] = 0; else mode[i] = HIDE; for (const g of G) g.light = 0; }
   for (let d = 0; d < 4; d++) { frame(d); px[stands[d].id] = G[d].x; pz[stands[d].id] = G[d].z; }
   write();
   return { update, setTier(t) { tier = t; caus.visible = t > 0; }, discPos(i, out) { return out.copy(G[i].C); }, impulse, stats, meshes: { glass, metal, caus } };

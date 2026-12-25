@@ -157,7 +157,7 @@ export function createEngine(THREE, canvas, query) {
     tw: get, focus: V3(0, L.AH, 0), state: 'menu', timeScale: 1, scale: 1, flight: null, aim: null,
     // placeholder yard so that modules built before play.js have something valid to read
     stage: { seed, R: L.DISC_R, discs, blocks: [{ x: -0.2, z: -3.2, w: 0.5, h: 2.2 }, { x: -3.6, z: -1.6, w: 1.9, h: 0.5 }] },
-    stats: { fps: 0, p50: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu },
+    stats: { fps: 0, p50: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, boot: {} },   // boot: name -> [fetch ms, build ms]
     U: {
       uTime: { value: 0 }, uSunDir: { value: V3(...L.SUN) }, uSunCol: { value: new THREE.Color(6, 3.4, 1.7) },
       uSkyCol: { value: new THREE.Color(0.5, 0.45, 0.9) }, uGndCol: { value: new THREE.Color(0.28, 0.16, 0.14) },

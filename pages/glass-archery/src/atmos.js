@@ -70,8 +70,9 @@ vec3 sunAt(vec3 p) {
     float rip = 1.0 + 0.22 * sin(l.x * 9.0 + uTime * 0.7 + 2.3 * sin(l.y * 7.0 - uTime * 0.5)) * atmSat(t * 0.6);
     // the glass gathers light: a disc in the shade of the wall still throws its picture
     // deep colours are lifted, pale ones kept, so every design paints a clear picture
-    vec3 tint = g.rgb * (2.1 / (0.42 + max(g.r, max(g.g, g.b))));
-    vec3 through = max(c, vec3(0.62, 0.58, 0.55)) * tint * g.a * rip;
+    // (blue and green get a push: the low sun is so amber that they would die on the stone)
+    vec3 tint = g.rgb * vec3(0.92, 1.25, 2.1) * (5.2 / (0.36 + max(g.r, max(g.g, g.b))));
+    vec3 through = max(c, vec3(0.80, 0.76, 0.74)) * tint * smoothstep(0.0, 0.9, g.a) * rip;
     c = mix(c, through, cov * atmSat(lit));
   }
   return c;

@@ -5,7 +5,7 @@ import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN, RUNES_SIDE, RUNES_FAR, ARCANE, mu
 
 const PI = Math.PI, TAU = PI * 2;
 const lin = (hex, k = 1) => { const c = new THREE.Color(hex); return [c.r * k, c.g * k, c.b * k]; };
-const STONE = lin(0xb3a291), STONE_D = lin(0x82757a), SOIL = lin(0x2b211c), IRON = lin(0x2c4244), LEAD = lin(0x35383f), BRASS = lin(0xd39a45), BRASS_D = lin(0x8d6430), BRONZE = lin(0x3b2f2a);
+const STONE = lin(0xb3a291), STONE_D = lin(0x82757a), SOIL = lin(0x2b211c), IRON = lin(0x2c4244), LEAD = lin(0x35383f), BRASS = lin(0xd6a850), BRASS_D = lin(0x8a6a38), BRONZE = lin(0x3b2f2a);
 const Z0 = ROOM.z0, BAY = 4.3, FRAMES = [-10.5, -6.2, -1.9, 2.4, 6.7, 11];
 const LANCET_H = 1.65, LOW_H = 1.1;
 const TILT = 0.62;                               // rune plates lean back so the high camera can read them
@@ -212,10 +212,10 @@ float r_h(float n){ return fract(sin(n*91.345)*47453.5); }
 vec2 roomCrack(vec3 p, vec3 n){ // x line, y heat
   vec2 o=vec2(0.); for(int i=0;i<${NB};i++){ vec4 k=uCrack[i]; if(k.w>900.) continue; vec3 d=p-k.xyz; float r3=dot(d,d); if(r3>1.7) continue;
     vec2 q=abs(n.x)>.6?d.zy:(abs(n.y)>.75?d.xz:d.xy); float r=length(q)+1e-4, R=1.15*(1.-exp(-k.w*11.))*uHeal, sd=k.x*3.1+k.z*1.7;
-    float a=atan(q.y,q.x)/6.2831853*11.+.35*sin(r*9.+sd)+sd, c=floor(a), h=r_h(c+floor(sd*7.)), w=.0035+.004*(1.-r); float lim=R*(.35+.65*h);
-    float dl=abs(fract(a)-.5-(h-.5)*.6)*.571*r, aa=fwidth(r)*.7+.001; float l=(1.-smoothstep(w,w+aa,dl))*step(r,lim);
+    float kink=abs(fract(r*2.7+sd)-.5)*1.1+abs(fract(r*7.3+sd*2.)-.5)*.3; float a=mod(atan(q.y,q.x)/6.2831853*11.+kink+sd,11.), c=floor(a), h=r_h(c+floor(sd*7.)), w=.0012+.0022*max(1.-r*1.2,0.); float lim=R*(.35+.65*h);
+    float dl=abs(fract(a)-.5-(h-.5)*.6)*.571*r, aa=length(fwidth(q))*.6+.0008; float l=(1.-smoothstep(w,w+aa,dl))*step(r,lim);
     float g=abs(fract(r*4.2+h*.8)-.5)/4.2; l=max(l,(1.-smoothstep(w*.7,w*.7+aa,g))*step(r,lim*.72)*step(.35,r_h(c*3.+floor(r*4.2+h*.8))));
-    o.x=max(o.x,l); o.y+=l*exp(-k.w*1.1)*3.+exp(-r*r*22.)*exp(-k.w*2.5)*uHeal; } return o; }`;
+    o.x=max(o.x,l); o.y+=l*exp(-k.w*2.4)*3.+exp(-r*r*22.)*exp(-k.w*2.5)*uHeal; } return o; }`;
 
 export function createRoom(ctx) {
   const { scene, bus, U } = ctx, A = ctx.api.atmos, hasSun = !!A?.ATMOS_GLSL, aniso = Math.min(4, ctx.renderer.capabilities.getMaxAnisotropy());
@@ -255,9 +255,12 @@ export function createRoom(ctx) {
     totalEmissiveRadiance+=diffuseColor.rgb*(bleed*rev+roomLamps(vRoomP,rN)*1.9+roomFlash(vRoomP)*.35);`);
   const METAL_FRAG = /* glsl */`
     float fr=pow(1.-max(dot(-rV,rN),0.),4.); vec3 rr=reflect(rV,rN); float wear=texture2D(map,vRoomP.xy*.9+vRoomP.zz*.7).g;
-    diffuseColor.rgb*=.55+.7*wear; vec3 sp=mix(diffuseColor.rgb,vec3(1.),fr*.35);
+    diffuseColor.rgb*=mix(vec3(.62,.80,.72),vec3(1.12),smoothstep(.35,.85,wear)); vec3 sp=mix(diffuseColor.rgb,vec3(1.),fr*.35);
     totalEmissiveRadiance+=sp*(roomEnv(rr)*(.32+.4*wear)+roomLamps(vRoomP,normalize(rN+rr*.6))*1.3)+roomFlash(vRoomP)*(.25+2.*diffuseColor.rgb);`;
-  const metal = (key, extra = '') => patch(new THREE.MeshStandardMaterial({ map: stC, vertexColors: true, roughness: .38, metalness: .55 }), key, METAL_FRAG + extra);
+  const wear = (() => { const n = 128, d = new Uint8Array(n * n * 4), b = (x, y) => fbm2(x / n * 7, y / n * 7, 4, 31); // soft tarnish, tiles by cross blend
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const u = x / n, w = y / n, v = (b(x, y) * (1 - u) + b(x - n, y) * u) * (1 - w) + (b(x, y - n) * (1 - u) + b(x - n, y - n) * u) * w, k = clamp((v - .47) * 3.2 + .72, .3, 1) * 255; d.set([k, k, k, 255], (y * n + x) * 4); }
+    const t = new THREE.DataTexture(d, n, n); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; })();
+  const metal = (key, extra = '') => patch(new THREE.MeshStandardMaterial({ map: wear, vertexColors: true, roughness: .38, metalness: .55 }), key, METAL_FRAG + extra);
   const metalMat = metal('metal'), overMat = metal('over', 'if(uOver<.995 && fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>uOver) discard;');
   const add = (geo, mat, o = {}) => { geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.castShadow = !!o.cast; m.receiveShadow = !!o.recv; m.renderOrder = o.order || 0; if (o.mirror) m.layers.enable(1); (o.parent || room).add(m); m.matrixAutoUpdate = !!o.move; m.updateMatrix(); return m; };
 
@@ -271,7 +274,7 @@ export function createRoom(ctx) {
     const z = Z0, F = [0, 0, 1], R = WIN.rose, zt = Z0 - .42; S.at();
     // rose: deep stepped rim, then tracery
     S.sweep(circle(R.x, R.y, z, R.r + .16, 56), F, mould(.19, .24), true, STONE); S.sweep(circle(R.x, R.y, z - .2, R.r - .02, 56), F, poly(.09, 6), true, STONE_D);
-    for (let k = 0; k < 24; k++) { const a = (k + .5) / 24 * TAU, r = R.r + .16; S.at(R.x + Math.cos(a) * r, R.y + Math.sin(a) * r, z + .24); S.box(0, 0, 0, .09, .09, .07, STONE, .035); } S.at(); // rim studs
+    for (let k = 0; k < 16; k++) { const a = (k + .5) / 16 * TAU, r = R.r + .16; S.at(R.x + Math.cos(a) * r, R.y + Math.sin(a) * r, z + .24); S.box(0, 0, 0, .09, .09, .07, STONE, .035); } S.at(); // rim studs
     S.sweep(circle(R.x, R.y, zt, .84, 40), F, poly(.075, 6, .12), true, STONE); S.sweep(circle(R.x, R.y, zt, 1.98, 48), F, poly(.075, 6, .13), true, STONE);
     for (let k = 0; k < 12; k++) {
       const st = TAU / 12, a = k * st, h = a + st / 2, P = (r, q) => [R.x + Math.cos(q) * r, R.y + Math.sin(q) * r, zt];
@@ -297,7 +300,7 @@ export function createRoom(ctx) {
     cour(-10.5, 10.5, 1.62, .06, .16); cour(-10.5, 10.5, 1.0, .05, .12); cour(-10.5, -3.4, 8.95, .11, .22); cour(3.4, 10.5, 8.95, .11, .22);
     S.box(0, .16, z + .1, 21, .36, .42, STONE_D, .08);
     for (const s of [-1, 1]) S.sweep([[s * 10.6, 8.95, z], [0, 13.0, z]], F, mould(.16, .3), false, STONE);
-    for (const s of [-1, 1]) for (let k = 1; k < 9; k++) { const t = k / 9; S.at(s * 10.6 * (1 - t), 8.95 + 4.05 * t - .3, z + .08); S.box(0, 0, 0, .17, .2, .18, STONE, .05); } S.at(); // corbels
+    for (const s of [-1, 1]) for (let k = 1; k < 8; k++) { const t = k / 8; S.at(s * 10.6 * (1 - t), 8.95 + 4.05 * t - .3, z + .08); S.box(0, 0, 0, .17, .2, .18, STONE, .05); } S.at(); // corbels
     // crest boss over the rose
     S.sweep(circle(0, 11.55, z, .44, 32), F, mould(.08, .14), true, STONE);
     for (let k = 0; k < 8; k++) { const a = k * TAU / 8; S.sweep(circle(Math.cos(a) * .62, 11.55 + Math.sin(a) * .62, z, .12, 10), F, mould(.035, .08), true, STONE_D); }
@@ -354,7 +357,7 @@ export function createRoom(ctx) {
   {
     const F = [0, 0, 1]; O.at();
     for (const z of FRAMES) {
-      const curve = [], rnd = 14; for (let k = 0; k <= rnd; k++) { const t = k / rnd, u = 1 - t, bz = (a, b, c, d) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; curve.push([bz(10.2, 10.0, 6.2, 0), bz(6.4, 9.9, 11.3, 12.55), z]); }
+      const curve = [], rnd = 11; for (let k = 0; k <= rnd; k++) { const t = k / rnd, u = 1 - t, bz = (a, b, c, d) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; curve.push([bz(10.2, 10.0, 6.2, 0), bz(6.4, 9.9, 11.3, 12.55), z]); }
       for (const s of [-1, 1]) {
         const c = curve.map((p) => [p[0] * s, p[1], z]); O.sweep(c, F, poly(.1, 6, .13), false, IRON); O.sweep(c.map((p) => [p[0], p[1] - .11, z]), F, poly(.022, 4, .06), false, BRASS_D);
         O.bar([s * 10.5, 9, z], [0, 13, z], .075, IRON, 6);
@@ -366,7 +369,7 @@ export function createRoom(ctx) {
     O.bar([0, 13, -10.5], [0, 13, 11], .1, IRON, 6);
     for (const s of [-1, 1]) for (let z = -10.5 + BAY / 4; z < 11; z += BAY / 4) O.bar([s * 10.5, 9.03, z], [0, 13.03, z], .02, IRON, 4);
     // lantern chains
-    for (const s of [-1, 1]) for (let k = 1; k < 5; k++) { const z = FRAMES[k], x = s * 6.6, y = 6.6 + (k % 2) * .7, top = 10.9; for (let j = 0, n = Math.floor((top - y - .75) / .17); j < n; j++) { O.at(x, y + .78 + j * .17, z, j % 2 ? PI / 2 : 0); O.sweep([[0, .1, 0], [.035, .05, 0], [.035, -.05, 0], [0, -.1, 0], [-.035, -.05, 0], [-.035, .05, 0]], F, poly(.009, 3), true, BRASS_D); } lantern(O, x, y, z); }
+    for (const s of [-1, 1]) for (let k = 1; k < 5; k++) { const z = FRAMES[k], x = s * 6.6, y = 6.6 + (k % 2) * .7, top = 10.9; for (let j = 0, n = Math.floor((top - y - .75) / .25); j < n; j++) { O.at(x, y + .82 + j * .25, z, j % 2 ? PI / 2 : 0); O.sweep([[0, .145, 0], [.04, .08, 0], [.04, -.08, 0], [0, -.145, 0], [-.04, -.08, 0], [-.04, .08, 0]], F, poly(.009, 3), true, BRASS_D); } lantern(O, x, y, z); }
     const T = { p: [], n: [], q: [], k: [], i: [] }, l = Math.hypot(10.5, 4); for (const s of [-1, 1]) for (let k = 0; k < 5; k++) pane(T, [s * 5.25, 11.05, FRAMES[k] + BAY / 2], [0, 0, 1], [-s * 10.5 / l, 4 / l, 0], BAY, l, 3, 30 + k + s * 5);
     overhead.userData.panes = paneGeo(T);
   }
@@ -401,7 +404,7 @@ export function createRoom(ctx) {
   B.at(); B.bar([-5.1, AH, 6.56], [5.1, AH, 6.56], .032, BRASS, 8); B.bar([-5.1, AH - .14, 6.56], [5.1, AH - .14, 6.56], .012, BRASS_D, 5); // near rail
   for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) { B.lathe([[.07, 0], [.07, .04], [.025, .09], [.018, .5], [.032, .53], [.018, .56], [.018, AH - .1], [.04, AH - .03], [0, AH]], x, 6.56, 7, BRASS_D); }
 
-  add(S.done(), stoneMat, { mirror: true }); add(K.done(), stoneMat, { mirror: true, recv: true }); add(M.done(), metalMat); add(B.done(), metalMat, { mirror: true, cast: true }); add(O.done(), overMat, { parent: overhead });
+  add(S.done(), stoneMat, { mirror: true }); add(K.done(), stoneMat, { recv: true }); add(M.done(), metalMat); add(B.done(), metalMat, { mirror: true, cast: true }); add(O.done(), overMat, { parent: overhead });
 
   /* ---- glass shaders ---- */
   const base = { uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uSkyCol: U.uSkyCol, ...own };
@@ -424,26 +427,26 @@ export function createRoom(ctx) {
   const paneFrag = /* glsl */`precision highp float; ${hasSun ? A.ATMOS_GLSL : 'uniform vec3 uSunDir; vec3 sunAt(vec3 p){return vec3(.3);} vec3 glowAt(vec3 p,vec3 n){return vec3(0.);}'}
     varying highp vec3 vP; varying vec3 vN; varying vec4 vQ; varying vec2 vK; ${hasSun ? '' : 'uniform float uTime; uniform vec3 uSunCol;'}
     ${LAMP_GLSL.replace('uniform vec3 uSunDir;', '')} ${FLASH_GLSL} ${CRACK_GLSL}
-    float hh(vec2 p){ p=fract(p*vec2(.1031,.1030)+.13); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.31+p.y*3.7); }
+    float hh(vec2 p){ return fract(sin(dot(mod(p,289.),vec2(127.1,311.7)))*43758.5453); }
     float nn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hh(i),hh(i+vec2(1,0)),f.x),mix(hh(i+vec2(0,1)),hh(i+1.),f.x),f.y); }
-    void main(){ float kd=vK.x; vec2 q=vQ.xy; vec3 V=normalize(vP-cameraPosition), n=dot(vN,V)>0.?-vN:vN; vec2 id; float lead; vec3 tint; float edge=min(vQ.z*.5-abs(q.x),vQ.w*.5-abs(q.y));
+    void main(){ float kd=vK.x, kS=floor(vK.y+.5); vec2 q=vQ.xy; vec3 V=normalize(vP-cameraPosition), n=dot(vN,V)>0.?-vN:vN; vec2 id; float lead; vec3 tint; float edge=min(vQ.z*.5-abs(q.x),vQ.w*.5-abs(q.y));
       vec2 cr=roomCrack(vP,vN); vec3 col; float a;
       if(kd<.5||kd>2.5){ // big plain glazing: old, wavy, a little dirty
-        vec2 g=kd>2.5?vec2(1.075,.94):vec2(.4775,.56); vec2 c=q/g+vec2(0.,.5); id=floor(c)+vK.y*17.; vec2 f=abs(fract(c)-.5)*g; vec2 e=g*.5-f; float px=fwidth(q.x)+fwidth(q.y); lead=smoothstep(.014+px*.5,.012-px*.2,min(e.x,e.y))*.8;
+        vec2 g=kd>2.5?vec2(1.075,.94):vec2(.4775,.56); vec2 c=q/g+vec2(0.,.5); id=floor(c)+kS*17.; vec2 f=abs(fract(c)-.5)*g; vec2 e=g*.5-f; float px=fwidth(q.x)+fwidth(q.y); lead=smoothstep(.014+px*.5,.012-px*.2,min(e.x,e.y))*.8;
         float r=hh(id), wv=nn(q*vec2(1.3,.7)+r*9.), rim=exp(-min(e.x,e.y)*14.); vec3 nb=normalize(n+vec3(r-.5,hh(id+3.)-.5,wv-.5)*.22); vec3 R=reflect(V,nb); float F=.05+.95*pow(1.-abs(dot(V,nb)),4.);
         tint=r>.93?vec3(.9,.42,.30):r>.87?vec3(.30,.70,.62):vec3(.34,.33,.62); float dirt=.10+.22*rim*nn(q*7.)+.10*smoothstep(.45,.9,nn(q*2.1+4.));
         col=roomEnv(R)*F*1.3+tint*(.05+.16*(r>.87?1.:0.)+.10*wv)*dirt*4.; col+=vec3(1.,.5,.19)*roomLamps(vP,n).r*.10; a=clamp(dirt+F*.5,0.,.8); col=mix(col,vec3(.010,.013,.018),lead); a=mix(a,1.,lead);
       } else { // leaded diamond quarries
-        float bl=step(1.5,kd); vec2 g=mix(vec2(.115,.155),vec2(.155,.215),bl); vec2 c=vec2(q.x/g.x+q.y/g.y,q.x/g.x-q.y/g.y)*.5+.25; id=floor(c)+vK.y*7.; vec2 f=.5-abs(fract(c)-.5); float px=max(fwidth(c.x),fwidth(c.y));
-        float bw=.035; float eb=smoothstep(bw+.012,bw+.006,abs(edge-bw)<.012?0.:1.); lead=(1.-smoothstep(.028,.028+px*1.2,min(f.x,f.y)))*clamp(.09/px,.35,1.); float inB=step(edge,bw+.012); if(inB>.5){ id=floor(q*7.)+vK.y; lead=0.; } lead=max(lead,1.-smoothstep(.007,.011,abs(edge-bw-.012)));
+        float bl=step(1.5,kd); vec2 g=mix(vec2(.115,.155),vec2(.155,.215),bl); vec2 c=vec2(q.x/g.x+q.y/g.y,q.x/g.x-q.y/g.y)*.5+.25; id=floor(c)+kS*7.; vec2 f=.5-abs(fract(c)-.5); float px=max(fwidth(c.x),fwidth(c.y));
+        float bw=.035; float eb=smoothstep(bw+.012,bw+.006,abs(edge-bw)<.012?0.:1.); lead=(1.-smoothstep(.028,.028+px*1.2,min(f.x,f.y)))*clamp(.09/px,.35,1.); float inB=step(edge,bw+.012); if(inB>.5){ id=floor(q*7.)+kS; lead=0.; } lead=max(lead,1.-smoothstep(.007,.011,abs(edge-bw-.012)));
         float r=hh(id), r2=hh(id+11.); vec3 nb=normalize(n+(vec3(r,r2,hh(id+5.))-.5)*.34); vec3 R=reflect(V,nb); float F=.05+.9*pow(1.-abs(dot(V,nb)),4.);
         vec3 pal=bl>.5?(r<.42?vec3(.20,.42,.26):r<.76?vec3(.30,.46,.22):r<.88?vec3(.70,.47,.18):vec3(.14,.38,.36)):(r<.5?vec3(.46,.42,.52):r<.72?vec3(.60,.42,.24):r<.88?vec3(.26,.46,.46):vec3(.52,.26,.38)); if(inB>.5) pal=bl>.5?vec3(.62,.40,.15):vec3(.28,.34,.56);
         vec3 sl=sunAt(vP)*uSunCol; float back=pow(max(dot(V,uSunDir),0.),3.);
-        float bub=.8+.4*nn(q*38.+r*7.); col=pal*bub*(.06+sl*(.05+.16*back+.10*abs(dot(vN,uSunDir)))*mix(1.,.55,bl)+roomEnv(V*vec3(1.,.4,1.))*.35+vec3(.10,.09,.14)*(1.-bl))+roomEnv(R)*F*.9+pal*roomLamps(vP,n)*.4+pal*glowAt(vP,n)*.5;
-        if(bl>.5){ float up=abs(vN.y); float ht=clamp(vP.y/1.75,0.,1.); float core=mix(exp(-ht*1.4),.62,up)*exp(-dot(q.x,q.x)/(vQ.z*vQ.z)*3.); float br=.88+.12*sin(uTime*1.1+vK.y); // something small and green glows within
-          vec2 pq=q-V.xz*.5; float leaf=smoothstep(.35,.7,nn(pq*vec2(5.,3.)+vK.y*3.)); col+=pal*mix(vec3(.55,.75,.42),vec3(1.1,.72,.3),leaf)*core*br*.85; a=.9; } else a=.62;
+        float bub=.8+.4*nn(q*38.+r*7.); col=pal*bub*(.06+sl*(.05+.16*back+.10*abs(dot(vN,uSunDir)))*mix(1.,.55,bl)+roomEnv(V*vec3(1.,.4,1.))*mix(.2,.10,bl)+vec3(.10,.09,.14)*(1.-bl))+roomEnv(R)*F*.9+pal*roomLamps(vP,n)*.4+pal*glowAt(vP,n)*.5;
+        if(bl>.5){ float up=abs(vN.y); float ht=clamp(vP.y/1.75,0.,1.); float core=mix(exp(-ht*1.4),.62,up)*exp(-dot(q.x,q.x)/(vQ.z*vQ.z)*3.); float br=.88+.12*sin(uTime*1.1+kS); // something small and green glows within
+          vec2 pq=q-V.xz*.5; float leaf=smoothstep(.35,.7,nn(pq*vec2(5.,3.)+kS*3.)); col+=pal*mix(vec3(.55,.75,.42),vec3(1.1,.72,.3),leaf)*core*br*.85; a=.9; } else a=.62;
         col=mix(col,vec3(.018,.019,.024)+roomEnv(R)*.05,lead); a=mix(a,1.,lead); }
-      col=mix(col,vec3(.55,.62,.7)*.35,cr.x*.8)+vec3(.30,1.,.85)*cr.y*1.4+roomFlash(vP)*.4; a=max(a,cr.x*.9);
+      col=mix(col,vec3(.62,.72,.80)*.6,cr.x*.75)+vec3(.30,1.,.85)*cr.y*1.4+roomFlash(vP)*.4; a=max(a,cr.x*.9);
       gl_FragColor=vec4(col,a); }`;
   const paneMat = new THREE.ShaderMaterial({ uniforms: { ...(hasSun ? A.atmosUniforms?.(ctx) : {}), ...base }, vertexShader: VERT, fragmentShader: paneFrag, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
   add(paneGeo(G), paneMat, { order: 5, mirror: true }); add(overhead.userData.panes, paneMat, { order: 5, parent: overhead });
@@ -525,7 +528,7 @@ export function createRoom(ctx) {
   bus.on('bounce', (e) => {
     const p = e.pos; own.uCrack.value[cN++ % NB].set(p.x, p.y, p.z, 0); own.uFlash.value[fN++ % 3].set(p.x, p.y, p.z, 0); pulse = Math.max(pulse, .25);
     if (e.kind !== 'wall') return; const w = e.wall, n = w === 'F' ? RUNES_FAR : RUNES_SIDE, i = clamp(Math.floor(w === 'F' ? p.x - YARD.x0 : p.z - YARD.z0), 0, n - 1), id = slot(w, i); if (id < 0) return; // index from the position: always agrees with the plates
-    target[id] = .62; queue(id, 0, 4.2); for (let k = 1; k < 6; k++) for (const s of [-1, 1]) if (i + s * k >= 0 && i + s * k < n) queue(id + s * k, k * .06, 1.5 * Math.pow(.62, k - 1));
+    target[id] = 1.05; queue(id, 0, 4.2); for (let k = 1; k < 6; k++) for (const s of [-1, 1]) if (i + s * k >= 0 && i + s * k < n) queue(id + s * k, k * .06, 1.5 * Math.pow(.62, k - 1));
   });
   bus.on('break', (e) => { pulse = Math.max(pulse, e.last ? .9 : .45); });
   bus.on('end', (e) => { if (e.win) for (let i = 0; i < NRUNE; i++) queue(i, i * .035, 1.6); });

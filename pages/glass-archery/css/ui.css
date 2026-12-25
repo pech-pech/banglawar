@@ -213,3 +213,6 @@ textarea{resize:vertical}
 @media (max-width:460px){.school{flex-direction:column;row-gap:2px}.school i{display:none}}
 .btn{white-space:nowrap}
 #s-load .school{flex-direction:column;row-gap:2px}#s-load .school i{display:none}
+/* the rose window is bright behind the title: a soft dusk halo keeps the lettering clear */
+#s-menu .masthead{position:relative;isolation:isolate}
+#s-menu .masthead::before{content:"";position:absolute;inset:-24px -60px;z-index:-1;background:radial-gradient(closest-side,rgba(14,8,34,.82),rgba(14,8,34,.55) 55%,transparent)}

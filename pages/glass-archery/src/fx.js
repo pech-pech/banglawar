@@ -301,7 +301,7 @@ export function createFx(ctx) {
     for (let i = count(26); i--;) { const s = 0.6 + rnd() * 2.6, u = ball(), c = rnd() < 0.5 ? BRASS : dc; emit(NEEDLE, x, y, z, (n.x + u[0] * 0.8) * s, (u[1] * 0.7 + 0.5) * s, (n.z + u[2] * 0.8) * s, 1 + rnd() * 1.6, c[0], c[1], c[2], 0.012 + 0.014 * rnd(), 0.6, G, 1); }
     for (let i = 7; i--;) { const a = rnd() * 6.28, s = 0.9 + rnd() * 1.5, c = Math.cos(a) * s, w = rnd() * 0.6; emit(RUNE, x + n.x * 0.1, y, z + n.z * 0.1, tx * c + n.x * 0.9, Math.sin(a) * s * 0.7 + 0.35, tz * c + n.z * 0.9, 1.1 + rnd() * 0.9, TEAL[0] + (GOLD[0] - TEAL[0]) * w, TEAL[1] + (GOLD[1] - TEAL[1]) * w, TEAL[2] + (GOLD[2] - TEAL[2]) * w, 0.1 + 0.05 * rnd(), 2.4, -0.1, 0); }
     ring(R_RUNES, x, y, z, n.x, 0, n.z, 1.15, TEAL, 2.6 * pw, 0.12, 0.62 + 0.08 * mult, 0.12); ring(R_SHOCK, x, y, z, n.x, 0, n.z, 0.38, GOLD, 4.5 * pw, 0.05, 0.95, 0.3); ring(R_STAR, x, y, z, 0, 1, 0, 0.16, HOT, ctx.reduced ? 2.5 : 8, 0.1, 0.55 * pw);
-    ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), EMBER, 3.2 * pw, 3.2, 0.42);
+    ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), EMBER, 2.4 * pw, 3, 0.4);
   });
 
   on('break', (e) => {
@@ -314,7 +314,7 @@ export function createFx(ctx) {
     for (let k = count(80 * big); k--;) { at(0); const s = 1 + rnd() * 4.2, f = 0.6 + rnd() * 4; emit(NEEDLE + OWN, wx, wy, wz, ox * s + d.x * f, 0.8 + rnd() * 3.4, oz * s + d.z * f, 1.6 + rnd() * 2.4, lx, ly, tile, 0.022 + 0.04 * rnd() * rnd(), 0.35, G, 1, hd * late); }
     const g = lin(RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))]), w = [g[0] * 0.6 + 0.4, g[1] * 0.6 + 0.35, g[2] * 0.6 + 0.35];
     ring(R_SHOCK, p.x, p.y, p.z, 0, cs, sn, 0.5 * big, w, 2.6, 0.1, 2.1 * big); ring(R_STAR, p.x, p.y, p.z, 0, 1, 0, 0.13, w, ctx.reduced ? 2 : 6, 0.1, 0.62);
-    ctx.glow?.(tmp.set(p.x, p.y + 0.2, p.z), RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))], last ? 5 : 3.4, last ? 5 : 3.6, last ? 0.7 : 0.45);
+    ctx.glow?.(tmp.set(p.x, p.y + 0.2, p.z), RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))], last ? 1.7 : 2, last ? 3.8 : 3.4, last ? 0.32 : 0.4);
     if (last) {                                             // the last one: gold in everything
       for (let k = count(110); k--;) { const u = ball(), s = 1.2 + 5 * rnd() * rnd(); emit(GRAIN, p.x, p.y, p.z, u[0] * s + d.x * 1.8, u[1] * s * 0.7 + 1.5, u[2] * s + d.z * 1.8, 1.8 + rnd() * 3, 1, 0.58, 0.16, 0.005 + 0.007 * rnd(), 1.8, 0.7, 1); }
       for (let k = count(50); k--;) { const u = ball(), s = 2 + 6 * rnd(); emit(SPARK, p.x, p.y, p.z, u[0] * s + d.x * 2.5, Math.abs(u[1]) * s * 0.6 + 1, u[2] * s + d.z * 2.5, 0.5 + rnd() * 0.9, 1, 0.68, 0.28, 0.006, 1.3, G * 0.7, 1); }

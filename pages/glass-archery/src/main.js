@@ -16,10 +16,13 @@ const inTime = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) =
 
 let eng = null;
 async function load(name) {
+  const t0 = performance.now(); let t1 = t0;
   try {
     const m = await import(`./${name}.js`), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
+    t1 = performance.now();                                       // fetch and parse apart from the module's own work
     eng.addModule(name, await inTime(Promise.resolve(fn(eng.ctx)), 90000));
   } catch (e) { console.error(`[glass] ${name} failed`, e); }
+  eng.ctx.stats.boot[name] = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
 }
 
 /** The display's own frame time with nothing drawn: 16.7, 8.3, or 33 under a battery saver. */
@@ -55,9 +58,12 @@ async function boot() {
   call('play', 'toMenu');
   call('cam', 'set', 'menu');   // the first 'stage' event sent the camera home, and the state was 'menu' all along
   bar('Lighting the lamps'); await frame();
-  await eng.precompile(); done += TAIL * 0.6; bar('Lighting the lamps'); await frame();
+  const mark = (k, t) => { ctx.stats.boot[k] = [0, Math.round(performance.now() - t)]; }; let t0 = performance.now();
+  await eng.precompile(); mark('compile', t0); done += TAIL * 0.6; bar('Lighting the lamps'); await frame();
+  t0 = performance.now();
   for (let i = 0; i < 2; i++) { eng.advance(1 / 60); eng.draw(1 / 60); await frame(); }   // shadow, mirror, post programs
-  const cadence = await displayCadence();
+  mark('warm', t0); t0 = performance.now();
+  const cadence = await displayCadence(); mark('cadence', t0);
   done = TOTAL; bar('Ready');
   call('ui', 'show', 'menu');
   eng.start(cadence);

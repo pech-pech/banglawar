@@ -96,6 +96,9 @@ export async function createPlants(ctx) {
       vec4 w=modelMatrix*instanceMatrix*vec4(position,1.);
       vN=normalize(mat3(instanceMatrix)*normal);
       w.xyz+=vgBend(w.xyz,aW.z,iT.w);
+      if(iT.w>50.){ // bed plants press against the balustrade, never through it into the yard
+        float ix=5.27-abs(w.x), iz=w.z+6.88; if(ix>0.&&iz>0.){ if(ix<iz) w.x+=sign(w.x)*ix*1.06; else w.z-=iz*1.06; w.y+=min(ix,iz)*.35; }
+      }
       vC=vec4(aC.rgb*iT.rgb,aC.a); vP=w.xyz; vW=aW; vAo=smoothstep(-.1,1.15,w.y)*.8+.2;
       gl_Position=projectionMatrix*viewMatrix*w;
     }`, `
@@ -112,7 +115,7 @@ export async function createPlants(ctx) {
     list.forEach((e, i) => {
       if (e.q) Q.copy(e.q); else Q.setFromEuler(E.set(e.rx || 0, e.ry || 0, e.rz || 0, 'YXZ'));
       m.setMatrixAt(i, M4.compose(P3.set(e.x, e.y, e.z), Q, S3.setScalar(e.s)));
-      t.set([e.t[0], e.t[1], e.t[2], rnd() * TAU], i * 4);
+      t.set([e.t[0], e.t[1], e.t[2], rnd() * TAU + (e.bed ? TAU * 16 : 0)], i * 4);
     });
     geo.setAttribute('iT', new THREE.InstancedBufferAttribute(t, 4));
     m.userData.full = list.length; return add(m, mirror);
@@ -172,10 +175,10 @@ export async function createPlants(ctx) {
     return r;
   };
   const ground = (x, z) => .16 + .2 * noise2(x * 1.3, z * 1.3, 5);
-  const plant = (s0, s1, lean) => (x, z, d) => ({ x, y: ground(x, z), z, s: mix(s0, s1, rnd()) * (1 + d * .25), ry: rnd() * TAU, rx: (rnd() - .5) * lean, t: tint() });
-  const ferns = instanced(build(fern), spots(38, .1, .9, plant(.75, 1.25, .2)));
-  const broads = instanced(build(broad), spots(34, 0, 1, plant(.75, 1.3, .15)));
-  const blades = instanced(build(blade), spots(44, .35, 1, plant(.7, 1.3, .15)));
+  const plant = (s0, s1, lean) => (x, z, d) => ({ bed: true, x, y: ground(x, z), z, s: mix(s0, s1, rnd()) * (1 + d * .25), ry: rnd() * TAU, rx: (rnd() - .5) * lean, t: tint() });
+  const ferns = instanced(build(fern), spots(34, 0, .9, plant(1, 1.5, .2)));
+  const broads = instanced(build(broad), spots(34, 0, 1, plant(1.1, 1.65, .15)));
+  const blades = instanced(build(blade), spots(42, .2, 1, plant(1, 1.5, .15)));
 
   // moss mounds and soil
   const moss = builder();
@@ -244,7 +247,7 @@ export async function createPlants(ctx) {
   grid('rigid', 4, 9, (u, v) => { const r = .29 * Math.sin(Math.PI * (.04 + u * .6)), a = v * TAU; return [Math.cos(a) * r, Math.sin(a) * r, -.5 + u * .55, 0]; });
   for (let k = 0; k < 6; k++) { const a = (k + .5) / 6 * TAU, ca = Math.cos(a), sa = Math.sin(a);
     grid('rigid', 3, 2, (u, v) => { const r = .24 + u * .3, w = (v * 2 - 1) * .13 * (1 - u * u) * 1.1, z = -.12 - .16 * u + .25 * u * u; return [ca * r - sa * w, sa * r + ca * w, z, 1]; }); }
-  for (let k = 0; k < 7; k++) grid('petal', 6, 2, (u, v) => [u, v * 2 - 1, 0, k / 7 * TAU]);
+  for (let k = 0; k < 7; k++) grid('petal', 7, 4, (u, v) => [u, v * 2 - 1, 0, k / 7 * TAU]);
   grid('eye', 3, 14, (u, v) => { const a = v * TAU, r = u * .3; return [Math.cos(a) * r, Math.sin(a) * r, .1 + .07 * (1 - u * u), 0]; });
   for (let k = 0; k < 4; k++) grid('pistil', 6, 3, (u, v) => [u, v * TAU, 0, k]);
   const wgeo = new THREE.InstancedBufferGeometry(); wgeo.instanceCount = N;
@@ -297,9 +300,9 @@ export async function createPlants(ctx) {
       else if(vKind<1.5){ a=mix(vec3(.025,.10,.08),vec3(.09,.20,.09),vI.y*vI.y); a*=1.+.6*(1.-smoothstep(.02,.1,abs(vI.y))); thin=.8; }
       else if(vKind<2.5){ a=mix(vec3(.12,.07,.14),vec3(.06,.17,.09),vI.x); }
       else if(vKind<3.5){
-        float u=vI.x,v=abs(vI.y), vein=pow(.5+.5*cos(vI.y*15.),6.)*(1.-u);
-        a=mix(vec3(.30,.13,.36),mix(vec3(.80,.72,.92),vec3(.95,.78,.80),vHue),smoothstep(.05,.6,u)); a*=1.-vein*.35; a=mix(a,vec3(.95,.72,.42),smoothstep(.86,1.,max(v,u))*.45);
-        e=(teal*(exp(-u*4.2)*.8+vein*.12)+vec3(.20,.15,.27)*smoothstep(.1,.8,u)*(1.-v*.4)*.6)*vGlow; thin=.7; gl=.12;
+        float u=vI.x,v=abs(vI.y), vein=pow(.5+.5*cos(vI.y*16.+sin(u*9.)*.35),5.)*(1.-u*.8), mid=1.-smoothstep(.02,.10,v), fre=smoothstep(.55,1.,sin(vI.y*37.)*sin(u*31.+vHue*9.))*(1.-smoothstep(.2,.62,u));
+        a=mix(vec3(.24,.06,.34),mix(vec3(.62,.50,.86),vec3(.88,.56,.66),vHue),smoothstep(.05,.62,u)); a*=1.-vein*.42; a=mix(a,vec3(.30,.05,.30),fre*.7); a*=1.-mid*.35; a*=.72+.28*v+.12*u; a=mix(a,vec3(.95,.72,.42),smoothstep(.86,1.,max(v,u))*.45);
+        e=(teal*(exp(-u*4.2)*.8+vein*.12)+vec3(.16,.10,.25)*smoothstep(.1,.8,u)*(1.-v*.5)*(1.-vein*.6)*.6)*vGlow; thin=.7; gl=.12;
       } else if(vKind<4.5){
         float r=length(vI.xy), an=atan(vI.y,vI.x); float iris=smoothstep(.34,.42,r)*(1.-smoothstep(.86,1.,r));
         a=vec3(.02,.03,.04); float ray=.65+.35*sin(an*21.+sin(r*9.)*1.5);
@@ -311,7 +314,7 @@ export async function createPlants(ctx) {
   const watchers = add(new THREE.Mesh(wgeo, wmat), true);
   const place = [];
   for (const x of [-5, -3, -1.05, 1.05, 3, 5]) place.push([x, -7.45, 0, 1]);
-  for (const z of [-4.9, -2.5, .2, 3.4]) for (const s of [-1, 1]) place.push([s * 6.05, z, -s, 0]);
+  for (const z of [-4.9, -2.5, .2, 3.4]) for (const s of [-1, 1]) place.push([s * 6.2, z, -s, 0]);
   place.forEach(([x, z, nx, nz], i) => {
     const h = 2.15 + rnd() * .5 + (Math.abs(nz) ? (i % 2) * .35 : 0), S = .84 + rnd() * .12;
     x += (rnd() - .5) * .3; z += (rnd() - .5) * .25;
@@ -517,7 +520,7 @@ export async function createPlants(ctx) {
       const bx = tx * le + Math.sin(T * .6 + w.ph) * .07, by = Math.sin(T * .9 + w.ph) * .035 - le * .12 + (ended && win >= 1 ? .25 : 0), bz = tz * le + Math.cos(T * .5 + w.ph) * .06;
       w.ux = (w.ux + dt * kt * (bx - w.tx)) * dm; w.uy = (w.uy + dt * kt * (by - w.ty)) * dm; w.uz = (w.uz + dt * kt * (bz - w.tz)) * dm;
       w.tx += w.ux * dt; w.ty += w.uy * dt; w.tz += w.uz * dt;
-      let px = w.x + w.tx, pz = w.z + w.tz; if (w.nx) px = w.nx < 0 ? Math.max(px, 5.75) : Math.min(px, -5.75); else pz = Math.min(pz, -7.15); // never over the yard
+      let px = w.x + w.tx, pz = w.z + w.tz; if (w.nx) px = w.nx < 0 ? Math.max(px, 5.98) : Math.min(px, -5.98); else pz = Math.min(pz, -7.15); // never over the yard
       w.shy = Math.max(0, w.shy - dt); const wantO = w.shy > 0 ? .02 : open + .05 * Math.sin(T * .7 + w.ph), ko = 60, od = 1 / (1 + dt * 10 + dt * dt * ko);
       w.vo = (w.vo + dt * ko * (wantO - w.open)) * od; w.open = clamp(w.open + w.vo * dt, 0, 1.2); w.glow += (glow - w.glow) * Math.min(1, dt * 7);
       iTip.setXYZW(i, px, w.y + w.h + w.ty, pz, w.open); iDir.setXYZW(i, w.dx, w.dy, w.dz, w.glow);
