@@ -1,19 +1,19 @@
-// Maker F: every particle, ribbon and wind line in Skyward.
+// Maker F: every particle and ribbon in Skyward.
 // All motion is solved in the vertex shader from birth time, so the CPU only writes a particle once, when it is born.
-// Draw calls: burst pool 1, arrow trail 1, ambient (pollen, leaves, fireflies) 1, wind lines 1. No allocation per frame.
+// Draw calls: burst pool 1, arrow trail 1, ambient (pollen, leaves, fireflies) 1. No allocation per frame.
 import * as THREE from 'three';
 import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y } from './layout.js';
 
-const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6;
+const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6, SWIRL = 7, SWIRLP = 9; // SWIRL, SWIRLP = glow and petal that climb a spiral: vel = (radius, start angle, climb speed), phy = (radius growth, spin, wind, extra)
 const STRIDE = 20;
 const POOL = 4500;
 const TIERS = [ // cap = live burst particles, k = spawn count scale
-  { cap: 700, k: 0.4, amb: 130, wind: 9 },
-  { cap: 1600, k: 0.7, amb: 300, wind: 16 },
-  { cap: 3000, k: 1.0, amb: 560, wind: 24 },
-  { cap: 4500, k: 1.4, amb: 900, wind: 34 },
+  { cap: 700, k: 0.4, amb: 130 },
+  { cap: 1600, k: 0.7, amb: 300 },
+  { cap: 3000, k: 1.0, amb: 560 },
+  { cap: 4500, k: 1.4, amb: 900 },
 ];
-const AMB_MAX = 900, WIND_MAX = 34, WIND_SEG = 44;
+const AMB_MAX = 900;
 const TRAIL_N = 100, TRAIL_LIFE = 1.25;
 const DRIFT_WRAP = 308; // shared multiple of the 28 m and 44 m ambient boxes
 
@@ -41,9 +41,13 @@ void main(){
   if (t < 0. || t >= life) { gl_Position = GONE; return; }
   float n = t / life, kind = iPar.z, seed = iPar.w, drag = iPhy.x;
   float e = drag > .01 ? exp(-drag * t) : 1., k = drag > .01 ? (1. - e) / drag : t;
-  bool ring = kind > 3.5 && kind < 4.5;
+  bool ring = kind > 3.5 && kind < 4.5, swirl = kind > 6.5;
+  if (swirl) kind -= 7.;
   vec3 vel = iVel.xyz * e, p = iPos.xyz;
-  if (!ring && kind < 5.5) {
+  if (swirl) {
+    float up = (1. - exp(-.55 * t)) / .55, an = iVel.y + iPhy.y * (1. - exp(-.8 * t)) / .8, r = iVel.x + iPhy.x * (1. - exp(-1.4 * t));
+    p += vec3(cos(an) * r, iVel.z * up, sin(an) * r) + uWind * iPhy.z * t * .3;
+  } else if (!ring && kind < 5.5) {
     float fall = drag > .01 ? (t - k) / drag : .5 * t * t;
     vel.y -= iPhy.y * (drag > .01 ? k : t);
     p += iVel.xyz * k; p.y -= iPhy.y * fall;
@@ -255,38 +259,6 @@ void main(){
   outC = vCol * a;
 }`;
 
-const WIND_VS = /* glsl */`
-in vec4 iRnd; out vec2 vUv; out float vA; uniform float uGust, uAmt;
-${COMMON}
-vec3 path(float s, vec3 dir, vec3 side, float len, vec4 h, float loopOn){
-  float x = s * len, bend = 1.4 + h.x * 1.8;
-  vec3 q = dir * x + vec3(0,1,0) * sin(s * (4. + h.y * 3.) + h.z * 6.) * bend * .5 + side * sin(s * (3. + h.z * 3.) + h.x * 6.) * bend;
-  float f = smoothstep(.42, .72, s) * 6.28318, r = (.9 + h.w * .9) * loopOn;
-  return q + dir * sin(f) * r + vec3(0,1,0) * (1. - cos(f)) * r;
-}
-void main(){
-  float life = 3.6 + iRnd.x * 2.6, cy = uT / life + iRnd.y, id = floor(cy), n = cy - id;
-  float ws = length(uWind.xz); if (ws < .15) { gl_Position = GONE; return; }
-  vec3 dir = vec3(uWind.x, 0., uWind.z) / ws, side = vec3(-dir.z, 0., dir.x);
-  float sd = id * 7.31 + iRnd.z * 311.; vec3 h = h31(sd), box = vec3(84., 26., 84.);
-  vec4 hh = vec4(h31(sd + 3.7), h11(sd + 9.1)); float loopOn = step(.55, hh.w), len = 13. + 13. * hh.x + ws;
-  vec3 f = ahead(), cen = cameraPosition + vec3(f.x * 32., f.y * 12. + 4., f.z * 32.), rel = mod(h * box - cen + box * .5, box) - box * .5;
-  vec3 q = abs(rel) / (box * .5); float a = 1. - smoothstep(.75, 1., max(q.x, max(q.y, q.z)));
-  float win = .38 + .2 * hh.y, u = position.x, s = n * (1. + win) - u * win; float sc = clamp(s, 0., 1.);
-  vec3 base = cen + rel - dir * len * .5;
-  vec3 p = base + path(sc, dir, side, len, hh, loopOn), p2 = base + path(sc + .008, dir, side, len, hh, loopOn);
-  vec3 V = cameraPosition - p; float dist = length(V); vec3 sdv = cross(normalize(p2 - p), V / dist); sdv /= max(length(sdv), .05);
-  float w = (.04 + .04 * hh.z) * sin(3.14159 * clamp(u, 0., 1.)), ww = max(w, .7 * dist / uPx);
-  p += sdv * position.y * ww;
-  a *= pow(sin(3.14159 * u), 1.5) * smoothstep(0., .1, s) * (1. - smoothstep(.9, 1., s)) * smoothstep(2.5, 7., dist) * min(1., .25 + w / ww);
-  vA = a * (.55 + .8 * uGust) * smoothstep(.2, 2.4, ws) * uAmt * step(h11(sd + 5.5), .62 + .5 * uGust);
-  vUv = vec2(u, position.y); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
-}`;
-const WIND_FS = /* glsl */`
-in vec2 vUv; in float vA; out vec4 outC; uniform vec3 uSkyHor, uSunCol; uniform float uNight;
-void main(){ float x = 1. - vUv.y * vUv.y, a = x * x * vA;
-  vec3 c = mix(vec3(1.), uSkyHor, .35) * mix(.75, .35, uNight) + uSunCol * .06; outC = vec4(c * a * .8, a * .35); }`;
-
 export function createFx(ctx) {
   const U = ctx.U, scene = ctx.scene, bus = ctx.bus;
   const rng = mulberry32(((ctx.seed | 0) ^ 0x5F0F0) >>> 0);
@@ -386,14 +358,50 @@ export function createFx(ctx) {
     }
     for (let i = 0; i < 2; i++) { delay = 0.1 + 0.16 * i; emit(x, y, z, nx, ny, nz, 1.2, GOLD, 1.1, 1, 0.5, 4.6 + 2.4 * i, RING, 0, 0, 0, 0.035); } delay = 0;
   }
-  function petals(pos, n = 70) { // an arrow turned to light on a dinosaur
-    emit(pos.x, pos.y, pos.z, 0, 0, 0, 0.6, ROSE, 1.3, 1, 0.4, 1.7, GLOW, 0, 0, 0, 0);
-    emit(pos.x, pos.y, pos.z, 0, 1, 0, 1.1, ROSE, 1.4, 1, 0.2, 2.6, RING, 0, 0, 0, 0.12);
-    for (let i = nK(n); i--;) {
-      const a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), sp = 2 + 5 * rng(), c = PETALS[(rng() * 4) | 0];
-      if (i % 3) emit(pos.x, pos.y, pos.z, Math.cos(a) * q * sp, h * sp + 1.4, Math.sin(a) * q * sp, 1.8 + 2.2 * rng(), c, 0.62, 0.08, 0.13 + 0.07 * rng(), 0.15, PETAL, 3.2, 1.1, 0.8, 0.7 + 0.9 * rng());
-      else emit(pos.x, pos.y, pos.z, Math.cos(a) * q * sp, h * sp + 1, Math.sin(a) * q * sp, 1 + 1.5 * rng(), c, 2.6, 1, 0.07, 0.02, GLOW, 2.6, -0.5, 0.7, 0);
-    }
+  const MOON = [0.55, 0.9, 1], PEARL = [0.95, 1, 1], AQUA = [0.12, 0.72, 0.9], SPIRIT = [MOON, PEARL, AQUA, LILAC];
+  function petals(pos, n = 12) { // the arrow touches a dinosaur: one small spark, ghost() brings the show
+    emit(pos.x, pos.y, pos.z, 0, 0, 0, 0.35, WARM, 1.3, 1, 0.3, 0.9, GLOW, 0, 0, 0, 0);
+    for (let i = nK(n); i--;) { const a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), sp = 2 + 5 * rng(); emit(pos.x, pos.y, pos.z, Math.cos(a) * q * sp, h * sp + 1, Math.sin(a) * q * sp, 0.4 + 0.5 * rng(), rng() < 0.5 ? WARM : ROSE, 2.2, 1, 0.025, 0.008, SPARK, 2.6, 2, 0.3, 0.04); }
+  }
+  function ghostBurst(pos, r = 1, kind = '') { // the animal turns to light: soft flash, ring on the ground, petals and motes that climb a spiral
+    const R = clamp(r, 0.5, 6), s = Math.sqrt(R), x = pos.x, y = pos.y, z = pos.z, calm = ctx.reduced ? 0.5 : 1, air = kind === 'flyer', g = air ? null : groundY(x, z);
+    let base = g === null ? y - R : Math.max(g, Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? LAKE.y : g) + 0.12; if (y - base > R * 2.5) base = y - R;
+    emit(x, y, z, 0, 0, 0, 0.5, MOON, 0.42 * calm, 1, 1.3 * s, 0.7 * s, GLOW, 0, 0, 0, 0);
+    emit(x, y, z, 0, 0, 0, 0.34, PEARL, 1.1 * calm, 1, 1.9 * s, 0.5, STAR, 0, 0, 0, 0);
+    emit(x, base, z, 0, 1, 0, 1.5, MOON, 1.3 * calm, 1, 0.4 * s, 3.4 * s, RING, 0, 0, 0, 0.09);
+    delay = 0.16; emit(x, base + (y - base) * 0.6, z, 0, 1, 0, 1.7, AQUA, 1.1 * calm, 1, 0.3 * s, 2.5 * s, RING, 0, 0, 0, 0.06); delay = 0;
+    const H = y - base + R * 0.4, up = 1.3 + 0.9 * s;
+    for (let i = nK(26 + 22 * s); i--;) { const f = rng(); delay = 0.35 * f; // petals, two arms of the spiral
+      emit(x, base + H * 0.9 * rng(), z, R * (0.25 + 0.5 * rng()), (i & 1) * Math.PI + f * 3 + rs() * 0.5, up * (0.6 + 0.9 * rng()), 2 + 1.8 * rng(), SPIRIT[(rng() * 4) | 0], 0.8, 0.12, (0.07 + 0.05 * rng()) * s, 0.13 * s, SWIRLP, R * (0.35 + 0.4 * rng()), 1.5 + 1.1 * rng(), 0.3, 0.55 + 0.6 * rng()); }
+    for (let i = nK(44 + 40 * s); i--;) { const f = rng(); delay = 0.45 * f; // motes
+      emit(x, base + H * rng(), z, R * (0.15 + 0.75 * rng()), (i & 1) * Math.PI + f * 3.4 + rs() * 0.8, up * (0.7 + 1.5 * rng()), 1.6 + 2 * rng(), SPIRIT[(rng() * 3) | 0], 2 * calm, 1, (0.035 + 0.045 * rng()) * s, 0.012, SWIRL, R * 0.5 * rng(), 1.8 + 1.6 * rng(), 0.3, 0); }
+    delay = 0;
+  }
+  function wisp(p, r) { // a live ghost leaves a slow thread of light now and then
+    const a = rng() * TAU, d = r * (0.3 + 0.8 * rng()); emit(p.x, p.y + rs() * r * 0.5, p.z, d, a, 0.25 + 0.4 * rng(), 2.2 + 1.6 * rng(), rng() < 0.5 ? MOON : AQUA, 1.2, 1, 0.03 + 0.018 * r, 0.01, SWIRL, 0.2 * r, 0.5 * (rng() < 0.5 ? -1 : 1), 0.4, 0);
+  }
+  function beaconRise(pos) { // the ground opens: dust and grit, then light climbs with the stone ring
+    const x = pos.x, z = pos.z, g = groundY(x, z), y = (g === null ? pos.y : Math.min(g, pos.y)) + 0.15, calm = ctx.reduced ? 0.5 : 1; // admin default: pos may be the ring centre or its foot
+    emit(x, y + 1, z, 0, 0, 0, 1.1, GOLD, 1.1 * calm, 1, 2, 6, GLOW, 0, 0, 0, 0);
+    for (let i = 0; i < 5; i++) { delay = 0.2 * i; emit(x, y + i * 2.6, z, 0, 1, 0, 1.7, i & 1 ? CYAN : GOLD, (2 - 0.2 * i) * calm, 1, 1, 6.5 - 0.7 * i, RING, 0, 0, 0, 0.07); }
+    for (let i = nK(30); i--;) { const a = rng() * TAU, sp = 2 + 5 * rng(), ca = Math.cos(a), sa = Math.sin(a); delay = 0.5 * rng(); emit(x + ca * 2.2, y + 0.8, z + sa * 2.2, ca * sp, 0.6 + 2 * rng(), sa * sp, 1.4 + 1.2 * rng(), rng() < 0.5 ? ROCK : DUST, 0.9, 0, 0.5, 1.6 + 1.2 * rng(), PUFF, 2.6, -0.2, 0.5, 0.5); }
+    for (let i = nK(26); i--;) { const a = rng() * TAU, sp = 1 + 3 * rng(); emit(x + Math.cos(a) * 2.4, y, z + Math.sin(a) * 2.4, Math.cos(a) * sp, 4 + 6 * rng(), Math.sin(a) * sp, 1 + 0.7 * rng(), rng() < 0.6 ? ROCK : GRASS, 1, 0, 0.05 + 0.07 * rng(), 0.04, PETAL, 0.5, 9.8, 0.1, 0); }
+    for (let i = nK(210); i--;) { const f = rng(); delay = 1.1 * f; const c = i % 3 ? GOLD : i % 2 ? CYAN : CREAM; // the column: a double helix of light, 15 m tall
+      if (i % 5) emit(x, y, z, 1.6 + 1.6 * rng(), (i & 1) * Math.PI + f * 5 + rs() * 0.35, 6 + 6 * rng(), 1.8 + 1.4 * rng(), c, 2.6 * calm, 0.55, 0.15 + 0.12 * rng(), 0.05, SWIRL, 0.8 * rng(), 2.2 + 0.8 * rng(), 0.1, 0);
+      else emit(x, y, z, 1.8 + 1.4 * rng(), (i & 1) * Math.PI + f * 5, 4 + 5 * rng(), 2.4 + 1.6 * rng(), c, 0.8, 0.12, 0.16, 0.22, SWIRLP, 1.2, 1.8, 0.2, 0.8); }
+    delay = 0;
+  }
+  const wet = (p) => { const g = groundY(p.x, p.z); return Math.hypot(p.x - LAKE.x, p.z - LAKE.z) < LAKE.r && g !== null && g < LAKE.y - 0.05; };
+  function stomp(pos, big) {
+    if (wet(pos)) { tmp.set(pos.x, LAKE.y, pos.z); splash(tmp, true); emit(pos.x, LAKE.y + 0.06, pos.z, 0, 1, 0, 1.6, WATER, 0.6, 0.6, 0.4, big ? 5.5 : 2.2, RING, 0, 0, 0, 0.08); return; }
+    const b = big ? 1 : 0.4, g = groundY(pos.x, pos.z), y = (g === null ? pos.y : g) + 0.1 + 0.4 * b; // a low ring of dust that rolls outward
+    for (let i = nK(big ? 26 : 12); i--;) { const a = rng() * TAU, sp = (5 + 4 * rng()) * b, ca = Math.cos(a), sa = Math.sin(a); emit(pos.x + ca * b, y, pos.z + sa * b, ca * sp, 0.3 + 0.7 * rng(), sa * sp, 1 + 0.9 * rng(), DUST, 0.9, 0, 0.35 * b, (1.1 + 0.8 * rng()) * b, PUFF, 2.8, -0.16, 0.4, 0.38); }
+    for (let i = nK(big ? 14 : 6); i--;) { const a = rng() * TAU, sp = (1 + 3 * rng()) * b; emit(pos.x, y, pos.z, Math.cos(a) * sp, 2 + 3 * rng(), Math.sin(a) * sp, 0.6 + 0.5 * rng(), rng() < 0.6 ? GRASS : DUST, 1, 0, 0.03 + 0.04 * rng(), 0.02, PETAL, 0.8, 9.8, 0.1, 0); }
+  }
+  function dig(pos) {
+    const g = groundY(pos.x, pos.z), y = (g === null ? pos.y : g) + 0.06;
+    for (let i = nK(4); i--;) emit(pos.x + rs() * 0.15, y, pos.z + rs() * 0.15, rs() * 0.7, 0.5 + 0.6 * rng(), rs() * 0.7, 0.6 + 0.5 * rng(), DUST, 0.85, 0, 0.08, 0.35 + 0.2 * rng(), PUFF, 2.6, -0.1, 0.4, 0.45);
+    for (let i = nK(8); i--;) emit(pos.x, y, pos.z, rs() * 1.5, 1.6 + 1.8 * rng(), rs() * 1.5, 0.5 + 0.3 * rng(), rng() < 0.7 ? DUST : GRASS, 0.8, 0, 0.018 + 0.018 * rng(), 0.012, PETAL, 0.6, 9.8, 0.1, 0);
   }
   function dust(pos, big = 1, rock = false) {
     const x = pos.x, y = pos.y + 0.12, z = pos.z, c = rock ? ROCK : DUST;
@@ -479,18 +487,8 @@ export function createFx(ctx) {
   }
   const ambient = addMesh(aGeo, mat(AMB_VS, AMB_FS, { uDrift, uGust: U.uGust }), 9, 'fx-ambient');
 
-  // ---------- wind lines ----------
-  const wGeo = new THREE.InstancedBufferGeometry();
-  {
-    const v = [], ix = [], r = new Float32Array(WIND_MAX * 4), g = mulberry32(((ctx.seed | 0) ^ 0x71D) >>> 0);
-    for (let i = 0; i <= WIND_SEG; i++) { v.push(i / WIND_SEG, -1, 0, i / WIND_SEG, 1, 0); if (i < WIND_SEG) { const o = i * 2; ix.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); } }
-    for (let i = 0; i < r.length; i++) r[i] = g();
-    wGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); wGeo.setIndex(ix); wGeo.setAttribute('iRnd', new THREE.InstancedBufferAttribute(r, 4));
-  }
-  const uAmt = { value: 1 }, windMesh = addMesh(wGeo, mat(WIND_VS, WIND_FS, { uGust: U.uGust, uAmt }), 8, 'fx-wind');
-
   // ---------- events ----------
-  let riding = false, rideAcc = 0, ringAcc = 0, camInit = false, drawP = 0, moteAcc = 0;
+  let riding = false, rideAcc = 0, ringAcc = 0, camInit = false, drawP = 0, moteAcc = 0, wispT = 0, wispI = 0;
   const offs = [], on = (n, f) => { const o = bus?.on?.(n, f); if (typeof o === 'function') offs.push(o); };
   on('draw', (e) => { drawP = e?.power || 0; });
   on('cancel', () => { drawP = 0; });
@@ -499,6 +497,9 @@ export function createFx(ctx) {
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
   on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
   on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
+  on('ghost', (e) => { if (e?.pos) ghostBurst(e.pos, e.r > 0 ? e.r : e.kind === 'longneck' ? 5 : e.kind === 'flyer' ? 2.2 : 0.9, e.kind); });
+  on('beaconopen', (e) => { if (e?.pos) beaconRise(e.pos); });
+  on('dinocall', (e) => { if (!e?.pos || (e.call !== 'stomp' && e.call !== 'dig')) return; const c = ctx.camera.position, d = Math.hypot(e.pos.x - c.x, e.pos.y - c.y, e.pos.z - c.z); if (e.call === 'stomp') { if (d < 140) stomp(e.pos, !!e.big || e.kind === 'longneck'); } else if (d < 45) dig(e.pos); });
   on('splash', (e) => { if (e?.pos) splash(e.pos, !!e.big); });
   on('step', (e) => { // feet: only where it can be seen, and never on the lake (splash does that)
     if (!e?.pos || ctx.tier < 1) return; const p = e.pos, c = ctx.camera.position, d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
@@ -543,12 +544,13 @@ export function createFx(ctx) {
       while (moteAcc >= 1) { moteAcc -= 1; const r = ctx.api.archer.muzzle(tmp) || tmp, a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), R = 0.35 + 0.35 * rng(), k = -3.2; // drag 3 lets it stop near the tip
         const x = Math.cos(a) * q * R, y = h * R, z = Math.sin(a) * q * R; emit(r.x + x, r.y + y, r.z + z, x * k, y * k, z * k, 0.55, rng() < 0.6 ? GOLD : CYAN, 2 * drawP, 1, 0.012, 0.028, GLOW, 3, 0, 0, 0); }
     }
+    wispT -= dt; if (wispT < 0) { wispT = ctx.tier < 1 ? 0.3 : 0.12; // one thread at a time, round the ghosts in view range
+      const list = ctx.api.dinos?.prey?.(); if (list?.length) for (let i = 0; i < list.length; i++) { const o = list[(wispI = (wispI + 1) % list.length)]; if (o.ghost && o.pos.distanceToSquared(camP) < 12100) { wisp(o.pos, o.r || 1); break; } } }
     flush();
     burst.visible = T < deadAt;
     trail.visible = T < tEnd && tN > 1;
     tGeo.instanceCount = Math.min(tN, TRAIL_N - 3);
     if (tDirty) { tBuf.needsUpdate = true; tDirty = false; }
-    windMesh.visible = Math.hypot(w.x, w.z) > 0.15;
   }
   function reset() { // drop every burst and trail at once
     for (let i = 0; i < POOL; i++) data[i * STRIDE + 3] = -1e6;
@@ -558,9 +560,9 @@ export function createFx(ctx) {
   function setTier(t) {
     const q = TIERS[clamp(t | 0, 0, 3)];
     if (cap !== q.cap) { fresh = 0; buf.updateRanges.length = 0; buf.needsUpdate = true; cap = q.cap; cur %= cap; pendN = cap; }
-    K = q.k; bGeo.instanceCount = cap; aGeo.instanceCount = q.amb; wGeo.instanceCount = ctx.reduced ? q.wind >> 1 : q.wind;
+    K = q.k; bGeo.instanceCount = cap; aGeo.instanceCount = q.amb;
   }
   setTier(ctx.tier ?? 2);
-  function dispose() { for (const f of offs) f(); for (const m of [burst, trail, ambient, windMesh]) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } }
-  return { update, setTier, reset, dispose, hit, petals, dust, splash, cloudPuff, beaconBurst, emit, KIND: { GLOW, SPARK, PETAL, PUFF, RING, STAR, BLOOM } };
+  function dispose() { for (const f of offs) f(); for (const m of [burst, trail, ambient]) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } }
+  return { update, setTier, reset, dispose, hit, petals, dust, splash, cloudPuff, beaconBurst, ghostBurst, beaconRise, stomp, dig, emit, KIND: { GLOW, SPARK, PETAL, PUFF, RING, STAR, BLOOM, SWIRL, SWIRLP } };
 }

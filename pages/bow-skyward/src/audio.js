@@ -1,13 +1,14 @@
 // Skyward audio: everything is synthesised here (WebAudio), driven by ctx + bus events. No THREE, no assets.
 // Not heard by ear: levels and timbres are checked by numbers only, until M listens.
-import { mulberry32, clamp, lerp, smooth, FALLS, HERD_HOME, ISLANDS, rimZ } from './layout.js';
+import { mulberry32, clamp, lerp, smooth, FALLS, rimZ } from './layout.js';
 
 export const VOICE_CAP = 20;          // beds + one-shots
-const BEDS = 5;                       // wind, falls, insects, arrow whoosh (old), arrow flight
+const BEDS = 4;                       // falls, insects, arrow whoosh (old), arrow flight
 const SHOTS = VOICE_CAP - BEDS;
 // How full the one-shot pool may be before a sound of this priority has to steal or drop.
-// 0 music, 1 small world sounds, 2 player foley, 3 shot + hit, 4 bullseye / beacon / roar / ride
+// 0 music, 1 small world sounds + dinosaur calls, 2 player foley, 3 shot + hit, 4 ghost change / bullseye / beacon / roar / ride
 const LIMIT = [7, 11, 13, 15, SHOTS];
+const DINO_MAX = 4;                   // animals calling at the same time
 
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
@@ -27,8 +28,9 @@ function ceilingCurve() {
   return c;
 }
 
-// Sound choices (Tweak menu: arrowSfx, hitSfx). 0 = the first version, kept to compare.
-export const ARROW_SFX = ['Old hiss', 'Feather', 'Soft wind', 'Whistle', 'Star hum'];
+// Sound choices (Tweak menu: launchSfx, arrowSfx, hitSfx). 0 = the first version, kept to compare.
+export const LAUNCH_SFX = ['Old twang', 'Bow snap', 'Power thump', 'Magic spark', 'Click and zip'];
+export const ARROW_SFX = ['Old hiss', 'Feather', 'Soft air', 'Whistle', 'Star hum'];
 export const HIT_SFX = ['Old bells', 'Wood thunk', 'Big drum', 'Crystal break', 'Marimba'];
 
 // opts (tests and sample page): context = an OfflineAudioContext, noLimit = bypass compressor + ceiling, quiet = no music, no nature beds.
@@ -43,8 +45,9 @@ export function createAudio(ctx, opts = {}) {
   let state = ctx.state || 'menu';
   const voices = [], plucks = new Map(), last = Object.create(null), offs = [];
   const stats = { voices: 0, maxVoices: 0, played: 0, dropped: 0, stolen: 0 };
-  let beds = null, nextBeat = 0, beat = 0, bar = 0, degree = 4, bedT = -1, moveT = -1, drawPrev = 0, chirpAt = 0;
+  let beds = null, nextBeat = 0, beat = 0, bar = 0, degree = 4, bedT = -1, moveT = -1, drawPrev = 0;
   let prevDist = -1, prevMoveT = -1, ride = null, sparkAt = 0;
+  let releaseT = -9, ghostT = -9, touch = null; // touch: a dinotouch waiting to see if a ghost event follows
 
   const hidden = () => typeof document !== 'undefined' && document.hidden;
   const live = () => !!ac && !muted && !disposed && !hidden() && (!!opts.context || ac.state === 'running');
@@ -95,7 +98,6 @@ export function createAudio(ctx, opts = {}) {
     noise = noiseBuffer(2, false); pink = noiseBuffer(3, true);
 
     // beds: fixed node sets, only their params move
-    const wind = { g: gain(0, dry) }; wind.f = filt('bandpass', 420, 0.7, wind.g); wind.src = loopSrc(pink, wind.f);
     const falls = { g: gain(0, dry) }; falls.p = ac.createStereoPanner(); falls.p.connect(falls.g); falls.f = filt('lowpass', 900, 0.3, falls.p); falls.src = loopSrc(noise, falls.f);
     const bug = { g: gain(0, dry), oscs: [] };
     for (const [f, rate, pan] of [[4310, 17, -0.6], [3820, 13.5, 0.55]]) {
@@ -113,8 +115,8 @@ export function createAudio(ctx, opts = {}) {
     fly.lfo = ac.createOscillator(); fly.lfo.frequency.value = 24; fly.depth = gain(0, fly.am.gain); fly.lfo.connect(fly.depth); fly.lfo.start();
     fly.whisF = filt('bandpass', 1200, 28, fly.whis); loopSrc(noise, fly.whisF);
     fly.humO = [hz(69), hz(76) * 1.002].map((f) => { const o = ac.createOscillator(); o.frequency.value = f; o.connect(fly.hum); o.start(); return o; });
-    beds = { wind, falls, bug, whoosh, fly }; sparkAt = 0;
-    nextBeat = ac.currentTime + 0.1; bedT = -1; chirpAt = ac.currentTime + 3;
+    beds = { falls, bug, whoosh, fly }; sparkAt = 0;
+    nextBeat = ac.currentTime + 0.1; bedT = -1;
   }
 
   // ---------------------------------------------------------------- voices
@@ -140,7 +142,7 @@ export function createAudio(ctx, opts = {}) {
       if (k < 0 || (voices[k].pri === pri && pri < 2)) { stats.dropped++; return null; }
       kill(voices[k], t); voices.splice(k, 1); stats.stolen++;
     }
-    const g = ac.createGain(); g.gain.value = clamp(num(level), 0, 1);
+    const g = ac.createGain(); g.gain.value = clamp(num(level), 0, 2);
     let tail = g;
     if (pan) { tail = ac.createStereoPanner(); tail.pan.value = clamp(num(pan), -1, 1); g.connect(tail); }
     tail.connect(bus || dry);
@@ -247,6 +249,7 @@ export function createAudio(ctx, opts = {}) {
     osc(v, 'sawtooth', 38 + power * 50 + rr(-5, 5), 30 + power * 40, t, 0.11, bp);
     puff(v, t, 'bandpass', f * 2.2, f * 2, 6, 0.008, 0.45, 0.06);
   }
+  const choice = (key, list) => clamp(Math.round(num(ctx.tw?.(key), 1)), 0, list.length - 1);
   function twang(power) {
     const v = voice(3, 1.1, 0.8, 0.12, 0.12);
     if (!v) return;
@@ -255,7 +258,47 @@ export function createAudio(ctx, opts = {}) {
     tone(v, 'triangle', 190 + power * 60, 92, t, 0.003, 0.3, 0.16);
     puff(v, t, 'bandpass', 2600, 700, 1.1, 0.008, 0.4 * (0.4 + power), 0.22);
   }
-  const choice = (key, list) => clamp(Math.round(num(ctx.tw?.(key), 1)), 0, list.length - 1);
+  // All launches are over in about a third of a second, so the flight sound can take over.
+  // 1: string cracks against the limbs, a rush of air follows the arrow
+  function snapLaunch(v, t, p) {
+    puff(v, t, 'bandpass', 2700, 1400, 1.1, 0.001, 0.95, 0.035);
+    tone(v, 'triangle', 760 + 160 * p, 300, t, 0.001, 0.5, 0.07);
+    tone(v, 'sawtooth', 415, 392, t + 0.004, 0.002, 0.11, 0.13); // string still shaking
+    tone(v, 'sine', 240, 110, t, 0.002, 0.3, 0.09);
+    puff(v, t + 0.018, 'bandpass', 2300 + 500 * p, 750, 1.6, 0.03, 0.75, 0.2 + 0.1 * p);
+  }
+  // 2: deep knock you feel, then a wide whoosh
+  function thumpLaunch(v, t, p) {
+    tone(v, 'sine', 190 + 40 * p, 62, t, 0.002, 0.42, 0.2);
+    tone(v, 'triangle', 640, 330, t, 0.001, 0.55, 0.1); tone(v, 'triangle', 1010, 620, t, 0.001, 0.26, 0.05); // the knock, heard on phone speakers
+    puff(v, t, 'bandpass', 900, 500, 0.7, 0.001, 0.6, 0.06);
+    puff(v, t + 0.02, 'bandpass', 520, 1500 + 500 * p, 0.9, 0.09, 0.8, 0.2 + 0.08 * p);
+  }
+  // 3: light jumps off the string: a quick rising zing and a spray of small notes
+  function sparkLaunch(v, t, p) {
+    tone(v, 'sine', 620, 2350 + 500 * p, t, 0.003, 0.4, 0.13);
+    tone(v, 'triangle', 310, 1180, t, 0.003, 0.24, 0.11);
+    puff(v, t, 'highpass', 2600, 5200, 0.7, 0.002, 0.2, 0.09);
+    [81, 86, 90, 93, 98].forEach((m, i) => tone(v, 'sine', hz(m), hz(m), t + 0.035 + i * 0.032, 0.002, 0.24 - i * 0.025, 0.12 + 0.07 * p));
+  }
+  // 4: catch clicks open, wood claps, the bolt zips off
+  function clickLaunch(v, t, p) {
+    puff(v, t, 'bandpass', 3600, 3000, 3, 0.0005, 0.9, 0.012);
+    tone(v, 'square', 1850, 1500, t, 0.0005, 0.16, 0.012);
+    const t1 = t + 0.034;
+    tone(v, 'triangle', 1180, 1000, t1, 0.0008, 0.6, 0.045); tone(v, 'triangle', 690, 560, t1, 0.0008, 0.5, 0.06);
+    puff(v, t1, 'bandpass', 2100, 1500, 1.4, 0.0008, 0.8, 0.025);
+    const f = filt('bandpass', 3400, 2.2, env(v.g, t1 + 0.012, 0.006, 0.55, 0.13 + 0.06 * p));
+    f.frequency.setValueAtTime(3400, t1); f.frequency.exponentialRampToValueAtTime(700, t1 + 0.19);
+    osc(v, 'sawtooth', 1500 + 500 * p, 260, t1 + 0.012, 0.2, f); hiss(v, t1 + 0.012, 0.2, f);
+  }
+  function launch(power) {
+    releaseT = ac.currentTime;
+    const kind = choice('launchSfx', LAUNCH_SFX);
+    if (!kind) return twang(power);
+    const v = voice(3, 0.75, (0.4 + 0.6 * power) * [0, 1.8, 1.45, 1.05, 1.75][kind], 0.08, [0, 0.1, 0.12, 0.32, 0.07][kind]);
+    if (v) [null, snapLaunch, thumpLaunch, sparkLaunch, clickLaunch][kind](v, v.t, power);
+  }
   // 1: arrowhead bites into painted wood, then the shaft quivers
   function woodHit(v, t, score, bull) {
     const k = 1 + score * 0.025;
@@ -336,7 +379,7 @@ export function createAudio(ctx, opts = {}) {
     const v = voice(1, 0.6, g * (big ? 1 : 0.55), p, big ? 0.2 : 0);
     if (!v) return;
     const t = v.t;
-    if (big) { tone(v, 'sine', 72, 34, t, 0.012, 0.75, 0.42); puff(v, t, 'lowpass', 380, 90, 0.6, 0.015, 0.4, 0.3, pink); }
+    if (big) { tone(v, 'sine', 72, 34, t, 0.012, 0.75, 0.42); puff(v, t, 'lowpass', 380, 90, 0.6, 0.015, 0.4, 0.3, pink); puff(v, t, 'bandpass', 900, 480, 0.9, 0.006, 0.45, 0.13); }
     else puff(v, t, 'lowpass', 900 + rr(-200, 300), 300, 0.8, 0.004, 1, 0.07);
   }
   function flap(d) {
@@ -346,10 +389,11 @@ export function createAudio(ctx, opts = {}) {
     if (!v) return;
     puff(v, v.t, 'lowpass', 220, 800, 0.9, 0.14, 0.5, 0.26, pink);
   }
-  function chirp(pos, pri, level) {
+  function chirp(pos, pri, level, k = 1) {
+    if (level <= 0) return;
     const g = at(pos, 18), p = pan, v = voice(pri, 0.8, level * (0.2 + g), p, 0.3);
     if (!v) return;
-    const base = rr(900, 1350);
+    const base = rr(1050, 1250) * k;
     let t = v.t;
     for (let i = 0, n = 2 + ((rnd() * 3) | 0); i < n; i++) {
       const f = base * rr(0.85, 1.35);
@@ -361,12 +405,12 @@ export function createAudio(ctx, opts = {}) {
   // Formant roar: buzzing throat + breath through three resonances that open and close.
   function roar(d) {
     const who = String(d.who || '').toLowerCase();
-    if (who.includes('run') || who.includes('herd')) return chirp(d.pos, 2, 1);
+    if (who.includes('run') || who.includes('herd')) return chirp(d.pos, 2, dinoVol(), voiceOf(d.who));
     const fly = who.includes('fly') || who.includes('ptero');
     const g = at(d.pos, fly ? 60 : 110), p = pan;
-    if (tooSoon(fly ? 'screech' : 'roar', 0.9)) return;
+    if (dinoVol() <= 0 || tooSoon(fly ? 'screech' : 'roar', 0.9)) return;
     const dur = fly ? 1.1 : 2.8;
-    const v = voice(4, dur + 0.3, 0.45 + 0.55 * g, p * 0.7, 0.55);
+    const v = voice(4, dur + 0.3, (0.45 + 0.55 * g) * dinoVol(), p * 0.7, 0.55);
     if (!v) return;
     const t = v.t, out = gain(0, v.g);
     out.gain.setValueAtTime(0, t);
@@ -385,6 +429,118 @@ export function createAudio(ctx, opts = {}) {
     osc(v, 'sine', fly ? 24 : 9, fly ? 18 : 6, t, dur, vib);
     hiss(v, t, dur, gain(fly ? 0.15 : 0.35, throat), pink);
     if (!fly) tone(v, 'sine', f0, f0 * 0.8, t, dur * 0.25, 0.22, dur * 0.7);
+  }
+  // ---------------------------------------------------------------- dinosaur calls
+  const dinoVol = () => clamp(num(ctx.tw?.('dinoVol'), 1), 0, 2);
+  const SEMI = [0, 4, -3, 6, -5, 2, -1.5, 5]; // eight clearly different sizes of animal
+  function voiceOf(who) { // steady pitch factor per animal
+    const w = String(who || ''), n = /\d+$/.exec(w);
+    let h = n ? +n[0] : 0;
+    if (!n) for (let i = 0; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) & 1023;
+    return n ? 2 ** (SEMI[h % 8] / 12) : 1 + ((h % 7) - 3) * 0.01;
+  }
+  const kindOf = (d) => { const w = String(d.kind || d.who || '').toLowerCase(); return w.includes('long') ? 'longneck' : w.includes('fly') || w.includes('ptero') ? 'flyer' : 'runner'; };
+  const PENT = [62, 64, 66, 69, 71];
+  const pent = (deg) => PENT[((deg % 5) + 5) % 5] + 12 * Math.floor(deg / 5); // D major pentatonic without end
+  // One breath of an animal: pitch line `pts` [[0..1, Hz], ...] through resonances `forms` [[from, to, q, level], ...].
+  function cry(v, t, dur, pts, forms, level, o = {}) {
+    const out = gain(0, v.g), a = o.a || 0.02, throat = forms ? gain(1) : out;
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(level, t + a);
+    out.gain.setValueAtTime(level, t + Math.max(a, dur * (o.hold ?? 0.5))); out.gain.exponentialRampToValueAtTime(0.0005, t + dur);
+    let mouth = out;
+    if (o.trem) { mouth = gain(0.55, out); osc(v, 'sine', o.trem, o.trem * (o.tremEnd || 1), t, dur, gain(0.45, mouth.gain)); }
+    if (forms) for (const [f0, f1, q, l] of forms) {
+      const f = filt('bandpass', f0, q, gain(l, mouth)); throat.connect(f);
+      f.frequency.setValueAtTime(f0, t); f.frequency.linearRampToValueAtTime(f1, t + dur * 0.45); f.frequency.linearRampToValueAtTime(f0, t + dur);
+    }
+    const s = osc(v, o.type || 'sawtooth', pts[0][1], pts[0][1], t, dur, forms ? throat : mouth);
+    for (const [x, f] of pts) if (x > 0) s.frequency.linearRampToValueAtTime(f, t + x * dur);
+    if (o.vib) osc(v, 'sine', o.vib[0], o.vib[0], t, dur, gain(pts[0][1] * o.vib[1], s.frequency));
+    if (o.breath) hiss(v, t, dur, gain(o.breath, forms ? throat : mouth), pink);
+  }
+  const line = (k, ...p) => p.map(([x, f]) => [x, f * k]);
+  // airy ghost voice: pure tone, soft octave, breath that follows the pitch
+  function spook(v, t, dur, k, pts, level) {
+    cry(v, t, dur, line(k, ...pts), null, level, { type: 'sine', a: dur * 0.2, hold: 0.45, vib: [5.2, 0.022] });
+    cry(v, t, dur, line(k * 2.003, ...pts), null, level * 0.3, { type: 'sine', a: dur * 0.28, hold: 0.4, vib: [4.6, 0.02] });
+    const f = pts.map(([, h]) => h * k), m = f[1] ?? f[0];
+    puff(v, t, 'bandpass', m * 1.5, f[f.length - 1] * 1.5, 5, dur * 0.3, level * 1.1, dur * 0.7);
+  }
+  const SONGS = [[0, 4, 3, 6, 5], [2, 5, 3, 4, 0], [3, 2, 5, 7, 5]];
+  // call: [seconds, level, gap per animal, distance at half level, echo, fn(v, t, k, big)]
+  const CALLS = {
+    runner: {
+      trill: [0.7, 0.5, 0.5, 30, 0.22, (v, t, k) => cry(v, t, 0.55, line(k, [0, 820], [0.35, 1240], [1, 900]), null, 0.42, { type: 'triangle', trem: 27, tremEnd: 0.8, vib: [27, 0.09], hold: 0.6 })],
+      bark: [0.6, 0.75, 0.35, 32, 0.18, (v, t, k) => { for (const [d, l] of [[0, 1], [0.17, 0.7]]) cry(v, t + d, 0.13, line(k, [0, 430], [0.3, 760], [1, 390]), [[900, 1350, 3, 0.9], [2300, 2700, 5, 0.5]], 0.9 * l, { a: 0.006, breath: 0.6, hold: 0.35 }); }],
+      growl: [1, 0.8, 0.9, 26, 0.1, (v, t, k) => cry(v, t, 0.85, line(k, [0, 105], [0.4, 128], [1, 88]), [[560, 720, 4, 1], [1250, 1500, 5, 0.7], [2400, 2200, 6, 0.3]], 1.3, { a: 0.09, trem: 24, tremEnd: 0.75, breath: 0.5, hold: 0.6 })],
+      chatter: [0.8, 1.2, 0.5, 26, 0.12, (v, t, k) => { for (let i = 0, x = t; i < 7; i++) { tone(v, 'triangle', (880 + (i % 2) * 170) * k, 620 * k, x, 0.002, 0.42 * (1 - i * 0.07), 0.035); puff(v, x, 'bandpass', 2400 * k, 1700 * k, 2, 0.001, 0.4, 0.018); x += rr(0.052, 0.082); } }],
+      sniff: [0.6, 1.3, 0.3, 18, 0, (v, t, k) => { for (const [d, l] of [[0, 0.8], [0.15, 1], [0.29, 0.7]]) puff(v, t + d, 'bandpass', 1150 * k, 2300 * k, 1.8, 0.055, 0.8 * l, 0.035); }],
+    },
+    longneck: {
+      song: [3.9, 0.5, 3, 110, 0.7, (v, t) => {
+        const n = SONGS[(rnd() * SONGS.length) | 0].map((d) => hz(pent(d) - 12)), xs = [0, 0.22, 0.45, 0.7, 1], q = [];
+        n.forEach((f, i) => { if (i) q.push([xs[i] - 0.1, n[i - 1]]); q.push([xs[i], f]); }); // hold, then glide to the next note
+        const F = [[430, 640, 3, 1], [900, 1250, 5, 0.55], [2000, 1700, 6, 0.2]];
+        cry(v, t, 3.3, q, F, 0.7, { a: 0.4, vib: [4.4, 0.012], breath: 0.12, hold: 0.7 });
+        cry(v, t + 0.45, 3.1, q.map(([x, f]) => [x, f * 1.5]), F, 0.24, { a: 0.7, type: 'triangle', vib: [3.7, 0.012], hold: 0.6 });
+      }],
+      snort: [0.7, 0.6, 0.6, 50, 0.2, (v, t) => { cry(v, t, 0.42, [[0, 120], [0.3, 150], [1, 80]], [[620, 820, 2, 1], [1500, 1100, 3, 0.7]], 0.7, { a: 0.03, trem: 31, tremEnd: 0.6, breath: 2.2, hold: 0.4 }); puff(v, t, 'bandpass', 1700, 700, 0.9, 0.02, 0.35, 0.28); }],
+      stomp: [0.9, 1, 0.3, 60, 0.25, (v, t) => { tone(v, 'sine', 95, 40, t, 0.004, 0.24, 0.3); tone(v, 'triangle', 640, 410, t, 0.002, 0.6, 0.17); tone(v, 'triangle', 930, 640, t, 0.002, 0.3, 0.08); puff(v, t, 'bandpass', 1100, 520, 0.9, 0.003, 1, 0.18); for (let i = 0; i < 4; i++) puff(v, t + 0.12 + i * 0.07 + rr(0, 0.03), 'bandpass', rr(1100, 2100), 900, 3, 0.002, 0.2 - i * 0.035, 0.03); }],
+      swish: [0.8, 0.75, 0.5, 45, 0.1, (v, t) => { puff(v, t, 'bandpass', 480, 1900, 1.3, 0.24, 0.75, 0.1); puff(v, t + 0.26, 'bandpass', 1900, 600, 1.3, 0.05, 0.6, 0.26); }],
+    },
+    flyer: {
+      caw: [1, 0.9, 0.7, 60, 0.4, (v, t, k) => { for (const [d, l, p] of [[0, 1, 1], [0.36, 0.75, 0.94]]) cry(v, t + d, 0.32, line(k * p, [0, 560], [0.25, 830], [1, 470]), [[1250, 1700, 3, 0.9], [2700, 3000, 5, 0.5]], 0.75 * l, { a: 0.02, trem: 42, breath: 0.7, hold: 0.45 }); }],
+      click: [0.5, 1, 0.4, 40, 0.2, (v, t, k) => { for (let i = 0; i < 4; i++) { const x = t + i * 0.075; tone(v, 'triangle', 1650 * k, 1250 * k, x, 0.001, 0.4, 0.022); puff(v, x, 'bandpass', 2900, 2300, 2.5, 0.0008, 0.6, 0.014); } }],
+      whoosh: [1, 0.75, 0.8, 45, 0.15, (v, t) => { puff(v, t, 'bandpass', 420, 1700, 1.1, 0.35, 0.8, 0.12); puff(v, t + 0.38, 'bandpass', 1700, 480, 1.1, 0.07, 0.65, 0.35); }],
+    },
+    ghost: {
+      wail: [2.8, 0.27, 1.6, 45, 0.9, (v, t, k) => { const p = [[0, 440], [0.35, 740], [0.6, 660], [1, 494]]; spook(v, t, 1.5, k, p, 0.42); spook(v, t + 0.42, 1.4, k, p, 0.15); spook(v, t + 0.84, 1.3, k, p, 0.06); }],
+      giggle: [1.8, 0.45, 1.2, 45, 0.8, (v, t, k) => { [5, 7, 6, 8, 6, 9].forEach((d, i) => { const f = hz(pent(d)) * k; for (const [e, l] of [[0, 1], [0.31, 0.32], [0.62, 0.12]]) cry(v, t + i * 0.105 + e, 0.1, [[0, f * 0.86], [0.35, f * 1.05], [1, f * 0.9]], null, 0.4 * l, { type: 'triangle', a: 0.018, hold: 0.4 }); }); }],
+    },
+  };
+  function dinoCall(d) {
+    const kind = kindOf(d), spooky = d.call === 'wail' || d.call === 'giggle', c = CALLS[spooky ? 'ghost' : kind][d.call], vol = dinoVol();
+    if (!c || vol <= 0) return;
+    const [dur, level, gap, ref, echo, fn] = c, g = at(d.pos, ref), p = pan, t = ac.currentTime;
+    if (g < 0.12 || t < (last['hush' + d.who] ?? -1)) return;
+    let n = 0;
+    for (const x of voices) if (x.dino && x.end > t) n++;
+    if (n >= DINO_MAX || tooSoon('dino' + d.who + d.call, gap) || tooSoon('dino', 0.06)) return;
+    const v = voice(1, dur, level * vol * (0.2 + 0.8 * g) * (d.big ? 1.25 : 1), p, echo);
+    if (!v) return;
+    v.dino = String(d.who);
+    fn(v, v.t, voiceOf(d.who) * (spooky ? { runner: 1.3, longneck: 0.68, flyer: 1 }[kind] : 1) * (d.big ? 0.94 : 1), !!d.big);
+  }
+  // dinosaur touched but not turned (no ghost event came with it)
+  function touchSound(d) {
+    const g = 0.4 + 0.6 * at(d.pos, 40), v = voice(3, 2.2, g, pan, 0.6);
+    if (v) [81, 86, 88, 93].forEach((m, i) => bell(v, m, v.t + i * 0.07, 0.07, 1.2));
+    chirp(d.pos, 1, dinoVol(), voiceOf(d.who));
+  }
+  // The reward: impact, notes run up, a friendly ghost sighs. Each of the last three hits starts higher.
+  function ghostTurn(d) {
+    const kind = kindOf(d), left = Math.round(num(d.left, 2)), pick = choice('hitSfx', HIT_SFX);
+    const deg = { runner: 5, flyer: 3, longneck: 0 }[kind] + (left <= 0 ? 3 : left === 1 ? 2 : left === 2 ? 0 : -1);
+    const g = 0.8 + 0.65 * at(d.pos, 60), p = pan, v = voice(4, 2.7, g, p * 0.6, 0.5);
+    if (!v) return;
+    const t = v.t; ghostT = t; last['hush' + d.who] = t + 2;
+    for (let i = voices.length - 1; i >= 0; i--) if (voices[i].dino === String(d.who)) { kill(voices[i], t, 0.03); voices.splice(i, 1); } // its living voice stops here
+    if (pick) [null, woodHit, drumHit, crystalHit, marimbaHit][pick](v, t, 7, false);
+    else { puff(v, t, 'bandpass', 1500, 500, 1.5, 0.002, 0.34, 0.07); bell(v, 74, t + 0.02, 0.2, 0.9); }
+    [0, 2, 3, 5, 7].forEach((s, i) => bell(v, pent(deg + s), t + 0.12 + i * 0.075, 0.11 - i * 0.008, 0.6));
+    puff(v, t + 0.1, 'bandpass', 900, 4200, 2.2, 0.4, 0.16, 0.25);
+    const f = hz(pent(deg + 5));
+    spook(v, t + 0.5, 1.5, 1, [[0, f * 0.75], [0.22, f], [0.5, f * 0.89], [1, f * 0.56]], 0.1);
+  }
+  // third ghost: the way on opens. Waits for the ghost sound when both come together.
+  function beaconOpen() {
+    const late = ac.currentTime - ghostT < 0.6 ? 0.75 : 0, v = voice(4, 3 + late, 0.9, 0, 0.55);
+    if (!v) return;
+    const t = v.t + late;
+    [[50, 57], [62, 66], [69, 74]].forEach((n, i) => pad(v, n, t + i * 0.2, 0.14, 1.05 - i * 0.2, 1, 0.05, 'sawtooth', 2600));
+    puff(v, t, 'bandpass', 500, 4200, 1.4, 0.55, 0.2, 0.4);
+    [74, 78, 81, 86, 90].forEach((m, i) => bell(v, m, t + 0.1 + i * 0.12, 0.12, 1.2));
+    tone(v, 'sine', 147, 73, t + 0.6, 0.01, 0.3, 0.6);
   }
   // soft detuned stack used by the music pad, the beacon swell and the ride choir
   function pad(v, notes, at0, a, hold, rel, level, type, cut) {
@@ -443,12 +599,8 @@ export function createAudio(ctx, opts = {}) {
   function setParam(p, v, t, tc) { p.setTargetAtTime(num(v), t, tc); }
 
   function updateBeds(t) {
-    const U = ctx.U || {}, w = U.uWind?.value;
-    const speed = w ? num(Math.hypot(w.x, w.z)) : 2, gust = clamp(num(U.uGust?.value), 0, 1);
+    const U = ctx.U || {};
     const night = clamp(num(U.uNight?.value), 0, 1), dusk = clamp(num(U.uDusk?.value), 0, 1);
-    const k = clamp(speed / 10, 0, 1), riding = state === 'ride' ? 1 : 0;
-    setParam(beds.wind.g.gain, 0.05 + 0.13 * k + 0.1 * gust + 0.14 * riding, t, 0.25);
-    setParam(beds.wind.f.frequency, 260 + 420 * k + 380 * gust + 500 * riding, t, 0.3);
     const g = at(fallsPos, 22);
     setParam(beds.falls.g.gain, 0.012 + 0.3 * g * g + 0.05 * g, t, 0.2);
     setParam(beds.falls.f.frequency, 500 + 4200 * g, t, 0.2);
@@ -456,20 +608,19 @@ export function createAudio(ctx, opts = {}) {
     setParam(beds.bug.g.gain, 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
     setParam(music.frequency, lerp(4600, 1700, night), t, 1);
     if (moveT < t - 0.12) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) setParam(g.gain, 0, t, 0.06);
-    if (opts.quiet) for (const g of [beds.wind.g, beds.falls.g, beds.bug.g]) { g.gain.cancelScheduledValues(t); g.gain.value = 0; }
+    if (opts.quiet) for (const g of [beds.falls.g, beds.bug.g]) { g.gain.cancelScheduledValues(t); g.gain.value = 0; }
   }
   const fallsPos = { x: FALLS.x, y: FALLS.topY - 8, z: rimZ() };
-  const herdPos = { x: HERD_HOME.x, y: ISLANDS[0].c[1] + 1.5, z: HERD_HOME.z };
 
   function update() {
     if (!live() || !beds) return;
     const t = ac.currentTime, night = clamp(num(ctx.U?.uNight?.value), 0, 1);
     if (ctx.state) state = ctx.state;
+    if (touch) { const d = touch; touch = null; touchSound(d); }
     if (t >= bedT) { bedT = t + 0.1; updateBeds(t); prune(t); }
     if (opts.quiet) return;
     if (nextBeat < t - 0.5) nextBeat = t + 0.05; // after a stall: no burst of old notes
     while (nextBeat < t + 0.2) { musicStep(Math.max(t, nextBeat), night); nextBeat += 0.52 + 0.18 * night; }
-    if (t >= chirpAt) { chirpAt = t + rr(4, 11); if (night < 0.6) chirp(herdPos, 1, 0.55); }
   }
 
   function arrowMove(d) {
@@ -488,7 +639,8 @@ export function createAudio(ctx, opts = {}) {
       prevDist = dist; prevMoveT = t;
     }
     const doppler = 120 / (120 + radial); // pitch up coming in, down going away
-    const kind = choice('arrowSfx', ARROW_SFX), k = clamp(speed / 70, 0, 1), F = beds.fly;
+    const kind = choice('arrowSfx', ARROW_SFX), F = beds.fly;
+    const k = clamp(speed / 70, 0, 1) * smooth(0.04, 0.3, t - releaseT); // the launch sound speaks first, then the flight sound
     if (kind === 0) {
       setParam(beds.whoosh.f.frequency, clamp((350 + speed * 24) * doppler, 120, 5000), t, 0.04);
       setParam(beds.whoosh.g.gain, k * 0.34, t, 0.04);
@@ -522,7 +674,7 @@ export function createAudio(ctx, opts = {}) {
     if (p < drawPrev - 0.05) drawPrev = p;
     if (p - drawPrev > 0.07 && !tooSoon('creak', 0.075)) { drawPrev = p; creak(p); }
   });
-  on('release', (d) => { drawPrev = 0; prevDist = -1; if (!tooSoon('release', 0.08)) twang(clamp(num(d.power, 0.7), 0, 1)); });
+  on('release', (d) => { drawPrev = 0; prevDist = -1; if (!tooSoon('release', 0.08)) launch(clamp(num(d.power, 0.7), 0, 1)); });
   on('cancel', () => { drawPrev = 0; const v = voice(2, 0.3, 0.4); if (v) tone(v, 'triangle', 220, 140, v.t, 0.02, 0.2, 0.2); });
   on('arrowmove', arrowMove);
   on('hit', (d) => { moveT = -1; if (!tooSoon('hit', 0.04)) hit(d); });
@@ -530,15 +682,17 @@ export function createAudio(ctx, opts = {}) {
   on('beacon', () => { moveT = -1; if (!tooSoon('beacon', 1)) beacon(); });
   on('ridestart', () => rideStart());
   on('rideend', () => { rideStop(); const v = voice(3, 2, 0.7, 0, 0.5); if (v) { bell(v, 74, v.t, 0.14, 1.6); bell(v, 81, v.t + 0.14, 0.1, 1.5); } });
+  // `ghost` lands in the same frame as `dinotouch` and says more, so it replaces it.
   on('dinotouch', (d) => {
     moveT = -1;
-    if (tooSoon('touch', 0.25)) return;
-    const g = 0.4 + 0.6 * at(d.pos, 40), v = voice(3, 2.2, g, pan, 0.6);
-    if (v) [81, 86, 88, 93].forEach((m, i) => bell(v, m, v.t + i * 0.07, 0.07, 1.2));
-    chirp(d.pos, 3, 1);
+    if (ac.currentTime - ghostT < 0.15 || tooSoon('touch', 0.25)) return;
+    touch = { who: d.who, pos: d.pos && { x: d.pos.x, y: d.pos.y, z: d.pos.z } };
   });
+  on('ghost', (d) => { moveT = -1; touch = null; if (!tooSoon('ghost', 0.05)) ghostTurn(d); });
+  on('beaconopen', () => { if (!tooSoon('beaconopen', 1)) beaconOpen(); });
+  on('dinocall', dinoCall);
   on('roar', roar);
-  on('chirp', (d) => { if (!tooSoon('chirp', 0.12)) chirp(d.pos, 2, 1); });
+  on('chirp', (d) => { if (!tooSoon('chirp', 0.12)) chirp(d.pos, 1, dinoVol(), voiceOf(d.who)); });
   on('step', step);
   on('splash', (d) => splash(d.pos, !!d.big));
   on('flap', flap);
@@ -560,7 +714,7 @@ export function createAudio(ctx, opts = {}) {
     if (!ac) return;
     const t = ac.currentTime;
     for (const v of voices) kill(v, t);
-    voices.length = 0; ride = null; stats.voices = BEDS; moveT = -1;
+    voices.length = 0; ride = null; touch = null; stats.voices = BEDS; moveT = -1;
     if (beds) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) g.gain.setValueAtTime(0, t);
   }
   function setMuted(m) {

@@ -9,12 +9,13 @@ const MODULES = [
   ['terrain', './terrain.js', 'createTerrain', 'Lifting the islands'],
   ['flora', './flora.js', 'createFlora', 'Growing the meadow'],
   ['water', './water.js', 'createWater', 'Filling the lake'],
-  ['targets', './targets.js', 'createTargets', 'Setting the targets'],
+  ['targets', './targets.js', 'createTargets', 'Raising the beacons'],
   ['archer', './archer.js', 'createArcher', 'Stringing the bow'],
   ['dinos', './dinos.js', 'createDinos', 'Waking the dinosaurs'],
+  ['hunt', './hunt.js', 'createHunt', 'Finding the herd'],
   ['fx', './fx.js', 'createFx', 'Lighting fireflies'],
   ['post', './post.js', 'createPost', 'Catching the light'],
-  ['audio', './audio.js', 'createAudio', 'Tuning the wind'],
+  ['audio', './audio.js', 'createAudio', 'Tuning the sounds'],
   ['cam', './camera.js', 'createCamera', 'Finding the view'],
   ['play', './play.js', 'createPlay', 'Ready'],
 ];
@@ -119,7 +120,7 @@ async function goto(name) {
   }
   const falls = name === 'aim-falls', p = ctx.api.play;
   for (const k of ['ui', 'fx']) ctx.api[k]?.reset?.();
-  for (const k of ['targets', 'dinos']) ctx.api[k]?.reseed?.(ctx.seed); // every state starts from the same clean world
+  for (const k of ['targets', 'dinos', 'hunt']) ctx.api[k]?.reseed?.(ctx.seed); // every state starts from the same clean world
   ctx.U.uHit.value.w = 99;
   ctx.setDay(name === 'night' ? 0.92 : falls ? 0.22 : 0.12);
   toPlay(falls ? 1 : 0);

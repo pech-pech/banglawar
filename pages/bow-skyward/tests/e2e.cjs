@@ -58,7 +58,7 @@ async function check(name, fn) {
     await ev(() => {
       const c = window.__test.ctx;
       const log = window.__log = [];
-      for (const n of ['release', 'cancel', 'hit', 'miss', 'beacon', 'ridestart', 'rideend', 'dinotouch', 'draw']) c.bus.on(n, (e) => log.push({ n, id: e && e.id, who: e && e.who }));
+      for (const n of ['release', 'cancel', 'hit', 'miss', 'beacon', 'ridestart', 'rideend', 'dinotouch', 'ghost', 'beaconopen', 'draw']) c.bus.on(n, (e) => log.push({ n, id: e && e.id, who: e && e.who }));
       window.__ptr = [];
       for (const n of ['pointerdown', 'pointerup', 'pointercancel']) c.renderer.domElement.addEventListener(n, (e) => window.__ptr.push(n + ':' + e.pointerType));
       // Game frames without drawing: software GL is far too slow to render every one.
@@ -99,8 +99,9 @@ async function check(name, fn) {
     const p = window.__test.ctx.api.play, a = p.solve(id); if (!a) return false;
     p.fire(a.yaw * 180 / Math.PI, a.pitch * 180 / Math.PI, a.power); return true;
   }, id);
-  const targets = () => ev(() => window.__test.ctx.api.targets.list().map((t) => ({ id: t.id, active: t.active, pos: [t.pos.x, t.pos.y, t.pos.z] })));
-  const lit = async () => (await targets()).filter((t) => t.active).map((t) => t.id).sort((a, b) => a - b);
+  const prey = () => ev(() => window.__test.ctx.api.dinos.prey().map((d) => ({ who: d.who, kind: d.kind, ghost: d.ghost, pos: [d.pos.x, d.pos.y, d.pos.z].map((v) => +v.toFixed(3)) })));
+  /** Shoot the goal and land the arrow at once (nothing moves meanwhile). True when it counted. */
+  const shootGoal = () => ev(() => { const c = window.__test.ctx, P = c.api.play, g = c.api.hunt.goal(), a = g && P.solve(g.id), S = P.stats, n = S.ghosts + S.rides, D = 180 / Math.PI; if (!a) return false; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); return S.ghosts + S.rides === n + 1; });
   let booted = false;
 
   /* ---------- checks ---------- */
@@ -181,45 +182,41 @@ async function check(name, fn) {
     assert.strictEqual(s.shots, a.shots); assert.strictEqual(s.state, 'aim');
   });
 
-  await check('targets: a solved shot hits, stats rise, target goes dark and stays dark, none move', async () => {
+  await check('hunt: a hit dinosaur turns into a ghost, stays on screen, moves on, and arrows pass through it', async () => {
     await toAim(); await adv(200);
-    const a = await snap(), before = await targets(), on = before.filter((t) => t.active);
-    assert.strictEqual(on.length, 3, 'targets lit at start');
-    assert.ok(await fireAt(on[0].id), 'no solution');
-    await until("window.__log.some(e => e.n === 'hit' || e.n === 'miss')", 600, 'arrow resolves');
-    const log = await ev(() => window.__log.filter((e) => e.n === 'hit' || e.n === 'miss'));
-    assert.strictEqual(log[0].n, 'hit', 'solved shot missed'); assert.strictEqual(log[0].id, on[0].id, 'hit another target');
-    const s = await snap();
-    assert.strictEqual(s.hits, a.hits + 1); assert.ok(s.best >= 1, 'best ring ' + s.best);
-    assert.ok(!(await lit()).includes(on[0].id), 'hit target still lit');
-    await adv(60 * 5);
-    assert.deepStrictEqual(await lit(), on.slice(1).map((t) => t.id), 'lit after 5 s');
-    assert.deepStrictEqual((await targets()).map((t) => t.pos), before.map((t) => t.pos), 'a target moved');
+    const before = await prey(); assert.ok(before.length >= 4 && before.every((d) => !d.ghost), 'living dinosaurs: ' + before.length);
+    assert.strictEqual(await ev(() => window.__test.ctx.api.targets.list().length), 0, 'round targets are off');
+    const id = await ev(() => window.__test.ctx.api.hunt.goal().id);
+    assert.ok(await shootGoal(), 'solved shot missed'); assert.strictEqual(await count('ghost'), 1);
+    await adv(300); const g = (await prey()).find((d) => d.who === id), p0 = g.pos; assert.ok(g.ghost);
+    const see = await ev((id) => { const c = window.__test.ctx, d = c.api.dinos.prey().find((q) => q.who === id), v = d.pos.clone(), V = v.constructor; let mesh = false; c.scene.traverseVisible((o) => { if (o.isSkinnedMesh && new V().setFromMatrixPosition(o.skeleton.bones[0].matrixWorld).distanceTo(v) < 4) mesh = true; }); return { mesh, hit: c.api.dinos.hitTest(new V(v.x, v.y + 6, v.z), new V(v.x, v.y - 1, v.z))?.who }; }, id);
+    assert.ok(see.mesh, 'ghost not drawn'); assert.notStrictEqual(see.hit, id, 'arrow still hits the ghost');
+    await adv(240); const p1 = (await prey()).find((d) => d.who === id).pos; assert.ok(Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) > 0.05, 'ghost stands still');
   });
 
-  await check('goal: pointer and view go target by target, near to far, the beacon only after three; the next visit brings three new ones', async () => {
+  await check('goal: pointer and view go dinosaur by dinosaur, the beacon rises only after three; both islands, and again after coming back', async () => {
     await open('?tier=0&seed=1'); await toAim();
-    const seen = [];
     for (let i = 0; i < 12; i++) {
-      await adv(240); const k = i % 4;
-      const g = await ev(() => { const c = window.__test.ctx, q = c.api.targets.goal(), v = q.pos.clone().project(c.camera); return { id: q.id, kind: q.kind, left: q.left, sx: v.x, text: document.querySelector('.sk-beacon').textContent, hidden: document.querySelector('.sk-beacon').hidden }; });
-      assert.ok(!g.hidden, 'pointer hidden'); assert.ok(Math.abs(g.sx) < 0.12, `goal ${g.id} not centred: ${g.sx}`);
-      assert.strictEqual(g.left, 3 - k); assert.strictEqual(g.kind, k < 3 ? 'target' : 'beacon'); assert.ok(g.text.startsWith(k < 3 ? 'Target' : 'Beacon'), g.text);
-      seen.push(g.id);
-      assert.ok(await ev((id) => { const P = window.__test.ctx.api.play, a = P.solve(id), n = P.stats.hits + P.stats.rides, D = 180 / Math.PI; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); const ok = P.stats.hits + P.stats.rides === n + 1; if (window.__test.ctx.state === 'ride') P.skip(); return ok; }, g.id), 'missed ' + g.id);
+      await adv(260); const k = i % 4;
+      const g = await ev(() => { const c = window.__test.ctx, q = c.api.hunt.goal(), v = q.pos.clone().project(c.camera), B = c.api.targets.beacon(1 - c.station), t = document.querySelector('.sk-beacon'); return { id: q.id, kind: q.kind, left: q.left, sx: v.x, text: t.textContent, hidden: t.hidden, rise: B.rise, chip: document.querySelector('.sk-hunt b').textContent, live: c.api.dinos.prey().filter((d) => !d.ghost).length }; });
+      assert.ok(!g.hidden, 'pointer hidden'); assert.ok(Math.abs(g.sx) < (k < 3 ? 0.6 : 0.12), `goal ${g.id} not centred: ${g.sx}`);
+      assert.strictEqual(g.left, 3 - k); assert.strictEqual(g.kind, k < 3 ? 'dino' : 'beacon'); assert.ok(g.text.startsWith(k < 3 ? 'Dino' : 'Beacon'), g.text); assert.strictEqual(g.chip, k + '/3');
+      assert.strictEqual(g.rise, k < 3 ? 0 : 1, 'beacon rise'); assert.ok(k || g.live >= 4, 'only ' + g.live + ' living');
+      assert.ok(await shootGoal(), `missed ${g.id}`); if ((await snap()).state === 'ride') await ev(() => window.__test.ctx.api.play.skip());
     }
-    assert.strictEqual(new Set(seen.filter((x) => x !== 'beacon')).size, 9, seen.join());
+    assert.strictEqual((await snap()).rides, 3); assert.strictEqual(await count('beaconopen'), 3);
   });
 
   await check('beacon: hit starts the ride and flips the station; a tap skips the next ride', async () => {
+    const openUp = async () => { for (let i = 0; i < 3; i++) { await adv(200); assert.ok(await shootGoal(), 'ghost ' + i); } await adv(260); await ev(() => { window.__log.length = 0; window.__ptr.length = 0; }); };
     await toAim(); assert.strictEqual((await snap()).station, 0);
-    assert.ok(await fireAt('beacon'), 'no solution');
+    assert.ok(await fireAt('beacon'), 'no solution'); await until("c.state !== 'flight'", 900, 'arrow lands'); assert.notStrictEqual((await snap()).state, 'ride', 'closed beacon took the arrow');
+    await openUp(); assert.ok(await fireAt('beacon'), 'no solution');
     await until("c.state === 'ride'", 900, 'ride starts');
     assert.strictEqual(await count('beacon'), 1); assert.strictEqual(await count('ridestart'), 1);
     await until("c.state === 'aim'", 900, 'ride ends');
     assert.strictEqual((await snap()).station, 1); assert.strictEqual(await count('rideend'), 1);
-    assert.ok((await lit()).length === 3, 'targets not lit on the second island');
-    await ev(() => { window.__log.length = 0; window.__ptr.length = 0; });
+    await openUp();
     assert.ok(await fireAt('beacon'), 'no solution back');
     await until("c.state === 'ride'", 900, 'ride back starts'); await adv(30);
     assert.strictEqual(await count('rideend'), 0, 'ride already over before the tap');
@@ -253,7 +250,7 @@ async function check(name, fn) {
   });
 
   await check('report: Copy report is valid JSON with fps, tier, gpu, shots', async () => {
-    await toAim(); assert.ok(await fireAt((await lit())[0])); await until("c.state === 'aim'", 600);
+    await toAim(); assert.ok(await shootGoal()); await until("c.state === 'aim'", 600);
     await ev(() => window.__test.run()); await page.waitForFunction(() => window.__test.ctx.stats.fps > 0, null, { timeout: 15000 }); // fps needs live frames
     await page.tap('.sk-gear'); await page.tap('#sk-report');
     const r = JSON.parse(await page.inputValue('#sk-out'));
@@ -305,7 +302,7 @@ async function check(name, fn) {
         window.__adv(1); await window.__test.goto('aim'); window.__log.length = 0;
         const q = d.positions().find((x) => x.who === name); if (!q) continue;
         const m = new V(); c.api.archer.muzzle(m);
-        const s = solveShot({ from: { x: m.x, y: m.y, z: m.z }, to: q.pos, speed: c.tw('powerMax'), wind: c.U.uWind.value, windK: c.tw('windK'), g: c.tw('gravity') });
+        const s = solveShot({ from: { x: m.x, y: m.y, z: m.z }, to: q.pos, speed: c.tw('powerMax'), g: c.tw('gravity') });
         if (!s) continue;
         tries++; p.fire(s.yaw * 180 / Math.PI, s.pitch * 180 / Math.PI, 1);
         window.__adv(400, "c.state !== 'flight'");
@@ -328,27 +325,10 @@ async function check(name, fn) {
     assert.deepStrictEqual(hits, []);
   });
 
-  let first7 = null;
-  await check('seed: same ?seed gives the same first targets and the same next one', async () => {
-    const run = async () => {
-      await open('?tier=0&seed=7'); await toAim();
-      const a = await lit(); first7 = a;
-      assert.ok(await fireAt(a[0])); await until("window.__log.some(e => e.n === 'hit' || e.n === 'miss')", 600); await adv(300);
-      return { first: a, next: await lit() };
-    };
-    const a = await run(), b = await run();
-    assert.deepStrictEqual(b, a);
-  });
-
-  await check('seed: __test.seed(n) gives the same first targets as ?seed=n', async () => {
-    assert.ok(first7, 'needs the ?seed check');
-    const got = [];
-    for (const s of [1, 2, 3]) {
-      await open('?tier=0&seed=' + s);
-      await ev(async () => { await window.__test.seed(7); await window.__test.goto('aim'); });
-      got.push((await lit()).join(','));
-    }
-    assert.deepStrictEqual(got, Array(3).fill(first7.join(',')), 'seed() does not reseed the targets (started from ?seed=1,2,3)');
+  await check('seed: same ?seed or __test.seed(n) gives the same herd in the same places', async () => {
+    const place = async () => { await toAim(); return JSON.stringify(await prey()); };
+    await open('?tier=0&seed=7'); const a = await place(); await open('?tier=0&seed=7'); await adv(200); /* menu camera has moved on */ assert.strictEqual(await place(), a, 'second load');
+    await open('?tier=0&seed=3'); assert.notStrictEqual(await place(), a); await ev(() => window.__test.seed(7)); assert.strictEqual(await place(), a, 'seed(7)');
   });
 
   await check('clean: no console or page errors over the whole run', async () => { assert.deepStrictEqual([...new Set(errors)], []); });

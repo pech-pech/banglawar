@@ -4,24 +4,24 @@ import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
 import { ISLANDS, ISLETS, CLOUD_Y, TAU } from '../src/layout.js';
 import * as P from '../src/play.js';
+import { createHunt } from '../src/hunt.js';
 import { createCamera, buildRide, aimPose, floorY, clearY, framing, wrap, dirOf } from '../src/camera.js';
 
 const R2D = 180 / Math.PI;
-const WINDS = [{ x: 0, z: 0 }, ...Array.from({ length: 8 }, (_, i) => ({ x: 5 * Math.cos(i * TAU / 8), z: 5 * Math.sin(i * TAU / 8) }))];
 const goals = s => [...P.spotTargets(s).map(t => ({ ...t, name: 'spot ' + t.id })), { ...P.beaconDisc(1 - s), name: 'beacon' }];
 
-test('every target and both beacons are hit within one thumb stroke, wind 0 and 5 from 8 sides', () => {
+test('every far spot and both beacons are hit within one thumb stroke', () => {
   let maxPull = 0;
-  for (const s of [0, 1]) for (const T of goals(s)) for (const wind of WINDS) {
-    const from = P.muzzleOf(s), tag = `station ${s} ${T.name} wind ${wind.x.toFixed(1)},${wind.z.toFixed(1)}`;
+  for (const s of [0, 1]) for (const T of goals(s)) {
+    const from = P.muzzleOf(s), tag = `station ${s} ${T.name}`;
     // aim at the centre; if a crest is in the way, at the upper half of the disc, as a player would
     let ok = null, res = null;
     for (const up of [0, 0.35, 0.6, 0.75]) {
-      const sol = P.solveShot({ from, to: { ...T.pos, y: T.pos.y + up * T.r }, speed: 80, wind }); assert.ok(sol, tag + ' no solution');
+      const sol = P.solveShot({ from, to: { ...T.pos, y: T.pos.y + up * T.r }, speed: 80 }); assert.ok(sol, tag + ' no solution');
       const px = P.pitchToPull(sol.pitch * R2D); maxPull = Math.max(maxPull, px);
     assert.ok(px >= 140 && px <= 260, `${tag} needs ${px.toFixed(0)} px`);
     const a = P.pullToAim(Math.round(px)); assert.equal(a.power, 1);                     // whole pixels only, like a thumb
-      res = P.simulate({ from, yaw: sol.yaw, pitch: a.pitch / R2D, speed: 80, wind, targets: P.spotTargets(s).filter(t => t.id === T.id && T.name !== 'beacon'), beacon: P.beaconDisc(1 - s) });
+      res = P.simulate({ from, yaw: sol.yaw, pitch: a.pitch / R2D, speed: 80, targets: P.spotTargets(s).filter(t => t.id === T.id && T.name !== 'beacon'), beacon: P.beaconDisc(1 - s) });
       if (res.kind === (T.name === 'beacon' ? 'beacon' : 'target')) { ok = up; break; }
     }
     assert.notEqual(ok, null, `${tag} -> ${JSON.stringify(res)}`); if (ok) console.log('  aims high over a crest:', tag, ok);
@@ -77,11 +77,11 @@ test('ride paths: clear of ground, smooth, right length', () => {
 });
 
 // ---------- full loop with a fake page
-function world({ w = 475, h = 638, api = {}, reduced = false, wind = [0, 0] } = {}) {
+function world({ w = 475, h = 638, api = {}, reduced = false } = {}) {
   const L = {}, ev = {}, log = [];
   const el = { clientWidth: w, clientHeight: h, style: {}, addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {}, setPointerCapture() {} };
   const ctx = { renderer: { domElement: el }, camera: new THREE.PerspectiveCamera(60, w / h, 0.15, 1400), time: 0, rt: 0, timeScale: 1, state: 'menu', station: 0, reduced, focus: new THREE.Vector3(),
-    U: { uWind: { value: new THREE.Vector3(wind[0], 0, wind[1]) } }, api,
+    U: { uWind: { value: new THREE.Vector3(9, 0, -9) } }, api,
     bus: { on: (n, f) => (ev[n] ||= []).push(f), emit: (n, d) => { if (n !== 'draw' && n !== 'arrowmove') log.push([n, d]); (ev[n] || []).forEach(f => f(d)); } } };
   api.play = P.createPlay(ctx); api.cam = createCamera(ctx); let scale = 1, clock = 1000; const seen = { ndc: [], low: 99, jump: 0 }, last = new THREE.Vector3(); let has = false;
   const step = (n = 1, watch) => { for (let i = 0; i < n; i++) {
@@ -110,7 +110,7 @@ test('thumb roll-off at lift does not move the shot, a fast pull counts in full'
 });
 for (const [w, h] of [[475, 638], [344, 882], [816, 568]]) for (const st of [0, 1]) test(`thumb shots hit every goal and stay in frame ${w}x${h} station ${st}`, () => {
   for (const T of goals(st)) {
-    const W = world({ w, h, wind: [3, -4] }), { play } = W.ctx.api; play.start(st); W.step(150);
+    const W = world({ w, h }), { play } = W.ctx.api; play.start(st); W.step(150);
     // fallback targets light 5; light the wanted one
     W.ctx.api.targets = { list: () => [T].filter(t => t.name !== 'beacon').concat([]) };
     const s = play.solve(T.name === 'beacon' ? 'beacon' : T.id); let need = wrap(play.aim.yaw - s.yaw) * R2D / 0.2;       // look strokes first
@@ -153,7 +153,32 @@ test('a dino in the way of a beacon shot feels it, the ride still starts', () =>
   }
 });
 test('soak: 400 wild shots, never stuck, never under ground', () => {
-  const W = world({ wind: [4, 3] }), { play } = W.ctx.api; play.start(0); W.step(120); let a = 7; const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647;
+  const W = world(), { play } = W.ctx.api; play.start(0); W.step(120); let a = 7; const rnd = () => (a = (a * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 400; i++) { play.fire(ISLANDS[W.ctx.station].station.yaw * R2D + (rnd() - 0.5) * 140, rnd() * 40 - 8, 0.3 + 0.7 * rnd()); W.step(4 + Math.floor(rnd() * 90)); if (rnd() < 0.8) play.skip(); W.step(5); play.skip(); W.step(1); }
   let g = 0; while (W.ctx.state !== 'aim' && g++ < 3000) W.step(); assert.equal(W.ctx.state, 'aim'); assert.equal(play.stats.shots, 400); assert.ok(W.seen.low >= 0.55, 'low ' + W.seen.low);
+});
+
+// ---------- the hunt
+function herd() { // three still dinosaurs and a fourth, seen by the real hunt and play code
+  const L = [['runner0', 'runner', -4, 6], ['runner1', 'runner', 5, -4], ['flyer', 'flyer', 14, -30], ['runner2', 'runner', -16, -20]].map(([who, kind, x, z]) => ({ who, kind, pos: new THREE.Vector3(x, kind === 'flyer' ? 14 : 2.6, z), r: 1.2, ghost: false }));
+  return { L, prey: () => L, positions: () => L, visit() { for (const d of L) d.ghost = false; }, ghost(who) { const d = L.find(q => q.who === who); if (!d || d.ghost) return false; return (d.ghost = true); },
+    hitTest(a, b) { const q = new THREE.Vector3(), l = new THREE.Line3(a, b); for (const d of L) if (!d.ghost && l.closestPointToPoint(d.pos, true, q).distanceTo(d.pos) < 1) return { who: d.who, pos: q.clone() }; return null; } };
+}
+function hunting() {
+  const D = herd(), W = world({ api: { dinos: D } }), B = [0, 1].map(i => ({ ...P.beaconDisc(i) }));
+  W.ctx.api.targets = { list: () => [], beacon: i => B[i], activate() {} }; W.ctx.api.hunt = createHunt(W.ctx); W.ctx.api.play.start(0); W.step(120);
+  const shoot = (id, off = 0) => { const s = W.ctx.api.play.solve(id); W.ctx.api.play.fire(s.yaw * R2D + off, s.pitch * R2D, 1); for (let i = 0; i < 2000 && W.ctx.state === 'flight'; i++) W.step(); const st = W.ctx.state; for (let i = 0; i < 400 && W.ctx.state === 'impact'; i++) W.step(); return st; };
+  return { W, D, H: W.ctx.api.hunt, shoot };
+}
+test('hunt: nearest first, three ghosts open the beacon, ghosts do not count twice, a visit starts again', () => {
+  const { W, D, H, shoot } = hunting(), seen = [];
+  assert.equal(H.open, false); shoot('beacon'); assert.equal(W.ctx.station, 0, 'closed beacon must not carry you'); assert.ok(!W.names().includes('ridestart'));
+  for (let i = 0; i < 3; i++) { const g = H.goal(); assert.equal(g.kind, 'dino'); assert.equal(g.left, 3 - i); seen.push(g.id); assert.equal(H.open, false); shoot(g.id); assert.ok(D.L.find(d => d.who === seen[i]).ghost, seen[i] + ' is a ghost'); assert.equal(D.L.length, 4); assert.equal(H.hit(seen[i], D.L[0].pos), false); }
+  assert.deepEqual(seen, ['runner0', 'runner1', 'runner2']); assert.equal(W.names().filter(n => n === 'ghost').length, 3); assert.equal(H.open, true);
+  assert.equal(H.goal().kind, 'beacon'); W.step(120); const v = W.ctx.api.targets.beacon(1), n = new THREE.Vector3(v.pos.x, v.pos.y, v.pos.z).project(W.ctx.camera); assert.ok(Math.abs(n.x) < 0.1, 'beacon centred ' + n.x);
+  assert.equal(shoot('beacon'), 'ride'); for (let i = 0; i < 900 && W.ctx.state !== 'aim'; i++) W.step(); assert.equal(W.ctx.station, 1); assert.equal(H.hits, 0); assert.ok(D.L.every(d => !d.ghost));
+});
+test('aim help: a near miss bends in, a clear miss does not, off means off; the sway of the grass never moves the arrow', () => {
+  const run = (off, help) => { const { W, D, shoot } = hunting(); W.ctx.tw = k => (k === 'aimHelp' ? help : undefined); shoot('runner1', off); return D.L.find(d => d.who === 'runner1').ghost; };
+  assert.equal(run(2.6, 1), true); assert.equal(run(2.6, 0), false); assert.equal(run(9, 1), false);
 });

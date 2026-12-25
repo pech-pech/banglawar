@@ -117,3 +117,23 @@ Screens: load bar, menu (title over live 3D, Play, How to play, Settings, build 
 save.js: localStorage 'bow-skyward-v1' try/catch. sw.js as in pages/bow-longdraw/sw.js, game 'bow-skyward', precache every file listed in this contract (src/*.js, vendor/three.module.js, vendor/three.core.js). manifest orientation "any". Icons with PIL. layout-gate.json {"version":1,"entry":"index.html","minStates":9,"canvas":true,"webgl":true,"settleMs":400,"soft":[],"waivers":[]}. Run python3 tools/check_pwa.py pages, then restore tools/__pycache__ is lead's job, leave it.
 ### Au audio
 All synthesised WebAudio, own seeded stream, L-HB-2 list (games-lessons proto-tech-web-build): unlock on pointerdown + keydown, suspend hidden, voice cap 20, peak < 0.9. Ambient: wind bed following uWind/gust, waterfall loudness by camera distance, evening insects at night, generative calm music in a pentatonic mode (soft pads + plucked harp-like tones, density by state, darker at night). Sounds: bow creak by power, release twang, arrow whoosh (doppler-ish in follow), hits as bell tones by ring score in key with music, bullseye chord, beacon swell, ride choir pad, roars (formant synth, gentle, big), chirps, wing flaps, steps, splashes. API: setVolume, setMuted, resume.
+
+# Slice 2: dinosaur hunt (M, 2026-12-25 09:09 UTC)
+M's words, all must-haves: "The arrow launch sound needs a change. The gameplay objective needs changing. Want it to be a dinosaur shooting game. Each dinosaur hit, transforms it into a 'ghost'. Still visible on the screen. The beacon should appear after 3 dinosaur hit. The dinosaurs should have more animations and sounds."
+1 new launch sound. 2 dinosaurs are what you shoot. 3 hit = ghost, stays visible. 4 beacon hidden until 3 hits. 5 more animations. 6 more sounds.
+Told to M: no blood (light burst then glowing ghost); arrows fly through ghosts, no count; ghosts live again on a return visit; small dinos also on island 2.
+
+## One owner per file
+S: src/audio.js. D: src/dinos.js. G: src/sculpt.js, src/fx.js. Lead: everything else (play, hunt, targets, ui, config, main, layout, tests). Nobody edits another owner's file; no git commands.
+
+## Interfaces
+- `makeCreature()` result gains `setGhost(k)` (G): k 0 = alive skin, 1 = full ghost, between = dissolve. Cheap to call each frame with an unchanged value. Ghost casts no shadow (`c.ghostK` readable). No shader compile at the moment of the hit: the ghost material exists from the start.
+- dinos API (D): `visit(st)` = everybody alive again, herd moves to island st (called mid-ride while both stations are out of view, and by goto/seed); `ghost(who, pos)` -> true once, false when already a ghost; `prey()` -> reused array of `{who, kind:'runner'|'longneck'|'flyer', pos (live chest Vector3), r, ghost}` that can be shot from ctx.station (runners that are on, flyer, long-neck only at station 1; at least 4 at every tier); `hitTest` skips ghosts and scales radii by tw('dinoHit').
+- hunt API (lead): `visit(st)`, `hit(who,pos)`, `goal()`, `open`, `hits`, `need`.
+## Bus
+- `ghost {who, kind, pos, r, left}` once per shot dinosaur (lead emits, right after `dinotouch`). `beaconopen {pos}` (targets.js) when the stones start to rise, at the first look after the last needed one.
+- `dinocall {who, kind, call, pos, big}` (D emits; S plays; G may add dust for 'stomp'/'dig'). call: runner `trill bark growl chatter sniff`, long-neck `song snort stomp swish`, flyer `caw click whoosh`, ghosts `wail giggle`. `roar`, `chirp`, `step`, `splash`, `flap` stay.
+## Tweaks already in config.js
+launchSfx 0..4 (0 = old), dinoVol, dinosUp 3, dinoHit 1.3, aimHelp 1, dinoFun 1, roundTargets 0.
+## Wind (M, 2026-12-25 09:11 UTC): "Remove wind from game"
+No push on the arrow, no wind chip, no wind sound bed, no wind tweaks. U.uWind stays only as a constant gentle sway for plants and clouds (lead). Round targets: M tapped "Remove them" (roundTargets tweak 0 by default).

@@ -7,7 +7,7 @@ const S = save.data;
 const RING = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z';
 const icon = (d, cls = '') => `<svg class="sk-ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const GEAR = icon('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>');
-const WIND = icon('<path d="M12 21V4M6 10l6-6 6 6"/>', 'sk-wind-ic');
+const GHOST = icon('<path d="M5 20V11a7 7 0 0 1 14 0v9l-2.4-2-2.3 2-2.3-2-2.3 2-2.3-2z"/><path d="M9.6 10.6v1.2M14.4 10.6v1.2"/>');
 const DRAWING = `<svg class="sk-gesture" viewBox="0 0 200 150" role="img" aria-label="Drag down, then let go">
   <path class="sk-g-arc" d="M22 58 Q 100 -14 172 40"/>
   <g class="sk-g-target"><circle cx="175" cy="45" r="11"/><circle cx="175" cy="45" r="4"/></g>
@@ -89,8 +89,8 @@ export function createUI(ctx) {
   const loading = el('div', { class: 'sk-load' }, el('h1', { class: 'sk-title', text: 'Skyward' }), el('div', { class: 'sk-bar' }, barFill), loadLabel);
   root.append(hud, pops, loading, overlay, veil);
 
-  const windArrow = el('span', { class: 'sk-wind-arrow', html: WIND });
-  const windText = el('b', { text: '0.0' });
+  const huntText = el('b', { text: '0/3' });
+  const huntChip = el('div', { class: 'sk-chip sk-hunt', role: 'img', 'aria-label': 'Dinosaurs hit' }, el('span', { class: 'sk-hunt-ic', html: GHOST }), huntText);
   const lastText = el('b', { text: '' });
   const streakText = el('span', { text: '' });
   const last = el('div', { class: 'sk-chip sk-last', hidden: true }, el('span', { class: 'sk-ring', html: icon(`<path d="${RING}"/><circle cx="12" cy="12" r="3"/>`) }), lastText, streakText);
@@ -103,7 +103,7 @@ export function createUI(ctx) {
   const beacon = el('div', { class: 'sk-beacon', hidden: true }, beaconArrow, beaconText);
   hud.append(
     el('div', { class: 'sk-top' },
-      el('div', { class: 'sk-left' }, el('div', { class: 'sk-chip sk-wind', 'aria-label': 'Wind' }, windArrow, windText, el('span', { text: 'm/s' })), last),
+      el('div', { class: 'sk-left' }, huntChip, last),
       el('div', { class: 'sk-right' }, fps, dev, gear)),
     hint, beacon);
 
@@ -130,7 +130,7 @@ export function createUI(ctx) {
   const on = (n, fn) => ctx.bus?.on(n, fn);
   on('release', (e) => {
     session.shots++;
-    shot = { n: session.shots, station: ctx.station | 0, power: +(+e?.power || 0).toFixed(2), wind: +windSpeed().toFixed(1), result: 'flying' };
+    shot = { n: session.shots, station: ctx.station | 0, power: +(+e?.power || 0).toFixed(2), result: 'flying' };
     shots.push(shot);
     if (shots.length > 40) shots.shift();
     if (!S.hintDone) { S.hintDone = true; save.persist(); }
@@ -148,7 +148,15 @@ export function createUI(ctx) {
   });
   on('miss', (e) => { session.streak = 0; record({ result: 'miss ' + (e?.surface || '') }); setLast('Miss'); });
   on('beacon', (e) => { record({ result: 'beacon', to: e?.to }); buzz([15, 30, 15, 30, 60]); });
-  on('dinotouch', (e) => !e?.through && record({ result: 'dino ' + (e?.who || '') }));
+  on('ghost', (e) => {
+    const m = Math.round(e.dist || 0);
+    session.hits++; session.streak++; session.longestHit = Math.max(session.longestHit, m);
+    record({ result: 'ghost', who: e.who, dist: m });
+    setLast(({ longneck: 'Long-neck', flyer: 'Flyer' }[e.kind] || 'Runner') + ' ' + m + ' m', e.left === 0);
+    huntChip.classList.remove('sk-bump'); void huntChip.offsetWidth; huntChip.classList.add('sk-bump');
+    buzz(e.left === 0 ? [20, 40, 45] : 28);
+  });
+  on('beaconopen', () => ui.pop('Beacon is open'));
   on('cancel', () => { shot = null; });
   on('state', (e) => {
     const s = e?.s ?? e?.state ?? ctx.state;
@@ -222,8 +230,8 @@ export function createUI(ctx) {
       el('ol', null,
         el('li', { text: 'Drag down to draw. Let go to shoot.' }),
         el('li', { text: 'Swipe left or right to look around.' }),
-        el('li', { text: 'Hit the glowing targets. The pointer shows the next one.' }),
-        el('li', { text: 'Then hit the beacon to fly to the other island.' })),
+        el('li', { text: 'Shoot a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
+        el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
       btn('Play', 'sk-play', play, 'sk-primary'),
       btn('Back', 'sk-back', () => show('menu')));
   }
@@ -374,7 +382,6 @@ export function createUI(ctx) {
 
   /* ---------- live HUD ---------- */
   const text = (n, v) => { if (n._v !== v) { n._v = v; n.textContent = v; } };
-  const windSpeed = () => { const w = ctx.U?.uWind?.value; return w ? Math.hypot(w.x, w.z) : 0; };
   const screenPos = { x: 0, y: 0, vx: 0, vy: 0, front: false };
   function project(px, py, pz) { // world -> CSS px, without allocating
     const cam = ctx.camera;
@@ -394,14 +401,14 @@ export function createUI(ctx) {
   function refreshBadges() { dev.hidden = Object.keys(changed()).length === 0; }
 
   function frameBeacon() {
-    const here = ISLANDS[ctx.station | 0].station, g = ctx.api?.targets?.goal?.(); // next target, or the beacon once all are hit
+    const here = ISLANDS[ctx.station | 0].station, g = ctx.api?.hunt?.goal?.(); // next dinosaur, or the beacon once enough are ghosts
     if (!g?.pos) { beacon.hidden = true; return; }
-    const bx = g.pos.x, by = g.pos.y + (g.kind === 'target' ? g.r : 0), bz = g.pos.z;
+    const bx = g.pos.x, by = g.pos.y + (g.kind === 'dino' ? g.r : 0), bz = g.pos.z;
     if (ctx.state !== 'aim' || !project(bx, by, bz)) { beacon.hidden = true; return; }
     beacon.hidden = false;
     const W = innerWidth, H = innerHeight;
     const inside = screenPos.front && screenPos.x > 28 && screenPos.x < W - 28 && screenPos.y > 84 && screenPos.y < H - 40;
-    let x = screenPos.x, y = screenPos.y - (g.kind === 'target' ? 24 : 40), a = Math.PI; // on screen: a small marker above the goal, pointing down
+    let x = screenPos.x, y = screenPos.y - (g.kind === 'dino' ? 24 : 40), a = Math.PI; // on screen: a small marker above the goal, pointing down
     if (!inside) {
       let dx = screenPos.vx, dy = -screenPos.vy;
       if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = 1;
@@ -412,25 +419,17 @@ export function createUI(ctx) {
     beacon.classList.toggle('sk-on', inside);
     beacon.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     beaconArrow.style.transform = `rotate(${a.toFixed(2)}rad)`;
-    const m = Math.round(Math.hypot(bx - here.x, bz - here.z)) + ' m';
-    text(beaconText, g.kind === 'target' ? `Target ${m} \u00b7 ${g.left} left` : 'Beacon ' + m);
+    const m = Math.round(Math.hypot(g.pos.x - here.x, g.pos.y - here.y - 1.5, bz - here.z)) + ' m';
+    text(beaconText, g.kind === 'dino' ? `Dino ${m} \u00b7 ${g.left} left` : 'Beacon ' + m);
   }
 
-  let windAngle = 0;
   function frame() {
     if (audioSeen !== ctx.api?.audio) applyAudio();
     if (screen === 'settings' && S.dayAuto && dayInput && ctx.day != null && document.activeElement !== dayInput) {
       dayInput.value = ctx.day; text(dayValue, dayName(ctx.day));
     }
     if (screen) return;
-    const w = ctx.U?.uWind?.value, cam = ctx.camera;
-    if (w && cam) { // arrow up = wind blows away from you, turning with the view
-      const e = cam.matrixWorld.elements;
-      const fx = -e[8], fz = -e[10];
-      const a = Math.atan2(w.x * -fz + w.z * fx, w.x * fx + w.z * fz);
-      if (Math.abs(a - windAngle) > 0.02) { windAngle = a; windArrow.style.transform = `rotate(${a.toFixed(2)}rad)`; }
-    }
-    text(windText, windSpeed().toFixed(1));
+    const H = ctx.api?.hunt; if (H) { text(huntText, Math.min(H.hits, H.need) + '/' + H.need); huntChip.classList.toggle('sk-bull', H.open); }
     const want = !!tw('showFps');
     fps.hidden = !want;
     if (want) text(fps, Math.round(ctx.stats?.fps || 0) + ' fps');
@@ -445,7 +444,7 @@ export function createUI(ctx) {
   motionQuery?.addEventListener?.('change', applyReduced);
 
   let fadeTimer = 0;
-  return {
+  const ui = {
     update() {}, setTier() {},
     dispose() { cancelAnimationFrame(raf); root.textContent = ''; },
     progress(p, label) {
@@ -455,7 +454,7 @@ export function createUI(ctx) {
     },
     pop(str, worldPos) {
       if (screen) return;
-      let x = innerWidth / 2, y = innerHeight * 0.3;
+      let x = innerWidth / 2, y = innerHeight * 0.24;
       if (worldPos && project(worldPos.x, worldPos.y, worldPos.z) && screenPos.front) { x = screenPos.x; y = screenPos.y; }
       const n = el('span', { class: 'sk-pop', text: String(str) });
       n.style.left = Math.min(innerWidth - 70, Math.max(70, x)) + 'px';
@@ -480,4 +479,5 @@ export function createUI(ctx) {
         btn('Reload', 'sk-reload', () => location.reload(), 'sk-primary')));
     },
   };
+  return ui;
 }

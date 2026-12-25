@@ -189,8 +189,7 @@ export function createCamera(ctx) {
       const la = lerp(15, dist, swing);
       D.look.x = ar.pos.x + v2.x * la; D.look.y = ar.pos.y + v2.y * la * 0.8 + 0.35; D.look.z = ar.pos.z + v2.z * la; D.useLook = true;
       D.pos.y = Math.max(D.pos.y, CLOUD_Y + 38);                                // the arrow may dive into the clouds, the lens does not
-      const wi = ctx.U?.uWind?.value, lat = wi ? wi.x * Math.cos(yaw) - wi.z * Math.sin(yaw) : 0;   // lean with the cross wind
-      const bTo = ctx.reduced ? 0 : clamp(-lat * 0.022, -0.16, 0.16) + side * 0.05 * swing;
+      const bTo = ctx.reduced ? 0 : side * 0.05 * swing;
       bank += (bTo - bank) * (1 - Math.exp(-rdt * 3)); D.roll = bank;
       D.fov = F.fov + lerp(8, -9, swing);
       const f = ctx.reduced ? 0 : clamp(tw('followCam', 1), 0, 1);      // admin default: reduced motion keeps the camera at the archer

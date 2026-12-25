@@ -108,7 +108,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .sk-right { display: flex; align-items: center; gap: 8px; }
 .sk-chip { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 16px 4px 10px; border: 1px solid var(--line); border-radius: 22px; background: rgba(26, 27, 58, 0.46); font-size: 14px; }
 .sk-chip b { font-size: 20px; font-weight: 300; font-variant-numeric: tabular-nums; }
-.sk-wind-arrow { display: block; color: var(--gold2); }
+.sk-hunt-ic { display: block; color: #A8F3EA; }
 .sk-last { transition: opacity 0.45s ease-out; }
 .sk-last.sk-gone { opacity: 0; }
 .sk-last .sk-ring { color: var(--gold); }

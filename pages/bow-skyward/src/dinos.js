@@ -1,8 +1,10 @@
 // Skyward dinosaurs: animation and behaviour (maker D). Everything is procedural, nothing is keyframed.
 // Order inside one creature step: brain -> locomotion -> foot planner -> body and neck pose -> leg IK.
+// Behaviour is a small state machine per animal; `force(name, seconds)` on each one starts any state by hand (tests).
+// A shot dinosaur becomes a ghost: `gh.on` switches its step to a floating pose (legs dangle by plain rotation, no IK, no steps).
 // Model space: facing +Z, up +Y, left = +X. Rotation signs: +x nose down, +y turn left, +z left side up.
 import * as THREE from 'three';
-import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, HERD_HOME, HERD_STAGE, LONGNECK_HOME, FLYER_PATH, ISLETS, TARGET_SPOTS } from './layout.js';
+import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, LONGNECK_HOME, FLYER_PATH, ISLETS, TARGET_SPOTS } from './layout.js';
 import { makeCreature } from './sculpt.js';
 import { LONGNECK, FLYER, RUNNER } from './dinoshapes.js';
 
@@ -54,6 +56,7 @@ class Rig {
     return e;
   }
   rot(n, x, y = 0, z = 0) { const b = this.B[n]; if (b) b.rotation.set(x, y, z, 'YXZ'); }
+  soft(n, x, y, z, k) { const b = this.B[n]; if (b) { const r = b.rotation; b.rotation.set(r.x + (x - r.x) * k, r.y + (y - r.y) * k, r.z + (z - r.z) * k, 'YXZ'); } } // eases from whatever pose it had
   // Head pitch chain in the sagittal plane: height of the snout above the root plane for summed pitches.
   chain(names, tip) {
     this.cy = []; this.cz = []; this.cn = names;
@@ -97,13 +100,13 @@ class Legs {
       const basis = (d) => { const u = d.clone().normalize(), hn = hinge.clone().addScaledVector(u, -hinge.dot(u)).normalize(), w = V().crossVectors(u, hn); return new THREE.Matrix4().makeBasis(u, hn, w).transpose(); };
       return { n, up: rig.B[n + 'Up'], lo: rig.B[n + 'Lo'], ft: rig.B[n + 'Ft'], a: up.length(), b: lo.length(), pole, mu: basis(up), ml: basis(lo),
         hx: a.x * (cfg.narrow || 1), hz: a.z + (cfg.hz || 0), sole: a.y - (ex ? Math.min(ex.minY, a.y) : 0), toe: ex ? Math.max(0.02, ex.maxZ - a.z) : a.y * 0.8, off: offs[i],
-        swing: false, u: 0, dur: 0.3, pos: V(), from: V(), to: V(), yaw: 0, yaw0: 0, lift: 0, pitch: 0, nrm: V(0, 1, 0), hop: 0, ankle: V(), reach: 0 };
+        swing: false, u: 0, dur: 0.3, pos: V(), from: V(), to: V(), yaw: 0, yaw0: 0, lift: 0, pitch: 0, nrm: V(0, 1, 0), hold: false, hy: 0, hzo: 0, hp: 0, hop: 0, ankle: V(), reach: 0 };
     });
   }
   home(l, x, z, yaw, out) { const s = this.rig.s, c = Math.cos(yaw), n = Math.sin(yaw); out.x = x + s * (l.hx * c + l.hz * n); out.z = z + s * (l.hz * c - l.hx * n); return out; }
   ground(o, fallback) { const y = groundY(o.x, o.z); o.y = y === null ? fallback : y; return o; }
   normal(p, out) { const e = 0.3 * this.rig.s + 0.1, a = groundY(p.x + e, p.z) ?? p.y, b = groundY(p.x - e, p.z) ?? p.y, c = groundY(p.x, p.z + e) ?? p.y, d = groundY(p.x, p.z - e) ?? p.y; return out.set(b - a, 2 * e, d - c).normalize().lerp(UP, 0.25).normalize(); }
-  reset(a) { for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, l.pos); this.ground(l.pos, a.y); this.normal(l.pos, l.nrm); l.yaw = a.yaw; l.swing = false; l.lift = l.pitch = 0; } }
+  reset(a) { for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, l.pos); this.ground(l.pos, a.y); this.normal(l.pos, l.nrm); l.yaw = a.yaw; l.swing = l.hold = false; l.lift = l.pitch = 0; } }
   begin(l, dur) { l.swing = true; l.u = 0; l.dur = dur; l.from.copy(l.pos); l.yaw0 = l.yaw; }
   // a = {x,y,z,yaw,yawRate,speed}
   update(dt, a) {
@@ -124,10 +127,13 @@ class Legs {
       return;
     }
     if (!this.moving && !swinging) { // standing: one tidy step at a time when a foot is off its mark
-      let w = null, wd = c.settle * s; for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, t1); const d = Math.hypot(l.pos.x - t1.x, l.pos.z - t1.z) + Math.abs(wrap(a.yaw - l.yaw)) * c.settle * s * 0.9; if (d > wd) { wd = d; w = l; } }
+      let w = null, wd = c.settle * s; for (const l of this.L) { if (l.hold) continue; this.home(l, a.x, a.z, a.yaw, t1); const d = Math.hypot(l.pos.x - t1.x, l.pos.z - t1.z) + Math.abs(wrap(a.yaw - l.yaw)) * c.settle * s * 0.9; if (d > wd) { wd = d; w = l; } }
       if (w) this.begin(w, c.settleDur * Math.sqrt(s));
     }
     for (const l of this.L) {
+      if (l.hold) { // a lifted foot under direct control: hy up, hzo forward, hp roll
+        this.home(l, a.x + fx * l.hzo, a.z + fz * l.hzo, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 14, dt); l.pos.z = damp(l.pos.z, t1.z, 14, dt); this.ground(l.pos, a.y); l.lift = damp(l.lift, l.hy, 18, dt); l.pitch = damp(l.pitch, l.hp, 14, dt); l.yaw = a.yaw; l.swing = false; continue;
+      }
       if (!l.swing) {
         l.lift = Math.max(0, l.lift - 6 * dt * s); if (l.lift > 0.001) l.pitch = damp(l.pitch, 0, 20, dt);
         const f = (this.phase + l.off) % 1;
@@ -162,7 +168,7 @@ class Legs {
     for (const l of this.L) {
       const p = t1.setFromMatrixPosition(l.up.matrixWorld), a = l.a * s, b = l.b * s, max = (a + b) * 0.995; let pit = l.pitch, T = this.ankle(l, pit, t2);
       let d = T.distanceTo(p); for (let i = 0; i < 6 && d > max && pit < this.cfg.maxRoll; i++) { pit += 0.13; T = this.ankle(l, pit, t2); d = T.distanceTo(p); }
-      if ((l.swing || this.air) && d < this.cfg.minLen * (a + b)) { T.sub(p).multiplyScalar(this.cfg.minLen * (a + b) / Math.max(d, 1e-4)).add(p); d = this.cfg.minLen * (a + b); } // a lifted leg folds only so far, else the knee climbs over the back
+      if ((l.swing || l.hold || this.air) && d < this.cfg.minLen * (a + b)) { T.sub(p).multiplyScalar(this.cfg.minLen * (a + b) / Math.max(d, 1e-4)).add(p); d = this.cfg.minLen * (a + b); } // a lifted leg folds only so far, else the knee climbs over the back
       l.reach = d / max; need = Math.max(need, d - max); l.ankle.copy(T);
       const n = t3.copy(T).sub(p).multiplyScalar(1 / Math.max(d, 1e-5)); d = clamp(d, Math.abs(a - b) * 1.05 + 0.01, max);
       q2.setFromAxisAngle(UP, yaw); const w = t4.copy(l.pole).applyQuaternion(q2); w.addScaledVector(n, -w.dot(n)).normalize();
@@ -186,15 +192,44 @@ const headPos = (rig, out) => out.setFromMatrixPosition(rig.B.head.matrixWorld);
 // Direction from the head to a point, as yaw/pitch relative to body yaw.
 function lookAngles(rig, yaw, target, out) { headPos(rig, t1); const dx = target.x - t1.x, dy = target.y - t1.y, dz = target.z - t1.z; out.y = wrap(Math.atan2(dx, dz) - yaw); out.p = -Math.atan2(dy, Math.hypot(dx, dz)); return out; }
 const LA = { y: 0, p: 0 };
+const eRot = new THREE.Euler(0, 0, 0, 'YXZ'), qT = new THREE.Quaternion();
+// Ghost legs: hang down and trail behind, each a little out of time. Plain rotations, so a somersault is safe.
+function dangle(rig, legs, t, dt, up, lo, ft, amp) {
+  const k = 1 - Math.exp(-5 * dt);
+  for (let i = 0; i < legs.L.length; i++) { const l = legs.L[i], w = Math.sin(t * 1.35 + i * 1.9) * amp, w2 = Math.sin(t * 1.35 + i * 1.9 - 0.8) * amp;
+    l.up.quaternion.slerp(qT.setFromAxisAngle(XA, up + w), k); l.lo.quaternion.slerp(qT.setFromAxisAngle(XA, lo + w2 * 1.3), k); l.ft.quaternion.slerp(qT.setFromAxisAngle(XA, ft + w2), k); }
+}
+const makeGhost = () => ({ on: false, back: false, k: 0, t: 0, x: 0, z: 0, y: 0, lift: sp(), sq: sp(), lean: sp(), ph: 0, dir: 1, flip: -1, nextFlip: 9, nextCall: 9, cry: 0, gig: 0 });
+const HIT = 0.7; // seconds of the hit reaction, skin fades to ghost meanwhile
 
 export function createDinos(ctx) {
   const streams = [], stream = (f) => { let r; const go = () => { r = mulberry32(f(ctx.seed | 0)); }; go(); streams.push(go); return () => r(); }; // every random stream can start over: see reseed
   const tw = (k, d) => { const v = ctx.tw ? ctx.tw(k) : undefined; return v === undefined ? d : v; };
   const group = new THREE.Group(); group.name = 'dinos'; ctx.scene.add(group);
   // Emitted payloads come from a ring so nothing is allocated per step.
-  const pay = Array.from({ length: 24 }, () => ({ who: '', pos: V(), big: false, water: false })); let payI = 0;
+  const pay = Array.from({ length: 24 }, () => ({ who: '', pos: V(), big: false, water: false, kind: '', call: '' })); let payI = 0;
   const emit = (name, who, pos, big = false, water = false) => { const p = pay[payI = (payI + 1) % 24]; p.who = who; p.pos.copy(pos); p.big = big; p.water = water; ctx.bus.emit(name, p); };
-  const world = { t: 0, arrow: V(), arrowOn: false, arrowT: 99, spot: V(), spotT: 99, archer: V(), view: V(), riding: false };
+  const kindOf = (who) => (who === 'longneck' || who === 'flyer' ? who : 'runner');
+  // Every voice goes through here, so the herd knows how long it has been quiet.
+  const say = (who, call, pos, big = false) => { const p = pay[payI = (payI + 1) % 24]; p.who = who; p.kind = kindOf(who); p.call = call; p.pos.copy(pos); p.big = big; p.water = false; world.quiet = 0; ctx.bus.emit('dinocall', p); };
+  const chat = (who, call, pos) => { if (world.quiet > 2.4) say(who, call, pos); }; // small talk waits for a quiet moment
+  const fun = () => tw('dinoFun', 1);
+  const world = { t: 0, arrow: V(), arrowOn: false, arrowT: 99, spot: V(), spotT: 99, archer: V(), view: V(), riding: false, quiet: 0, nextCall: 3 };
+  // ---- one home per island: where the herd stands, what it must stay clear of
+  const trees = ctx.api?.flora?.trees || [];
+  const HOMES = [
+    { px: 0, pz: 2, reach: 30, rim: 0.86, marks: [[4.5, 12.5, 2.6], [-7, 5, 3.4], [2, 11, 2.4], [9, 1, 3.6], [-5, -7, 4], [-2.5, 13, 2], [8, -11, 4]], ruins: [[-19, 14, 3.5], [24, -20, 5]] },
+    { px: 9, pz: -237, reach: 29, rim: 0.86, marks: [[9.5, -239.5, 2.6], [20, -235, 2.8], [7, -238, 2.4], [-8.5, -231, 3.4], [30, -229, 3], [1, -238, 2.4], [-9.5, -223, 2.8]], ruins: [[-21, -207, 6]] },
+  ].map((h, id) => { // marks: [x, z, r] per runner, near ones first in view, far ones to the sides of the lake
+    const I = ISLANDS[id], st = I.station, hard = trees.filter((q) => (q.islet === undefined || q.islet < 0) && (q.isl === id || (q.isl === undefined && id === 0))).map((q) => ({ x: q.x, z: q.z, r: 1.3, hard: 0.95 }));
+    const posts = [...hard, ...TARGET_SPOTS[id].filter((s) => s.islet < 0).map((s) => ({ x: s.x, z: s.z, r: 1.7, hard: 0.7 })), { x: I.beacon.x, z: I.beacon.z, r: 5, hard: 3 }, { x: st.x, z: st.z, r: 8, hard: 5 }, ...h.ruins.map((q) => ({ x: q[0], z: q[1], r: q[2], hard: q[2] * 0.7 }))];
+    if (id) posts.push({ x: LAKE.x, z: LAKE.z, r: LAKE.r + 0.6, hard: 0 });
+    return { ...h, id, I, st, f: id ? 1 : -1, cx: I.c[0], cz: I.c[2], posts, marks: h.marks.map((m) => ({ x: m[0], z: m[1], r: m[2] })) };
+  });
+  let home = HOMES[ctx.station ? 1 : 0];
+  const front = (h, z) => (z - h.st.z) * h.f; // metres in front of the archer
+  const dry = (h, x, z) => { if (edgeT(h.I, x, z) > h.rim) return false; if (!h.id) return true; return Math.hypot(x - LAKE.x, z - LAKE.z) > LAKE.r + 0.4 && groundY(x, z) > LAKE.y + 0.05; };
+  const fair = (h, x, z, pad = 0.6) => { if (front(h, z) < 11 || !dry(h, x, z)) return false; for (const p of h.posts) if (Math.hypot(x - p.x, z - p.z) < p.r + pad) return false; return true; }; // a good place to stand
   const archerPos = () => { const st = ISLANDS[ctx.station ? 1 : 0].station; return world.archer.set(st.x, st.y + 1.6, st.z); };
 
   const list = []; // {who, rig, spheres:[{b,o,r}]}
@@ -219,25 +254,65 @@ export function createDinos(ctx) {
       coil: [0.06, 0.24, 0.16, 0.02, -0.16, -0.2, -0.1, 0], roar: [-0.09, -0.16, -0.1, -0.02, 0.02, -0.03, -0.08, 0] };
     const pit = NK.map(() => sp()), yaw = NK.map(() => sp()), tailY = [0, 1, 2, 3, 4].map(() => sp()), tailP = [0, 1, 2, 3, 4].map(() => sp());
     const jaw = sp(), headR = sp(), headP = sp(), sway = sp(), heave = sp(), crouch = sp(); let bodyPitch = 0, bodyRoll = 0;
+    const gh = makeGhost(); let rearT = -1, stomped = false, song = 0, swish = 0, shk = 0, said = false, tailSp = 0;
     let state = 'look', T = 5, st = 0, drink = 0, roarT = -1, gulp = 0, nextDrip = 0, tilt = 0, tiltT = 0, roared = false, curious = 0, delay = 0;
     const gaze = V(), gz = { y: 0, p: 0 }; let gazeW = 0, scan = 0;
     legs.onStep = (l) => { heave.v -= 0.12; crouch.v -= 0.1; t1.copy(l.pos); const w = l.pos.y < LAKE.y - 0.05; if (w) t1.y = LAKE.y; emit('step', 'longneck', t1, true, w); };
+    const tricky = () => state === 'rear' || state === 'song' || state === 'swish' || state === 'snort';
+    const trick = (n) => { state = n; st = 0; said = false; T = { rear: 6.6, song: 8, swish: 4.2, snort: 3.2 }[n]; if (n === 'rear') { rearT = 0; stomped = false; } };
+    const tailTip = (out) => out.setFromMatrixPosition(B.tail4.matrixWorld);
     const pick = () => { // next thing to do
-      const r = R(); st = 0; const night = ctx.U ? ctx.U.uNight.value : 0;
+      const r = R(); st = 0; said = false; const night = ctx.U ? ctx.U.uNight.value : 0;
+      if (R() < 0.42 * fun() && !tricky()) { const q = R(); trick(q < 0.3 ? 'rear' : q < 0.6 ? 'song' : q < 0.8 ? 'swish' : 'snort'); return; }
       if (state !== 'walk' && r < 0.4) { state = 'walk'; T = 26; for (let i = 0; i < 12; i++) { const an = R() * TAU, d = 3 + R() * 5, x = LONGNECK_HOME.x + Math.sin(an) * d, z = LONGNECK_HOME.z + Math.cos(an) * d * 0.7; if (Math.hypot(x - LAKE.x, z - LAKE.z) < 15 && Math.hypot(x - a.x, z - a.z) > 4) { goal.set(x, 0, z); break; } } }
       else if (r < 0.68 && state !== 'drink') { state = 'drink'; T = 8 + R() * 5; }
       else { state = r < 0.86 ? 'look' : 'scan'; T = 4 + R() * 5 + night * 4; }
     };
+    const POSE_T = { rear: 1, song: 1, swish: 1, snort: 1 };
     legs.reset(a);
     const o = {
-      who: 'longneck', rig, a, legs, get state() { return roarT >= 0 ? 'roar' : state; },
-      reset() { a.x = LONGNECK_HOME.x; a.z = LONGNECK_HOME.z; a.y = groundY(a.x, a.z); a.yaw = -1.25; a.yawRate = a.speed = 0; legs.reset(a); state = 'look'; T = 6; st = 0; roarT = -1; curious = delay = 0; goal.set(a.x, 0, a.z); rig.pulseT = -1; rig.glowBoost = 0; },
-      roar() { if (roarT < 0) { roarT = 0; roared = false; } },
-      touch() { curious = 7; tiltT = 0; rig.startPulse(1.3, 2, 0.8); const p = archerPos(), dx = p.x - a.x, dz = p.z - a.z, d = Math.hypot(dx, dz) || 1; const x = a.x + dx / d * 5, z = a.z + dz / d * 5; if (Math.hypot(x - LAKE.x, z - LAKE.z) < 18) { goal.set(x, 0, z); state = 'walk'; st = 0; T = 18; } else { state = 'look'; T = 6; st = 0; } },
+      who: 'longneck', rig, a, legs, get state() { return gh.on ? 'ghost' : roarT >= 0 ? 'roar' : state; }, gh,
+      reset() { a.x = LONGNECK_HOME.x; a.z = LONGNECK_HOME.z; a.y = groundY(a.x, a.z); a.yaw = -1.25; a.yawRate = a.speed = 0; legs.reset(a); state = 'look'; T = 6; st = 0; roarT = -1; curious = delay = 0; goal.set(a.x, 0, a.z); rig.pulseT = -1; rig.glowBoost = 0; rearT = -1; for (const q of [...pit, ...yaw, ...tailY, ...tailP, jaw, headR, headP, sway, heave, crouch]) q.x = q.v = 0; bodyPitch = bodyRoll = gz.y = gz.p = tilt = tiltT = gulp = nextDrip = tailSp = 0; gaze.set(a.x, 10, a.z); legs.phase = legs.drop = 0; legs.moving = said = false; song = swish = shk = 0; drink = 0; gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.root.scale.setScalar(rig.s); for (const l of legs.L) l.hold = false; },
+      ghost() { if (gh.on) return false; Object.assign(gh, { on: true, back: false, t: 0, x: a.x, z: a.z, y: a.y, ph: R() * TAU, flip: -1, nextCall: 9 + R() * 8, cry: 0, gig: 0 }); gh.lift.x = 0; gh.lift.v = 1.2; gh.sq.x = 0; gh.sq.v = 2.4; a.speed = a.yawRate = 0; roarT = rearT = -1; drink = 0; for (const l of legs.L) l.hold = l.swing = false; rig.startPulse(0.9, 3, 1.2); return true; },
+      revive() { if (gh.on) { gh.on = false; gh.back = true; gh.t = 0; } }, // sinks back and turns solid while in view
+      voice(n) { if (gh.on) return false; if (n && !tricky() && roarT < 0 && T < 6) trick(n); return tricky(); },
+      float(dt, t) {
+        gh.t += dt; if (gh.back) { gh.k = 1 - smooth(0, 1.2, gh.t); } else gh.k = smooth(0.05, HIT + 0.25, gh.t); rig.c.setGhost?.(gh.k);
+        const e = gh.back ? gh.k : smooth(1, 6, gh.t), jolt = gh.back ? 0 : hump(0, 0.35, 1.1, 2.6, gh.t), tt = t + gh.ph;
+        spring(gh.lift, gh.back ? 0 : 2.3 + 0.3 * Math.sin(tt * 0.6), gh.back ? 2.6 : 1.5, 0.75, dt); spring(gh.sq, 0, 9, 0.3, dt);
+        a.x = gh.x + e * (2.2 * Math.sin(t * 0.13) + Math.sin(tt * 0.21) - Math.sin(gh.ph)); a.z = gh.z + e * 1.6 * Math.sin(t * 0.16 + 0.5); if (gh.back && gh.t > 0.1) { gh.x = damp(gh.x, a.x, 0, dt); }
+        a.yawRate = damp(a.yawRate, 0.05 * Math.sin(t * 0.21), 0.8, dt); a.yaw += a.yawRate * dt;
+        const bed = groundY(a.x, a.z) ?? a.y; a.y = damp(a.y, bed, 1.2, dt);
+        const p = rig.c.root, q = 0.07 * gh.sq.x; p.scale.set(rig.s * (1 + q), rig.s * (1 - q * 1.4), rig.s * (1 + q)); p.position.set(a.x, a.y + Math.max(0, gh.lift.x), a.z); p.rotation.set(gh.k * (0.045 * Math.sin(t * 0.4) - 0.07) - jolt * 0.06, a.yaw, gh.k * 0.05 * Math.sin(t * 0.33 + 1));
+        const sk = 1 - Math.exp(-(2.5 + 9 * smooth(0.5, 2, gh.t)) * dt); B.hips.position.lerp(rig.rp.hips, sk); rig.soft('hips', 0, 0, 0.03 * Math.sin(gh.t * 21) * jolt, sk); rig.soft('spine1', 0.03 * Math.sin(t * 0.7), 0.04 * Math.sin(t * 0.5), 0, sk); rig.soft('spine2', 0.03 * Math.sin(t * 0.7 - 0.6), 0.04 * Math.sin(t * 0.5 - 0.6), 0, sk); rig.soft('chest', 0.02 * Math.sin(t * 0.7 - 1.2), 0.03 * Math.sin(t * 0.5 - 1.2), 0, sk); rig.breathe(0.02 * Math.sin(t * 0.9));
+        lookAngles(rig, a.yaw, archerPos(), LA); gz.y = damp(gz.y, clamp(LA.y, -1.9, 1.9) * (1 - 0.5 * smooth(2.1, 3.1, Math.abs(LA.y))), 0.9, dt); gz.p = damp(gz.p, clamp(LA.p, -0.5, 0.6), 1, dt);
+        let sumP = 0, sumY = 0; const wv = 0.35 + 0.65 * gh.k; // seaweed: a slow wave runs up the neck
+        for (let i = 0; i < 6; i++) { spring(pit[i], wv * 0.11 * Math.sin(t * 0.75 - i * 0.7) + jolt * POSE.roar[i + 1] * 1.5 + 0.03, 2.4 - i * 0.12, 0.6, dt); spring(yaw[i], gz.y * (0.06 + 0.03 * i) + wv * 0.17 * Math.sin(t * 0.52 - i * 0.75), 2.4 - i * 0.12, 0.6, dt); rig.rot(NK[i], pit[i].x, yaw[i].x, yaw[i].x * -0.12); sumP += pit[i].x; sumY += yaw[i].x; }
+        spring(headP, lerp(gz.p, -0.55, jolt), 3, 0.6, dt); spring(headR, 0.16 * Math.sin(t * 0.6), 3, 0.6, dt); rig.rot('head', clamp(headP.x - sumP, -1.1, 1.2), clamp(gz.y - sumY, -0.6, 0.6), headR.x);
+        gh.cry = damp(gh.cry, 0, 0.9, dt); spring(jaw, 0.03 + jolt * 0.4 + gh.cry * 0.34, 7, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
+        for (let i = 0; i < 5; i++) { spring(tailY[i], Math.sin(t * 0.7 - i * 0.7) * (0.09 + 0.035 * i), 2.4, 0.5, dt); spring(tailP[i], 0.05 + Math.sin(t * 0.55 - i * 0.8) * 0.06, 2.4, 0.5, dt); rig.rot('tail' + (i + 1), tailP[i].x, tailY[i].x, 0); }
+        dangle(rig, legs, t * 0.7, dt, 0.16 * gh.k, 0.22 * gh.k, 0.3 * gh.k, 0.12 * gh.k); p.updateMatrixWorld(true);
+        if (!gh.back) { if (gh.t >= 0.5 && gh.t - dt < 0.5) { gh.cry = 1; say('longneck', 'wail', headPos(rig, t2), true); } gh.nextCall -= dt; if (gh.nextCall < 0) { gh.nextCall = 15 + R() * 14; gh.cry = 1; say('longneck', R() < 0.8 ? 'wail' : 'giggle', headPos(rig, t2), true); } }
+        else if (gh.t > 1.2 && gh.lift.x < 0.03) { gh.back = false; gh.k = 0; rig.c.setGhost?.(0); p.scale.setScalar(rig.s); legs.reset(a); legs.drop = 0; bodyPitch = bodyRoll = 0; goal.set(a.x, 0, a.z); state = 'look'; T = 5; st = 0; }
+        rig.skin(dt, R, 0.25);
+      },
+      roar() { if (roarT < 0 && rearT < 0 && !gh.on) { roarT = 0; roared = false; } },
+      touch() { if (gh.on || gh.back) return; curious = 7; tiltT = 0; rig.startPulse(1.3, 2, 0.8); const p = archerPos(), dx = p.x - a.x, dz = p.z - a.z, d = Math.hypot(dx, dz) || 1; const x = a.x + dx / d * 5, z = a.z + dz / d * 5; if (Math.hypot(x - LAKE.x, z - LAKE.z) < 18) { goal.set(x, 0, z); state = 'walk'; st = 0; T = 18; } else { state = 'look'; T = 6; st = 0; } },
       notice(d) { delay = d; if (state === 'drink' || state === 'scan') { state = 'look'; st = 0; T = 4; } },
-      force(s, t, x, z) { state = s; st = 0; T = t || 8; if (x !== undefined) goal.set(x, 0, z); },
+      force(s, t, x, z) { if (POSE_T[s]) { trick(s); return; } state = s; st = 0; T = t || 8; if (x !== undefined) goal.set(x, 0, z); },
       step(dt, t) {
+        if (gh.on || gh.back) { this.float(dt, t); return; }
         st += dt; T -= dt; delay -= dt; curious -= dt; if (T < 0 && roarT < 0) pick();
+        // ---- rearing up: lean back, front feet fly, hang there, come down hard
+        if (rearT >= 0) { const o0 = rearT; rearT += dt; if (o0 < 1.1 && rearT >= 1.1) say('longneck', 'song', headPos(rig, t2), true);
+          if (!stomped && rearT > 4.15) { stomped = true; heave.v -= 1.5; crouch.v -= 0.8; rig.startPulse(0.8, 1, 0.7); t2.set(0, 0, 0); for (const l of [legs.L[1], legs.L[3]]) { t3.copy(l.pos); t3.y = Math.max(LAKE.y, t3.y); if (l.pos.y < LAKE.y) emit('splash', 'longneck', t3, true, true); t2.addScaledVector(t3, 0.5); } say('longneck', 'stomp', t2, true); }
+          if (rearT > 6) { rearT = -1; if (state === 'rear') { state = 'look'; T = 4; st = 0; } } }
+        const up = rearT >= 0 ? hump(0.7, 2.3, 3.55, 4.15, rearT) : 0, load = rearT >= 0 ? hump(0, 0.6, 0.8, 1.4, rearT) + 0.8 * hump(4.1, 4.3, 4.4, 5.6, rearT) : 0;
+        for (let i = 1; i < 4; i += 2) { const l = legs.L[i]; l.hold = rearT > 0.75 && rearT < 4.15; const w = Math.sin(t * 3.1 + i) * 0.25; l.hy = up * (3.6 + w); l.hzo = up * (1.15 + w); l.hp = 0.7 * up; if (rearT > 4.15 && rearT < 4.3) l.lift = Math.min(l.lift, 0.1); }
+        song = damp(song, state === 'song' && T > 1.2 ? 1 : 0, 1.2, dt); swish = damp(swish, state === 'swish' && T > 0.8 ? 1 : 0, 2.2, dt); shk = state === 'snort' ? hump(0.5, 0.8, 1.6, 2.3, st) : 0;
+        if (state === 'song' && !said && st > 0.8) { said = true; say('longneck', 'song', headPos(rig, t2), true); }
+        if (state === 'swish') { if (!said && st > 0.7) { said = true; say('longneck', 'swish', tailTip(t2), true); } tailSp -= dt; if (tailSp < 0 && swish > 0.6) { tailSp = 0.75; tailTip(t2); if (t2.y < LAKE.y + 1.4) { t2.y = LAKE.y; emit('splash', 'longneck', t2, false, true); } } }
+        if (state === 'snort' && !said && st > 0.5) { said = true; say('longneck', 'snort', headPos(rig, t2), true); t2.set(a.x, LAKE.y, a.z); emit('splash', 'longneck', t2, false, true); }
         // ---- walk
         const dx = goal.x - a.x, dz = goal.z - a.z, d = Math.hypot(dx, dz); walking = state === 'walk' && roarT < 0 && d > 1.2; if (state === 'walk' && !walking && roarT < 0) T = Math.min(T, 0.2);
         const want = walking ? wrap(Math.atan2(dx, dz) - a.yaw) : 0;
@@ -254,9 +329,9 @@ export function createDinos(ctx) {
         const inhale = rr >= 0 ? hump(0, 0.75, 1.0, 2.6, rr) : 0, thrust = rr >= 0 ? hump(0.8, 1.35, 3.0, 4.2, rr) : 0, coil = rr >= 0 ? hump(0, 0.65, 0.85, 1.3, rr) : 0;
         bodyPitch = damp(bodyPitch, -Math.atan2(front - back, len) * 0.75, 1.5, dt); bodyRoll = damp(bodyRoll, sway.x * 0.028, 6, dt);
         const p = rig.c.root; p.position.set(a.x, a.y, a.z); p.rotation.set(0, a.yaw, 0);
-        const h = B.hips, h0 = rig.rp.hips; h.position.set(h0.x + sway.x * 0.16, h0.y - legs.drop - 0.1 + heave.x * 0.5 + breath * 0.03 - drink * 0.25 - coil * 0.28, h0.z + drink * 0.25 - coil * 0.3 + thrust * 0.15);
-        const hp = bodyPitch + drink * 0.05 + coil * 0.03 - thrust * 0.05;
-        rig.rot('hips', hp, sway.x * 0.03, bodyRoll); rig.rot('spine1', breath * 0.004, -sway.x * 0.03, -bodyRoll * 0.5); rig.rot('spine2', -thrust * 0.02, -sway.x * 0.03, 0);
+        const h = B.hips, h0 = rig.rp.hips; h.position.set(h0.x + sway.x * 0.16, h0.y - legs.drop - 0.1 + heave.x * 0.5 + breath * 0.03 - drink * 0.25 - coil * 0.28 - load * 0.3 - up * 0.25, h0.z + drink * 0.25 - coil * 0.3 + thrust * 0.15 - load * 0.35 - up * 0.15);
+        const hp = bodyPitch + drink * 0.05 + coil * 0.03 - thrust * 0.05 - up * 0.52 + load * 0.04; const wet = Math.sin(t * 19) * shk;
+        rig.rot('hips', hp, sway.x * 0.03, bodyRoll + wet * 0.02); rig.rot('spine1', breath * 0.004, -sway.x * 0.03, -bodyRoll * 0.5); rig.rot('spine2', -thrust * 0.02 - up * 0.1, -sway.x * 0.03, wet * 0.02);
         rig.breathe(0.012 * breath + 0.045 * inhale);
         // ---- neck pose: blend of poses, each joint a softer spring than the one before = follow-through
         drink = damp(drink, state === 'drink' && roarT < 0 && T > 1.2 ? 1 : 0, state === 'drink' ? 0.95 : 1.3, dt);
@@ -271,28 +346,28 @@ export function createDinos(ctx) {
         else if (state === 'look' || curious > 0) { gaze.lerp(ctx.station === 1 ? archerPos() : world.view, 1 - Math.exp(-1.2 * dt)); has = true; }
         lookAngles(rig, a.yaw, gaze, LA); has = has && roarT < 0;
         scan = Math.sin(t * 0.31) * 0.5 + Math.sin(t * 0.17 + 2) * 0.35;
-        const gy = has ? clamp(LA.y, -2.1, 2.1) * (1 - 0.5 * smooth(2.1, 3.1, Math.abs(LA.y))) : state === 'drink' ? 0.12 * Math.sin(t * 0.4) : scan * (state === 'scan' ? 0.9 : 0.35) + a.yawRate * 2.5;
+        const gy = song > 0.05 ? (has ? LA.y * 0.25 : 0) + 1.15 * Math.sin(st * 1.15) * song : has ? clamp(LA.y, -2.1, 2.1) * (1 - 0.5 * smooth(2.1, 3.1, Math.abs(LA.y))) : state === 'drink' ? 0.12 * Math.sin(t * 0.4) : scan * (state === 'scan' ? 0.9 : 0.35) + a.yawRate * 2.5;
         const gp = has ? clamp(LA.p, -0.75, 0.7) : 0.08 + 0.06 * Math.sin(t * 0.4);
         gz.y = damp(gz.y, gy, 1.9, dt); gz.p = damp(gz.p, gp, 2.2, dt);
         let sumP = hp, sumY = 0; const kD1 = kD * drink, dY = 1 - 0.75 * drink;
         rig.rot('chest', POSE.drink[0] * kD1 + POSE.cruise[0] * mv + POSE.roar[0] * thrust + POSE.coil[0] * coil - breath * 0.006, sway.x * 0.03, 0); sumP += B.chest.rotation.x;
         for (let i = 0; i < 6; i++) {
           const k = i + 1, w = 3.4 - i * 0.24, lag = Math.sin(t * 0.55 - i * 0.55) * 0.02;
-          const pt = POSE.cruise[k] * (0.3 + 0.7 * mv) * (1 - tall) * (1 - drink) * (roarT >= 0 ? 0 : 1) + POSE.tall[k] * tall + POSE.drink[k] * kD1 + POSE.coil[k] * coil * 1.3 + POSE.roar[k] * thrust * 1.35 + lag + step2 * 0.014 * (i < 3 ? 1 : -1);
+          const pt = POSE.cruise[k] * (0.3 + 0.7 * mv) * (1 - tall) * (1 - drink) * (roarT >= 0 ? 0 : 1) + POSE.tall[k] * tall + POSE.drink[k] * kD1 + POSE.coil[k] * coil * 1.3 + POSE.roar[k] * thrust * 1.35 + up * 0.07 + POSE.tall[k] * song * 1.4 + lag + step2 * 0.014 * (i < 3 ? 1 : -1);
           spring(pit[i], pt, w * (1 + thrust * 0.7), 0.62, dt);
-          spring(yaw[i], gz.y * dY * (0.1 + 0.026 * i) + Math.sin(t * 0.42 - i * 0.5) * 0.02 - sway.x * 0.012, w * 0.9, 0.66, dt);
+          spring(yaw[i], gz.y * dY * (0.1 + 0.026 * i) + Math.sin(t * 0.42 - i * 0.5) * 0.02 - sway.x * 0.012 + song * 0.1 * Math.sin(st * 1.15 - i * 0.45) + wet * 0.05, w * 0.9, 0.66, dt);
           rig.rot(NK[i], pit[i].x + (thrust > 0 ? Math.sin(t * 27 + i) * 0.004 * thrust : 0), yaw[i].x, yaw[i].x * -0.12 * dY); sumP += pit[i].x; sumY += yaw[i].x;
         }
         // ---- head: always aims itself, whatever the neck does under it
-        tiltT += dt; tilt = curious > 0 ? 0.42 * Math.sin(tiltT * 1.1) * smooth(0, 0.6, tiltT) : 0; spring(headR, tilt, 5, 0.6, dt);
-        spring(headP, roarT >= 0 ? lerp(0.35 * coil, -0.62, thrust) : lerp(gz.p, 0.95, drink), 4.6, 0.62, dt);
+        tiltT += dt; tilt = curious > 0 ? 0.42 * Math.sin(tiltT * 1.1) * smooth(0, 0.6, tiltT) : 0; spring(headR, tilt + wet * 0.5, shk > 0 ? 16 : 5, 0.6, dt);
+        spring(headP, roarT >= 0 ? lerp(0.35 * coil, -0.62, thrust) : lerp(gz.p, 0.95, drink) - song * 0.45 - up * 0.25 + (state === 'snort' ? 0.4 * hump(0.35, 0.5, 0.55, 0.8, st) : 0), 4.6, 0.62, dt);
         rig.rot('head', clamp(headP.x - sumP, -1.25, 1.35), clamp(gz.y * dY - sumY, -0.6, 0.6), headR.x);
         // ---- jaw: sips, chewing, roar
         const sip = drink > 0.85 ? Math.max(0, Math.sin(t * 4.2)) * 0.09 : 0; gulp = damp(gulp, drink > 0.3 && T < 1.2 ? 1 : 0, 2, dt);
-        spring(jaw, sip + gulp * 0.12 * Math.max(0, Math.sin(t * 5)) + thrust * (0.52 + 0.04 * Math.sin(t * 21)) + 0.012, 14, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
+        spring(jaw, sip + gulp * 0.12 * Math.max(0, Math.sin(t * 5)) + thrust * (0.52 + 0.04 * Math.sin(t * 21)) + 0.012 + song * (0.2 + 0.08 * Math.sin(st * 2.3)) + up * 0.3 + (state === 'snort' ? 0.3 * hump(0.4, 0.5, 0.6, 1, st) : 0), 14, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
         nextDrip -= dt; if (drink > 0.9 && nextDrip < 0) { nextDrip = 1.1 + R() * 0.8; headPos(rig, t2); t2.x += Math.sin(a.yaw) * 0.6; t2.z += Math.cos(a.yaw) * 0.6; t2.y = LAKE.y; if (Math.hypot(t2.x - LAKE.x, t2.z - LAKE.z) < LAKE.r) emit('splash', 'longneck', t2, false, true); }
         // ---- tail: slow heavy wave from the hips, lags turns
-        for (let i = 0; i < 5; i++) { const w = 2.5 - i * 0.24; spring(tailY[i], -a.yawRate * (0.55 + 0.15 * i) + Math.sin(t * 0.62 - i * 0.62) * (0.04 + 0.014 * i) - sway.x * 0.045, w, 0.5, dt); spring(tailP[i], -hp * (i ? 0 : 0.8) + Math.sin(t * 0.47 - i * 0.7) * 0.015 - thrust * 0.075 + coil * 0.03 - heave.x * 0.03, w, 0.5, dt); rig.rot('tail' + (i + 1), tailP[i].x, tailY[i].x, 0); }
+        for (let i = 0; i < 5; i++) { const w = 2.5 - i * 0.24; spring(tailY[i], -a.yawRate * (0.55 + 0.15 * i) + Math.sin(t * 0.62 - i * 0.62) * (0.04 + 0.014 * i) - sway.x * 0.045 + swish * Math.sin(st * 2.1 - i * 0.55) * (0.24 + 0.05 * i) + wet * 0.05, w, 0.5, dt); spring(tailP[i], -hp * (i ? 0 : 0.8) + Math.sin(t * 0.47 - i * 0.7) * 0.015 - thrust * 0.075 + coil * 0.03 - heave.x * 0.03 + up * (i ? 0.04 : 0.36) + swish * (i ? 0.02 : 0.14), w * (1 + swish * 0.8 + up * 0.6), 0.5, dt); rig.rot('tail' + (i + 1), tailP[i].x, tailY[i].x, 0); }
         // ---- roar timeline
         if (roarT >= 0) { if (!roared && roarT > 0.4 && rig.pulseT < 0) rig.startPulse(0.95, 3, 0.9); roarT += dt; if (!roared && roarT > 1.0) { roared = true; emit('roar', 'longneck', headPos(rig, t2), true); } if (roarT > 4.4) { roarT = -1; state = 'look'; T = 5; st = 0; } }
         p.updateMatrixWorld(true); legs.solve(dt, a.yaw);
@@ -309,22 +384,40 @@ export function createDinos(ctx) {
     const holder = new THREE.Group(); group.add(holder); holder.add(rig.c.root); rig.c.root.position.copy(rig.rest.chest || V()).multiplyScalar(-1); // turns about the chest
     if (rig.c.mesh) rig.c.mesh.boundingSphere.center.copy(rig.rest.chest || V());
     const pos = V(P.cx + P.rx, P.cy, P.cz), vel = V(), prev = V(), off = V(), goal = V(), W = V(), sv = V(), camF = V(), cp = V(); let yaw = Math.PI, pitch = 0, bank = 0, v = 14, mode = 'orbit', mt = 0;
-    const roll = sp(), headY = sp(), headP = sp(), legP = sp(), jaw = sp(), wing = [sp(), sp(), sp()]; let amp = 0, ampT = 0, beats = 0, ph = 0, rest = 2, tuck = 0, call = -1, spin = -1, side = 1, delay = 0, fold = 0;
+    const roll = sp(), headY = sp(), headP = sp(), legP = sp(), jaw = sp(), wing = [sp(), sp(), sp()]; let amp = 0, ampT = 0, beats = 0, ph = 0, rest = 2, tuck = 0, call = -1, spin = -1, side = 1, delay = 0, fold = 0, trick = 8, vlo = 9, near = 0, whoosh = false, flutter = 0, click = -1;
+    const gh = makeGhost();
     const sideOf = (n) => ((rig.rest[n] ? rig.rest[n].x : 1) >= 0 ? 1 : -1), sL = sideOf('wingL2'), sR = -sL;
     const orbit = (th, out) => out.set(P.cx + Math.cos(th) * P.rx, P.cy + 4.5 * Math.sin(th * 2 + 0.6) + 2 * Math.sin(world.t * 0.13), P.cz + Math.sin(th) * P.rz);
     const flap = (n) => { if (beats < n) beats = n; };
     // low, close loops in front of whoever is watching; the wide lap between the islands only behind the menu
-    const LAPS = [{ cx: 4, cy: 18, cz: -56, rx: 40, rz: 40 }, { cx: 6, cy: 29, cz: -176, rx: 40, rz: 40 }];
-    const lap = (k) => { const q = ctx.state === 'menu' ? FLYER_PATH : LAPS[ctx.station ? 1 : 0]; for (const n in LAPS[0]) P[n] += (q[n] - P[n]) * k; };
-    const home = () => { lap(1); const st1 = ctx.station ? 1 : 0, th = st1 ? 3.75 : 0.62; pos.set(P.cx + Math.cos(th) * P.rx, P.cy + 2, P.cz + Math.sin(th) * P.rz); yaw = Math.atan2(-Math.sin(th) * P.rx, Math.cos(th) * P.rz); pitch = bank = 0; v = 14; mode = 'orbit'; mt = 0; spin = -1; call = -1; sv.set(Math.sin(yaw) * v, 0, Math.cos(yaw) * v); prev.copy(pos); roll.x = roll.v = 0; rig.pulseT = -1; rig.glowBoost = 0; };
+    const LAPS = [{ cx: 4, cy: 18, cz: -44, rx: 36, rz: 34 }, { cx: 6, cy: 29, cz: -186, rx: 36, rz: 34 }];
+    const DREAM = [{ cx: 1, cy: 13, cz: -13, rx: 15, rz: 10 }, { cx: 5, cy: 27, cz: -213, rx: 16, rz: 10 }]; // a ghost circles where the archer can see it
+    const lap = (k) => { const q = gh.on ? DREAM[ctx.station ? 1 : 0] : ctx.state === 'menu' ? FLYER_PATH : LAPS[ctx.station ? 1 : 0]; for (const n in LAPS[0]) P[n] += (q[n] - P[n]) * k; };
+    const circle = () => { gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.root.scale.setScalar(1); trick = 7 + R() * 4; vlo = 9; near = flutter = 0; click = -1; for (const q of [...wing, headY, headP, legP, jaw]) q.x = q.v = 0; amp = ampT = beats = ph = tuck = fold = delay = 0; rest = 2; side = 1; whoosh = false; lap(1); const st1 = ctx.station ? 1 : 0, th = st1 ? 3.75 : 0.62; pos.set(P.cx + Math.cos(th) * P.rx, P.cy + 2, P.cz + Math.sin(th) * P.rz); yaw = Math.atan2(-Math.sin(th) * P.rx, Math.cos(th) * P.rz); pitch = bank = 0; v = 14; mode = 'orbit'; mt = 0; spin = -1; call = -1; sv.set(Math.sin(yaw) * v, 0, Math.cos(yaw) * v); prev.copy(pos); roll.x = roll.v = 0; rig.pulseT = -1; rig.glowBoost = 0; };
+    const cut = () => { if (mode === 'hover') { v = Math.max(3, sv.length()); vlo = 3; pitch = 0; } if (mode === 'loop') pitch = wrap(pitch); mode = 'orbit'; mt = 0; whoosh = false; };
+    const start = (n) => { if (gh.on || mode === 'ride') return false; cut(); mode = n; near = 0; const h = HOMES[ctx.station ? 1 : 0], s = h.st;
+      if (n === 'loop') { flap(3); pitch = 0; }
+      if (n === 'hover') { side = R() < 0.5 ? -1 : 1; W.set(s.x + side * (3 + R() * 3), s.y + 6.5 + R() * 1.5, s.z + h.f * (15 + R() * 4)); }
+      if (n === 'skim') { side = pos.x > s.x ? -1 : 1; W.set(s.x - side * 24, 0, s.z + h.f * (h.id ? 33 : 24)); } // comes in from its own side, crosses in front of the archer
+      return true; };
     return {
-      who: 'flyer', rig, pos, W, get mode() { return mode; }, get v() { return v; }, get bank() { return roll.x; },
-      reset: home,
-      dive() { if (mode === 'ride') return; mode = 'dive'; mt = -0.5; flap(2); const s = ISLANDS[ctx.station ? 1 : 0].station, f = ctx.station ? 1 : -1; side = R() < 0.5 ? -1 : 1; W.set(s.x + side * 3, s.y + 9, s.z + f * 27); rig.startPulse(0.9, 2, 0.8); },
-      touch() { spin = 0; rig.startPulse(0.8, 3, 1); call = 0.35; if (mode === 'orbit') { this.dive(); mt = -1.2; } },
-      ride() { mode = 'ride'; mt = 0; off.copy(pos).sub(ctx.camera.position); if (off.length() > 170) off.setLength(170); camF.set(0, 0, 0); cp.copy(ctx.camera.position); side = 1; flap(6); call = 1.6; },
+      who: 'flyer', rig, pos, W, gh, start, get mode() { return mode; }, get v() { return v; }, get bank() { return roll.x; },
+      reset: circle,
+      force(n) { if (n === 'orbit') cut(); else if (n === 'dive') this.dive(); else start(n); },
+      ghost() { if (gh.on) return false; if (mode !== 'ride') cut(); Object.assign(gh, { on: true, back: false, t: 0, ph: R() * TAU, flip: 0, nextFlip: 7 + R() * 5, nextCall: 9 + R() * 8, cry: 0, gig: 0, dir: R() < 0.5 ? -1 : 1 }); gh.sq.x = 0; gh.sq.v = 3; gh.lift.x = 0; gh.lift.v = 4; vlo = 5.5; spin = -1; beats = 0; call = -10; side = gh.dir; rig.startPulse(0.8, 3, 1.2); return true; },
+      revive() { if (gh.on) { gh.on = false; gh.back = true; gh.t = 0; vlo = 9; } },
+      voice(n) { if (gh.on) return false; if (n === 'click') { click = 0; say('flyer', 'click', headPos(rig, t2)); } else { call = -0.02 - 1.15; say('flyer', 'caw', headPos(rig, t2)); } return true; },
+      dive() { if (mode === 'ride' || gh.on || gh.back) return; cut(); mode = 'dive'; mt = -0.5; flap(2); const s = ISLANDS[ctx.station ? 1 : 0].station, f = ctx.station ? 1 : -1; side = R() < 0.5 ? -1 : 1; W.set(s.x + side * 3, s.y + 9, s.z + f * 27); rig.startPulse(0.9, 2, 0.8); },
+      touch() { if (gh.on || gh.back) return; spin = 0; rig.startPulse(0.8, 3, 1); call = 0.35; if (mode === 'orbit') { this.dive(); mt = -1.2; } },
+      ride() { cut(); mode = 'ride'; mt = 0; off.copy(pos).sub(ctx.camera.position); if (off.length() > 170) off.setLength(170); camF.set(0, 0, 0); cp.copy(ctx.camera.position); side = 1; flap(6); call = 1.6; },
       endRide() { if (mode !== 'ride') return; mode = 'orbit'; mt = 0; v = clamp(sv.length(), 12, 30); if (sv.lengthSq() > 4) { yaw = Math.atan2(sv.x, sv.z); pitch = clamp(Math.asin(clamp(sv.y / sv.length(), -1, 1)), -0.6, 0.5); } },
       step(dt, t) {
+        if (gh.on || gh.back) { gh.t += dt; gh.k = gh.back ? 1 - smooth(0, 1.2, gh.t) : smooth(0.05, HIT + 0.1, gh.t); rig.c.setGhost?.(gh.k); if (gh.back && gh.t > 1.2) gh.back = false;
+          spring(gh.sq, 0, 11, 0.3, dt); const q = 0.09 * gh.sq.x; rig.c.root.scale.set(1 - q, 1 + q * 1.4, 1 - q);
+          if (gh.on) { if (gh.t >= 0.4 && gh.t - dt < 0.4) { gh.cry = 1; say('flyer', 'wail', pos, true); } gh.nextCall -= dt; if (gh.nextCall < 0) { gh.nextCall = 13 + R() * 13; gh.cry = 1; say('flyer', R() < 0.6 ? 'wail' : 'giggle', pos); }
+            if (gh.flip >= 0) { gh.flip += dt / (gh.t < 2 ? 1 : 3.4); if (gh.flip >= 1) gh.flip = -1; } else if ((gh.nextFlip -= dt) < 0) { gh.nextFlip = 8 + R() * 7; gh.flip = 0; gh.dir = R() < 0.5 ? -1 : 1; } } }
+        vlo = Math.min(gh.on ? 5.5 : 9, vlo + 4 * dt);
+        if (mode === 'orbit' && !gh.on) { trick -= dt * fun(); if (trick < 0) { trick = 9 + R() * 8; const q = R(); start(ctx.state === 'menu' || q < 0.3 ? 'loop' : q < 0.68 ? 'hover' : 'skim'); } }
         mt += dt; prev.copy(pos); lap(1 - Math.exp(-0.5 * dt));
         if (mode === 'ride') { // offset to the camera eases to "just ahead, beside you"
           const cam = ctx.camera; cam.getWorldDirection(t1); if (camF.lengthSq() < 0.1) camF.copy(t1); camF.lerp(t1, 1 - Math.exp(-4 * dt)).normalize();
@@ -334,39 +427,52 @@ export function createDinos(ctx) {
           t2.copy(pos).sub(prev).multiplyScalar(1 / Math.max(dt, 1e-4)); if (t2.length() < 110) sv.lerp(t2, 1 - Math.exp(-4 * dt)); // a camera cut must not whip the body round
           if (sv.lengthSq() > 1) { const ny = Math.atan2(sv.x, sv.z), yr = wrap(ny - yaw); yaw += yr * (1 - Math.exp(-4 * dt)); bank = clamp(yr * 1.4 + Math.sin(mt * 0.9) * 0.16, -0.8, 0.8); pitch = damp(pitch, clamp(Math.asin(clamp(sv.y / sv.length(), -1, 1)), -0.6, 0.6), 3, dt); }
           v = clamp(sv.length(), 10, 40); if (beats <= 0 && R() < dt * 0.9) flap(3); if (mt > 16) this.endRide(); // admin default: safety if 'rideend' never comes
+        } else if (mode === 'loop') { // over the top and round: pitch runs through a full turn
+          const u = clamp(mt / 3.5, 0, 1); pitch = TAU * (u - Math.sin(TAU * u) * 0.06); v = damp(v, 15 - 4 * Math.sin(Math.PI * u), 2, dt); bank = 0; if (!whoosh && mt > 1.9) { whoosh = true; say('flyer', 'whoosh', pos, true); } if (u >= 1) { cut(); if (R() < 0.6) this.voice('caw'); }
+        } else if (mode === 'hover') { // hangs in the air in front of the archer on fast wings
+          t1.copy(W).sub(pos); const hd = Math.hypot(t1.x, t1.z), dst = t1.length(); t1.y += smooth(8, 26, hd) * 9 + Math.sin(mt * 2.1) * 0.25; t1.multiplyScalar(0.95); if (t1.length() > 15) t1.setLength(15); sv.lerp(t1, 1 - Math.exp(-1.7 * dt)); pos.addScaledVector(sv, dt); const g = groundY(pos.x, pos.z); if (g !== null && pos.y < g + 3) pos.y = damp(pos.y, g + 3, 6, dt);
+          const n = smooth(9, 3, dst), ap = archerPos(); if (dst < 5) { if (!near) this.voice('caw'); near += dt; } const ty = n > 0.4 ? Math.atan2(ap.x - pos.x, ap.z - pos.z) + 0.5 * side : Math.atan2(sv.x, sv.z), yr = clamp(wrap(ty - yaw) * 2.6, -2, 2); yaw += yr * dt; bank = clamp(yr * 0.22, -0.4, 0.4); v = sv.length(); pitch = damp(pitch, n * 0.62, 2.6, dt);
+          flutter = damp(flutter, n, 3, dt); if (beats < 2) beats = 2; if (near > 4.2 || mt > 14) { cut(); flap(4); }
+        } else if (mode === 'skim') { // low pass, one wing tip almost in the grass or the water
+          const h = HOMES[ctx.station ? 1 : 0], along = (pos.x - h.st.x) * side, run = near > 0; if (!run && (Math.hypot(W.x - pos.x, W.z - pos.z) < 9 || mt > 6)) { near = 0.01; } if (run) { near += dt; W.set(h.st.x + side * 60, 0, h.st.z + h.f * (h.id ? 33 : 24)); if (!whoosh && along > -9) { whoosh = true; say('flyer', 'whoosh', pos, true); } }
+          const yr = clamp(wrap(Math.atan2(W.x - pos.x, W.z - pos.z) - yaw) * 1.6, -1.3, 1.3), low = run && along < 7, wt = h.id ? LAKE.y : -99; let gy = wt; for (let i = 0; i < 4; i++) { const g = groundY(pos.x + sv.x * i * 0.35, pos.z + sv.z * i * 0.35); if (g !== null && g > gy) gy = g; } if (gy < -90) gy = 0;
+          yaw += yr * dt; bank = clamp(yr * 0.7, -0.9, 0.9) + (low ? 0.42 * side : 0); v = damp(v, low ? 15 : 14, 1, dt); const want = clamp((gy + (low ? 3.1 : run ? 16 : 9) - pos.y) * 1.3, -9, 10); sv.y = damp(sv.y, want, 3.2, dt); if (gy + 2.2 > pos.y) sv.y = Math.max(sv.y, 4); sv.x = Math.sin(yaw) * v; sv.z = Math.cos(yaw) * v; pos.addScaledVector(sv, dt); pitch = damp(pitch, Math.atan2(sv.y, v), 6, dt);
+          if (h.id && low && R() < dt * 5 && pos.y < LAKE.y + 4 && Math.hypot(pos.x - LAKE.x, pos.z - LAKE.z) < LAKE.r - 1) { t2.set(pos.x, LAKE.y, pos.z); emit('splash', 'flyer', t2, false, true); }
+          if (run && along > 20 || mt > 14) { cut(); flap(3); }
         } else {
-          if (mode === 'dive') { if (mt > 0) { const d = pos.distanceTo(W); if (d < 11 || mt > 7 || (d < 60 && mt > 1 && t1.copy(W).sub(pos).dot(sv) < 0)) { mode = 'orbit'; mt = 0; flap(5); if (call < 0) call = 0.1; } } }
+          if (mode === 'dive') { if (mt > 0) { if (!whoosh) { whoosh = true; say('flyer', 'whoosh', pos, true); } const d = pos.distanceTo(W); if (d < 11 || mt > 7 || (d < 60 && mt > 1 && t1.copy(W).sub(pos).dot(sv) < 0)) { mode = 'orbit'; mt = 0; flap(5); if (call < 0) call = 0.1; } } }
           const th = Math.atan2((pos.z - P.cz) / P.rz, (pos.x - P.cx) / P.rx); if (mode === 'dive' && mt > 0) goal.copy(W); else orbit(th + 0.42, goal);
           const dx = goal.x - pos.x, dy = goal.y - pos.y, dz = goal.z - pos.z, hd = Math.hypot(dx, dz), dv = mode === 'dive' && mt > 0;
           const rate = clamp(wrap(Math.atan2(dx, dz) - yaw) * (dv ? 1.8 : 0.9), dv ? -1.5 : -0.9, dv ? 1.5 : 0.9); bank = clamp(Math.atan(v * rate / (dv ? 32 : 13)), -1.12, 1.12);
-          let pw = clamp(Math.atan2(dy, hd), -0.95, 0.42) + (mode === 'dive' && mt < 0 ? 0.28 : 0); const g = groundY(pos.x + sv.x * 0.7, pos.z + sv.z * 0.7); if (g !== null && pos.y + sv.y * 0.7 < g + 6) pw = 0.5;
+          let pw = clamp(Math.atan2(dy, hd), -0.95, 0.42) + (mode === 'dive' && mt < 0 ? 0.28 : 0); const g = groundY(pos.x + sv.x * 0.7, pos.z + sv.z * 0.7); if (g !== null && pos.y + sv.y * 0.7 < g + 6) pw = 0.5; if (gh.on) pw *= 0.7;
           for (const I of ISLETS) { const q = Math.hypot(pos.x + sv.x - I.x, pos.y + sv.y - I.y, pos.z + sv.z - I.z); if (q < I.r + 7) pw = 0.45; }
-          pitch = damp(pitch, pw, dv ? 2.4 : 1.5, dt); v += (-Math.sin(pitch) * 7 + ((dv ? lerp(20, clamp(hd / 2.4, 25, 50), smooth(1.3, 0.3, Math.abs(wrap(Math.atan2(dx, dz) - yaw)))) : 13.5) - v) * (dv ? 1.3 : 0.55) + amp * 1.6) * dt; v = clamp(v, 9, 52); // a far flyer stoops fast so the answer to a bullseye is seen in time
+          pitch = damp(pitch, pw, dv ? 2.4 : 1.5, dt); v += (-Math.sin(pitch) * 7 + ((gh.on ? 6.6 : dv ? lerp(20, clamp(hd / 2.4, 25, 50), smooth(1.3, 0.3, Math.abs(wrap(Math.atan2(dx, dz) - yaw)))) : 13.5) - v) * (dv ? 1.3 : 0.55) + amp * 1.6) * dt; v = clamp(v, vlo, 52); // a far flyer stoops fast so the answer to a bullseye is seen in time
         }
         spring(roll, bank, 2.8, 0.8, dt);
-        if (mode !== 'ride') { yaw += (mode === 'dive' ? 32 : 13) * Math.tan(roll.x) / v * dt; const c = Math.cos(pitch); sv.set(Math.sin(yaw) * c * v, Math.sin(pitch) * v, Math.cos(yaw) * c * v); pos.addScaledVector(sv, dt); }
+        if (mode === 'orbit' || mode === 'dive' || mode === 'loop') { if (mode !== 'loop') yaw += (mode === 'dive' ? 32 : gh.on ? 8 : 13) * Math.tan(roll.x) / Math.max(v, 6) * dt; const c = Math.cos(pitch); sv.set(Math.sin(yaw) * c * v, Math.sin(pitch) * v, Math.cos(yaw) * c * v); pos.addScaledVector(sv, dt); }
         // ---- flapping comes in bursts; long glides between
-        rest -= dt; if (rest < 0) { flap(2 + (R() * 4 | 0)); rest = 5 + R() * 6; } if (pitch > 0.16 && beats < 1) flap(2);
+        flutter = damp(flutter, mode === 'hover' ? flutter : 0, 4, dt); rest -= dt * (gh.on ? 0.55 : 1); if (rest < 0) { flap(gh.on ? 1 : 2 + (R() * 4 | 0)); rest = 5 + R() * 6; } if (pitch > 0.16 && pitch < 1 && beats < 1 && !gh.on) flap(2);
         const dv = mode === 'dive' && mt > 0 && pitch < -0.12; ampT = beats > 0 && !dv ? 1 : 0; amp = damp(amp, ampT, ampT ? 4.5 : 2.2, dt); tuck = damp(tuck, dv ? 1 : 0, 2.6, dt);
-        if (amp > 0.03) { const down = Math.sin(ph) < 0 ? 1 : 1.0, o = ph; ph += dt * TAU * (mode === 'ride' ? 1.05 : 0.88) * (Math.cos(ph) < 0 ? 1.25 : 0.85) * down; // power stroke faster than recovery
-          if (o < Math.PI / 2 && ph >= Math.PI / 2 && amp > 0.3) emit('flap', 'flyer', pos, amp > 0.7); if (ph > TAU) { ph -= TAU; beats--; } } else ph = 0;
+        if (amp > 0.03) { const down = Math.sin(ph) < 0 ? 1 : 1.0, o = ph; ph += dt * TAU * (mode === 'ride' ? 1.05 : gh.on ? 0.5 : 0.88 + 1.25 * flutter) * (Math.cos(ph) < 0 ? 1.25 : 0.85) * down; // power stroke faster than recovery
+          if (o < Math.PI / 2 && ph >= Math.PI / 2 && amp > 0.3 && !gh.on) emit('flap', 'flyer', pos, amp > 0.7); if (ph > TAU) { ph %= TAU; beats--; } } else ph = 0;
         const air = Math.sin(t * 1.7) * 0.025 + Math.sin(t * 0.9 + 1) * 0.03, up = Math.max(0, Math.cos(ph)) * amp; fold = damp(fold, up, 14, dt);
         spring(wing[0], 0.09 + air + amp * (0.62 * Math.sin(ph) + 0.06) - tuck * 0.12, 16, 0.8, dt); spring(wing[1], 0.02 + air * 1.2 + amp * 0.46 * Math.sin(ph - 0.75), 13, 0.7, dt); spring(wing[2], 0.05 + air * 1.6 + amp * 0.42 * Math.sin(ph - 1.45), 10, 0.55, dt);
         const f1 = 0.16 * fold + 0.3 * tuck, f2 = -0.3 * fold - 0.16 * tuck, f3 = 0.36 * fold + 0.62 * tuck, tw1 = amp * 0.16 * Math.cos(ph); // leading edge dips on the down stroke
         for (const sd of [sL, sR]) { const n = sd === sL ? 'wingL' : 'wingR', ail = roll.v * 0.05 * sd; rig.rot(n + '1', -tw1 + ail, sd * f1, sd * wing[0].x); rig.rot(n + '2', -tw1 * 0.6, sd * f2, sd * wing[1].x); rig.rot(n + '3', 0, sd * f3, sd * wing[2].x); }
         // ---- body answers the wings
         const heave = -amp * 0.3 * Math.sin(ph - 0.35); let rl = -roll.x; if (spin >= 0) { spin += dt / 1.25; rl += TAU * smooth(0, 1, spin) * side; if (spin >= 1) spin = -1; }
-        holder.position.set(pos.x, pos.y + heave, pos.z); holder.rotation.set(-pitch + amp * 0.05 * Math.sin(ph + 0.6), yaw, rl, 'YXZ');
+        if (gh.on && gh.flip >= 0) rl += TAU * smooth(0, 1, gh.flip) * gh.dir; const fl = gh.k * Math.sin(t * 0.8 + gh.ph) * 0.5;
+        holder.position.set(pos.x, pos.y + heave + fl, pos.z); holder.rotation.set(-pitch + amp * 0.05 * Math.sin(ph + 0.6), yaw, rl, 'YXZ');
         rig.rot('hips', amp * 0.07 * Math.sin(ph - 0.8)); rig.rot('spine1', amp * 0.03 * Math.sin(ph - 0.4)); rig.breathe(0.012 * Math.sin(t * 2.4));
-        spring(legP, pitch * 0.25 + amp * 0.16 * Math.sin(ph - 1.6) + 0.05 * Math.sin(t * 1.3), 6, 0.45, dt);
+        spring(legP, clamp(wrap(pitch), -0.8, 0.8) * 0.25 + flutter * 0.55 + gh.k * (0.25 + 0.2 * Math.sin(t * 0.9)) + amp * 0.16 * Math.sin(ph - 1.6) + 0.05 * Math.sin(t * 1.3), 6, 0.45, dt);
         rig.rot('BLUp', legP.x, 0, roll.x * 0.1); rig.rot('BRUp', legP.x * 0.9 + 0.02 * Math.sin(t * 1.9), 0, roll.x * 0.1); rig.rot('BLLo', legP.x * 0.8); rig.rot('BRLo', legP.x * 0.8 + 0.03); rig.rot('BLFt', legP.v * 0.03); rig.rot('BRFt', legP.v * 0.03);
         // ---- eyes on the arrow or the archer, head stays level through banks
-        delay -= dt; let gy = clamp(bank * 0.55, -0.6, 0.6), gp = 0.06; const tg = world.arrowOn ? world.arrow : mode === 'ride' ? ctx.camera.position : mode === 'dive' ? archerPos() : world.spotT < 2.5 ? world.spot : null;
+        delay -= dt; let gy = clamp(bank * 0.55, -0.6, 0.6), gp = 0.06; const tg = world.arrowOn ? world.arrow : mode === 'ride' ? ctx.camera.position : mode === 'dive' || mode === 'hover' || gh.on ? archerPos() : world.spotT < 2.5 ? world.spot : null;
         if (tg && delay < 0 && pos.distanceTo(tg) < 160) { t1.copy(tg).sub(pos); q1.copy(holder.quaternion).invert(); t1.applyQuaternion(q1); const y = Math.atan2(t1.x, t1.z); if (Math.abs(y) < 2.4) { gy = clamp(y, -1.15, 1.15) * (mode === 'ride' ? 0.5 + 0.5 * Math.sin(mt * 1.1) : 1); gp = clamp(-Math.atan2(t1.y, Math.hypot(t1.x, t1.z)), -0.6, 0.8) * 0.8; } }
-        spring(headY, gy, 4.5, 0.65, dt); spring(headP, gp + pitch * 0.35 - heave * 0.12, 5, 0.65, dt);
+        spring(headY, gy, 4.5, 0.65, dt); spring(headP, gp + clamp(wrap(pitch), -0.8, 0.8) * 0.35 + flutter * 0.3 - heave * 0.12, 5, 0.65, dt);
         rig.rot('neck1', headP.x * 0.3, headY.x * 0.33, roll.x * 0.15); rig.rot('neck2', headP.x * 0.3, headY.x * 0.33, roll.x * 0.2); rig.rot('head', headP.x * 0.4, headY.x * 0.34, clamp(roll.x, -0.7, 0.7) * 0.35);
         if (call >= 0) { const c0 = call; call -= dt; if (c0 > 0 && call <= 0) { call = -1.2; emit('roar', 'flyer', pos, false); } } else if (call > -9 && call < -0.01) { call = Math.min(0, call + dt); if (call > -0.02) call = -10; }
-        const cry = call > -1.21 && call < -0.01 ? Math.sin(clamp(-call / 1.2, 0, 1) * Math.PI) : 0; spring(jaw, 0.02 + cry * 0.5, 16, 0.6, dt); rig.rot('jaw', Math.max(0, jaw.x));
+        const cry = call > -1.21 && call < -0.01 ? Math.sin(clamp(-call / 1.2, 0, 1) * Math.PI) : 0; gh.cry = damp(gh.cry, 0, 1.3, dt); if (click >= 0) { click += dt; if (click > 0.75) click = -1; } spring(jaw, 0.02 + cry * 0.5 + gh.cry * 0.4 + (click >= 0 ? 0.24 * Math.max(0, Math.sin(click * 34)) : 0), click >= 0 ? 40 : 16, 0.6, dt); rig.rot('jaw', Math.max(0, jaw.x));
         rig.skin(dt, R, tuck * 0.35);
       },
     };
@@ -375,97 +481,149 @@ export function createDinos(ctx) {
   // ================================================================ RUNNERS
   const N = 7, SIZE = [1.24, 1.12, 0.72, 1.3, 1.16, 1.08, 1.22]; // index 2 is the young one and stays in at tier 0
   const TINT = [null, '#fff0cc', '#fffbe0', '#f3dcff', '#ffd9cc', '#e6ffe6', '#ffe9dc'];
-  const herd = { goal: V(HERD_STAGE.x, 0, HERD_STAGE.z), t: 16, calm: 99 }, HR = stream((s) => s + 37), I0 = ISLANDS[0];
-  const posts = TARGET_SPOTS[0].filter((s) => s.islet < 0).map((s) => ({ x: s.x, z: s.z, r: 1.7 })); posts.push({ x: I0.beacon.x, z: I0.beacon.z, r: 5 }, { x: I0.station.x, z: I0.station.z, r: 8 });
-  for (const q of ctx.api?.flora?.trees || []) if (q.islet === undefined || q.islet < 0) if (q.isl === 0 || q.isl === undefined) posts.push({ x: q.x, z: q.z, r: 1.3 });
+  const HR = stream((s) => s + 37), herd = { get home() { return home; } };
   const runners = [];
-  // Lanes from the archer to the near targets: the herd may cross them, but does not stand in them.
-  const LANES = TARGET_SPOTS[0].filter((s) => s.islet < 0).map((s) => { const dx = s.x - I0.station.x, dz = s.z - I0.station.z, l = Math.hypot(dx, dz); return [dx / l, dz / l]; });
-  const free = (x, z) => LANES.every(([dx, dz]) => Math.abs((x - I0.station.x) * dz - (z - I0.station.z) * dx) > 0.95);
-  const spot = (id, R, out, q = herd.goal, near = 1.2, far = 5.2) => { const wide = id === 4 || id === 6 ? 1.7 : 1; for (let k = 0; k < 14; k++) { const an = R() * TAU, d = (near + R() * (far - near)) * wide; out.x = q.x + Math.cos(an) * d; out.z = q.z + Math.sin(an) * d * 0.85; if (free(out.x, out.z) && out.z < 14.5) break; } return out; };
+  // A spot to stand on near mark m that is dry, in front of the archer and clear of trees and posts.
+  const spot = (m, R, out, near = 0.4, far = 1) => { for (let k = 0; k < 14; k++) { const an = R() * TAU, d = m.r * (near + R() * (far - near)), x = m.x + Math.cos(an) * d, z = m.z + Math.sin(an) * d * 0.85; if (fair(home, x, z)) { out.x = x; out.z = z; return out; } } out.x = m.x; out.z = m.z; return out; };
   const makeRunner = (id) => {
     const s = SIZE[id], rig = make(RUNNER, s, 'runner' + id, [0, 1, 0, 2.6], TINT[id]), B = rig.B, R = stream((sd) => sd * 13 + 101 * id + 5), hipH = rig.rest.BLUp.y, baby = s < 0.7;
-    if (baby && B.head) B.head.scale.setScalar(1.22);
+    const headS = baby ? 1.22 : 1; B.head.scale.setScalar(headS);
     const legs = new Legs(rig, ['BL', 'BR'], [0, 0.5], { narrow: 0.72, stride0: 0.62 * hipH, stride1: 0.34 * hipH, dutyWalk: 0.62, dutyRun: 0.33, vWalk: 1.2, vRun: 5, ahead: 0.38, vMin: 0.16, settle: 0.13 * hipH / 0.95, settleDur: 0.26, maxDur: 0.42, maxSwing: 1, over: 0.35, lift0: 0.13 * hipH, lift1: 0.012 * hipH, toeOff: 0.75, curl: 1.0, reachUp: 0.32, maxRoll: 1.0, minLen: 0.76 });
     const a = { x: 0, z: 0, y: 0, yaw: 0, yawRate: 0, speed: 0, hop: 0 };
+    const mark = () => home.marks[id];
     const place = () => { // spread round the lawn, mostly side on to the archer
-      for (let k = 0; k < 20; k++) { spot(id, R, a, HERD_STAGE, 1, 6); if (runners.every((q) => q.id >= id || Math.hypot(q.a.x - a.x, q.a.z - a.z) > 2.6)) break; }
-      a.yaw = (R() < 0.5 ? 1 : -1) * (1.2 + R() * 0.7); a.y = groundY(a.x, a.z); a.yawRate = a.speed = a.hop = 0; legs.air = false; legs.reset(a); };
+      for (let k = 0; k < 20; k++) { spot(mark(), R, a, 0, 1); if (runners.every((q) => q.id >= id || Math.hypot(q.a.x - a.x, q.a.z - a.z) > 2.6)) break; }
+      a.yaw = Math.atan2(home.st.x - a.x, home.st.z - a.z) + (R() < 0.5 ? 1 : -1) * (1.25 + R() * 0.6); a.y = groundY(a.x, a.z); a.yawRate = a.speed = a.hop = 0; legs.air = false; legs.reset(a); };
     place();
     const chain = ['hips', 'spine1', 'spine2', 'chest', 'neck1', 'neck2', 'head'], ex = rig.extent.head; rig.headAbs = 1.05; rig.chain(chain, ex ? [ex.tipY - rig.rest.head.y - 0.02, ex.maxZ - rig.rest.head.z] : [0, 0.2]);
     const GR = [0.46, 0.03, 0.05, 0.08, 0.62, 0.42, 0], base = new Float32Array(7);
     const pit = [sp(), sp()], ny = [sp(), sp()], tY = [sp(), sp(), sp()], tP = [sp(), sp(), sp()], hY = sp(), hP = sp(), hR = sp(), jaw = sp(), crouch = sp(), lean = sp(), roll = sp(), bodyP = sp();
-    const goal = V(a.x, 0, a.z), gaze = V(), dart = { y: 0, p: 0, t: 0 }; let state = id % 3 === 1 ? 'idle' : id === 5 ? 'preen' : 'graze', T = 2 + R() * 6, st = 0, graze = 0, preen = 0, lie = 0, shake = -1, vHop = 0, pre = -1, tiltS = 1, prevSpeed = 0, delay = 0, follow = 9, cry = 0, side = 1, fearX = 0, fearZ = 0, stepDamp = 0, look = 0, gait = 0, prevYaw = a.yaw, chirp = -1;
+    const goal = V(a.x, 0, a.z), gaze = V(), dart = { y: 0, p: 0, t: 0 }; let state = id % 3 === 1 ? 'idle' : id === 5 ? 'preen' : 'graze', T = 2 + R() * 6, st = 0, graze = 0, preen = 0, lie = 0, shake = -1, vHop = 0, pre = -1, tiltS = 1, prevSpeed = 0, delay = 0, follow = 9, cry = 0, side = 1, fearX = 0, fearZ = 0, stepDamp = 0, look = 0, gait = 0, prevYaw = a.yaw, chirp = -1, said = false, foot = 0, noise = null;
+    const gh = makeGhost(), W = { call: 0, stretch: 0, growl: 0, strut: 0, dig: 0, coil: 0 }, kid = { x: 0, z: 0, r: 3 }, ch = { x: 0, z: 0, mate: null, lead: true, dir: 1 }; let wag = 0, tuneN = 'trill';
     legs.onStep = (l) => { crouch.v -= 0.1 + a.speed * 0.06; if (a.speed > 2.2 && t3.copy(l.pos).distanceTo(ctx.camera.position) < 80) emit('step', rig.who, l.pos, false); };
-    const set = (n, t) => { state = n; st = 0; T = t; };
-    const next = () => {
-      const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), far = Math.hypot(a.x - herd.goal.x, a.z - herd.goal.z) > (id === 4 || id === 6 ? 11 : 7);
+    const set = (n, t) => { state = n; st = 0; T = t; said = false; };
+    const calm = () => !gh.on && (state === 'idle' || state === 'graze' || state === 'preen' || state === 'walk');
+    const TRICKS = { call: 2.4, dig: 3.4, stretch: 3, strut: 3.4, sneeze: 2.2, growl: 2.8, pounce: 1.6 };
+    const trick = (me, n) => {
+      if (n === 'chase') { let m = null, md = 14; for (const q of runners) if (q !== me && q.rig.on && q.calm()) { const d = Math.hypot(q.a.x - a.x, q.a.z - a.z); if (d < md) { md = d; m = q; } }
+        const cx = m ? (a.x + m.a.x) / 2 : 0, cz = m ? (a.z + m.a.z) / 2 : 0; let ok = !!m; for (let k = 0; k < 6 && ok; k++) ok = fair(home, cx + Math.cos(k * 1.047) * 3.6, cz + Math.sin(k * 1.047) * 3.6, 0.2);
+        if (ok) { const dir = R() < 0.5 ? -1 : 1, TT = 4.6 + R() * 1.6; me.join(cx, cz, m, true, dir, TT); m.join(cx, cz, me, false, dir, TT); return true; } n = 'pounce'; }
+      if (n === 'pounce' && !fair(home, a.x + Math.sin(a.yaw) * 4, a.z + Math.cos(a.yaw) * 4, 0.3)) n = 'dig';
+      if (n === 'dig') foot = R() < 0.5 ? 0 : 1; if (n === 'call') tuneN = R() < 0.6 ? 'trill' : 'bark'; if (n === 'strut') side = R() < 0.5 ? -1 : 1;
+      set(n, TRICKS[n] || 3); return true; };
+    const next = (me) => {
+      const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), m = mark(), far = Math.hypot(a.x - m.x, a.z - m.z) > m.r + 1.6;
       if (state === 'rest' && night > 0.55 && r < 0.85) return set('rest', 8 + R() * 10); if (night > 0.7 && r < 0.4 && !far && id !== 0) return set('rest', 14 + R() * 14); // one keeps watch
-      if (far || r < 0.22) { if (baby) spot(id, R, goal, runners[0].a, 1.8, 3.4); else spot(id, R, goal); return set('walk', 9); }
-      if (r < 0.6) return set('graze', 5 + R() * 8); if (r < 0.74) { side = R() < 0.5 ? -1 : 1; return set('preen', 3 + R() * 2.5); } if (r < 0.8) { shake = 0; }
-      set('idle', 2 + R() * 4); look = R() < 0.55 ? 1 : 0;
+      if (!far && night < 0.75 && R() < 0.36 * fun()) { const q = R(); return void trick(me, q < 0.15 ? 'call' : q < 0.31 ? 'chase' : q < 0.44 ? 'pounce' : q < 0.58 ? 'dig' : q < 0.72 ? 'stretch' : q < 0.87 ? 'strut' : 'sneeze'); }
+      if (far || r < 0.2) { const mom = runners[0]; if (baby && mom.rig.on && !mom.gh.on && Math.hypot(mom.a.x - m.x, mom.a.z - m.z) < 9) { kid.x = mom.a.x; kid.z = mom.a.z; spot(kid, R, goal, 0.6, 1.1); } else spot(m, R, goal); return set('walk', 9); }
+      if (r < 0.48) return set('graze', 5 + R() * 8); if (r < 0.62) { side = R() < 0.5 ? -1 : 1; return set('preen', 3 + R() * 2.5); } if (r < 0.68) { shake = 0; noise = 'sniff'; }
+      set('idle', 3 + R() * 4); look = R() < 0.55 ? 1 : 0;
     };
     return {
-      who: rig.who, id, rig, a, legs, reset() { place(); prevYaw = a.yaw; prevSpeed = 0; state = id % 3 === 1 ? 'idle' : id === 5 ? 'preen' : 'graze'; T = 2 + R() * 6; st = graze = preen = lie = vHop = cry = 0; shake = pre = chirp = -1; delay = 0; follow = 9; goal.set(a.x, 0, a.z); rig.pulseT = -1; rig.glowBoost = 0; }, get state() { return state; }, get lookT() { return follow; }, force(n, t = 8, x, z) { set(n, t); if (x !== undefined) goal.set(x, 0, z); if (n === 'preen') side = 1; },
-      startle(p, d) { if (state === 'startle' || (state === 'flee' && st < 0.6)) return; fearX = p.x; fearZ = p.z; world.spot.copy(p); gaze.copy(p); delay = d; pre = -1; set('startle', d + 0.62); shake = -1; },
-      glance(d) { delay = d; follow = 0; if (state === 'graze' || state === 'preen') set('idle', 1.8 + R() * 1.6); look = 1; },
-      touch() { rig.startPulse(0.85, 2, 1); tiltS = R() < 0.5 ? -1 : 1; chirp = 0.35; set('curious', 7); const q = archerPos(), dx = q.x - a.x, dz = q.z - a.z, d = Math.hypot(dx, dz) || 1, go = clamp(d - 9, 0, 5); goal.set(a.x + dx / d * go, 0, a.z + dz / d * go); if (d > 80) goal.set(a.x, 0, a.z); crouch.v -= 0.5; },
+      who: rig.who, id, rig, a, legs, gh, W, calm, mark, trick(n) { return trick(this, n); },
+      join(x, z, m, lead, dir, TT) { ch.x = x; ch.z = z; ch.mate = m; ch.lead = lead; ch.dir = dir; set('chase', TT); if (lead) chirp = 0.1; },
+      voice(n) { if (gh.on) return false; if (state === 'walk') { cry = 1; say(rig.who, n === 'growl' ? 'chatter' : n, headPos(rig, t2)); return true; } if (!calm()) return false; tuneN = n; set('call', 2.4); return true; },
+      answer(d) { if (calm() && state !== 'walk') { tuneN = 'bark'; set('call', 1.9); delay = 0; st = -d; T += d; } },
+      ghost() {
+        if (gh.on) return false;
+        Object.assign(gh, { on: true, t: 0, x: a.x, z: a.z, y: a.y + a.hop, ph: R() * TAU, dir: R() < 0.5 ? -1 : 1, flip: -1, nextFlip: 6 + R() * 8, nextCall: 9 + R() * 12, cry: 0, gig: 0, kind: R() * 3 | 0 }); gh.lift.x = a.hop; gh.lift.v = 3.4; B.neck2.scale.setScalar(1); B.head.scale.setScalar(headS); gh.sq.x = 0; gh.sq.v = gh.kind === 1 ? -9 : 7; gh.lean.x = lean.x; gh.lean.v = -5;
+        set('ghost', 1e9); legs.air = false; for (const l of legs.L) l.hold = l.swing = false; a.hop = vHop = 0; a.speed = 0; shake = pre = chirp = -1; graze = preen = lie = 0; rig.startPulse(0.7, 3, 1.2); return true;
+      },
+      float(dt, t) { // a ghost: hangs in the air like something under water, near where it was hit
+        const g = gh, tt = t + g.ph, h = home, m = mark(), p = archerPos(); g.t += dt; g.k = smooth(0.05, HIT, g.t); rig.c.setGhost?.(g.k);
+        const e = smooth(0.8, 5, g.t), dm = Math.hypot(g.x - m.x, g.z - m.z); if (dm > 5 || !dry(h, g.x, g.z)) { const q = 0.5 * e * dt / (dm || 1); g.x += (m.x - g.x) * q; g.z += (m.z - g.z) * q; } // strays float home
+        for (const q of runners) if (q !== this && q.gh.on && q.rig.on) { const dx = g.x - q.gh.x, dz = g.z - q.gh.z, d = Math.hypot(dx, dz) || 1; if (d < 3.4) { const w = 0.35 * e * dt * (3.4 - d) / d; g.x += dx * w; g.z += dz * w; } }
+        a.x = g.x + e * (1.5 * Math.sin(tt * 0.24) + 0.5 * Math.sin(tt * 0.53 + 1)); a.z = g.z + e * (1.1 * Math.cos(tt * 0.21) + 0.4 * Math.sin(tt * 0.47));
+        for (const q of h.posts) if (q.hard) { const dx = a.x - q.x, dz = a.z - q.z, d = Math.hypot(dx, dz) || 1, r0 = q.hard + 1.2 * s; if (d < r0) { a.x += dx / d * (r0 - d); a.z += dz / d * (r0 - d); } }
+        let gy = groundY(a.x, a.z) ?? a.y; if (h.id && gy < LAKE.y) gy = LAKE.y; a.y = damp(a.y, gy, 2.5, dt); if (a.y < gy) a.y = damp(a.y, gy, 6, dt);
+        spring(g.lift, (0.68 + 0.13 * Math.sin(tt * 0.95)) , 3.4, 0.42, dt); spring(g.sq, 0, 13, 0.28, dt); spring(g.lean, 0, 5, 0.4, dt); g.gig = damp(g.gig, 0, 1.1, dt); g.cry = damp(g.cry, 0, 1.2, dt);
+        const ba = Math.atan2(p.x - a.x, p.z - a.z); a.yawRate = damp(a.yawRate, clamp(wrap(ba + g.dir * (1.25 + 0.5 * Math.sin(tt * 0.19)) - a.yaw) * 0.45, -0.5, 0.5) * e, 2, dt); a.yaw += a.yawRate * dt;
+        if (g.flip >= 0) { g.flip += dt / 3.6; if (g.flip >= 1) g.flip = -1; } else if ((g.nextFlip -= dt) < 0) { g.nextFlip = 11 + R() * 14; g.flip = 0; }
+        const u0 = clamp(g.t / 0.95, 0, 1), turn0 = TAU * u0 * u0 * (3 - 2 * u0), spinY = g.kind === 0 ? turn0 * g.dir : 0, flipX = (g.flip >= 0 ? TAU * smooth(0, 1, g.flip) * (g.dir > 0 ? 1 : -1) : 0) - (g.kind === 2 ? turn0 : 0), hopY = g.kind === 2 ? 0.7 * Math.sin(Math.PI * u0) : 0;
+        const root = rig.c.root, q = clamp(0.1 * g.sq.x, -0.35, 0.35), jig = Math.sin(t * 19) * g.gig, cH = hipH * s, y = a.y + Math.max(0, g.lift.x) + hopY + cH + jig * 0.03;
+        root.scale.set(s * (1 - q * 0.6), s * (1 + q), s * (1 - q * 0.6)); root.rotation.set(flipX + g.k * (0.1 * Math.sin(tt * 0.6) - 0.06) + g.lean.x * 0.25, a.yaw + spinY, g.k * 0.11 * Math.sin(tt * 0.5 + 1), 'YXZ'); q3.setFromEuler(root.rotation); t2.set(0, cH * (1 + q), 0).applyQuaternion(q3); root.position.set(a.x - t2.x, y - t2.y, a.z - t2.z);
+        const sk = 1 - Math.exp(-(9 + 20 * smooth(0.4, 1.2, g.t)) * dt); B.hips.position.lerp(rig.rp.hips, sk); rig.soft('hips', 0.04 * Math.sin(tt * 1.1), 0.05 * Math.sin(tt * 0.9), 0, sk); rig.soft('spine1', 0.05 * Math.sin(tt * 1.1 - 0.5), 0.06 * Math.sin(tt * 0.9 - 0.5), 0, sk); rig.soft('spine2', 0.05 * Math.sin(tt * 1.1 - 0.9), 0.06 * Math.sin(tt * 0.9 - 0.9), 0, sk); rig.soft('chest', jig * 0.05, 0.05 * Math.sin(tt * 0.9 - 1.3), 0, sk); rig.breathe(0.03 * Math.sin(tt * 1.2));
+        lookAngles(rig, a.yaw, p, LA); const upset = g.flip >= 0 || g.t < 1 ? 0.2 : 1; spring(ny[0], clamp(LA.y, -1.9, 1.9) * 0.36 * upset + 0.08 * Math.sin(tt * 0.8), 3.4, 0.6, dt); spring(ny[1], clamp(LA.y, -1.9, 1.9) * 0.36 * upset + 0.08 * Math.sin(tt * 0.8 - 0.8), 3, 0.6, dt); spring(pit[0], -0.14 + 0.1 * Math.sin(tt * 0.7), 4, 0.6, dt); spring(pit[1], 0.02 + 0.1 * Math.sin(tt * 0.7 - 0.9), 4, 0.6, dt);
+        spring(hY, clamp(LA.y, -1.9, 1.9) * 0.28 * upset, 4, 0.6, dt); spring(hP, clamp(LA.p, -0.5, 0.5) * upset - g.cry * 0.35, 4, 0.6, dt); spring(hR, 0.22 * Math.sin(tt * 0.45) + jig * 0.2, 6, 0.6, dt);
+        rig.rot('neck1', pit[0].x, ny[0].x, 0); rig.rot('neck2', pit[1].x, ny[1].x, 0); rig.rot('head', clamp(hP.x - pit[0].x - pit[1].x, -1.2, 1.2), hY.x, hR.x); spring(jaw, 0.04 + g.cry * 0.55 + Math.abs(jig) * 0.35, 18, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
+        for (let i = 0; i < 3; i++) { spring(tY[i], Math.sin(tt * 1.15 - i * 0.95) * (0.16 + 0.09 * i), 4, 0.45, dt); spring(tP[i], 0.1 + Math.sin(tt * 0.8 - i * 0.9) * 0.13, 4, 0.45, dt); rig.rot('tail' + (i + 1), tP[i].x, tY[i].x, 0); }
+        dangle(rig, legs, tt, dt, 0.42, 0.5, 0.75, 0.2); root.updateMatrixWorld(true);
+        if (g.t >= 0.45 && g.t - dt < 0.45) { g.cry = 1; say(rig.who, 'wail', headPos(rig, t2)); } g.nextCall -= dt; if (g.nextCall < 0) { g.nextCall = 13 + R() * 15; g.cry = 1; if (R() < 0.6) { g.gig = 1; say(rig.who, 'giggle', headPos(rig, t2)); } else say(rig.who, 'wail', headPos(rig, t2)); }
+        rig.skin(dt, R, 0.2);
+      },
+      reset() { gh.on = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.root.scale.setScalar(s); for (const n in W) W[n] = 0; wag = 0; said = false; noise = null; for (const q of [...pit, ...ny, ...tY, ...tP, hY, hP, hR, jaw, crouch, lean, roll, bodyP]) q.x = q.v = 0; gaze.set(a.x, 1, a.z); look = gait = dart.y = dart.p = dart.t = 0; legs.phase = legs.drop = 0; legs.moving = false; place(); prevYaw = a.yaw; prevSpeed = 0; state = id % 3 === 1 ? 'idle' : id === 5 ? 'preen' : 'graze'; T = 2 + R() * 6; st = graze = preen = lie = vHop = cry = 0; shake = pre = chirp = -1; delay = 0; follow = 9; goal.set(a.x, 0, a.z); rig.pulseT = -1; rig.glowBoost = 0; }, get state() { return state; }, get lookT() { return follow; }, force(n, t, x, z) { if (n === 'ghost') { this.ghost(); return; } if (n === 'chase') { trick(this, n); return; } if (n === 'growl') { fearX = goal.x + 5; fearZ = goal.z; } foot = 0; set(n, t || TRICKS[n] || 8); if (x !== undefined) goal.set(x, 0, z); if (n === 'preen') side = 1; },
+      growl(p, d) { if (gh.on || state === 'startle' || state === 'flee') return; fearX = p.x; fearZ = p.z; delay = d; set('growl', 2.8 + d); },
+      startle(p, d) { if (gh.on || state === 'startle' || (state === 'flee' && st < 0.6)) return; fearX = p.x; fearZ = p.z; world.spot.copy(p); gaze.copy(p); delay = d; pre = -1; set('startle', d + 0.62); shake = -1; },
+      glance(d) { if (gh.on) return; delay = d; follow = 0; if (state === 'graze' || state === 'preen') set('idle', 1.8 + R() * 1.6); look = 1; },
+      touch() { if (gh.on) return; rig.startPulse(0.85, 2, 1); tiltS = R() < 0.5 ? -1 : 1; chirp = 0.35; set('curious', 7); const q = archerPos(), dx = q.x - a.x, dz = q.z - a.z, d = Math.hypot(dx, dz) || 1, go = clamp(d - 9, 0, 5); goal.set(a.x + dx / d * go, 0, a.z + dz / d * go); if (d > 80) goal.set(a.x, 0, a.z); crouch.v -= 0.5; },
       step(dt, t) {
-        st += dt; T -= dt; delay -= dt; follow += dt;
+        if (gh.on) { this.float(dt, t); return; }
+        st += dt; T -= dt; delay -= dt; follow += dt; const I = home.I;
         // ---- brain: pick speed and heading
         let vT = 0, dirX = Math.sin(a.yaw), dirZ = Math.cos(a.yaw), turn = 0, acc = 2.4, maxTurn = 2.6, steer = false;
         if (state === 'walk' || state === 'curious') { const dx = goal.x - a.x, dz = goal.z - a.z, d = Math.hypot(dx, dz); if (d > 0.7 && (state !== 'curious' || st > 1.1)) { dirX = dx / d; dirZ = dz / d; vT = (state === 'curious' ? 0.95 : d > 7 ? 2.6 : 1.25) * smooth(0, 1.6, d) + 0.25; steer = true; } else if (state === 'walk') T = -1; }
         else if (state === 'startle') { if (delay < 0 && pre < 0) { pre = 0; crouch.v -= 1.9 * s; } if (pre >= 0) { pre += dt; if (pre > 0.1 && !legs.air && vHop === 0) { vHop = 2.3 + R() * 0.6; legs.air = true; a.hop = 0.001; if (R() < 0.6) chirp = 0; } } if (pre > 0.1) { dirX = a.x - fearX; dirZ = a.z - fearZ; vT = 5; acc = 12; maxTurn = 6.5; steer = true; } }
         else if (state === 'flee') { dirX = a.x - fearX + (HR() - 0.5) * 0.4; dirZ = a.z - fearZ; vT = (baby ? 5.2 : 7.6 - id * 0.22) * smooth(-0.1, 0.5, T); acc = 13; maxTurn = 4.6; steer = true; }
         else if (state === 'lookback') { const w = wrap(Math.atan2(fearX - a.x, fearZ - a.z) - a.yaw); if (st > 0.2 && Math.abs(w) > 0.7) turn = Math.sign(w) * 2.4; acc = 9; }
-        else if (state === 'curious' || state === 'idle') { /* stands */ }
+        else if (state === 'growl') { const w = wrap(Math.atan2(fearX - a.x, fearZ - a.z) - a.yaw); if (delay < 0 && Math.abs(w) > 0.35 && st < 1.4) turn = Math.sign(w) * 2.6; acc = 9; if (!said && delay < 0 && st > 0.3) { said = true; say(rig.who, 'growl', headPos(rig, t2)); } }
+        else if (state === 'chase') { const m = ch.mate, th = Math.atan2(a.z - ch.z, a.x - ch.x) + ch.dir * 0.75, gx = ch.x + Math.cos(th) * 3.1 - a.x, gz = ch.z + Math.sin(th) * 3.1 - a.z, d = Math.hypot(gx, gz) || 1, dm = m ? Math.hypot(m.a.x - a.x, m.a.z - a.z) : 9; dirX = gx / d; dirZ = gz / d; vT = (baby ? 3.7 : 4.4) * smooth(0, 0.5, T) * (ch.lead ? 1 : smooth(1, 3.4, dm) * 0.35 + 0.75); acc = 9; maxTurn = 4.4; steer = true; if (!said && st > 1.3 && !ch.lead) { said = true; cry = 1; chat(rig.who, 'chatter', headPos(rig, t2)); } if (m && m.state !== 'chase' && T > 0.6) T = 0.6; }
+        else if (state === 'pounce') { if (!said && st > 0.55) { said = true; vHop = 3.6 + R() * 0.5; legs.air = true; a.hop = 0.001; crouch.v -= 0.6; a.speed = 3.2; cry = 1; if (R() < 0.6) chat(rig.who, 'bark', headPos(rig, t2)); } if (legs.air) { vT = 4.2; acc = 14; } else if (said && st > 1) { vT = 0; acc = 9; } }
+        else if (state === 'strut') { vT = fair(home, a.x + dirX * 2.5, a.z + dirZ * 2.5, 0.3) ? 0.75 : 0; turn = side * 0.35; if (!said && st > 0.5) { said = true; chat(rig.who, 'chatter', headPos(rig, t2)); } }
+        else if (state === 'call') { if (!said && st > 0.4) { said = true; const ans = T > 1.6 && st < 1; say(rig.who, tuneN, headPos(rig, t2)); if (ans && tuneN !== 'chatter') { let b = null, bd = 20; for (const q of runners) if (q !== this && q.rig.on && q.calm()) { const d = Math.hypot(q.a.x - a.x, q.a.z - a.z); if (d < bd) { bd = d; b = q; } } if (b && R() < 0.6) b.answer(0.9 + R() * 0.5); } } }
+        else if (state === 'sneeze') { if (!said && st > 0.8) { said = true; crouch.v -= 1; cry = 0.9; chat(rig.who, 'sniff', headPos(rig, t2)); } if (st > 1.15 && shake < 0 && st < 1.3) shake = 0; }
         if (steer) { // soft avoidance: rim, posts, station, neighbours
-          let l = Math.hypot(dirX, dirZ) || 1; dirX /= l; dirZ /= l; const e = edgeT(I0, a.x + dirX * 2.5, a.z + dirZ * 2.5), k = smooth(0.62, 0.86, e) * 3, cl = Math.hypot(a.x, a.z) || 1, tx = -a.z / cl, tz = a.x / cl, sg = tx * Math.sin(a.yaw) + tz * Math.cos(a.yaw) >= 0 ? 1 : -1; // run along the rim, not into it
-          dirX += (-a.x / cl + tx * sg * 0.9) * k; dirZ += (-a.z / cl + tz * sg * 0.9) * k;
-          for (const p of posts) { const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz) || 1, w = smooth(p.r + 3.2, p.r, d) * 2.4; dirX += dx / d * w; dirZ += dz / d * w; }
-          for (const q of runners) if (q !== this && q.rig.on) { const dx = a.x - q.a.x, dz = a.z - q.a.z, d = Math.hypot(dx, dz) || 1, w = smooth(2.6, 0.8, d) * 1.5; dirX += dx / d * w; dirZ += dz / d * w; if (state === 'flee' && d < 9) { dirX += Math.sin(q.a.yaw) * 0.12; dirZ += Math.cos(q.a.yaw) * 0.12; } }
+          let l = Math.hypot(dirX, dirZ) || 1; dirX /= l; dirZ /= l; const e = edgeT(I, a.x + dirX * 2.5, a.z + dirZ * 2.5), k = smooth(0.62, 0.86, e) * 3, ox = a.x - home.cx, oz = a.z - home.cz, cl = Math.hypot(ox, oz) || 1, tx = -oz / cl, tz = ox / cl, sg = tx * Math.sin(a.yaw) + tz * Math.cos(a.yaw) >= 0 ? 1 : -1; // run along the rim, not into it
+          dirX += (-ox / cl + tx * sg * 0.9) * k; dirZ += (-oz / cl + tz * sg * 0.9) * k;
+          { const lx = home.px - a.x, lz = home.pz - a.z, ld = Math.hypot(lx, lz) || 1, w = smooth(home.reach * 0.6, home.reach, ld) * 2.2; dirX += lx / ld * w; dirZ += lz / ld * w + smooth(10, 5, front(home, a.z)) * 3 * home.f; } // stays in view, in front of the archer
+          for (const p of home.posts) { const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz) || 1, w = smooth(p.r + 3.2, p.r, d) * 2.4; dirX += dx / d * w; dirZ += dz / d * w; }
+          for (const q of runners) if (q !== this && q.rig.on && !q.gh.on && !(state === 'chase' && q === ch.mate)) { const dx = a.x - q.a.x, dz = a.z - q.a.z, d = Math.hypot(dx, dz) || 1, w = smooth(2.6, 0.8, d) * 1.5; dirX += dx / d * w; dirZ += dz / d * w; if (state === 'flee' && d < 9) { dirX += Math.sin(q.a.yaw) * 0.12; dirZ += Math.cos(q.a.yaw) * 0.12; } }
           const w = wrap(Math.atan2(dirX, dirZ) - a.yaw); turn = clamp(w * 5, -maxTurn, maxTurn); vT *= Math.max(state === 'flee' || state === 'startle' ? 0.35 : 0.12, smooth(2.1, 0.4, Math.abs(w)));
         }
-        if (T < 0) { if (state === 'startle') set('flee', 1.5 + R() * 1.1); else if (state === 'flee') set('lookback', 2.6 + R() * 2); else if (state === 'lookback') { if (R() < 0.6) shake = 0; look = 1; set('idle', 1 + R() * 1.5); } else next(); }
+        if (T < 0) { if (state === 'startle') set('flee', 1.15 + R() * 0.8); else if (state === 'flee') set('lookback', 2.6 + R() * 2); else if (state === 'lookback') { if (R() < 0.6) shake = 0; look = 1; set('idle', 1 + R() * 1.5); } else if (state === 'chase' || state === 'pounce') { look = 1; if (R() < 0.5) shake = 0; set('idle', 2 + R() * 2.5); } else next(this); }
         a.yawRate = damp(a.yawRate, turn, state === 'flee' ? 11 : 7, dt); a.yaw += a.yawRate * dt;
         a.speed += clamp(vT - a.speed, -acc * dt, acc * dt); if (a.speed < 0.03 && !vT) a.speed = 0;
         let nx = a.x + Math.sin(a.yaw) * a.speed * dt, nz = a.z + Math.cos(a.yaw) * a.speed * dt;
-        for (const q of runners) if (q !== this && q.rig.on && q.a.speed <= a.speed) { const dx = nx - q.a.x, dz = nz - q.a.z, d = Math.hypot(dx, dz), m = 0.75 * (s + q.rig.s); if (d < m && d > 0.001) { nx += dx / d * (m - d) * Math.min(1, 6 * dt); nz += dz / d * (m - d) * Math.min(1, 6 * dt); } }
-        if (edgeT(I0, nx, nz) < 0.88) { a.x = nx; a.z = nz; } else { a.speed *= Math.exp(-8 * dt); a.yaw += wrap(Math.atan2(-a.x, -a.z) - a.yaw) * Math.min(1, 4 * dt); }
+        for (const q of runners) if (q !== this && q.rig.on && !q.gh.on && q.a.speed <= a.speed) { const dx = nx - q.a.x, dz = nz - q.a.z, d = Math.hypot(dx, dz), m = 0.75 * (s + q.rig.s); if (d < m && d > 0.001) { nx += dx / d * (m - d) * Math.min(1, 6 * dt); nz += dz / d * (m - d) * Math.min(1, 6 * dt); } }
+        for (const p of home.posts) if (p.hard) { const dx = nx - p.x, dz = nz - p.z, d = Math.hypot(dx, dz) || 1, r0 = p.hard + 0.35 * s; if (d < r0) { nx += dx / d * Math.min(r0 - d, 5 * dt); nz += dz / d * Math.min(r0 - d, 5 * dt); } } // never inside a trunk or a post
+        if (dry(home, nx, nz)) { a.x = nx; a.z = nz; } else { a.speed *= Math.exp(-8 * dt); a.yaw += wrap(Math.atan2(home.px - a.x, home.pz - a.z) - a.yaw) * Math.min(1, 4 * dt); }
         // ---- hop (startle): crouch, leave the ground, land with give
         if (legs.air) { a.hop += vHop * dt; vHop -= 9.8 * dt; if (a.hop <= 0 && vHop < 0) { a.hop = 0; crouch.v -= Math.min(1.5, -vHop * 0.55); vHop = 0; legs.air = false; for (const l of legs.L) { l.lift = 0; l.to.y = 0; } legs.phase = legs.duty + 0.01; if (a.speed > 2) emit('step', rig.who, legs.L[0].pos, false); } }
         const gY = groundY(a.x, a.z) ?? a.y; a.y = damp(a.y, legs.air ? gY : Math.min(gY, legs.meanY() + 0.02), 16, dt); legs.update(dt, a);
+        for (let i = 0; i < 2; i++) { const l = legs.L[i], on = state === 'dig' && i === foot && st > 0.45 && T > 0.5 && a.speed < 0.2; l.hold = on; if (on) { const w = (st - 0.45) * 7.2; l.hzo = (0.04 + 0.2 * Math.cos(w)) * s; l.hy = (0.05 + 0.15 * Math.max(0, Math.sin(w))) * s; l.hp = 0.5 + 0.55 * Math.cos(w + 2); const c0 = Math.floor((w - 7.2 * dt) / TAU), c1 = Math.floor(w / TAU); if (c1 > c0 && c1 % 2 === 1) { noise = null; t2.copy(l.pos); if (c1 === 1) chat(rig.who, 'sniff', headPos(rig, t3)); const p = pay[payI = (payI + 1) % 24]; p.who = rig.who; p.kind = 'runner'; p.call = 'dig'; p.pos.copy(t2); p.big = p.water = false; ctx.bus.emit('dinocall', p); } } } // 'dig' = one scrape, for the dust
+        if (noise && shake > 0.1) { chat(rig.who, noise, headPos(rig, t2)); noise = null; }
         // ---- weights
+        const ease = (n, on, up, dn) => { W[n] = damp(W[n], on ? 1 : 0, on ? up : dn, dt); }; ease('call', state === 'call' && st > 0 && T > 0.5, 8, 5); ease('stretch', state === 'stretch' && T > 0.8, 3.2, 4.5); ease('growl', state === 'growl' && delay < 0 && T > 0.4, 6, 4); ease('strut', state === 'strut' && T > 0.4, 5, 4); ease('dig', state === 'dig' && T > 0.4, 5, 5); ease('coil', state === 'pounce' && !said, 7, 12);
+        const wgl = W.coil * Math.sin(st * 21), inh = state === 'sneeze' ? hump(0.1, 0.65, 0.74, 0.84, st) : 0, snz = state === 'sneeze' ? hump(0.74, 0.84, 0.95, 1.3, st) : 0; wag += dt * 13 * W.strut; const wagS = Math.sin(wag) * W.strut;
         const run = smooth(1.8, 5.5, a.speed / Math.sqrt(s)), mv = smooth(0.1, 0.9, a.speed); gait = damp(gait, mv, 8, dt);
-        const pause = state === 'graze' && Math.sin(st * 0.9 + id) > 0.86 ? 0.55 : 1; graze = damp(graze, state === 'graze' && a.speed < 0.3 ? pause : 0, state === 'startle' ? 14 : 3.4, dt); preen = damp(preen, state === 'preen' ? 1 : 0, 4, dt); lie = damp(lie, state === 'rest' ? 1 : 0, state === 'startle' ? 12 : 1.7, dt);
+        const pause = state === 'graze' && Math.sin(st * 0.9 + id) > 0.86 ? 0.55 : 1; graze = damp(graze, state === 'graze' && a.speed < 0.3 ? pause : state === 'dig' ? 0.42 : 0, state === 'startle' ? 14 : 3.4, dt); preen = damp(preen, state === 'preen' ? 1 : 0, 4, dt); lie = damp(lie, state === 'rest' ? 1 : 0, state === 'startle' ? 12 : 1.7, dt);
         const ac = (a.speed - prevSpeed) / Math.max(dt, 1e-4); prevSpeed = a.speed; spring(lean, clamp(ac * 0.022, -0.3, 0.26), 9, 0.7, dt); spring(crouch, 0, 13, 0.42, dt); spring(roll, clamp(-a.yawRate * a.speed * 0.022, -0.34, 0.34), 8, 0.75, dt);
         const f = legs.phase, mid = legs.duty / 2, bob = Math.cos((f - mid) * 2 * TAU) * lerp(0.016, -0.05, run) * gait, sw = Math.cos((f - mid) * TAU) * gait * (1 - 0.6 * run), breath = Math.sin(t * (2.1 + run * 5) + id * 1.7) * (1 + run);
         if (shake >= 0) { shake += dt / 0.9; if (shake > 1) shake = -1; } const sh = shake >= 0 ? Math.sin(shake * 46) * Math.sin(shake * Math.PI) : 0;
         // ---- body
         const slope = (() => { const e = 0.5, y1 = groundY(a.x + Math.sin(a.yaw) * e, a.z + Math.cos(a.yaw) * e) ?? a.y, y0 = groundY(a.x - Math.sin(a.yaw) * e, a.z - Math.cos(a.yaw) * e) ?? a.y; return -Math.atan2(y1 - y0, 2 * e); })();
         base.fill(0); base[0] = 0; const alert = (state === 'lookback' || state === 'curious' || (state === 'idle' && look)) ? 1 : 0;
-        spring(bodyP, slope * 0.45 + 0.13 * run + (alert ? -0.1 : 0) - lie * 0.04, 7, 0.75, dt); base[0] = bodyP.x + lean.x;
-        const low = -legs.drop - 0.035 * hipH - run * 0.05 * hipH - lie * 0.6 * hipH - graze * 0.2 * hipH + crouch.x * 0.6 / s + bob * hipH, root = rig.c.root;
+        spring(bodyP, slope * 0.45 + 0.13 * run + (alert ? -0.1 : 0) - lie * 0.04 + W.stretch * 0.5 + W.growl * 0.14 + W.coil * 0.16 - W.call * 0.16 - W.strut * 0.14 - inh * 0.12 + snz * 0.18 - (legs.air && state === 'pounce' ? clamp(vHop * 0.09, -0.3, 0.3) : 0), 7, 0.75, dt); base[0] = bodyP.x + lean.x;
+        const low = -legs.drop - 0.035 * hipH - run * 0.05 * hipH - lie * 0.6 * hipH - graze * 0.2 * hipH - W.stretch * 0.2 * hipH - W.growl * 0.13 * hipH - W.coil * 0.24 * hipH + Math.abs(wagS) * 0.02 * hipH + crouch.x * 0.6 / s + bob * hipH, root = rig.c.root;
         root.position.set(a.x, a.y + a.hop, a.z); root.rotation.set(0, a.yaw, 0);
-        B.hips.position.set(rig.rp.hips.x + sw * 0.035 + sh * 0.012, rig.rp.hips.y + low, rig.rp.hips.z);
+        B.hips.position.set(rig.rp.hips.x + sw * 0.035 + sh * 0.012 + wgl * 0.05 + W.dig * (foot ? 0.055 : -0.055), rig.rp.hips.y + low, rig.rp.hips.z);
         const kG = graze > 0.01 ? rig.reach(base, GR, 0.05 - low - a.hop + Math.max(0, -slope) * 0.0) : 0, nib = graze * Math.max(0, Math.sin(t * 5.2 + id)) * 0.5 * (Math.sin(t * 1.1 + id * 2) > -0.3 ? 1 : 0), kg = kG * graze;
-        const hp = base[0] + GR[0] * kg; rig.rot('hips', hp, sw * 0.07 + sh * 0.05, roll.x + sw * 0.035 + sh * 0.12); rig.rot('spine1', GR[1] * kg + bob * 0.4, -sw * 0.05, -sh * 0.06); rig.rot('spine2', GR[2] * kg, -sw * 0.04 + ny[0].x * 0.08, sh * 0.1); rig.rot('chest', GR[3] * kg, ny[0].x * 0.12, -sh * 0.12);
+        const hp = base[0] + GR[0] * kg; rig.rot('hips', hp, sw * 0.07 + sh * 0.05 + wgl * 0.07 + wagS * 0.12, roll.x + sw * 0.035 + sh * 0.12); rig.rot('spine1', GR[1] * kg + bob * 0.4, -sw * 0.05, -sh * 0.06); rig.rot('spine2', GR[2] * kg, -sw * 0.04 + ny[0].x * 0.08, sh * 0.1); rig.rot('chest', GR[3] * kg, ny[0].x * 0.12, -sh * 0.12);
         rig.breathe(0.014 * breath);
         // ---- attention: bird-like darts, but smooth pursuit while an arrow is in the air
-        let has = false, tight = false; if (delay < 0) { if (world.arrowOn && follow < 6) { gaze.copy(world.arrow); has = tight = true; } else if (state === 'startle' || state === 'lookback') { t2.set(fearX, a.y + 1.2, fearZ); gaze.copy(t2); has = state !== 'startle' || pre > 0; } else if (world.riding && a.speed < 2) { gaze.copy(ctx.camera.position); has = tight = true; } else if (state === 'curious' || (state === 'idle' && look)) { gaze.copy(ctx.station === 0 ? archerPos() : world.view); has = true; } }
+        let has = false, tight = false; if (delay < 0) { if (world.arrowOn && follow < 6) { gaze.copy(world.arrow); has = tight = true; } else if (state === 'startle' || state === 'lookback' || state === 'growl') { t2.set(fearX, a.y + 1.2, fearZ); gaze.copy(t2); has = state !== 'startle' || pre > 0; } else if (world.riding && a.speed < 2) { gaze.copy(ctx.camera.position); has = tight = true; } else if (state === 'curious' || (state === 'idle' && look) || state === 'strut') { gaze.copy(home.id === (ctx.station ? 1 : 0) ? archerPos() : world.view); has = true; } }
         dart.t -= dt; if (tight || dart.t < 0) { if (has) { lookAngles(rig, a.yaw, gaze, LA); const m = state === 'startle' ? 1 : 1; dart.y = clamp(LA.y, -2.2, 2.2) * m; dart.p = clamp(LA.p, -0.9, 0.6); if (!tight) { dart.y += (R() - 0.5) * 0.22; dart.t = 0.35 + R() * 0.7; } } else { dart.t = 0.5 + R() * 1.5; dart.y = (R() - 0.5) * (state === 'idle' ? 1.9 : 0.5) * (1 - run); dart.p = (R() - 0.45) * 0.35; } }
-        const seeW = (1 - graze * 0.9) * (1 - preen) * (state === 'flee' ? 0.12 : 1) * (1 - lie * 0.5), gy = dart.y * seeW + a.yawRate * 0.1 + preen * side * 2.75, gp = lerp(dart.p * seeW, 0.75, preen);
+        const seeW = (1 - graze * 0.9) * (1 - preen) * (state === 'flee' || state === 'chase' ? 0.12 : 1) * (1 - lie * 0.5) * (1 - 0.6 * W.call) * (1 - 0.8 * W.stretch), gy = dart.y * seeW + a.yawRate * 0.1 + preen * side * 2.75, throat = W.call * Math.max(0, Math.sin((st - 0.4) * 15)) * (st > 0.4 ? 1 : 0), gp = lerp(dart.p * seeW, 0.75, preen) - W.call * (0.62 - throat * 0.14) - W.stretch * 0.35 + W.growl * 0.12 - inh * 0.6 + snz * 1.05 - W.strut * 0.12;
         const thrust = Math.sin(f * 2 * TAU + 0.9) * gait * (1 - run) * 0.13, wn = tight ? 11 : 13; // walking head-bob
-        spring(pit[0], GR[4] * kg + nib * 0.1 + 0.42 * run + lie * 0.5 + (alert ? -0.16 : 0) + thrust + preen * 0.25 - lean.x * 0.6, 12, 0.7, dt); spring(pit[1], GR[5] * kg + 0.16 * run + lie * 0.15 - thrust * 1.5 + (alert ? -0.08 : 0) + preen * 0.45, 13, 0.62, dt);
-        spring(ny[0], gy * 0.36, wn, 0.72, dt); spring(ny[1], gy * 0.36, wn, 0.66, dt); rig.rot('neck1', pit[0].x, ny[0].x, -ny[0].x * 0.15); rig.rot('neck2', pit[1].x, ny[1].x, sh * 0.16);
+        spring(pit[0], GR[4] * kg + nib * 0.1 + 0.42 * run + lie * 0.5 + (alert ? -0.16 : 0) + thrust + preen * 0.25 - lean.x * 0.6 - W.call * 0.34 + W.stretch * 0.1 + W.growl * 0.5 + W.coil * 0.35 - W.strut * (0.26 + 0.1 * wagS) - inh * 0.35 + snz * 0.6, 12, 0.7, dt); spring(pit[1], GR[5] * kg + 0.16 * run + lie * 0.15 - thrust * 1.5 + (alert ? -0.08 : 0) + preen * 0.45 - W.call * (0.2 - throat * 0.12) + W.stretch * 0.2 + W.growl * 0.22 + W.coil * 0.1 + snz * 0.3, 13, 0.62, dt);
+        spring(ny[0], gy * 0.36, wn, 0.72, dt); spring(ny[1], gy * 0.36, wn, 0.66, dt); rig.rot('neck1', pit[0].x, ny[0].x, -ny[0].x * 0.15); rig.rot('neck2', pit[1].x, ny[1].x, sh * 0.16); const nk = B.neck2; if (nk) { const w = 1 + throat * 0.16 + inh * 0.1; nk.scale.setScalar(w); B.head.scale.setScalar(headS / w); }
         const sum = hp + (GR[1] + GR[2] + GR[3]) * kg + pit[0].x + pit[1].x, tl = state === 'curious' ? tiltS * 0.52 * (Math.sin(st * 1.7) > -0.2 ? 1 : -0.8) * smooth(0.15, 0.4, st) : state === 'lookback' && st > 1 ? 0.3 * Math.sin(st * 2.2 + id) : 0;
         spring(hY, gy - ny[0].x - ny[1].x + preen * Math.sin(t * 13) * 0.1, 15, 0.7, dt); spring(hP, lerp(gp - roll.x * 0, 1.05 + nib * 0.28, graze) + lie * 0.12, 15, 0.7, dt); spring(hR, tl + sh * 0.35 - (roll.x + sw * 0.035) * 0.8, 13, 0.6, dt);
         rig.rot('head', clamp(hP.x - sum, -1.5, 1.4), clamp(hY.x, -1.1, 1.1), hR.x);
         if (chirp >= 0) { chirp -= dt; if (chirp < 0) { cry = 1; emit('chirp', rig.who, headPos(rig, t2)); } } cry = damp(cry, 0, 5, dt);
-        spring(jaw, 0.01 + cry * 0.55 + nib * 0.35 + preen * Math.max(0, Math.sin(t * 13)) * 0.16 + run * 0.1 * (0.5 + 0.5 * breath / 2), 24, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
+        spring(jaw, 0.01 + cry * 0.55 + nib * 0.35 + throat * 0.5 + W.call * 0.1 + W.growl * (0.24 + 0.05 * Math.sin(t * 38)) + W.stretch * 0.5 * hump(0.9, 1.4, 2, 2.4, st) + preen * Math.max(0, Math.sin(t * 13)) * 0.16 + run * 0.1 * (0.5 + 0.5 * breath / 2), 24, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
         // ---- tail: counterweight. Rises when the body tips, whips against turns, waves down its length
-        for (let i = 0; i < 3; i++) { const w = 11 - i * 2.2; spring(tY[i], -a.yawRate * (0.09 + 0.05 * i) - sw * (0.09 + 0.04 * i) + Math.sin(t * 1.3 + id - i * 0.8) * 0.05 * (1 + (state === 'curious' ? 2.6 : 0)) + sh * 0.2, w, 0.42, dt); spring(tP[i], (i ? 0 : -hp * 0.72 - run * 0.02) - bob * (1.2 + i) + crouch.v * 0.05 - lie * (i ? 0.03 : 0.2) + (alert && !i ? 0.12 : 0) + Math.sin(t * 0.9 + id - i) * 0.02, w, 0.45, dt); rig.rot('tail' + (i + 1), tP[i].x, tY[i].x, 0); }
-        root.updateMatrixWorld(true); legs.solve(dt, a.yaw); rig.skin(dt, R, Math.max(lie * 0.95 * (world.arrowOn || follow < 2 ? 0.4 : 1), preen * 0.6, shake >= 0 ? 0.9 : 0));
+        for (let i = 0; i < 3; i++) { const w = 11 - i * 2.2; spring(tY[i], -a.yawRate * (0.09 + 0.05 * i) - sw * (0.09 + 0.04 * i) + Math.sin(t * 1.3 + id - i * 0.8) * 0.05 * (1 + (state === 'curious' ? 2.6 : 0)) + sh * 0.2 + wagS * (0.34 + 0.06 * i) + wgl * 0.14, w * (1 + W.strut), 0.42, dt); spring(tP[i], (i ? 0 : -hp * 0.72 - run * 0.02) - bob * (1.2 + i) + crouch.v * 0.05 - lie * (i ? 0.03 : 0.2) + (alert && !i ? 0.12 : 0) + W.stretch * (i ? 0.1 : 0.4) + W.growl * (i ? -0.02 : 0.16) + W.strut * (i ? 0.12 : 0.3) + W.call * (i ? 0 : -0.05) + Math.sin(t * 0.9 + id - i) * 0.02, w, 0.45, dt); rig.rot('tail' + (i + 1), tP[i].x, tY[i].x, 0); }
+        root.updateMatrixWorld(true); legs.solve(dt, a.yaw); rig.skin(dt, R, Math.max(lie * 0.95 * (world.arrowOn || follow < 2 ? 0.4 : 1), preen * 0.6, W.stretch * 0.85, snz, W.growl * 0.35, shake >= 0 ? 0.9 : 0));
       },
     };
   };
@@ -476,23 +634,46 @@ export function createDinos(ctx) {
   const order = runners.slice();
   const on = (n, f) => ctx.bus && ctx.bus.on(n, f), offA = () => { world.arrowOn = false; };
   on('release', () => { const p = archerPos(); world.arrowOn = true; world.arrowT = 0; world.arrow.copy(p); longneck.notice(0.35);
-    if (ctx.station === 0) { order.sort((a, b) => near(a, p) - near(b, p)); order.forEach((r, i) => { if (i < 5) r.glance(0.08 + i * 0.13); }); } });
+    if (home.id === (ctx.station ? 1 : 0)) { order.sort((a, b) => near(a, p) - near(b, p)); order.forEach((r, i) => { if (i < 5) r.glance(0.08 + i * 0.13); }); } });
   on('arrowmove', (e) => { if (e && e.pos) { world.arrow.copy(e.pos); world.arrowT = 0; } });
-  on('hit', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0; for (const r of runners) { const d = near(r, e.pos); if (d < 45) r.startle(e.pos, 0.04 + d * 0.012 + HR() * 0.12); else if (ctx.station === 0) r.glance(0.2 + HR() * 0.4); }
+  on('hit', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0; for (const r of runners) { const d = near(r, e.pos); if (d < 45) r.startle(e.pos, 0.04 + d * 0.012 + HR() * 0.12); else if (d < 90) r.glance(0.2 + HR() * 0.4); }
     if (e.bull || e.score >= 10) { longneck.roar(); flyer.dive(); } });
-  on('miss', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0.8; if (e.surface === 'ground') for (const r of runners) if (near(r, e.pos) < 9) r.startle(e.pos, 0.03 + HR() * 0.1); }); // admin default: a close miss makes them skip aside
-  on('dinotouch', (e) => { offA(); if (!e) return; const w = String(e.who || ''); if (w === 'longneck') longneck.touch(); else if (w === 'flyer') flyer.touch(); else for (const r of runners) if (r.who === w) r.touch(); else if (e.pos && near(r, e.pos) < 8) r.glance(0.2 + HR() * 0.3); });
+  on('miss', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0.8; if (e.surface === 'ground') for (const r of runners) { const d = near(r, e.pos); if (d < 4) r.startle(e.pos, 0.03 + HR() * 0.1); else if (d < 12) r.growl(e.pos, 0.1 + HR() * 0.3); } }); // admin default: a close miss makes them skip aside
+  on('dinotouch', (e) => { offA(); if (!e) return; const w = String(e.who || ''); if (w === 'longneck') longneck.touch(); else if (w === 'flyer') flyer.touch(); else for (const r of runners) if (r.who === w) r.touch(); else if (e.pos && r.state !== 'startle' && near(r, e.pos) < 8) r.glance(0.2 + HR() * 0.3); });
   on('beacon', () => { offA(); }); on('ridestart', () => { world.riding = true; flyer.ride(); for (const r of runners) r.glance(HR() * 0.6); }); on('rideend', () => { world.riding = false; flyer.endRide(); });
   on('roar', (e) => { if (e && e.who === 'longneck') for (const r of runners) if (r.state === 'graze' || r.state === 'idle' || r.state === 'preen') r.glance(0.7 + HR() * 0.6); });
 
+  on('dinocall', (e) => { if (e && e.call === 'stomp') for (const r of runners) if (r.calm() && near(r, e.pos) < 70) { r.glance(0.15 + HR() * 0.4); } }); // the ground shook
+
+  // ================================================================ ghosts, prey, moving house
+  const who = { longneck, flyer }; for (const r of runners) who[r.who] = r;
+  function ghost(name, pos) {
+    const d = who[name]; if (!d || !d.rig.on || !d.ghost()) return false; offA();
+    d.rig.c.mesh.castShadow = false; if (d === longneck) headPos(d.rig, t4); else if (d === flyer) t4.copy(flyer.pos); else t4.set(d.a.x, d.a.y + 1, d.a.z);
+    const p = pos || t4; for (const r of runners) if (r !== d && r.rig.on) { const q = near(r, p); if (q < 16) r.startle(p, 0.05 + q * 0.02 + HR() * 0.12); else if (q < 60) r.glance(0.2 + HR() * 0.4); }
+    if (d !== longneck) longneck.notice(0.4); return true;
+  }
+  const settle = () => { for (let i = 0; i < 24; i++) tick(1 / 30); group.updateMatrixWorld(true); detail(); };
+  // Everybody alive again, herd on island st. Same seed, same island: same scene. During a ride the two big ones fade back to life where they are.
+  function visit(st) {
+    const soft = world.riding; home = HOMES[st ? 1 : 0]; for (const go of streams) go();
+    world.quiet = 0; world.nextCall = 3; if (soft) { longneck.revive(); flyer.revive(); } else { Object.assign(world, { t: 0, arrowOn: false, arrowT: 99, spotT: 99 }); odd = 0; for (const l of list) Object.assign(l.rig, { lid: 0, blinkT: 1 }); longneck.reset(); flyer.reset(); }
+    for (const r of runners) r.reset(); if (soft) { group.updateMatrixWorld(true); detail(); } else settle();
+  }
+
   // ================================================================ hit test: world spheres from live bones
   const SPH = { longneck: [['hips', 2.1], ['chest', 2.0], ['neck2', 1.2], ['neck4', 0.95], ['head', 0.95], ['tail2', 1.0]], flyer: [['chest', 1.5], ['head', 0.8], ['wingL2', 0.9], ['wingR2', 0.9]], runner: [['spine2', 0.55], ['head', 0.36], ['tail1', 0.36]] };
-  for (const d of [longneck, flyer, ...runners]) { const k = d.who.startsWith('runner') ? 'runner' : d.who; list.push({ who: d.who, kind: k, far: false, rig: d.rig, sp: SPH[k].filter((q) => d.rig.B[q[0]]).map((q) => ({ b: d.rig.B[q[0]], r: q[1] * d.rig.s })) }); }
-  const out = list.map((l) => ({ who: l.who, pos: V(), r: { longneck: 5, flyer: 2.2 }[l.who] || 0.9 * l.rig.s })), outOn = [], hitR = { who: '', pos: V() }, A = V(), D = V();
+  for (const d of [longneck, flyer, ...runners]) { const k = d.who.startsWith('runner') ? 'runner' : d.who; list.push({ who: d.who, kind: k, far: false, rig: d.rig, gh: d.gh, sp: SPH[k].filter((q) => d.rig.B[q[0]]).map((q) => ({ b: d.rig.B[q[0]], r: q[1] * d.rig.s })) }); }
+  const out = list.map((l) => ({ who: l.who, kind: l.kind, ghost: false, pos: V(), r: { longneck: 5, flyer: 2.2 }[l.who] || 0.9 * l.rig.s })), outOn = [], hitR = { who: '', pos: V() }, A = V(), D = V();
   function hitTest(p0, p1) {
-    D.subVectors(p1, p0); const L2 = D.lengthSq() || 1e-9; let best = 2;
-    for (const l of list) { if (!l.rig.on) continue; for (const q of l.sp) { A.setFromMatrixPosition(q.b.matrixWorld); const k = clamp(t1.subVectors(A, p0).dot(D) / L2, 0, 1); if (k < best && t1.copy(p0).addScaledVector(D, k).distanceToSquared(A) < q.r * q.r) { best = k; hitR.who = l.who; hitR.pos.copy(t1); } } }
+    D.subVectors(p1, p0); const L2 = D.lengthSq() || 1e-9; let best = 2; const big = tw('dinoHit', 1.3) ** 2;
+    for (const l of list) { if (!l.rig.on || l.gh.on) continue; for (const q of l.sp) { A.setFromMatrixPosition(q.b.matrixWorld); const k = clamp(t1.subVectors(A, p0).dot(D) / L2, 0, 1); if (k < best && t1.copy(p0).addScaledVector(D, k).distanceToSquared(A) < q.r * q.r * big) { best = k; hitR.who = l.who; hitR.pos.copy(t1); } } }
     return best <= 1 ? hitR : null;
+  }
+  const chestOf = { longneck: 1, flyer: 0, runner: 0 }, preyOn = [];
+  function prey() { // what can be shot from here. The array and its objects are reused
+    preyOn.length = 0; for (let i = 0; i < list.length; i++) { const l = list[i], o = out[i]; if (!l.rig.on || (l.kind === 'longneck' && !ctx.station)) continue; o.pos.setFromMatrixPosition(l.sp[chestOf[l.kind]].b.matrixWorld); o.ghost = l.gh.on; preyOn.push(o); }
+    return preyOn;
   }
   function positions() { outOn.length = 0; list.forEach((l, i) => { if (!l.rig.on) return; out[i].pos.setFromMatrixPosition(l.sp[0].b.matrixWorld); outOn.push(out[i]); }); return outOn; }
 
@@ -501,18 +682,27 @@ export function createDinos(ctx) {
   const LODM = { longneck: [45, 60, 80, 400], flyer: [22, 32, 48, 200], runner: [9, 11, 17, 40] };
   function detail() {
     const c = ctx.camera.position, f = ctx.focus || c;
-    for (const l of list) { if (!l.rig.on) continue; const p = t1.setFromMatrixPosition(l.sp[0].b.matrixWorld), d = p.distanceTo(c), m = LODM[l.kind][tierNow] * (l.far ? 0.92 : 1.05); l.far = d > m; l.rig.c.setLight?.(l.far, d < m * (l.kind === 'runner' ? 1.5 : 1)); l.rig.c.mesh.castShadow = tierNow >= 1 && Math.hypot(p.x - f.x, p.z - f.z) < 62; }
+    for (const l of list) { if (!l.rig.on) continue; const p = t1.setFromMatrixPosition(l.sp[0].b.matrixWorld), d = p.distanceTo(c), m = LODM[l.kind][tierNow] * (l.far ? 0.92 : 1.05); l.far = d > m; l.rig.c.setLight?.(l.far, d < m * (l.kind === 'runner' ? 1.5 : 1)); l.rig.c.mesh.castShadow = tierNow >= 1 && !l.gh.on && l.gh.k < 0.05 && Math.hypot(p.x - f.x, p.z - f.z) < 62; }
   }
   function setTier(t) {
     const n = t <= 0 ? 4 : N; runners.forEach((r, i) => { r.rig.on = i < n; r.rig.c.root.visible = i < n; });
     tierNow = clamp(t | 0, 0, 3); for (const l of list) { const u = l.rig.c.mat?.userData; if (u?.low) u.low.value = t <= 1 ? 1 : 0; }
     detail();
   }
+  // Somebody says something every 3 to 6 seconds, whoever is near the archer and has the time.
+  const RCALL = ['trill', 'bark', 'chatter', 'trill', 'sniff'];
+  function voices() {
+    world.nextCall = 3.6 + HR() * 2.6; world.quiet = 0; const r = HR(), live = home.id === (ctx.station ? 1 : 0);
+    if (live && ctx.station && r < 0.26 && longneck.voice(HR() < 0.55 ? 'song' : HR() < 0.6 ? 'snort' : 'swish')) return;
+    if (r > 0.8 && flyer.voice(HR() < 0.6 ? 'caw' : 'click')) return;
+    const k0 = HR() * N | 0; for (let i = 0; i < N; i++) { const q = runners[(k0 + i) % N]; if (q.rig.on && q.voice(RCALL[HR() * 5 | 0])) return; }
+    flyer.voice('caw');
+  }
   function tick(dt) {
     world.t += dt; world.arrowT += dt; world.spotT += dt; if (world.arrowT > 2.5) world.arrowOn = false;
-    world.view.copy(ctx.camera.position); herd.t -= dt;
-    if (herd.t < 0) { herd.t = 18 + HR() * 16; const an = HR() * TAU, d = Math.sqrt(HR()) * 2.4; herd.goal.set(HERD_STAGE.x + Math.cos(an) * d, 0, HERD_STAGE.z + Math.sin(an) * d); }
-    longneck.step(dt, world.t); flyer.step(dt, world.t); odd ^= 1; const far = Math.hypot(ctx.camera.position.x - HERD_HOME.x, ctx.camera.position.z - HERD_HOME.z) > 130; // across the gap the herd runs at half rate
+    world.view.copy(ctx.camera.position); world.quiet += dt;
+    if (world.quiet > world.nextCall) voices();
+    longneck.step(dt, world.t); flyer.step(dt, world.t); odd ^= 1; const far = world.riding && Math.hypot(ctx.camera.position.x - home.px, ctx.camera.position.z - home.pz) > 130; // mid-ride, across the gap, the herd runs at half rate (never by camera alone: same seed, same scene)
     for (const r of runners) if (r.rig.on) { if (!far) r.step(dt, world.t); else if ((r.id & 1) === odd) r.step(dt * 2, world.t); }
   }
   function update(dt) { // dt already carries slow motion; long steps are split so springs and feet stay exact
@@ -520,10 +710,10 @@ export function createDinos(ctx) {
     detail();
   }
   function reseed() { // same seed, same scene: everyone back to their marks
-    for (const go of streams) go(); herd.goal.set(HERD_STAGE.x, 0, HERD_STAGE.z); herd.t = 16; Object.assign(world, { arrowOn: false, arrowT: 99, spotT: 99, riding: false });
-    longneck.reset(); flyer.reset(); for (const r of runners) r.reset(); for (let i = 0; i < 24; i++) tick(1 / 30); group.updateMatrixWorld(true); detail();
+    world.riding = false; visit(ctx.station ? 1 : 0);
   }
   function dispose() { ctx.scene.remove(group); for (const l of list) if (l.rig.c.mesh) { l.rig.c.mesh.geometry.dispose(); l.rig.c.mesh.skeleton && l.rig.c.mesh.skeleton.dispose(); } }
   setTier(ctx.tier ?? 2); reseed();
-  return { update, setTier, reseed, dispose, hitTest, positions, group, _dbg: { longneck, flyer, runners, world, herd } };
+  return { update, setTier, reseed, dispose, hitTest, positions, prey, ghost, visit, group,
+    _dbg: { longneck, flyer, runners, world, herd, homes: HOMES, dry, ghosts: () => list.filter((l) => l.gh.on).map((l) => l.who), states: () => ({ longneck: longneck.state, flyer: flyer.gh.on ? 'ghost' : flyer.mode, runners: runners.map((r) => r.state) }) } };
 }
