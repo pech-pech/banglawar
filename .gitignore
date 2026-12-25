@@ -6,3 +6,5 @@ layout-out/
 
 # Built at deploy by tools/build_index.py from pages/<game>/game.json. Never commit.
 /pages/index.html
+tools/__pycache__/build_index.*.pyc
+tests/**/__pycache__/
