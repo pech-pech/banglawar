@@ -10,6 +10,7 @@ export const TWEAKS = [
   T('aimSensY', 'Aim speed up/down', 'Aim', 0.02, 0.3, 0.01, 0.1),
   T('lookSens', 'Look around speed', 'Aim', 0.05, 0.5, 0.01, 0.2),
   T('preview', 'Aim dots (seconds)', 'Aim', 0, 3, 0.1, 0.9),
+  T('autoCenter', 'Turn to next target', 'Camera', 0, 1, 1, 1),
   T('slowmo', 'Slow motion speed', 'Camera', 0.1, 1, 0.05, 0.25),
   T('followCam', 'Camera follows arrow', 'Camera', 0, 1, 1, 1),
   T('rideSec', 'Arrow ride time (s)', 'Camera', 2, 12, 0.5, 6),
@@ -21,6 +22,8 @@ export const TWEAKS = [
   T('bloom', 'Glow', 'Look', 0, 2, 0.1, 1),
   T('rays', 'Sun rays', 'Look', 0, 2, 0.1, 1),
   T('grass', 'Grass amount', 'Look', 0, 1.5, 0.1, 1),
+  T('arrowSfx', 'Arrow sound (0 to 4)', 'Sound', 0, 4, 1, 3), // M picked Whistle; names: ARROW_SFX in audio.js
+  T('hitSfx', 'Hit sound (0 to 4)', 'Sound', 0, 4, 1, 3),     // M picked Crystal break; names: HIT_SFX in audio.js
   T('showFps', 'Show fps', 'Look', 0, 1, 1, 0), // admin default: used by the HUD fps chip
 ];
 const BY = new Map(TWEAKS.map((t) => [t.key, t]));

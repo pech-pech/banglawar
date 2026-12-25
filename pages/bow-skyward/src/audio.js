@@ -3,7 +3,7 @@
 import { mulberry32, clamp, lerp, smooth, FALLS, HERD_HOME, ISLANDS, rimZ } from './layout.js';
 
 export const VOICE_CAP = 20;          // beds + one-shots
-const BEDS = 4;                       // wind, falls, insects, arrow whoosh
+const BEDS = 5;                       // wind, falls, insects, arrow whoosh (old), arrow flight
 const SHOTS = VOICE_CAP - BEDS;
 // How full the one-shot pool may be before a sound of this priority has to steal or drop.
 // 0 music, 1 small world sounds, 2 player foley, 3 shot + hit, 4 bullseye / beacon / roar / ride
@@ -27,7 +27,11 @@ function ceilingCurve() {
   return c;
 }
 
-// opts (tests only): context = an OfflineAudioContext, noLimit = bypass compressor + ceiling.
+// Sound choices (Tweak menu: arrowSfx, hitSfx). 0 = the first version, kept to compare.
+export const ARROW_SFX = ['Old hiss', 'Feather', 'Soft wind', 'Whistle', 'Star hum'];
+export const HIT_SFX = ['Old bells', 'Wood thunk', 'Big drum', 'Crystal break', 'Marimba'];
+
+// opts (tests and sample page): context = an OfflineAudioContext, noLimit = bypass compressor + ceiling, quiet = no music, no nature beds.
 export function createAudio(ctx, opts = {}) {
   const seed = (num(ctx.seed, 1) ^ 0x5a0d10) >>> 0;
   const rnd = mulberry32(seed);              // effects
@@ -40,7 +44,7 @@ export function createAudio(ctx, opts = {}) {
   const voices = [], plucks = new Map(), last = Object.create(null), offs = [];
   const stats = { voices: 0, maxVoices: 0, played: 0, dropped: 0, stolen: 0 };
   let beds = null, nextBeat = 0, beat = 0, bar = 0, degree = 4, bedT = -1, moveT = -1, drawPrev = 0, chirpAt = 0;
-  let prevDist = -1, prevMoveT = -1, ride = null;
+  let prevDist = -1, prevMoveT = -1, ride = null, sparkAt = 0;
 
   const hidden = () => typeof document !== 'undefined' && document.hidden;
   const live = () => !!ac && !muted && !disposed && !hidden() && (!!opts.context || ac.state === 'running');
@@ -103,7 +107,13 @@ export function createAudio(ctx, opts = {}) {
       o.start(); l.start(); s.start(); bug.oscs.push(o, l, s);
     }
     const whoosh = { g: gain(0, dry) }; whoosh.f = filt('bandpass', 900, 1.4, whoosh.g); whoosh.src = loopSrc(noise, whoosh.f);
-    beds = { wind, falls, bug, whoosh };
+    // arrow flight, one fixed set for every choice: fluttering air, a thin whistle, a two-note hum
+    const fly = { air: gain(0, dry), whis: gain(0, dry), hum: gain(0, dry) };
+    fly.am = gain(1, fly.air); fly.airF = filt('bandpass', 600, 0.7, fly.am); loopSrc(pink, fly.airF);
+    fly.lfo = ac.createOscillator(); fly.lfo.frequency.value = 24; fly.depth = gain(0, fly.am.gain); fly.lfo.connect(fly.depth); fly.lfo.start();
+    fly.whisF = filt('bandpass', 1200, 28, fly.whis); loopSrc(noise, fly.whisF);
+    fly.humO = [hz(69), hz(76) * 1.002].map((f) => { const o = ac.createOscillator(); o.frequency.value = f; o.connect(fly.hum); o.start(); return o; });
+    beds = { wind, falls, bug, whoosh, fly }; sparkAt = 0;
     nextBeat = ac.currentTime + 0.1; bedT = -1; chirpAt = ac.currentTime + 3;
   }
 
@@ -245,12 +255,53 @@ export function createAudio(ctx, opts = {}) {
     tone(v, 'triangle', 190 + power * 60, 92, t, 0.003, 0.3, 0.16);
     puff(v, t, 'bandpass', 2600, 700, 1.1, 0.008, 0.4 * (0.4 + power), 0.22);
   }
+  const choice = (key, list) => clamp(Math.round(num(ctx.tw?.(key), 1)), 0, list.length - 1);
+  // 1: arrowhead bites into painted wood, then the shaft quivers
+  function woodHit(v, t, score, bull) {
+    const k = 1 + score * 0.025;
+    puff(v, t, 'bandpass', 2100, 800, 1.2, 0.001, 0.8, 0.035);
+    tone(v, 'sine', 230 * k, 95, t, 0.002, 0.5, 0.15);
+    for (const [f, l, d] of [[460, 0.4, 0.09], [845, 0.34, 0.06], [1390, 0.2, 0.035]]) tone(v, 'triangle', f * k, f * k * 0.93, t, 0.001, l, d); // wood body, heard on phone speakers
+    for (let i = 0; i < 9; i++) tone(v, 'triangle', 330 * k, 300 * k, t + 0.05 + i * 0.034, 0.003, 0.24 * 0.76 ** i, 0.028);
+    if (bull) { tone(v, 'sine', 98, 49, t, 0.004, 0.5, 0.5); [50, 57, 62, 66, 69, 74].forEach((m, i) => pluck(v, m, t + 0.13 + i * 0.045, 0.3)); }
+  }
+  // 2: deep skin drum
+  function drumHit(v, t, score, bull) {
+    const boom = (at0, l) => {
+      tone(v, 'sine', 135 + score * 3, 50, at0, 0.003, 0.65 * l, 0.6);
+      tone(v, 'triangle', 390 + score * 6, 200, at0, 0.002, 0.4 * l, 0.22); tone(v, 'triangle', 640, 420, at0, 0.001, 0.18 * l, 0.09); // skin tone, heard on phone speakers
+      puff(v, at0, 'lowpass', 1500, 200, 0.6, 0.002, 0.5 * l, 0.09, pink);
+    };
+    boom(t, 1);
+    if (bull) { boom(t + 0.17, 0.7); boom(t + 0.34, 1); puff(v, t + 0.34, 'highpass', 5200, 3800, 0.5, 0.004, 0.09, 1.1); }
+  }
+  // 3: disc shatters, shards ring as they scatter
+  function crystalHit(v, t, score, bull) {
+    tone(v, 'sine', 190, 85, t, 0.002, 0.42, 0.11);
+    puff(v, t, 'highpass', 3200, 5200, 0.7, 0.001, 0.34, 0.1);
+    const n = bull ? 18 : 6 + (score >> 1);
+    for (let i = 0; i < n; i++) {
+      const f = hz(PENTA[(rnd() * PENTA.length) | 0] + 24) * rr(0.985, 1.015), t0 = t + 0.012 + (bull ? 0.7 : 0.36) * (i / n) ** 1.4 + rr(0, 0.02);
+      tone(v, 'sine', f, f, t0, 0.001, rr(0.05, 0.13) * (1 - 0.6 * i / n), rr(0.12, 0.4));
+    }
+  }
+  // 4: wooden bars, higher score = higher note
+  function marimbaHit(v, t, score, bull) {
+    const bar1 = (m, at0, l) => {
+      const f = hz(m);
+      tone(v, 'sine', f, f, at0, 0.002, 0.5 * l, 0.42); tone(v, 'sine', f * 3.93, f * 3.93, at0, 0.001, 0.14 * l, 0.07);
+      puff(v, at0, 'bandpass', 1500, 900, 1.5, 0.001, 0.2 * l, 0.02);
+    };
+    if (bull) [62, 66, 69, 74, 78, 81, 86].forEach((m, i) => bar1(m, t + i * 0.07, 0.62 + i * 0.05));
+    else { bar1(PENTA[score - 1] - 5, t, 0.8); bar1(PENTA[score - 1], t + 0.08, 0.7); }
+  }
   function hit(d) {
     const score = clamp(Math.round(num(d.score, 5)), 1, 10), bull = !!d.bull || score >= 10;
-    const g = 0.5 + 0.5 * at(d.pos, 60), p = pan;
-    const v = voice(bull ? 4 : 3, bull ? 3.4 : 2, g, p * 0.6, 0.45);
+    const g = 0.5 + 0.5 * at(d.pos, 60), p = pan, kind = choice('hitSfx', HIT_SFX);
+    const v = voice(bull ? 4 : 3, bull ? 3.4 : 2, g, p * 0.6, [0.45, 0.16, 0.35, 0.4, 0.3][kind]);
     if (!v) return;
     const t = v.t;
+    if (kind) return [null, woodHit, drumHit, crystalHit, marimbaHit][kind](v, t, score, bull);
     puff(v, t, 'bandpass', 1500, 500, 1.5, 0.002, 0.34, 0.07);
     tone(v, 'sine', 170, 70, t, 0.003, 0.3, 0.16);
     if (bull) [74, 78, 81, 86, 88].forEach((m, i) => bell(v, m, t + 0.04 + i * 0.085, 0.14, 2.6 - i * 0.2));
@@ -404,7 +455,8 @@ export function createAudio(ctx, opts = {}) {
     setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
     setParam(beds.bug.g.gain, 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
     setParam(music.frequency, lerp(4600, 1700, night), t, 1);
-    if (moveT < t - 0.12) setParam(beds.whoosh.g.gain, 0, t, 0.06);
+    if (moveT < t - 0.12) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) setParam(g.gain, 0, t, 0.06);
+    if (opts.quiet) for (const g of [beds.wind.g, beds.falls.g, beds.bug.g]) { g.gain.cancelScheduledValues(t); g.gain.value = 0; }
   }
   const fallsPos = { x: FALLS.x, y: FALLS.topY - 8, z: rimZ() };
   const herdPos = { x: HERD_HOME.x, y: ISLANDS[0].c[1] + 1.5, z: HERD_HOME.z };
@@ -414,6 +466,7 @@ export function createAudio(ctx, opts = {}) {
     const t = ac.currentTime, night = clamp(num(ctx.U?.uNight?.value), 0, 1);
     if (ctx.state) state = ctx.state;
     if (t >= bedT) { bedT = t + 0.1; updateBeds(t); prune(t); }
+    if (opts.quiet) return;
     if (nextBeat < t - 0.5) nextBeat = t + 0.05; // after a stall: no burst of old notes
     while (nextBeat < t + 0.2) { musicStep(Math.max(t, nextBeat), night); nextBeat += 0.52 + 0.18 * night; }
     if (t >= chirpAt) { chirpAt = t + rr(4, 11); if (night < 0.6) chirp(herdPos, 1, 0.55); }
@@ -435,8 +488,27 @@ export function createAudio(ctx, opts = {}) {
       prevDist = dist; prevMoveT = t;
     }
     const doppler = 120 / (120 + radial); // pitch up coming in, down going away
-    setParam(beds.whoosh.f.frequency, clamp((350 + speed * 24) * doppler, 120, 5000), t, 0.04);
-    setParam(beds.whoosh.g.gain, clamp(speed / 70, 0, 1) * 0.34, t, 0.04);
+    const kind = choice('arrowSfx', ARROW_SFX), k = clamp(speed / 70, 0, 1), F = beds.fly;
+    if (kind === 0) {
+      setParam(beds.whoosh.f.frequency, clamp((350 + speed * 24) * doppler, 120, 5000), t, 0.04);
+      setParam(beds.whoosh.g.gain, k * 0.34, t, 0.04);
+    } else if (kind === 1) { // vanes flutter in the air
+      setParam(F.airF.frequency, clamp((420 + k * 620) * doppler, 120, 3000), t, 0.05); setParam(F.airF.Q, 0.8, t, 0.05);
+      setParam(F.lfo.frequency, (14 + 16 * k) * doppler, t, 0.08); setParam(F.depth.gain, 0.48, t, 0.05);
+      setParam(F.air.gain, k * 0.55, t, 0.07);
+    } else if (kind === 2) { // low, round, slow swell
+      setParam(F.airF.frequency, clamp((300 + k * 380) * doppler, 120, 1500), t, 0.1); setParam(F.airF.Q, 0.45, t, 0.05);
+      setParam(F.lfo.frequency, 2.6, t, 0.1); setParam(F.depth.gain, 0.22, t, 0.05);
+      setParam(F.air.gain, k * 0.55, t, 0.18);
+    } else if (kind === 3) { // thin whistle over a little air
+      setParam(F.whisF.frequency, clamp((760 + k * 620) * doppler, 200, 4000), t, 0.05); setParam(F.whis.gain, k * 0.62, t, 0.09);
+      setParam(F.airF.frequency, 700, t, 0.05); setParam(F.airF.Q, 0.6, t, 0.05); setParam(F.depth.gain, 0, t, 0.05); setParam(F.air.gain, k * 0.14, t, 0.09);
+    } else { // two soft notes and falling sparks
+      F.humO.forEach((o, i) => setParam(o.frequency, hz(i ? 76 : 69) * (i ? 1.002 : 1) * (1 + (doppler - 1) * 0.12), t, 0.06));
+      setParam(F.hum.gain, k * 0.05, t, 0.12);
+      setParam(F.airF.frequency, 900, t, 0.05); setParam(F.airF.Q, 0.6, t, 0.05); setParam(F.depth.gain, 0, t, 0.05); setParam(F.air.gain, k * 0.1, t, 0.1);
+      if (t > sparkAt) { sparkAt = t + rr(0.1, 0.17); const v = voice(1, 0.9, 0.5, rr(-0.4, 0.4), 0.5); if (v) bell(v, PENTA[4 + ((rnd() * 7) | 0)] + 12, v.t, 0.075, 0.6); }
+    }
     moveT = t;
   }
 
@@ -489,7 +561,7 @@ export function createAudio(ctx, opts = {}) {
     const t = ac.currentTime;
     for (const v of voices) kill(v, t);
     voices.length = 0; ride = null; stats.voices = BEDS; moveT = -1;
-    beds?.whoosh.g.gain.setValueAtTime(0, t);
+    if (beds) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) g.gain.setValueAtTime(0, t);
   }
   function setMuted(m) {
     muted = !!m;

@@ -174,16 +174,21 @@ export function createTargets(ctx) {
   let arcWant = 0;
 
   const listCache = [[], []]; for (const s of spots) listCache[s.station].push(s);
+  const goalOut = { kind: 'target', id: null, pos: null, r: 1, left: 0 };
   const api = {
     group: grp,
-    activate(st) { if ((st ? 1 : 0) !== station) visits++; station = st ? 1 : 0; rnd = mulberry32((seed0 ^ 0x5a17) + visits * 7919); pend.length = 0; last = -1; for (const s of spots) { s.active = false; if (s.mode !== 1) s.mode = s.brk > 0 ? 2 : 0; } tUp = tw('targetsUp'); layout(); // first the two nearest (easy start), then seeded picks
+    activate(st) { if ((st ? 1 : 0) !== station) visits++; station = st ? 1 : 0; rnd = mulberry32((seed0 ^ 0x5a17) + visits * 7919); pend.length = 0; last = -1; for (const s of spots) { s.active = s.done = false; if (s.mode !== 1) s.mode = s.brk > 0 ? 2 : 0; } tUp = tw('targetsUp'); layout(); // the nearest ones first; seeded picks once every target here was hit
       const n = Math.min(Math.round(tUp), listCache[station].length); if (n > 0) light(listCache[station][0]); if (n > 1) light(listCache[station][1]); let guard = 0; while (upCount() < n && guard++ < 20) api.pickNext(true);
       beacons.forEach((B, i) => { B.active = i !== station; }); },
     reseed(n) { seed0 = n | 0; visits = 0; for (const s of spots) { s.brk = s.wave = s.mode = s.hx = s.hy = 0; } api.activate(station); for (const s of spots) s.act = s.active ? 1 : 0; },
     list: () => listCache[station], get: byId, get station() { return station; },
+    // What to shoot next: the closest target not hit yet on this visit, then the beacon. {kind, id, pos, r, left}
+    goal() { let g = null, left = 0; for (const s of listCache[station]) if (!s.done) { left++; if (s.active && !g) g = s; } // lists run near to far
+      goalOut.left = left; if (left) { if (!g) return null; goalOut.kind = 'target'; goalOut.id = g.id; goalOut.pos = g.pos; goalOut.r = g.r; } else { const B = beacons[1 - station]; goalOut.kind = 'beacon'; goalOut.id = 'beacon'; goalOut.pos = B.pos; goalOut.r = B.r || BR; } return goalOut; },
     pickNext(force) { // lights one free spot; returns its id or null (safe to call twice)
-      if (upCount() >= Math.round(tw('targetsUp'))) return null; let n = 0; const L = listCache[station]; for (const s of L) if (!s.active && s.id !== last && s.mode !== 1) n++; if (!n) return null; let k = Math.floor(rnd() * n); for (const s of L) if (!s.active && s.id !== last && s.mode !== 1 && k-- === 0) { light(s); return s.id; } return null; },
-    hit(id, pos, score) { const s = byId(id); if (!s || !s.active) return false; s.active = false; s.mode = 1; s.brk = 0; s.wave = 0.0001; s.delay = 0.10; s.score = score || 1; last = id;
+      if (upCount() >= Math.round(tw('targetsUp'))) return null; let n = 0; const L = listCache[station]; let open = false; for (const s of L) if (!s.done) { open = true; if (!s.active && s.mode !== 1) { light(s); return s.id; } } if (open) return null; // hit ones stay dark until the island is cleared
+      for (const s of L) if (!s.active && s.id !== last && s.mode !== 1) n++; if (!n) return null; let k = Math.floor(rnd() * n); for (const s of L) if (!s.active && s.id !== last && s.mode !== 1 && k-- === 0) { light(s); return s.id; } return null; },
+    hit(id, pos, score) { const s = byId(id); if (!s || !s.active) return false; s.active = false; s.done = true; s.mode = 1; s.brk = 0; s.wave = 0.0001; s.delay = 0.10; s.score = score || 1; last = id;
       a.crossVectors(up, s.normal).normalize(); b.crossVectors(s.normal, a); if (pos) c.copy(pos).sub(s.pos); else c.set(0, 0, 0); s.hx = c.dot(a) / s.r; s.hy = c.dot(b) / s.r; slots(true); pend.push(3); return true; },
     beacon: i => beacons[i],
     showArc(pts, power = 0) { if (!pts || pts.length < 2) { arcWant = 0; return; } arcWant = 1; const n = Math.min(ND, 30), M = pts.length - 1, ph = ((ctx.rt ?? ctx.time ?? 0) * 0.9) % 1, A = aP.array; // dots drift along the path
@@ -192,6 +197,7 @@ export function createTargets(ctx) {
     update(dt) {
       if (tw('targetR') !== tR) layout(); if (tw('targetsUp') !== tUp) { tUp = tw('targetsUp'); while (upCount() > Math.round(tUp)) { const s = spots.filter(x => x.active).pop(); s.active = false; } while (upCount() < Math.round(tUp) && api.pickNext()); }
       for (let i = pend.length - 1; i >= 0; i--) if ((pend[i] -= dt) <= 0) { pend.splice(i, 1); api.pickNext(); }
+      if (!pend.length && upCount() < Math.round(tUp)) api.pickNext(); // a disc that was still broken when its turn came
       slots();
       for (const s of spots) { const k = s.idx;
         if (s.wave > 0) { s.wave += dt; if (s.wave > 0.5) s.wave = 0; }

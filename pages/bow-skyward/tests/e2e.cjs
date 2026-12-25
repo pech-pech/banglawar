@@ -199,6 +199,20 @@ async function check(name, fn) {
     assert.deepStrictEqual((await targets()).map((t) => t.pos), before.map((t) => t.pos), 'a target moved');
   });
 
+  await check('goal: pointer and view go target by target, near to far, the beacon only after all nine', async () => {
+    await open('?tier=0&seed=1'); await toAim();
+    const seen = [];
+    for (let i = 0; i < 10; i++) {
+      await adv(240);
+      const g = await ev(() => { const c = window.__test.ctx, q = c.api.targets.goal(), v = q.pos.clone().project(c.camera); return { id: q.id, kind: q.kind, left: q.left, sx: v.x, text: document.querySelector('.sk-beacon').textContent, hidden: document.querySelector('.sk-beacon').hidden }; });
+      assert.ok(!g.hidden, 'pointer hidden'); assert.ok(Math.abs(g.sx) < 0.12, `goal ${g.id} not centred: ${g.sx}`);
+      assert.strictEqual(g.left, 9 - i); assert.strictEqual(g.kind, i < 9 ? 'target' : 'beacon'); assert.ok(g.text.startsWith(i < 9 ? 'Target' : 'Beacon'), g.text);
+      seen.push(g.id); if (i === 9) break;
+      assert.ok(await ev((id) => { const P = window.__test.ctx.api.play, a = P.solve(id), n = P.stats.hits, D = 180 / Math.PI; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); return P.stats.hits === n + 1; }, g.id), 'missed ' + g.id);
+    }
+    assert.strictEqual(new Set(seen).size, 10);
+  });
+
   await check('beacon: hit starts the ride and flips the station; a tap skips the next ride', async () => {
     await toAim(); assert.strictEqual((await snap()).station, 0);
     assert.ok(await fireAt('beacon'), 'no solution');
@@ -236,6 +250,7 @@ async function check(name, fn) {
 
   await check('report: Copy report is valid JSON with fps, tier, gpu, shots', async () => {
     await toAim(); assert.ok(await fireAt((await lit())[0])); await until("c.state === 'aim'", 600);
+    await ev(() => window.__test.run()); await page.waitForFunction(() => window.__test.ctx.stats.fps > 0, null, { timeout: 15000 }); // fps needs live frames
     await page.tap('.sk-gear'); await page.tap('#sk-report');
     const r = JSON.parse(await page.inputValue('#sk-out'));
     await page.tap('#sk-close');

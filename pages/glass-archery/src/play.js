@@ -1,0 +1,342 @@
+// Input, round flow, time. What an arrow does is decided whole by rules.planShot at release; this file only
+// plays that plan back in path order, so frame rate, slow motion and skipping can never change a result.
+import { BOW, AH, clamp } from './layout.js';
+import { makeStage, planShot, trace, at, standing, starsFor, dragAngle } from './rules.js';
+
+const LAG_MS = 60;                    // the shot uses the finger this long before lift, so lift jitter is ignored
+const PULL_PX = 130;                  // finger travel past the cancel zone for a full draw (look only, not speed)
+const MAX_FLIGHT_S = 5.5;
+const SLOW_BEFORE = 0.18, SLOW_AFTER = 0.9, SLOW_MAX = 1.6;   // sim s before the last break, real s after, real s cap before
+const DIP = 0.45, DIP_S = 0.25;
+const HOME_MIN = 0.12, HOME_MAX = 0.45;                       // real s from arrowend to the next aim
+const END_AFTER = 0.8, WIN_AFTER = 1.7;                       // real s: after arrowend, and after the last break
+const SKIP_SCALE = 3, SKIP_SPEED = 2, SKIP_REGROW = 0.35;
+
+export function createPlay(ctx) {
+  const V3 = ctx.focus.constructor;     // THREE.Vector3 without importing THREE, so node can load this file
+  const { bus, tw } = ctx;
+  const el = ctx.renderer.domElement;
+  const ui = () => ctx.api.ui, cam = () => ctx.api.cam;
+
+  const move = { pos: new V3(), dir: new V3(), s: 0, mult: 1 };
+  const drawEv = { pull: 0 }, spot = {};
+  const session = { fired: 0, breaks: 0, bestMult: 1, bestArrow: 0, rounds: 0, wins: 0, shots: [] };
+
+  let drag = null, pointer = null, dirty = false;
+  let arrows = 0, score = 0, fired = 0, best = 0;
+  let plan = null, nextEv = 0;
+  let growing = 0, growReal = 0, skipping = false;   // regrow time left
+  let homing = -1, ending = -1;                      // real s since arrowend, -1 = off
+  let win = false, sinceLast = -1, slowFor = 0, dip = 0, lastRt = ctx.rt || 0;
+  let stageR = 0, stageB = 0, seenR = 0, seenB = 0, restFor = 0, wasArrows = 0;
+
+  const ruleOpts = () => ({ bounces: tw('bounces'), flightLen: tw('flightLen'), bounceMult: tw('bounceMult'), hitMult: tw('hitMult') });
+  const arrowsNow = () => Math.max(1, Math.round(tw('arrows')));
+
+  function setState(s) {
+    if (ctx.state === s) return;
+    ctx.state = s;
+    bus.emit('state', { s });
+  }
+  function hud() { ui()?.setHud?.({ arrows, score, discs: ctx.stage.discs }); ctx.api.bow?.setSpare?.(arrows); }
+
+  // ---- rounds ----
+  function build(seed) {
+    dropDrag();
+    endFlight();
+    ctx.timeScale = 1;
+    stageR = tw('discR'); stageB = tw('blockers');
+    ctx.seed = seed >>> 0;
+    ctx.stage = makeStage(ctx.seed, { discR: stageR, blockers: stageB });
+    arrows = wasArrows = arrowsNow();
+    score = 0; fired = 0; win = false; sinceLast = -1; dip = 0;
+    homing = ending = -1; skipping = false;
+    growing = tw('regrow'); growReal = 0;
+    bus.emit('stage', { seed: ctx.seed });
+    hud();
+  }
+  function parseSeed(v) {
+    if (v == null || v === '') {
+      let n = ctx.seed;
+      while (n === ctx.seed) n = 1 + Math.floor(Math.random() * 999983);
+      return n;
+    }
+    const n = Number(v);
+    if (Number.isFinite(n)) return Math.floor(Math.abs(n)) >>> 0;
+    let h = 2166136261;
+    for (const c of String(v)) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+    return h >>> 0;
+  }
+  function newStage(seed) {
+    build(parseSeed(seed));
+    setState('regrow');
+    return ctx.seed;
+  }
+  function toMenu() {
+    dropDrag();
+    /* a round left half way is closed: arrow gone, time normal */
+    endFlight();
+    homing = ending = -1; skipping = false;
+    ctx.timeScale = 1;
+    setState('menu');
+  }
+  function toAim() {
+    if (ctx.state === 'aim' || ctx.state === 'regrow' || ctx.state === 'flight') return;
+    if (standing(ctx.stage) === 0 || arrows <= 0) { newStage(); return; }
+    setState(growing > 0 ? 'regrow' : 'aim');
+  }
+  function grown() {
+    growing = 0; skipping = false;
+    ctx.timeScale = 1;
+    bus.emit('ready', {});
+    if (ctx.state === 'regrow') setState('aim');
+  }
+
+  // ---- drag ----
+  const toYard = (dx, dy) => {
+    const v = cam()?.screenToYard?.(dx, dy);
+    if (!v) return null;
+    if (Array.isArray(v)) return { x: v[0], z: v[1] };
+    return typeof v === 'number' ? { x: Math.cos(v), z: Math.sin(v) } : v;
+  };
+  const angleOf = (x, y) => dragAngle(drag.sx, drag.sy, x, y, tw('pullMin'), toYard);
+  const pullOf = () => clamp((Math.hypot(drag.sx - drag.x, drag.sy - drag.y) - tw('pullMin')) / PULL_PX, 0, 1);
+  const canAim = () => ctx.state === 'aim' && arrows > 0 && standing(ctx.stage) > 0;
+
+  function sample(e) {
+    const h = drag.hist, list = e.getCoalescedEvents?.();
+    if (list?.length) for (const c of list) h.push({ t: c.timeStamp, x: c.clientX, y: c.clientY });
+    else h.push({ t: e.timeStamp, x: e.clientX, y: e.clientY });
+    /* keep one sample older than the lag */
+    let k = 0;
+    while (k + 1 < h.length && h[k + 1].t <= e.timeStamp - LAG_MS) k++;
+    if (k) h.splice(0, k);
+    drag.x = e.clientX; drag.y = e.clientY;
+    drag.far = Math.max(drag.far, Math.hypot(drag.x - drag.sx, drag.y - drag.sy));
+    dirty = true;
+  }
+  function refreshAim() {
+    dirty = false;
+    const angle = drag ? angleOf(drag.x, drag.y) : null;
+    ui()?.drag?.(drag ? { sx: drag.sx, sy: drag.sy, x: drag.x, y: drag.y, ok: angle !== null } : null);
+    if (angle === null || !canAim()) { ctx.aim = null; return; }
+    if (!ctx.aim) ctx.aim = { angle, pull: 0, path: null };
+    ctx.aim.angle = angle;
+    ctx.aim.pull = pullOf();
+    ctx.aim.path = trace(BOW.x, BOW.z, angle, Math.min(1, tw('bounces')), tw('aimLen'), ctx.stage.blocks);
+  }
+  function dropDrag(tell = true) {
+    if (pointer !== null) { try { el.releasePointerCapture?.(pointer); } catch (_) { /* already gone */ } }
+    pointer = null;
+    if (!drag) return;
+    const wasFar = drag.far > 12;
+    drag = null;
+    ctx.aim = null;
+    ui()?.drag?.(null);
+    if (tell && wasFar) bus.emit('cancel', {});
+  }
+
+  function onDown(e) {
+    if (pointer !== null || e.button > 0 || ctx.state === 'menu' || ctx.state === 'end') return;
+    e.preventDefault?.();
+    pointer = e.pointerId;
+    try { el.setPointerCapture?.(e.pointerId); } catch (_) { /* synthetic event */ }
+    drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, hist: [], far: 0 };
+    dirty = true;
+  }
+  function onMove(e) {
+    if (!drag || e.pointerId !== pointer) return;
+    sample(e);
+    if (e.cancelable) e.preventDefault?.();
+  }
+  function onUp(e) {
+    if (!drag || e.pointerId !== pointer) return;
+    drag.x = e.clientX; drag.y = e.clientY;
+    drag.far = Math.max(drag.far, Math.hypot(drag.x - drag.sx, drag.y - drag.sy));
+    const far = drag.far, pull = pullOf();
+    let angle = angleOf(drag.x, drag.y);
+    if (angle !== null) {
+      for (let i = drag.hist.length - 1; i >= 0; i--) {
+        const h = drag.hist[i];
+        if (h.t > e.timeStamp - LAG_MS) continue;
+        const before = angleOf(h.x, h.y);
+        if (before !== null) angle = before;
+        break;
+      }
+    }
+    const ready = homing >= 0 || canAim();
+    const fire = angle !== null && ready;
+    dropDrag(!fire);
+    if (fire) shoot(angle, pull);
+    else if (!ready && far < 12) skip();
+  }
+  function onCancel(e) { if (e.pointerId === pointer) { pointer = null; dropDrag(); } }
+
+  // ---- shots ----
+  /** Fires now. pull is look only. Between arrows it does not wait for the camera. */
+  function shoot(angle, pull = 1) {
+    if (!Number.isFinite(angle)) return false;
+    if (ctx.state === 'regrow') grown();
+    if (homing >= 0) nextArrow();
+    if (!canAim()) return false;
+    dropDrag(false);
+    plan = planShot(ctx.stage, angle, ruleOpts());
+    nextEv = 0; sinceLast = -1; slowFor = 0; dip = 0; skipping = false;
+    arrows--; fired++; session.fired++;
+    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: Math.max(tw('speed'), plan.path.len / MAX_FLIGHT_S), mult: 1, lastAt: plan.lastAt };
+    pose(0);
+    setState('flight');
+    bus.emit('release', { angle, pull });
+    hud();
+    return true;
+  }
+  function pose(s) {
+    at(plan.path, s, spot);
+    move.pos.set(spot.x, AH, spot.z);
+    move.dir.set(spot.dx, 0, spot.dz);
+    move.s = s; move.mult = ctx.flight.mult;
+  }
+  function play(e) {
+    const f = ctx.flight;
+    f.s = e.at;
+    if (e.type === 'bounce') {
+      const b = e.bounce;
+      f.mult = e.mult;
+      bus.emit('bounce', { pos: new V3(b.x, AH, b.z), n: new V3(b.nx, 0, b.nz), mult: e.mult, kind: b.kind, block: b.block, wall: b.wall, idx: b.idx });
+      return;
+    }
+    const g = plan.path.segs[e.seg], k = e.at - g.s0;
+    const pos = new V3(g.x + g.dx * k, AH, g.z + g.dz * k);
+    ctx.stage.discs[e.disc].up = false;
+    f.mult = e.mult + tw('hitMult');
+    score += e.pts;
+    session.breaks++;
+    session.bestMult = Math.max(session.bestMult, e.mult);
+    if (e.last) sinceLast = 0; else dip = DIP_S;
+    bus.emit('break', { disc: e.disc, pos, dir: new V3(g.dx, 0, g.dz), ring: e.ring, mult: e.mult, pts: e.pts, last: e.last, knocks: e.knocks });
+    ui()?.pop?.(e.mult === 1 ? '+' + e.pts : e.ring + ' × ' + e.mult + ' = ' + e.pts, pos, e.last || e.mult >= 3);
+    hud();
+  }
+  function fly(dt) {
+    const f = ctx.flight;
+    const to = Math.min(plan.path.len, f.s + f.speed * (skipping ? SKIP_SPEED : 1) * dt), end = to >= plan.path.len - 1e-6;
+    while (nextEv < plan.events.length && (end || plan.events[nextEv].at <= to)) {
+      play(plan.events[nextEv++]);
+      if (ctx.flight !== f) return;      // a listener started a new round
+    }
+    f.s = to;
+    pose(to);
+    bus.emit('arrowmove', move);
+    if (!end || ctx.flight !== f) return;
+    const p = plan, log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: p.pts, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left };
+    session.shots.push(log);
+    if (session.shots.length > 40) session.shots.shift();
+    session.bestArrow = Math.max(session.bestArrow, p.pts);
+    bus.emit('arrowend', { pos: move.pos.clone?.() ?? new V3(spot.x, AH, spot.z), dir: move.dir.clone?.() ?? new V3(spot.dx, 0, spot.dz) });
+    if (ctx.flight !== f) return;
+    ctx.flight = null; plan = null;
+    if (p.left === 0 || arrows <= 0) { win = p.left === 0; ending = 0; } else { homing = 0; skipping = false; }
+    bus.emit('shotdone', { pts: p.pts, bounces: p.path.bounces.length, hits: p.hits.length });
+  }
+  function endFlight() { ctx.flight = null; plan = null; nextEv = 0; skipping = false; sinceLast = -1; }
+
+  function nextArrow() {
+    homing = -1;
+    ctx.timeScale = 1;
+    setState('aim');
+    dirty = true;                         // a finger already down starts aiming here
+  }
+  function finish() {
+    ending = -1; skipping = false;
+    ctx.timeScale = 1;
+    const spare = win ? arrows : 0, spareBonus = spare * tw('spareBonus'), stars = starsFor(win, spare);
+    score += spareBonus;
+    session.rounds++;
+    if (win) session.wins++;
+    const store = ui()?.save, old = Math.max(best, Number(store?.get?.('best', 0)) || 0);
+    const isBest = score > old;
+    best = Math.max(old, score);
+    if (isBest) store?.set?.('best', best);
+    dropDrag(false);
+    hud();
+    /* data first, so the card is right the moment the state changes */
+    bus.emit('end', { win, stars, score, best, isBest, spare, spareBonus, left: standing(ctx.stage), seed: ctx.seed });
+    setState('end');
+  }
+
+  /** Fast-forward the flight, the last shatter or the regrow. Same results, less waiting. */
+  function skip() {
+    if (ctx.state === 'regrow' || ctx.flight || ending >= 0) { skipping = true; growReal = 0; return true; }
+    if (homing >= 0) { nextArrow(); return true; }
+    return false;
+  }
+
+  // ---- time ----
+  function pace(real) {
+    const f = ctx.flight;
+    if (dip > 0) dip -= real;
+    if (sinceLast >= 0) sinceLast += real;
+    if (skipping) return ctx.reduced ? 1 : SKIP_SCALE;
+    if (ctx.reduced) return 1;
+    if (sinceLast >= 0) return sinceLast < SLOW_AFTER ? tw('slowmo') : 1;
+    if (f && f.lastAt >= 0 && f.s >= f.lastAt - SLOW_BEFORE * f.speed) {
+      slowFor += real;
+      return slowFor < SLOW_MAX ? tw('slowmo') : 1;
+    }
+    return dip > 0 ? DIP : 1;
+  }
+
+  /* A changed disc size or blocker count rebuilds the same seed once the slider rests. */
+  function watchTweaks(real) {
+    if (wasArrows !== arrowsNow() && fired === 0) { arrows = wasArrows = arrowsNow(); hud(); }
+    const r = tw('discR'), b = tw('blockers');
+    if (r === stageR && b === stageB) { restFor = 0; return; }
+    if (r !== seenR || b !== seenB) { seenR = r; seenB = b; restFor = 0; }
+    restFor += real;
+    if (restFor > 0.4 && !drag) { restFor = 0; newStage(ctx.seed); }
+  }
+
+  function update(dt) {
+    const real = clamp((ctx.rt || 0) - lastRt, 0, 0.25) || (ctx.rt === undefined ? dt : 0);
+    lastRt = ctx.rt || 0;
+    if (growing > 0) {
+      growing -= dt; growReal += real;
+      if (growing <= 0 || (skipping && growReal >= SKIP_REGROW)) grown();
+      else ctx.timeScale = pace(real);
+    } else if (ctx.flight) {
+      fly(dt);
+      if (ctx.flight || ending >= 0) ctx.timeScale = pace(real);
+      else if (homing >= 0) ctx.timeScale = 1;
+    } else if (ending >= 0) {
+      ending += real;
+      ctx.timeScale = pace(real);
+      if (ending >= (skipping ? 0.3 : END_AFTER) && (!win || skipping || sinceLast >= WIN_AFTER)) finish();
+    } else if (homing >= 0) {
+      homing += real;
+      if (homing >= HOME_MAX || (homing >= HOME_MIN && cam()?.isHome?.() === true)) nextArrow();
+    } else if (ctx.state === 'aim') watchTweaks(real);
+    if (dirty) refreshAim();
+    if (ctx.aim) { drawEv.pull = ctx.aim.pull; bus.emit('draw', drawEv); }
+  }
+
+  el.style.touchAction = 'none';
+  el.addEventListener('pointerdown', onDown);
+  el.addEventListener('pointermove', onMove);
+  el.addEventListener('pointerup', onUp);
+  el.addEventListener('pointercancel', onCancel);
+  el.addEventListener('lostpointercapture', onCancel);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => { if (document.hidden) dropDrag(); });
+  }
+
+  if (!ctx.state) ctx.state = 'menu';
+  ctx.flight = ctx.aim = null;
+  build(ctx.seed == null ? parseSeed() : ctx.seed);
+
+  return {
+    update, setTier() {}, newStage, retry: () => newStage(ctx.seed), shoot, skip, toMenu, toAim, cancelDrag: dropDrag, session,
+    get arrows() { return arrows; }, get score() { return score; }, get spare() { return arrows; }, get dragging() { return !!drag; },
+  };
+}
+export default createPlay;
