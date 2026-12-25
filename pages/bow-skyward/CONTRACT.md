@@ -1,7 +1,7 @@
 # Skyward: 3D bow showcase. CONTRACT (slice 1: 2 islands, 3 dinos)
 
 ## M's words and picks (this is the spec, outranks everything below)
-"Use this concept and make a visually spectacular game that highlights your (opus 5.6) game making abilities. It should be a showcase of technical possibilities. Browser based game only. Playable on the phone. Full 3d." + "Add dinosaurs in the game."
+"Use this concept and make a visually spectacular game that highlights your game making abilities. It should be a showcase of technical possibilities. Browser based game only. Playable on the phone. Full 3d." + "Add dinosaurs in the game."
 Must-haves: 1 bow and arrow, drag and pull. 2 arc + wind, STILL ring targets. 3 visually spectacular technical showcase. 4 browser only, playable on phone. 5 full 3D. 6 dinosaurs.
 Picks: floating sky islands (sea of clouds, waterfalls, sunset to night, visible wind). Camera behind archer, then follows arrow, slow motion on good hits. Free shooting showpiece: no fail, no run, no quota, no perks. Travel = ride your arrow: hit the other island's beacon and fly there; drag and pull is the only control. Auto quality: smooth 60 first, then pretty; Max can be forced. Dinos: alive and react to your shots, never shot at; stylised smooth sculpted shapes, painted colours, skin markings that glow at dusk; all made in code. This slice: long-neck, flyer, small herd.
 Out: score quota, run end, perks (M's free-shooting pick), more islands and dinos (next slice after M's look check).
