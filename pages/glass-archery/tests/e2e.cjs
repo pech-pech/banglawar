@@ -1,0 +1,552 @@
+// Glass Archery end-to-end checks (CONTRACT section T). One PASS/FAIL line per check, exit 1 on any FAIL.
+//   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--only name]
+// Software GL is slow and shared: take a GL slot around the whole run, e.g.
+//   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e.cjs
+// Names: files boot states drag cancel flight end determinism tweaks preset report reduced tier2 offline
+// Game time is driven with __test.step(n) (60 Hz frames), so results do not depend on frame rate.
+'use strict';
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const http = require('http');
+const { execFileSync } = require('child_process');
+
+const GAME = path.resolve(__dirname, '..');
+const PAGES = path.resolve(GAME, '..');
+const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'tweaks', 'preset', 'report', 'reduced', 'tier2', 'offline'];
+const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
+const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
+const VIEW = { width: 475, height: 638 };
+const SEED = 7, BUDGET_MS = 235000, T0 = Date.now();
+
+const oi = process.argv.indexOf('--only');
+const ONLY = oi > 0 ? process.argv[oi + 1] : null;
+if (ONLY !== null && !NAMES.includes(ONLY)) { console.log(`FAIL args :: unknown --only "${ONLY}", use one of: ${NAMES.join(' ')}`); process.exit(1); }
+
+let passed = 0, failed = 0;
+function ok(cond, name, extra) {
+  if (cond) { passed++; console.log('PASS ' + name); }
+  else { failed++; console.log('FAIL ' + name + (extra !== undefined && extra !== '' ? ' :: ' + String(extra).slice(0, 400) : '')); }
+  return !!cond;
+}
+function done() {
+  console.log(`${passed} passed, ${failed} failed, ${((Date.now() - T0) / 1000).toFixed(0)} s`);
+  process.exit(failed ? 1 : 0);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- static server on a copy of pages/ (stamped as deployed, so version.json exists) ----------
+function makeSite() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'glass-e2e-'));
+  for (const d of ['_shared', 'glass-archery']) if (fs.existsSync(path.join(PAGES, d))) fs.cpSync(path.join(PAGES, d), path.join(dir, d), { recursive: true });
+  const stamp = path.join(PAGES, '..', 'tools', 'stamp_build.py');
+  try { execFileSync('python3', ['-I', stamp, dir], { stdio: 'ignore' }); } catch (e) { console.log('note: stamp_build.py not run, serving unstamped files'); }
+  return dir;
+}
+const MIME = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
+function serve(root) {
+  const missing = [];
+  const server = http.createServer((q, r) => {
+    let p = decodeURIComponent(q.url.split('?')[0]);
+    if (p.endsWith('/')) p += 'index.html';
+    const f = path.join(root, p);
+    fs.readFile(f.startsWith(root) ? f : '', (e, body) => {
+      if (e) { if (!p.endsWith('favicon.ico')) missing.push(p); r.writeHead(404); return r.end(); }
+      r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
+      r.end(body);
+    });
+  });
+  return new Promise((res) => server.listen(0, '127.0.0.1', () => res({ server, missing, port: server.address().port })));
+}
+
+// ---------- page helpers ----------
+let page, context, base;
+const errors = [];
+function watch(ctxt) {
+  ctxt.on('console', (m) => { if (m.type() === 'error' && !/favicon\.ico/.test((m.location() || {}).url || '')) errors.push(m.text() + ' @ ' + ((m.location() || {}).url || '')); });
+  ctxt.on('page', (p) => p.on('pageerror', (e) => errors.push('pageerror: ' + (e.message || e))));
+}
+const limit = (p, ms, what) => {
+  let t;
+  return Promise.race([p, new Promise((_, rej) => { t = setTimeout(() => rej(new Error('timeout: ' + what)), ms); })]).finally(() => clearTimeout(t));
+};
+async function hook() {
+  await page.evaluate(() => {
+    if (window.__ev) return;
+    window.__ev = [];
+    const c = window.__test.ctx;
+    const r = (v) => Math.round(v * 100) / 100;
+    for (const n of ['stage', 'ready', 'cancel', 'release', 'bounce', 'break', 'shotdone', 'end']) {
+      c.bus.on(n, (d = {}) => {
+        const o = { n };
+        for (const k of ['seed', 'angle', 'pull', 'kind', 'mult', 'disc', 'ring', 'pts', 'last', 'knocks', 'bounces', 'hits', 'win', 'stars', 'score', 'idx', 'wall', 'block']) {
+          if (d[k] !== undefined && typeof d[k] !== 'object') o[k] = d[k];
+        }
+        if (d.pos) o.pos = [r(d.pos.x), r(d.pos.z)];
+        window.__ev.push(o);
+      });
+    }
+  });
+}
+async function load(query = 'tier=0&seed=' + SEED, ms = 60000) {
+  await page.goto(base + '?' + query, { timeout: ms });
+  await page.waitForFunction(() => window.__test && window.__test.ready, null, { timeout: ms, polling: 100 });
+  await hook();
+}
+const S = () => page.evaluate(() => {
+  const c = window.__test.ctx, st = c.stage || {};
+  return {
+    state: c.state, seed: st.seed !== undefined ? st.seed : c.seed, R: st.R,
+    discs: (st.discs || []).map((d) => ({ x: d.x, z: d.z, up: d.up })),
+    blocks: (st.blocks || []).map((b) => ({ x: b.x, z: b.z, w: b.w, h: b.h })),
+    flight: !!c.flight, timeScale: c.timeScale, reduced: !!c.reduced, aim: c.aim ? c.aim.angle : null,
+  };
+});
+const layout = (s) => JSON.stringify([s.discs.map((d) => [d.x.toFixed(3), d.z.toFixed(3)]), s.blocks.map((b) => [b.x, b.z, b.w, b.h].map((v) => v.toFixed(3)))]);
+const step = (n) => limit(page.evaluate(async (n) => {
+  if (window.__test.step) await window.__test.step(n);
+  else await new Promise((r) => setTimeout(r, n * 17));
+}, n), 40000, 'step(' + n + ')');
+const goto = (name) => limit(page.evaluate(async (n) => { await window.__test.goto(n); }, name), 60000, 'goto ' + name);
+const events = (name) => page.evaluate((n) => window.__ev.filter((e) => !n || e.n === n), name || null);
+const clearEvents = () => page.evaluate(() => { window.__ev.length = 0; });
+
+async function until(pred, chunk = 12, tries = 120) {
+  let s = await S();
+  for (let i = 0; i < tries && !pred(s); i++) { await step(chunk); s = await S(); }
+  return s;
+}
+/** New stage from a seed, ready to aim, loop frozen. */
+async function fresh(seed = SEED) {
+  await goto('aim');
+  await page.evaluate((seed) => {
+    const t = window.__test, p = t.ctx.api.play;
+    if (p && p.newStage) p.newStage(seed); else t.seed(seed);
+  }, seed);
+  await step(2);
+  const s = await until((s) => s.state === 'aim' && !s.flight, 30, 30);
+  await clearEvents();
+  if (s.state !== 'aim') throw new Error('no aim state after newStage, state=' + s.state);
+  return s;
+}
+/** Shoot through play's test API, run the flight to its end. */
+async function shoot(angle, onSample) {
+  await clearEvents();
+  await page.evaluate((a) => window.__test.ctx.api.play.shoot(a), angle);
+  await step(2);
+  return finishShot(onSample);
+}
+async function finishShot(onSample) {
+  let s = await S();
+  for (let i = 0; i < 300; i++) {
+    if (onSample) onSample(s);
+    const over = !s.flight && (s.state === 'aim' || s.state === 'end') && (await events('shotdone')).length > 0;
+    if (over) return s;
+    await step(onSample ? 4 : 12);
+    s = await S();
+  }
+  throw new Error('shot never finished, state=' + s.state + ' flight=' + s.flight);
+}
+
+// Rough node-side ray sim, only used to pick useful angles; assertions use the game's own events.
+function sim(stage, angle, bounces = 2, len = 2.2 * 13) {
+  let x = 0, z = 5.33, dx = Math.cos(angle), dz = Math.sin(angle), left = len, nb = 0;
+  const hit = new Set();
+  while (left > 0.001) {
+    let t = left, n = null;
+    const test = (tt, nx, nz) => { if (tt > 1e-4 && tt < t) { t = tt; n = [nx, nz]; } };
+    if (dx > 0) test((5 - x) / dx, 1, 0); if (dx < 0) test((-5 - x) / dx, 1, 0);
+    if (dz > 0) test((6.5 - z) / dz, 0, 1); if (dz < 0) test((-6.5 - z) / dz, 0, 1);
+    for (const b of stage.blocks) {
+      for (const [face, nx] of [[b.x, 1], [b.x + b.w, -1]]) {
+        if (dx * nx > 0) { const tt = (face - x) / dx, cz = z + dz * tt; if (cz >= b.z && cz <= b.z + b.h) test(tt, 1, 0); }
+      }
+      for (const [face, nz] of [[b.z, 1], [b.z + b.h, -1]]) {
+        if (dz * nz > 0) { const tt = (face - z) / dz, cx = x + dx * tt; if (cx >= b.x && cx <= b.x + b.w) test(tt, 0, 1); }
+      }
+    }
+    stage.discs.forEach((d, i) => {
+      if (!d.up) return;
+      const k = Math.max(0, Math.min(t, (d.x - x) * dx + (d.z - z) * dz));
+      if (Math.hypot(x + dx * k - d.x, z + dz * k - d.z) < stage.R * 0.85) hit.add(i);
+    });
+    x += dx * t; z += dz * t; left -= t;
+    if (!n || nb >= bounces) break;
+    nb++; if (n[0]) dx = -dx; if (n[1]) dz = -dz;
+  }
+  return { hits: hit.size, bounces: nb };
+}
+function pick(stage, score) {
+  let best = -Math.PI / 2, val = -Infinity;
+  for (let i = 0; i <= 720; i++) {
+    const a = -Math.PI + 0.08 + (Math.PI - 0.16) * (i / 720), v = score(sim(stage, a), a);
+    if (v > val) { val = v; best = a; }
+  }
+  return best;
+}
+const bestAngle = (s) => pick(s, (r) => r.hits * 10 - r.bounces);
+const missAngle = (s) => pick(s, (r, a) => -r.hits * 10 - Math.abs(a + Math.PI / 2) * 0.01);
+/** Shoot until the end card. Returns every bus event of the run and the lowest timeScale seen. */
+async function playOut(angleFor) {
+  const all = [];
+  let minScale = 1, shots = 0, s = await S();
+  while (s.state !== 'end' && shots < 10) {
+    s = await shoot(angleFor(s), (x) => { minScale = Math.min(minScale, x.timeScale); });
+    shots++;
+    if (s.state === 'aim') { await step(6); s = await S(); }
+    all.push(...await events());
+  }
+  return { all, shots, minScale, s };
+}
+
+// ---------- real pointer drag ----------
+const START = { x: 238, y: 470 };
+async function drag(screenAngle, dist) {
+  const x = START.x - dist * Math.cos(screenAngle), y = START.y - dist * Math.sin(screenAngle);
+  await page.mouse.move(START.x, START.y);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 6 });
+  await step(2);
+  await sleep(150); // play takes the angle from about 60 ms before the lift
+  const during = await S();
+  await page.mouse.up();
+  await step(2);
+  return { during, dx: START.x - x, dy: START.y - y };
+}
+
+// ---------- DOM helpers (ui.js markup is not fixed by the contract: find things by their words) ----------
+const button = (re) => page.locator('#ui button, #ui [role="button"], #ui summary, #ui label, #ui a').filter({ hasText: re }).filter({ visible: true }).first();
+async function click(re) {
+  const b = button(re);
+  if (!(await b.count())) throw new Error('no visible button ' + re);
+  await b.click({ timeout: 8000 });
+}
+const devShown = () => page.locator('#ui').getByText('DEV', { exact: true }).filter({ visible: true }).count();
+async function openSettings() {
+  await goto('settings');
+  if (!(await tweakInput('speed'))) { const t = button(/tweak/i); if (await t.count()) await t.click({ timeout: 8000 }); }
+}
+async function tweakInput(key) {
+  const loc = page.locator(`#ui [data-tw="${key}"], #ui [data-key="${key}"], #ui [data-tweak="${key}"], #ui #tw-${key}, #ui [name="${key}"], #ui [name="tw-${key}"]`)
+    .locator('xpath=descendant-or-self::input').first();
+  return (await loc.count()) ? loc : null;
+}
+async function setTweak(key, value) {
+  const inp = await tweakInput(key);
+  if (!inp) throw new Error(`no tweak input for "${key}" (expected data-tw / data-key / id tw-${key})`);
+  await inp.evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }, String(value));
+}
+const tw = (k) => page.evaluate((k) => window.__test.ctx.tw(k), k);
+async function copied(label) {
+  await page.evaluate(() => navigator.clipboard.writeText('').catch(() => {}));
+  await click(label);
+  for (let i = 0; i < 20; i++) {
+    const t = await page.evaluate(async () => {
+      let c = ''; try { c = await navigator.clipboard.readText(); } catch (e) { /* fall back to a textarea */ }
+      if (c) return c;
+      const a = [...document.querySelectorAll('#ui textarea')].find((x) => x.offsetParent && x.value);
+      return a ? a.value : '';
+    });
+    if (t) return t;
+    await sleep(100);
+  }
+  return '';
+}
+/** Screenshot of the 3D canvas alone (ui hidden) -> luminance spread and colour count. */
+async function pixels() {
+  await page.evaluate(() => { const u = document.getElementById('ui'); if (u) u.style.visibility = 'hidden'; });
+  const b64 = (await page.screenshot({ timeout: 30000 })).toString('base64');
+  return page.evaluate(async (b64) => {
+    const u = document.getElementById('ui'); if (u) u.style.visibility = '';
+    const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode();
+    const c = document.createElement('canvas'); c.width = 96; c.height = 128;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, 96, 128);
+    const d = g.getImageData(0, 0, 96, 128).data, cols = new Set();
+    let sum = 0, sq = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; sum += l; sq += l * l;
+      cols.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
+    }
+    const n = d.length / 4, mean = sum / n;
+    return { mean: Math.round(mean), sd: Math.round(Math.sqrt(Math.max(0, sq / n - mean * mean))), colours: cols.size };
+  }, b64);
+}
+const pipSnapshot = () => page.evaluate(() => {
+  let els = [...document.querySelectorAll('#ui [data-pip], #ui [class*="pip" i], #ui [id*="pip" i]')];
+  els = els.filter((e) => !els.some((o) => o !== e && e.contains(o)));
+  if (els.length === 1 && els[0].children.length === 4) els = [...els[0].children];
+  return els.map((e) => e.outerHTML + '|' + getComputedStyle(e).opacity + getComputedStyle(e).backgroundColor);
+});
+
+// ---------- checks ----------
+const checks = {
+  async boot() {
+    ok(await page.evaluate(() => window.__test.ready === true || !!window.__test.ready), 'boot: __test.ready');
+    const have = await page.evaluate(() => Object.keys((window.__test.ctx || {}).api || {}).filter((k) => window.__test.ctx.api[k]));
+    for (const m of MODULES) ok(have.includes(m), `boot: module ${m} loaded`, `ctx.api.${m} is missing (src/${m}.js absent or broken)`);
+    await step(10);
+    await sleep(300);
+    ok(errors.length === 0, 'boot: zero console errors', errors.slice(0, 4).join(' ; '));
+  },
+
+  async states() {
+    const listed = await page.evaluate(() => window.__test.states());
+    ok(STATES.every((s) => listed.includes(s)), 'states: __test.states lists all nine', JSON.stringify(listed));
+    for (const name of STATES) {
+      try {
+        await goto(name);
+        const p = await pixels();
+        ok(p.sd > 6 && p.colours > 24, `states: ${name} renders non-blank`, JSON.stringify(p));
+      } catch (e) { ok(false, `states: ${name} renders non-blank`, e.message.split('\n')[0]); }
+    }
+  },
+
+  async drag() {
+    await fresh();
+    const want = -Math.PI / 2 - 0.45;
+    const r = await drag(want, 100);
+    const rel = (await events('release'))[0];
+    if (!ok(rel, 'drag: real pointer drag releases an arrow', 'no release event; is something covering the canvas?')) return;
+    const info = await page.evaluate(([dx, dy]) => {
+      const c = window.__test.ctx, v = c.api.cam && c.api.cam.screenToYard ? c.api.cam.screenToYard(dx, dy) : null;
+      let a = null;
+      if (typeof v === 'number') a = v;
+      else if (Array.isArray(v)) a = Math.atan2(v[1], v[0]);
+      else if (v) a = Math.atan2(v.z !== undefined ? v.z : v.y, v.x);
+      const g = c.flight && c.flight.path && c.flight.path.segs && c.flight.path.segs[0];
+      return { cam: a, path: g ? Math.atan2(g.dz, g.dx) : null };
+    }, [r.dx, r.dy]);
+    const near = (a, b) => a !== null && Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 0.03;
+    ok(r.during.aim !== null && near(r.during.aim, rel.angle), 'drag: aim angle while pulling = released angle', `aim ${r.during.aim} release ${rel.angle}`);
+    ok(near(info.cam !== null ? info.cam : Math.atan2(r.dy, r.dx), rel.angle), 'drag: angle matches the drag direction (cam.screenToYard)', `expected ${info.cam} got ${rel.angle}`);
+    ok(near(info.path, rel.angle), 'drag: flight path leaves at the reported angle', `path ${info.path} release ${rel.angle}`);
+    await finishShot();
+  },
+
+  async cancel() {
+    await fresh();
+    await drag(-Math.PI / 2, 18);
+    const s = await S();
+    ok((await events('release')).length === 0 && !s.flight && s.state === 'aim', 'cancel: short pull does not shoot', `state ${s.state}, events ${JSON.stringify(await events())}`);
+  },
+
+  async flight() {
+    const s = await fresh();
+    const angle = pick(s, (r) => (r.hits && r.bounces ? 100 : 0) + r.hits * 10);
+    await step(2);
+    const before = await pipSnapshot();
+    await shoot(angle);
+    await step(20);
+    const ev = await events(), bounces = ev.filter((e) => e.n === 'bounce'), breaks = ev.filter((e) => e.n === 'break');
+    ok(bounces.length > 0, 'flight: bounce events fire', 'none at angle ' + angle.toFixed(3));
+    if (!ok(breaks.length > 0, 'flight: break events fire', 'none at angle ' + angle.toFixed(3))) return;
+    let nb = 0, nh = 0; const wrong = [];
+    for (const e of ev) {
+      if (e.n === 'bounce') nb++;
+      if (e.n === 'break') {
+        const mult = 1 + nb + nh; nh++;
+        if (e.pts !== e.ring * e.mult || e.mult !== mult || !(e.ring >= 1 && e.ring <= 10)) wrong.push(`ring ${e.ring} mult ${e.mult} (want ${mult}) pts ${e.pts}`);
+      }
+    }
+    ok(!wrong.length, 'flight: score = ring x multiplier', wrong.join('; '));
+    const total = breaks.reduce((n, e) => n + e.pts, 0), sd = ev.find((e) => e.n === 'shotdone');
+    ok(sd && sd.pts === total, 'flight: shotdone points = sum of breaks', `shotdone ${sd && sd.pts} breaks ${total}`);
+    const after = await S();
+    ok(after.discs.filter((d) => !d.up).length === breaks.length, 'flight: broken discs are down in the stage', JSON.stringify(after.discs.map((d) => d.up)));
+    const pips = await pipSnapshot();
+    const changed = pips.filter((p, i) => p !== before[i]).length;
+    ok(before.length === 4 && pips.length === 4 && changed === breaks.length, 'flight: a break clears its HUD pip', `${before.length} pips found, ${changed} changed for ${breaks.length} breaks`);
+  },
+
+  async end() {
+    const s0 = await fresh();
+    let run = await playOut(bestAngle);
+    const end = run.all.filter((e) => e.n === 'end').pop();
+    if (!ok(run.s.state === 'end' && end, 'end: playing the arrows reaches the end card', `state ${run.s.state} after ${run.shots} shots`)) return;
+    const pts = run.all.filter((e) => e.n === 'break').reduce((n, e) => n + e.pts, 0);
+    const spare = end.win ? 4 - run.shots : 0;
+    ok(end.score === pts + spare * 15 && end.stars === (end.win ? Math.min(3, spare + 1) : 0), 'end: final score and stars', `${JSON.stringify(end)} breaks ${pts} shots ${run.shots}`);
+    console.log(`note: end run win=${end.win} shots=${run.shots} min timeScale=${run.minScale}`);
+    await step(90); await sleep(1300);
+    await click(/same glass/i);
+    let s = await until((s) => s.state === 'aim', 30, 30);
+    ok(s.state === 'aim' && s.seed === s0.seed && layout(s) === layout(s0) && s.discs.every((d) => d.up), 'end: Same glass keeps seed and layout, discs back', `seed ${s0.seed} -> ${s.seed}`);
+    // an empty-handed run must still end warmly
+    await clearEvents();
+    run = await playOut(missAngle);
+    const lost = run.all.filter((e) => e.n === 'end').pop();
+    ok(run.s.state === 'end' && lost && lost.win === false && lost.stars === 0, 'end: out of arrows ends without stars', JSON.stringify(lost));
+    await step(90); await sleep(1300);
+    await click(/new glass/i);
+    s = await until((s) => s.state === 'aim', 30, 30);
+    ok(s.state === 'aim' && s.seed !== s0.seed && layout(s) !== layout(s0), 'end: New glass gives a new seed and layout', `seed ${s0.seed} -> ${s.seed}, state ${s.state}`);
+  },
+
+  async determinism() {
+    const runs = [];
+    let angle = null;
+    for (let i = 0; i < 2; i++) {
+      const s = await fresh(21);
+      if (angle === null) angle = pick(s, (r) => (r.hits && r.bounces ? 100 : 0) + r.hits * 10);
+      await shoot(angle);
+      runs.push(layout(s) + JSON.stringify((await events()).filter((e) => ['bounce', 'break', 'shotdone'].includes(e.n))));
+      if (i === 0) await fresh(22);
+    }
+    ok(runs[0] === runs[1] && runs[0].includes('shotdone'), 'determinism: same seed + angle twice = same result', `${runs[0].slice(-180)} VS ${runs[1].slice(-180)}`);
+  },
+
+  async tweaks() {
+    await openSettings();
+    const before = await devShown();
+    await setTweak('speed', 30);
+    await step(1);
+    ok((await tw('speed')) === 30, 'tweaks: a change reaches ctx.tw', await tw('speed'));
+    ok(!before && (await devShown()) > 0, 'tweaks: change shows DEV badge', `before ${before}`);
+    await load();
+    await goto('aim');
+    ok((await tw('speed')) === 30 && (await devShown()) > 0, 'tweaks: change is saved across reload, DEV on HUD', `speed ${await tw('speed')}`);
+    await page.evaluate(() => localStorage.clear());
+    await load();
+  },
+
+  async preset() {
+    await openSettings();
+    await setTweak('speed', 31);
+    await setTweak('spareBonus', 30);
+    const code = await copied(/copy preset/i);
+    ok(code.length > 0, 'preset: Copy preset code gives a code');
+    await click(/reset all/i);
+    ok((await tw('speed')) === 24 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
+    const box = page.locator('#ui textarea, #ui input[type="text"][id*="code" i], #ui input[type="text"][name*="code" i], #ui input[placeholder*="code" i]').filter({ visible: true }).last();
+    if (!(await box.count())) await click(/^\s*paste/i);
+    await box.fill(code, { timeout: 8000 });
+    await click(/apply/i);
+    ok((await tw('speed')) === 31 && (await tw('spareBonus')) === 30, 'preset: code round trip', `speed ${await tw('speed')} spareBonus ${await tw('spareBonus')} code ${code.slice(0, 80)}`);
+    await page.evaluate(() => localStorage.clear());
+    await load();
+  },
+
+  async report() {
+    const s = await fresh();
+    await shoot(bestAngle(s));
+    await openSettings();
+    const text = await copied(/copy report/i);
+    let r = null; try { r = JSON.parse(text); } catch (e) { /* reported below */ }
+    if (!ok(r && typeof r === 'object', 'report: Copy report parses', text.slice(0, 200) || 'nothing copied')) return;
+    const need = ['game', 'build', 'seed', 'stats', 'session', 'tweaksChanged'].filter((k) => !(k in r));
+    ok(!need.length && r.game === 'glass-archery', 'report: has the contract fields', `missing ${need.join(',')} game=${r.game}`);
+    ok(/"shots"\s*:\s*\[\s*\{/.test(JSON.stringify(r)) || Array.isArray(r.shots) && r.shots.length > 0, 'report: lists the shots', Object.keys(r).join(','));
+  },
+
+  async reduced() {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    try {
+      await load();
+      if (!(await S()).reduced) {
+        await goto('settings');
+        await click(/reduced motion/i);
+      }
+      await fresh();
+      if (!ok((await S()).reduced, 'reduced: ctx.reduced is on')) return;
+      // clear the yard if possible, so that the last break (the slow-mo moment) is covered
+      const run = await playOut(bestAngle);
+      const end = run.all.filter((e) => e.n === 'end').pop();
+      ok(run.all.some((e) => e.n === 'break') && run.minScale >= 0.999, 'reduced: timeScale stays 1', `min ${run.minScale}`);
+      if (!end || !end.win) console.log('note: reduced run did not clear the yard, last-break slow-mo not exercised');
+    } finally {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(() => localStorage.clear()).catch(() => {});
+    }
+    await load();
+  },
+
+  async tier2() {
+    await load('tier=2&still&seed=' + SEED, 90000);
+    for (const name of ['aim', 'shatter']) {
+      await goto(name);
+      await step(1);
+      const st = await page.evaluate(() => { const s = window.__test.ctx.stats || {}; return { calls: s.calls, tris: s.tris, tier: s.tier }; });
+      ok(st.tier === 2 && st.calls > 0 && st.calls < 250, `tier2: ${name} draw calls ${st.calls} < 250`, JSON.stringify(st));
+      ok(st.tris > 0 && st.tris < 400000, `tier2: ${name} triangles ${st.tris} < 400000`, JSON.stringify(st));
+    }
+  },
+};
+
+// offline runs last: it needs service workers and then stops the server
+async function offline(browser, srv) {
+  const c = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, serviceWorkers: 'allow' });
+  watch(c);
+  page = await c.newPage();
+  await load();
+  const reg = await limit(page.evaluate(() => navigator.serviceWorker.ready.then(() => true)), 30000, 'service worker ready').catch(() => false);
+  if (!ok(reg, 'offline: service worker installs', 'no active service worker (sw.js missing or not registered)')) return;
+  await load(); // second visit, now controlled: fills anything the precache missed
+  srv.server.closeAllConnections();
+  await new Promise((r) => srv.server.close(r));
+  await c.setOffline(true);
+  errors.length = 0;
+  try {
+    await load();
+    const have = await page.evaluate(() => Object.keys(window.__test.ctx.api));
+    const gone = MODULES.filter((m) => !have.includes(m));
+    ok(!gone.length, 'offline: second load works with every module', 'missing ' + gone.join(','));
+  } catch (e) { ok(false, 'offline: second load works', e.message.split('\n')[0]); }
+}
+
+(async () => {
+  const want = (n) => !ONLY || ONLY === n;
+  const files = ['index.html', 'sw.js', 'manifest.webmanifest', 'css/ui.css', 'vendor/three.module.js', 'src/main.js', 'src/engine.js', 'src/config.js', 'src/layout.js', 'src/rules.js', 'src/save.js',
+    ...MODULES.map((m) => `src/${m}.js`)];
+  const absent = files.filter((f) => !fs.existsSync(path.join(GAME, f)));
+  if (want('files')) ok(!absent.length, 'files: all contract files exist', 'missing ' + absent.join(' '));
+  if (ONLY === 'files') done();
+  if (absent.includes('index.html') || absent.includes('src/main.js')) {
+    ok(false, 'boot: game can start', 'index.html or src/main.js is missing, nothing else can run');
+    done();
+  }
+
+  let chromium;
+  try { chromium = require('playwright').chromium; } catch (e) { ok(false, 'setup: playwright', 'not found, set NODE_PATH=$(npm root -g)'); done(); }
+  const dir = makeSite(), srv = await serve(dir);
+  process.on('exit', () => fs.rmSync(dir, { recursive: true, force: true }));
+  setTimeout(() => { ok(false, 'run: finished inside the time budget', BUDGET_MS / 1000 + ' s exceeded'); done(); }, BUDGET_MS).unref();
+  base = `http://127.0.0.1:${srv.port}/glass-archery/`;
+  let browser;
+  try {
+    browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+    context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: 1, serviceWorkers: 'block' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: `http://127.0.0.1:${srv.port}` });
+    watch(context);
+    page = await context.newPage();
+    page.setDefaultTimeout(15000);
+    const run = NAMES.filter((n) => checks[n] && want(n));
+    let up = false;
+    if (run.length) {
+      try { await load(); up = true; }
+      catch (e) { ok(false, 'boot: __test.ready within 60 s', `${e.message.split('\n')[0]} | console: ${errors.slice(0, 3).join(' ; ')}`); }
+    }
+    if (up) {
+      for (const name of run) {
+        try {
+          await checks[name]();
+        } catch (e) {
+          ok(false, `${name}: completed`, e.message.split('\n')[0]);
+          try { await page.mouse.up(); await load(); } catch (_) { /* next check reports it */ }
+        }
+      }
+      if (!ONLY) {
+        ok(errors.length === 0, 'run: zero console errors overall', errors.slice(0, 4).join(' ; '));
+        ok(srv.missing.length === 0, 'run: zero missing files', [...new Set(srv.missing)].join(' '));
+      }
+    }
+    if (want('offline')) {
+      try { await offline(browser, srv); } catch (e) { ok(false, 'offline: completed', e.message.split('\n')[0]); }
+    }
+  } catch (e) {
+    ok(false, 'run: completed', e.stack || e.message);
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    srv.server.close(() => {});
+  }
+  done();
+})();
