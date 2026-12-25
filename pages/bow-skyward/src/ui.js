@@ -222,8 +222,8 @@ export function createUI(ctx) {
       el('ol', null,
         el('li', { text: 'Drag down to draw. Let go to shoot.' }),
         el('li', { text: 'Swipe left or right to look around.' }),
-        el('li', { text: 'Hit every target. The arrow points to the next one.' }),
-        el('li', { text: 'Then hit the glowing beacon to fly to the other island.' })),
+        el('li', { text: 'Hit the glowing targets. The pointer shows the next one.' }),
+        el('li', { text: 'Then hit the beacon to fly to the other island.' })),
       btn('Play', 'sk-play', play, 'sk-primary'),
       btn('Back', 'sk-back', () => show('menu')));
   }

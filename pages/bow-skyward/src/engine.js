@@ -244,7 +244,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
       stats.fps = Math.round(10000 / (gov.median && gov.n ? gov.median : fpsMs)) / 10; stats.p95 = Math.round(gov.p95 * 10) / 10;
       if (changed) applyQuality();
     }
-    draw(sim(Math.min(0.05, gap / 1000)));
+    draw(sim(Math.min(0.05, gap / 1000) * config.get('gameSpeed')));
   }
   function start() { if (!raf) { last = 0; gov.settle(); raf = requestAnimationFrame(tick); } }
   function stop() { cancelAnimationFrame(raf); raf = 0; }
