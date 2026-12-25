@@ -1,0 +1,129 @@
+// Boot and test hooks (owner: E engine).
+import * as THREE from 'three';
+import { createEngine, fatal, STATES } from './engine.js';
+
+// [api name, file, create function, load bar label]. Order = build order.
+const MODULES = [
+  ['sky', './sky.js', 'createSky', 'Painting the sky'],
+  ['clouds', './clouds.js', 'createClouds', 'Rolling in the clouds'],
+  ['terrain', './terrain.js', 'createTerrain', 'Lifting the islands'],
+  ['flora', './flora.js', 'createFlora', 'Growing the meadow'],
+  ['water', './water.js', 'createWater', 'Filling the lake'],
+  ['targets', './targets.js', 'createTargets', 'Setting the targets'],
+  ['archer', './archer.js', 'createArcher', 'Stringing the bow'],
+  ['dinos', './dinos.js', 'createDinos', 'Waking the dinosaurs'],
+  ['fx', './fx.js', 'createFx', 'Lighting fireflies'],
+  ['post', './post.js', 'createPost', 'Catching the light'],
+  ['audio', './audio.js', 'createAudio', 'Tuning the wind'],
+  ['cam', './camera.js', 'createCamera', 'Finding the view'],
+  ['play', './play.js', 'createPlay', 'Ready'],
+];
+const query = new URLSearchParams(location.search);
+const only = query.get('only'); // admin default, dev help: ?only=sky,terrain builds just those (ui always loads)
+const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(f, 0)); setTimeout(f, 60); });
+const withLimit = (p, ms, what) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error(what + ' took longer than ' + ms / 1000 + ' s')), ms); })]).finally(() => clearTimeout(t)); };
+const failed = [], timing = {};
+const fail = (name, e) => { failed.push(name); console.error(`[skyward] ${name} failed`, e); };
+
+let E = null, ctx = null, readyOk;
+const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => STATES.slice(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing };
+
+/** Screen refresh time in ms from a few empty frames, before anything heavy runs. */
+function refreshMs(count = 14) {
+  return new Promise((done) => {
+    const a = []; let last = 0; const stop = setTimeout(() => done(0), 700);
+    const f = (t) => { if (last) a.push(t - last); last = t; if (a.length < count) requestAnimationFrame(f); else { clearTimeout(stop); a.sort((x, y) => x - y); done(a[count >> 1]); } };
+    requestAnimationFrame(f);
+  });
+}
+
+async function boot() {
+  let canvas = document.getElementById('gl');
+  if (!canvas) { canvas = document.createElement('canvas'); canvas.id = 'gl'; canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;touch-action:none'; document.body.prepend(canvas); }
+  try { E = createEngine(THREE, canvas, query); } catch (e) {
+    console.error('[skyward] no WebGL2', e);
+    return fatal(null, 'This browser cannot show 3D. Try the newest Chrome or Samsung Internet.');
+  }
+  ctx = E.ctx; T.ctx = ctx;
+
+  // Fetch everything at once, build one by one.
+  const want = MODULES.filter((m) => !only || only.split(',').includes(m[0]));
+  const uiFile = import('./ui.js'), atmosFile = import('./atmos.js'), files = want.map((m) => import(m[1]));
+  for (const p of [uiFile, atmosFile, ...files]) p.catch(() => {}); // reported below, at its turn
+  const make = async (name, file, fn) => {
+    const t0 = performance.now();
+    try {
+      const mod = await withLimit(file, 30000, name + ' download');
+      if (typeof mod[fn] !== 'function') throw new Error(fn + ' is not exported');
+      const obj = await withLimit(Promise.resolve(mod[fn](ctx)), 45000, name);
+      if (obj) ctx.api[name] = obj;
+    } catch (e) { fail(name, e); }
+    timing[name] = Math.round(performance.now() - t0);
+  };
+  const progress = (k, label) => { try { ctx.api.ui?.progress?.(k, label); } catch (e) { console.error('[skyward] ui.progress failed', e); } };
+
+  const refresh = refreshMs();
+  await make('ui', uiFile, 'createUI');
+  progress(0.02, 'Waking up');
+  const ms = await refresh;
+  if (ms > 18 && ms < 35 && !ctx.stats.software) E.gov.targetMs = ms; // 50 Hz or battery saver screens: aim for what the screen can do
+
+  try { (await atmosFile).initAtmos(ctx); } catch (e) { fail('atmos', e); }
+  for (let i = 0; i < want.length; i++) {
+    const [name, , fn, label] = want[i];
+    progress(0.05 + 0.85 * (i / want.length), label);
+    await frame();
+    await make(name, files[i], fn);
+  }
+  if (!ctx.api.sky && !ctx.scene.children.some((o) => o.isLight)) fallbackSky();
+  E.goLive();
+  progress(0.92, 'Almost there');
+  await frame();
+  if (!ctx.stats.software) await E.warm();
+  if (!ctx.stats.software) { E.step(1); E.run(); } // first full frame while the load bar still covers it: shadows, buffers, late shaders. No graphics chip: show the game first, that frame takes seconds
+  progress(1, 'Ready');
+  if (query.has('play')) toPlay(); // dev help: ?play skips the menu
+  if (!document.hidden) E.start();
+  readyOk(true);
+}
+
+/** Only when sky.js is missing: plain gradient colour and two lights, so the rest can be seen. */
+function fallbackSky() {
+  ctx.scene.background = new THREE.Color(0.75, 0.55, 0.5);
+  const d = new THREE.DirectionalLight(0xffd9a8, 2.6), h = new THREE.HemisphereLight(0x9db8ff, 0x5a4a3a, 1.2);
+  d.position.copy(ctx.U.uSunDir.value).multiplyScalar(100); ctx.scene.add(d, h);
+}
+
+/* ------------------------------------------------------------------ test hooks */
+const hide = () => ctx.api.ui?.hide?.();
+function setState(s) { if (ctx.state !== s) { ctx.state = s; ctx.bus.emit('state', { s }); } }
+function toPlay(station = ctx.station) {
+  hide();
+  const p = ctx.api.play;
+  if (station !== ctx.station) { if (p?.setStation) p.setStation(station); else ctx.station = station; }
+  if (p?.start) p.start(); else { setState('aim'); ctx.api.cam?.set?.('aim'); }
+}
+async function seed(n) {
+  ctx.seed = Math.trunc(n) >>> 0; ctx.time = 0; ctx.rt = 0; ctx.U.uHit.value.w = 99;
+  for (const k in ctx.api) { try { ctx.api[k].reseed?.(ctx.seed); } catch (e) { console.error(e); } }
+}
+
+/** Every state ends frozen on its picture. __test.run() lets time flow again. */
+async function goto(name) {
+  await T.ready;
+  if (!STATES.includes(name)) throw new Error('unknown state ' + name);
+  E.freeze(); ctx.timeScale = ctx.timeScaleNow = 1;
+  if (name === 'menu' || name === 'how' || name === 'settings') {
+    ctx.setDay(0.12); if (ctx.api.play?.goto) ctx.api.play.goto('menu'); else { setState('menu'); ctx.api.cam?.set?.('menu'); }
+    ctx.api.ui?.show?.(name); E.step(4); return;
+  }
+  const falls = name === 'aim-falls', p = ctx.api.play;
+  for (const k of ['ui', 'fx']) ctx.api[k]?.reset?.();
+  for (const k of ['targets', 'dinos']) ctx.api[k]?.reseed?.(ctx.seed); // every state starts from the same clean world
+  ctx.U.uHit.value.w = 99;
+  ctx.setDay(name === 'night' ? 0.92 : falls ? 0.22 : 0.12);
+  toPlay(falls ? 1 : 0);
+  if (p?.goto) { p.goto(name === 'night' ? 'aim' : name); }
+  E.step({ flight: 55, impact: 26, draw: 30 }[name] ?? 40);
+}
+boot().catch((e) => { console.error('[skyward] start failed', e); fatal(ctx, 'Skyward could not start. Tap Reload to try again.'); });
