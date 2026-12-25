@@ -181,10 +181,10 @@ async function check(name, fn) {
     assert.strictEqual(s.shots, a.shots); assert.strictEqual(s.state, 'aim');
   });
 
-  await check('targets: a solved shot hits, stats rise, target goes dark, a new one lights, none move', async () => {
+  await check('targets: a solved shot hits, stats rise, target goes dark and stays dark, none move', async () => {
     await toAim(); await adv(200);
     const a = await snap(), before = await targets(), on = before.filter((t) => t.active);
-    assert.strictEqual(on.length, 5, 'targets lit at start');
+    assert.strictEqual(on.length, 3, 'targets lit at start');
     assert.ok(await fireAt(on[0].id), 'no solution');
     await until("window.__log.some(e => e.n === 'hit' || e.n === 'miss')", 600, 'arrow resolves');
     const log = await ev(() => window.__log.filter((e) => e.n === 'hit' || e.n === 'miss'));
@@ -193,24 +193,22 @@ async function check(name, fn) {
     assert.strictEqual(s.hits, a.hits + 1); assert.ok(s.best >= 1, 'best ring ' + s.best);
     assert.ok(!(await lit()).includes(on[0].id), 'hit target still lit');
     await adv(60 * 5);
-    const now = await lit(), fresh = now.filter((id) => !on.some((t) => t.id === id));
-    assert.strictEqual(now.length, 5, 'lit after 5 s: ' + now);
-    assert.ok(!now.includes(on[0].id) && fresh.length === 1, 'no different target lit: ' + now);
+    assert.deepStrictEqual(await lit(), on.slice(1).map((t) => t.id), 'lit after 5 s');
     assert.deepStrictEqual((await targets()).map((t) => t.pos), before.map((t) => t.pos), 'a target moved');
   });
 
-  await check('goal: pointer and view go target by target, near to far, the beacon only after all nine', async () => {
+  await check('goal: pointer and view go target by target, near to far, the beacon only after three; the next visit brings three new ones', async () => {
     await open('?tier=0&seed=1'); await toAim();
     const seen = [];
-    for (let i = 0; i < 10; i++) {
-      await adv(240);
+    for (let i = 0; i < 12; i++) {
+      await adv(240); const k = i % 4;
       const g = await ev(() => { const c = window.__test.ctx, q = c.api.targets.goal(), v = q.pos.clone().project(c.camera); return { id: q.id, kind: q.kind, left: q.left, sx: v.x, text: document.querySelector('.sk-beacon').textContent, hidden: document.querySelector('.sk-beacon').hidden }; });
       assert.ok(!g.hidden, 'pointer hidden'); assert.ok(Math.abs(g.sx) < 0.12, `goal ${g.id} not centred: ${g.sx}`);
-      assert.strictEqual(g.left, 9 - i); assert.strictEqual(g.kind, i < 9 ? 'target' : 'beacon'); assert.ok(g.text.startsWith(i < 9 ? 'Target' : 'Beacon'), g.text);
-      seen.push(g.id); if (i === 9) break;
-      assert.ok(await ev((id) => { const P = window.__test.ctx.api.play, a = P.solve(id), n = P.stats.hits, D = 180 / Math.PI; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); return P.stats.hits === n + 1; }, g.id), 'missed ' + g.id);
+      assert.strictEqual(g.left, 3 - k); assert.strictEqual(g.kind, k < 3 ? 'target' : 'beacon'); assert.ok(g.text.startsWith(k < 3 ? 'Target' : 'Beacon'), g.text);
+      seen.push(g.id);
+      assert.ok(await ev((id) => { const P = window.__test.ctx.api.play, a = P.solve(id), n = P.stats.hits + P.stats.rides, D = 180 / Math.PI; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); const ok = P.stats.hits + P.stats.rides === n + 1; if (window.__test.ctx.state === 'ride') P.skip(); return ok; }, g.id), 'missed ' + g.id);
     }
-    assert.strictEqual(new Set(seen).size, 10);
+    assert.strictEqual(new Set(seen.filter((x) => x !== 'beacon')).size, 9, seen.join());
   });
 
   await check('beacon: hit starts the ride and flips the station; a tap skips the next ride', async () => {
@@ -220,7 +218,7 @@ async function check(name, fn) {
     assert.strictEqual(await count('beacon'), 1); assert.strictEqual(await count('ridestart'), 1);
     await until("c.state === 'aim'", 900, 'ride ends');
     assert.strictEqual((await snap()).station, 1); assert.strictEqual(await count('rideend'), 1);
-    assert.ok((await lit()).length === 5, 'targets not lit on the second island');
+    assert.ok((await lit()).length === 3, 'targets not lit on the second island');
     await ev(() => { window.__log.length = 0; window.__ptr.length = 0; });
     assert.ok(await fireAt('beacon'), 'no solution back');
     await until("c.state === 'ride'", 900, 'ride back starts'); await adv(30);
@@ -228,6 +226,12 @@ async function check(name, fn) {
     await tap(172, 250);
     const s = await snap();
     assert.strictEqual(s.state, 'aim', 'tap did not skip'); assert.strictEqual(s.station, 0); assert.strictEqual(await count('rideend'), 1);
+  });
+
+  await check('pace: the live game runs at 85% speed', async () => {
+    await toAim();
+    const k = await ev(() => new Promise((done) => { window.__test.run(); let last = 0; const out = []; const f = (t) => { if (last && out.push(window.__test.ctx.rdt / Math.min(0.05, (t - last) / 1000)) > 6) return done(out.slice(2)); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f); }));
+    assert.ok(k.every((x) => Math.abs(x - 0.85) < 0.01), 'speed ' + k.map((x) => x.toFixed(3)));
   });
 
   await check('tweaks: DEV badge, preset save/load, copy and apply preset code', async () => {
