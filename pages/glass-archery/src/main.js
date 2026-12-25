@@ -1,0 +1,72 @@
+// Boot (owner E): renderer, then every module on its own. A broken module is logged and skipped, the rest runs.
+import * as THREE from 'three';
+import { createEngine, showError } from './engine.js';
+
+const MODULES = [   // name, load bar label, share of the bar
+  ['light', 'Lowering the sun', 1], ['sky', 'Painting the dusk', 2], ['room', 'Raising the glasshouse', 5],
+  ['floor', 'Wetting the stone', 3], ['glass', 'Cutting the glass', 4], ['plants', 'Waking the plants', 4],
+  ['props', 'Opening the books', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['fx', 'Lighting the runes', 2], ['vol', 'Letting the light in', 1], ['post', 'Letting the light in', 2],
+  ['audio', 'Tuning the glass', 1], ['play', 'Setting the class', 1],
+];
+const TAIL = 8, TOTAL = MODULES.reduce((s, m) => s + m[2], 0) + TAIL;
+// rAF does not fire in a hidden tab, so a timer keeps the boot going there.
+const frame = () => new Promise((r) => { let t = 0; const go = () => { clearTimeout(t); r(performance.now()); }; t = setTimeout(go, 120); requestAnimationFrame(go); });
+const inTime = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('no answer in ' + ms / 1000 + ' s')), ms); })]).finally(() => clearTimeout(t)); };
+
+let eng = null;
+async function load(name) {
+  const t0 = performance.now(); let t1 = t0;
+  try {
+    const m = await import(`./${name}.js`), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
+    t1 = performance.now();                                       // fetch and parse apart from the module's own work
+    eng.addModule(name, await inTime(Promise.resolve(fn(eng.ctx)), 90000));
+  } catch (e) { console.error(`[glass] ${name} failed`, e); }
+  eng.ctx.stats.boot[name] = [Math.round(t1 - t0), Math.round(performance.now() - t1)];
+}
+
+/** The display's own frame time with nothing drawn: 16.7, 8.3, or 33 under a battery saver. */
+async function displayCadence() {
+  const a = []; let last = await frame();
+  for (let i = 0; i < 14; i++) { const t = await frame(); a.push(t - last); last = t; }
+  return document.hidden ? 0 : a.sort((x, y) => x - y)[7];
+}
+
+async function boot() {
+  let canvas = document.getElementById('gl');
+  if (!canvas) { canvas = document.createElement('canvas'); canvas.id = 'gl'; document.body.prepend(canvas); }
+  try { eng = createEngine(THREE, canvas, new URLSearchParams(location.search)); } catch (e) {
+    console.error('[glass] engine failed', e);
+    showError(null, 'This game needs WebGL 2, and this browser did not give it.'); return;
+  }
+  const { ctx } = eng, { api } = ctx;
+  let done = 0;
+  const bar = (label) => { try { api.ui?.progress?.(Math.min(1, done / TOTAL), label); } catch (e) { console.error('[glass] ui.progress failed', e); } };
+  try { const a = await import('./atmos.js'); a.initAtmos?.(ctx); api.atmos = a; } catch (e) { console.error('[glass] atmos failed', e); }
+
+  try {   // the real first yard, so modules built before play.js start from the right places
+    const r = api.rules = await import('./rules.js'), st = r.makeStage(ctx.seed, { discR: ctx.tw('discR'), blockers: ctx.tw('blockers') });
+    if (st?.discs?.length) ctx.stage = st;
+  } catch (e) { console.error('[glass] rules failed', e); }
+
+  let staged = false; ctx.bus.on('stage', () => { staged = true; });
+  await load('ui');
+  for (const [name, label, share] of MODULES) { bar(label); await frame(); await load(name); done += share; }
+
+  eng.modulesUp();
+  const call = (n, fn, ...a) => { try { return api[n]?.[fn]?.(...a); } catch (e) { console.error(`[glass] ${n}.${fn} failed`, e); } };
+  if (!staged) call('play', 'newStage', ctx.seed);
+  call('play', 'toMenu');
+  call('cam', 'set', 'menu');   // the first 'stage' event sent the camera home, and the state was 'menu' all along
+  bar('Lighting the lamps'); await frame();
+  const mark = (k, t) => { ctx.stats.boot[k] = [0, Math.round(performance.now() - t)]; }; let t0 = performance.now();
+  await eng.precompile(); mark('compile', t0); done += TAIL * 0.6; bar('Lighting the lamps'); await frame();
+  t0 = performance.now();
+  for (let i = 0; i < 2; i++) { eng.advance(1 / 60); eng.draw(1 / 60); await frame(); }   // shadow, mirror, post programs
+  mark('warm', t0); t0 = performance.now();
+  const cadence = await displayCadence(); mark('cadence', t0);
+  done = TOTAL; bar('Ready');
+  call('ui', 'show', 'menu');
+  eng.start(cadence);
+}
+boot();
