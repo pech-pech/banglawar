@@ -25,10 +25,12 @@ function diffNames(base, pagesDir, filter) {
 }
 
 // Games (top-level dirs under pages/) with any file changed in the diff. Needs git; pagesDir defaults to 'pages'.
+// pages/<g>/game.json is home-page metadata only (tools/build_index.py), so it does not re-run a game's layout gate.
 export function changedGames(base, pagesDir = 'pages') {
   const games = new Set();
   for (const f of diffNames(base, pagesDir)) {
     const g = f.split('/')[0];
+    if (f === `${g}/game.json`) continue;
     if (f.includes('/') && g !== '_shared') games.add(g);
   }
   return [...games].sort();
