@@ -1,0 +1,141 @@
+# Glass Archery: 3D Ricochet showpiece. CONTRACT (one yard)
+
+## M's words and picks (this is the spec, outranks everything below)
+"Coolgame this concept. Mcq" (concept = Ricochet Range, pages/bow-ricochet/, M: "Gameplay is fun." shot feel must stay).
+"2a. But should incorporate elements that make it feel like a school of magic aka. Hogwarts type." / "3a and 3b".
+1. Care about most: **Things break beautifully.** Targets shatter; splinters, dust, sparks at each bounce; debris stays in the yard.
+2. Glass conservatory at dusk. Stained glass discs burst into coloured shards. Low sun, god rays, wet stone floor that mirrors all. Feels like a school of magic.
+3a. Enchanted archery class: arrow leaves rune light, each bounce lights a wall rune, bow and glass wake up; books, candles, brass sky globe drift round the yard.
+3b. Living greenhouse: magic plants turn to watch the arrow, vines regrow broken glass, glowing moths, potion bottles on shelves.
+4. Camera: tilted high view, whole yard visible to plan bounces; dives after the arrow, slow-mo on last break, then back.
+5. One stage, pure showpiece, replay with new seeds.
+Coolgame bar: "Someone who opens it on a phone should not believe it is a web page. Still a real game, with controls that feel exact." "One clear art direction, not default Three.js." "Everything moves." "Camera work is part of the show."
+Originality: own school, own crest. No Hogwarts / Harry Potter names, houses, crests, characters, spells, music, set pieces. No people. School (admin default): **Wrenlight**, motto "Mend what you break", crest = small wren inside a rose window, crossed by an arrow. Candles never hang as a plain floating crowd: each sits in a small brass cup with petal wings, or rides a ring of the sky globe.
+NOT IN: more stages, twists, perks, characters, story, music track, WebGPU, paid art.
+
+## Rules for every maker
+Contract first, zero waits. You own only your files. Never edit another file, never wait, never ask: guess, comment `// admin default`, go on. No commit, no push, no installs, no outside assets, no network. No Math.random / Date in anything that shapes the world (mulberry32 from layout.js); own seeded stream for cosmetic jitter.
+Art bar: portfolio quality. Strong silhouettes, layered depth, bevels and curves, worn edges, warm low sun against cool blue-violet shade, colour harmony, all things gently alive. Avoid the default-Three.js look (flat grey, plain boxes, hard edges, uniform scatter, plastic).
+READABILITY LAW: from the aim camera the 4 standing discs are the brightest, clearest things in the yard, then blockers, then the bow. Nothing else that is bright, round or saturated lies inside the yard at rest. Nothing blocks the aim camera's view of the yard (no tall object between camera and yard; items inside x -5.3..5.3, z -7..14 above y 1.8 are forbidden except light, motes, moths).
+Phone truth: Galaxy Fold, 60 fps at tier 2. WebGL2 GLSL ES 3, highp for world position and depth. No per-frame allocation in update. HalfFloat targets only (RGBA32F data textures read with texelFetch are fine).
+Budget (tier 2, main pass draws / triangles): room 40 / 90k, props 30 / 60k, plants 22 / 70k, glass 12 / 40k, floor 2 / 2k, bow+arrow 12 / 15k, fx 10 / 20k, light 4. Merge and instance hard. Whole frame incl. shadow, mirror and post < 250 draws, < 400k triangles.
+Machine: 4 cores, 14 makers, software GL is SLOW. For shots use the ready harness, do not write your own: `node /tmp/ga/shot.cjs --mods room,floor --view aim --out <your scratch>/a.png` (see its header: views aim, menu, dive, far, side, top or --cam x,y,z,tx,ty,tz ; --tier ; --js "code run with ctx, mods" ; --t seconds to advance ; --w --h). It waits for a GL slot itself. It loads any module that exists already, so later shots show neighbours' work. Look at your shots with Read and improve at least twice. Scratch files: /tmp/ga/<your letter>/, never in the repo.
+Return: file paths + max 5 lines (works / guessed / risky / measured triangles, draw calls).
+
+## Stack
+ES modules, no build step. `import * as THREE from 'three'` (importmap -> ./vendor/three.module.js, r187). No addons vendored: write what you need. `src/layout.js` is finished shared constants: READ IT FIRST. Colours: work in linear; `new THREE.Color(hex)` converts for you.
+
+## Scene story
+A tall old glasshouse at a school of magic, dusk. The yard is a wet flagstone court 10 x 13 m, ringed by a waist-high balustrade of brass, dark iron and leaded glass, one rune plate per metre (RUNES_SIDE left and right, RUNES_FAR at the far side; near side only a thin brass rail at AH). Around it, aisles: planting beds with magic plants right behind the balustrade (|x| 5.5..7.5 and z -7..-8.6), then bookcases and potion shelves against the glass side walls (|x| 8..10.3). Far wall: great rose window over small arches, tall lancets each side, orange-to-violet dusk sky, silhouettes of school towers and hills behind. The sun sits low behind the far wall, slightly left, so all is backlit, light pours toward the camera, windows and discs throw coloured light on the wet floor. Roof ribs overhead, hidden in the aim view. 4 stained-glass discs float almost flat at arrow height AH, each over a slim brass stand with a vine round it. An enchanted bow hovers at BOW, no archer. In portrait aim view the yard fills the lower 3/4, the far wall the top 1/4; landscape also shows both aisles.
+2D truth: arrow flies in plane y=AH; disc = circle radius R in (x,z); blocker = axis-aligned box.
+
+## Shared object `ctx` (engine makes it; every module gets it)
+```
+renderer scene camera(Perspective near .1 far 220)  seed int  time (scaled s)  rt (real s)  tier 0..3
+tw(key) live tweak   reduced bool   bus{on(name,fn),emit(name,data)} sync   focus Vector3 (action point)
+state 'menu'|'regrow'|'aim'|'flight'|'end'      timeScale target (play sets, engine eases)
+stage { seed, R, discs:[{x,z,up:bool}], blocks:[{x,z,w,h}] (x,z = min corner; w along x, h along z) }   from play
+flight null | { path:{segs:[{x,z,dx,dz,len,s0}],len}, hits:[{disc,ring,at,seg}], s, speed, mult, lastAt (path length of the break that clears the yard, or -1) }
+aim null | { angle (atan2(dz,dx)), pull 0..1, path }      drag in progress and valid
+api  modules by name: atmos light sky room floor post vol glass plants props bow cam fx play ui audio
+U    shared uniforms, NEVER replace the objects, only change .value:
+  uTime f, uSunDir v3 (to sun), uSunCol Color (linear, incl. intensity ~ 6,3.4,1.7), uSkyCol, uGndCol Color (ambient), uFogCol Color, uFogDen f
+  uWinTex tex    far-wall window transmission: rgb = glass tint, a = 1 open/glass, 0 wall/lead. x -10.5..10.5 -> u, y 0..13 -> v (v up). room.js paints it.
+  uGlassTex tex  2x2 atlas of disc designs (tile i at u=(i%2)/2, v=floor(i/2)/2): rgb = transmitted colour, a = 1 glass, 0 lead. glass.js paints it. Disc local coords (-1..1) map to the tile minus a 2% margin.
+  uDisc[4] v4 (centre xyz, R), uDiscX[4] v4 (unit local X axis, w = tile), uDiscY[4] v4 (unit local Y axis, w = light 0..1; 0 when shattered). Normal = cross(Y,X) up. glass.js drives them.
+  uGlow[8] v4 (xyz, radius m), uGlowCol[8] v3 : pooled magic point glows, engine owns: ctx.glow(pos, colorHex, intensity, radius, seconds) ; ctx.glowHold(slot 0|1, pos, color, intensity, radius) for steady ones (0 = arrow, 1 = bow).
+  uArrow v4 (xyz arrow or bow pos, w = 0 idle..1 flying), uHit v4 (last break/bounce pos, w = s since)
+```
+### Module shape
+`export function createX(ctx) -> { update(dt), setTier(t), ...own API }`, adds its objects to ctx.scene. dt = scaled seconds (<= .05). setTier called once after creation and on change, cheap (visibility, counts; no recompiles). May return a Promise.
+Create names / file: createLight light.js, createSky sky.js, createRoom room.js, createFloor floor.js, createGlass glass.js, createPlants plants.js, createProps props.js, createBow bow.js, createCam cam.js, createFx fx.js, createPost post.js, createVol vol.js, createAudio audio.js, createUI ui.js, createPlay play.js.
+### atmos.js (owner L)
+`initAtmos(ctx)`. `atmos(material, {sun:true})`: patches any built-in lit material (onBeforeCompile chained, customProgramCacheKey set): key light is multiplied by `sunAt(worldPos)`, adds the 8 uGlow lights (wrap diffuse, soft falloff), a cool-to-warm fog, `material.fog=false`. Everyone uses it for lit materials. For ShaderMaterials: `ATMOS_GLSL` string (declares its uniforms; needs nothing else) and `atmosUniforms(ctx)` to spread. Functions: `vec3 sunAt(vec3 p)` = window tint x disc tint along uSunDir (1 fetch window + 4 disc checks; no shadow map), `vec3 glowAt(vec3 p, vec3 n)`, `vec3 applyFog(vec3 col, vec3 p, vec3 camPos)`, `vec3 skyCol(vec3 dir)` (cheap dusk gradient + room tint, for reflections).
+Output of all shaders: LINEAR HDR (NoToneMapping; post tonemaps). > 1.0 blooms. One DirectionalLight + one HemisphereLight, both light.js. Nobody else adds lights: use ctx.glow.
+Layers: enable layer 1 on every object that should appear in the wet floor (discs, shards, stands, bow, arrow, balustrade, blockers, far wall, big props, trail, sparks; not tiny things). Raw shaders must work with a clip plane: mirror camera sits below y=0 looking up; use cameraPosition / viewMatrix, never ctx.camera, inside shaders.
+renderOrder: sky -10, opaque 0, floor 1, transparent glass 5, plants cards 6, shafts 8, particles 10, aim line 12.
+
+## Bus events
+```
+'stage' {seed}            new layout in ctx.stage; regrow starts          'ready' {}  regrow over, player may aim
+'draw' {pull} each frame while pulling    'cancel' {}     'release' {angle, pull}
+'arrowmove' {pos V3, dir V3, s, mult} each frame in flight (reused object)
+'bounce' {pos V3, n V3, mult, kind:'wall'|'near'|'block', block idx, wall:'L'|'R'|'F'|'N', rune idx}
+'break' {disc, pos V3 (point on disc), dir V3, ring 1..10, mult, pts, last bool, knocks}
+'arrowend' {pos V3, dir V3}  'shotdone' {pts, bounces, hits}  'end' {win, stars, score, best, isBest}
+'state' {s}  'tier' {t}  'ui' {name}
+```
+
+## Files, owners
+| L | Maker | Files |
+|---|---|---|
+| E | engine | src/main.js, src/engine.js, src/config.js |
+| P | play | src/rules.js, src/play.js, tests/rules.test.mjs, tests/bots.mjs |
+| C | camera, bow | src/cam.js, src/bow.js |
+| L | light | src/atmos.js, src/light.js, src/sky.js |
+| R | room | src/room.js |
+| M | mirror floor | src/floor.js |
+| O | post, volumetrics | src/post.js, src/vol.js |
+| G | glass | src/glass.js |
+| V | plants | src/plants.js |
+| X | props | src/props.js |
+| F | fx | src/fx.js |
+| U | ui, pwa | index.html, css/ui.css, src/ui.js, src/save.js, manifest.webmanifest, sw.js, icons, layout-gate.json, ../index.html link |
+| A | audio | src/audio.js |
+| T | tests | tests/e2e.cjs |
+
+### E engine
+main.js boot: initAtmos, then ui (first, with load bar `api.ui.progress(0..1,label)`), light, sky, room, floor, glass, plants, props, bow, cam, fx, vol, post, audio, play. Dynamic import each in try/catch: broken module logs `[glass] <name> failed` to console.error, is skipped, rest runs. All cross-module calls optional: `ctx.api.x?.fn?.()`. Yield a frame between modules, precompile before showing.
+Loop: rAF, real dt clamp .05, eased timeScale -> dt. Order: play, cam, glass, others, floor.renderMirror?.(), post.render(dt) (fallback renderer.render). Shadow map autoUpdate each frame at tier >= 2, every 2nd at tier 1. Pause on hidden. webglcontextlost -> ui.error with reload.
+Governor (pure part exported, node-testable): real frame time, median of 45 frames, ignore 2 s after load, return, tier change; target 60; steps pixelRatio (0.6..min(DPR,2)) then tier; down after 1 s bad, up after 6 s headroom; judges against the display's own cadence (steady 30 cap must not drop); remembers a failed ceiling. Quality setting auto|low|mid|high|max; Max = tier 3, pr min(DPR,2.5), no governor. Auto starts tier 2, pr 1.25 (cap 1.5 on auto). If the renderer string has SwiftShader|llvmpipe|Software: start tier 0, pr 0.6 (still forceable by ?tier).
+`ctx.stats` {fps,p50,p95,calls,tris (whole frame: renderer.info.autoReset=false, reset per frame),tier,pr,gpu}. URL ?seed ?tier ?still (no governor).
+`window.__test = {ready, states(), goto(name), seed(n), ctx, step(n)}`, states: menu, how, settings, aim, draw, flight, shatter, end, regrow. goto = deterministic: sets state through play/ui, steps fixed frames (render only the last), then FREEZES the loop until step/goto. goto may return a promise.
+config.js TWEAKS [{key,label,group,min,max,step,def}]: speed 8..45/24 m/s, bounces 0..5/2, flightLen 1..4/2.2 (yards of 13 m), discR .5..1.6/1, arrows 1..9/4, blockers 0..3/2 (seed picks 1..this), aimLen 1..20/8 m, pullMin 10..80/40 px, bounceMult 0..3/1, hitMult 0..3/1, spareBonus 0..50/15, tilt 35..80/53 deg, dive 0..1/1, slowmo .05..1/.16, shake 0..2/1, bloom 0..2/1, rays 0..2/1, wet 0..1.5/1, shards .3..2/1, dust 0..2/1, gravity 2..20/9.8, regrow .5..4/2.2 s, watch 0..2/1 (plants). get/set/reset/diff/onChange, presets are U's.
+
+### P play
+rules.js, pure, node-safe: port trace, cast, at, passesFor, ring score, layout (one disc on a bounced line behind another), multipliers from pages/bow-ricochet/js/game-b.js + BOW.ringScore in core.js, in metres on YARD (z = the old y). It is the only truth. Epsilons rescaled. makeStage(seed, opts) -> ctx.stage shape; 4 discs, 1..2 blockers, stand clear of walls and each other, zone line kept.
+play.js: input on renderer.domElement: pointer events with capture, first pointer only. Drag anywhere; launch direction on screen = start minus finger, turned into a yard angle through `api.cam.screenToYard(dx,dy)` (so the aim line runs parallel to the drag at the bow); fallback z=y. 40 px cancel zone; angle used = finger ~60 ms before lift; pointercancel = cancel. Same rules as slice 2: hit disc shatters, points = ring x multiplier (start 1, +bounceMult per bounce, +hitMult per knockout by that arrow), arrow flies through, clear all 4 = win, spare arrows +spareBonus each, stars = min(3, spare+1); out of arrows = end without stars but still a warm end card. Events strictly in path order even with a long frame. Time: last break -> timeScale = slowmo from 0.18 s (sim time) before until 0.9 s real after; other breaks a short dip (.45 for .25 s); bounces none. Tap in flight or regrow = skip ahead (fast-forward, results identical). Reduced motion: no slow-mo.
+Between shots: 'aim' again as soon as camera is home (<= .5 s after arrowend) and input is already accepted earlier (buffer a drag). Regrow (tw regrow s) at each new stage. API: newStage(seed?), retry(), shoot(angle) (for tests/bots), skip(), session (shots, breaks, best mult, last 40 shots). Best score via api.ui.save?.
+tests/rules.test.mjs: parity with the old game-b maths (load it in a vm at matching scale, 200 random shots, same bounces, hits and rings), order, layout over 500 seeds. bots.mjs: 200 seeds: idle, fixed line, random, skilled (best of N angles): win rate, stars, score. Print table.
+
+### C camera, bow
+cam.js: modes aim, flight, shatter (slow-mo orbit on last break), home, menu (slow crane beauty shot inside the hall, low, sun and rose window ahead, books and globe drifting past), end (slow drift low across the shards), regrow. Aim: rest pose solved so all yard corners (incl. balustrade tops) fit the safe rect (top HUD 64 px + safe area, sides 8 px, bottom 20 px) at tw tilt for any aspect 0.39..2.2, fov ~38; portrait shows the far wall above. While a drag is live the camera is STILL (a 0.3% breathing sway otherwise). screenToYard(dx,dy) uses the rest pose at the bow by raycast to y=AH. Flight: swoops down behind/above the arrow with springs and look-ahead toward the next bounce or disc, never through walls, blockers, floor or props, no snap at a bounce (swings round smoothly), keeps the next hit in view; tw dive 0 = stay high. Shatter: low 3/4 view, disc backlit by the sun, shards flying toward and past the lens, slow arc; then home in .6 s ease. Shake on break/bounce (tw shake). Reduced: stays high. API: set(mode,data), screenToYard, restMatrix, isHome(), shake(a).
+bow.js: enchanted recurve bow, hovering, about 1.7 m wide seen from above (lies tilted so it reads from the aim camera), carved pale wood and brass with inlaid runes that wake with pull, limbs really bend, light string, small leaves. Arrow: glass shaft with glowing core, brass head, feather vanes. Spare arrows float beside the bow as a fan (tells arrows left). Aim line: instanced soft runic dots to the first bounce and a bit beyond (tw aimLen total), ring mark at the bounce spot; never shows hits. Rejected short pull: dim + small shake. API: setAim, arrow pose from ctx.flight, setSpare(n).
+
+### L light
+atmos.js as above. light.js: DirectionalLight along SUN (shadow 1024/1536/2048 by tier, fitted to the yard + 2 m, PCF soft, static frustum so no swim), HemisphereLight (cool violet sky, warm floor), drives uSun*, uFog*, slow cloud-shimmer in sun strength (+-6%). sky.js: dusk sky dome beyond the glass (orange horizon, rose, violet, first stars, thin lit clouds that move), sun disc and halo, layered silhouettes of the school: towers with lit windows, bridges, hills, a lake glint, birds. Seen through far, side and roof glass. Exposure plan: sunlit wet floor ~1, shade ~.12 but blue-violet and readable, discs 1.5-3.
+
+### R room
+room.js: far wall (stone piers, carved tracery, rose window + arches + lancets real 3D mullions), iron and glass side walls with ribs and arches, roof ribs and hanging lantern chains (group `overhead`, auto-hidden when the camera is above y 8.2 or sees it from outside), stone aisle floors and beds' kerbs, balustrade with leaded glass panes, brass top rail and one glowing rune plate per metre (own glyph alphabet, 24+ glyphs, painted to an atlas), near thin rail, blockers rebuilt from ctx.stage on 'stage' (lead-framed leaded glass screens, brass corner posts, faint inner glow; dust-green/amber, clearly NOT target-like), wall banners with the crest, pillars. Paints ctx.U.uWinTex (1024x634-ish canvas: rose mostly pale honey and rose glass with blue rim, lancets pale; tint mild so the floor stays readable) and uses the same texture for the glowing panes. 'bounce': the hit rune plate flares then stays softly lit till next stage, neighbours ripple; pane cracks spread from the point (shader cracks) and heal at regrow; blocker rings. API: runePos(wall, idx).
+
+### M mirror floor
+floor.js: wet flagstone floor for the yard + aisles: irregular worn slabs, moss in joints, puddles, painted-in brass inlay (large faint compass circle and crest), procedural (texture baked once at load to 1024-2048 tiles, or shader). Planar reflection: half-res (tier 1: 1/3, tier 0 none -> skyCol fake) render of layer 1 with an oblique near clip, sharp in puddles, stretched/blurred by roughness elsewhere (mips or few taps), ripple normals, small rings from 'break' shards landing (api.floor.ripple(x,z,a), 8 slots) and slow drips. Fresnel. Sun term uses sunAt so window and disc colours paint the floor, plus sun glitter toward the camera, plus shadow map, plus glowAt. This is what sells the shot: aim for wet-street-at-dusk realism. API renderMirror().
+
+### O post, volumetrics
+vol.js: quarter-res raymarched light shafts: from depth, 8 (tier 1) / 12 / 20 steps, blue-noise-like jitter, density = low drifting dust noise + height falloff, light = sunAt(p) so every disc throws its own coloured beam and the rose window its fan; phase toward the sun; bilateral upsample. tw rays. Off at tier 0 (a cheap fake is fine). Extra local density from recent breaks (uHit) so the beam flares through glass dust.
+post.js: {render(dt), setSize(w,h,pr), setTier(t)}: HalfFloat scene target, MSAA 4 at tier >= 2 with resolved depth texture; bloom (dual filter 5 mips), vol composite, filmic tonemap + film grade (teal-violet shade, amber light), vignette, tiny chromatic edge + soft radial blur only in slow-mo, light DOF at tier 3 in shatter and menu, grain/dither, sRGB. Tier 0 straight tonemap. NaN safe.
+
+### G glass (the star)
+glass.js: 4 different stained-glass disc designs (rose window logic, clear ring colour bands per RING_COLORS so the player reads 5 bands and a gold heart; own motifs: wren, moth, moon and leaf, sun and key). Built from real cells: polar/voronoi cells cut with curved edges, 70-110 per disc, each a bevelled 3D piece ~3 cm thick, lead came between, outer brass rim that breaks into 8-10 arcs. Glass material: transmitted sky and sun colour (looks lit from behind), Fresnel, bubbles, streaks, bevel glints, slow shimmer that 'wakes' while the player pulls and brightens when the arrow comes near. Never flat plastic.
+Break: starts at the hit point; crack front runs out in ~70 ms, cells split once more near the impact (pre-cut second level or extra splinters), outward + along arrow dir impulse, spin, real falling, bounce on the floor, on balustrade and blockers, slide, settle flat at y~0 without stacking artefacts, stay until regrow, wake and slide a bit when an arrow or new shards pass near. Shards keep catching the light: tumbling glints, coloured sparkle; settled ones throw small coloured light. Lead net bends and drops as pieces. All shards of all discs: 1-3 draw calls via per-piece transforms in a data texture; tier 0 about 40 pieces per disc. Works in slow motion at timeScale .05-.2 with no stepping (interpolate). Seeded from stage seed + shot.
+Regrow on 'stage': all shards rise, swirl, fly to the NEW disc places and knit from rim to heart in tw regrow s, glowing seams cooling to lead (plants.js grows the vines at the same time). Brass stands (slim, with a cup of 3 leaves) move/fade to new spots; first load too. Drives uDisc*, paints uGlassTex (1024). API: discPos(i,out), nearShard impulse(pos,r,power), stats. Emits per frame up to 6 landings to api.floor.ripple and `api.audio.tinkle(size, pan)`.
+
+### V plants
+plants.js: beds behind the balustrade full of lush layered foliage in dusk rim light (ferns, big leaves, hanging vines from ribs, moss), 10-14 hero 'watchers' (own design: tall stems with bell/eye-like closed flower heads, glowing throat) that turn smoothly to follow ctx.flight / the bow, lean back at a break, open and glow at a win; GPU sway. Vines: climb balustrade corners and disc stands; at regrow, thin glowing tendrils grow over the disc spots, hold, then draw back and fade. Glowing moths (24, instanced flapping cards) drift around lamps, scatter at a break, 3 circle the bow at rest. Dandelion seeds. Inside-yard part stays below disc height and dim.
+
+### X props
+props.js: bookcases with instanced leaning books, potion shelves with glass bottles glowing in many hues (bubbling liquid, refraction look), brass sky globe (armillary with star map, 3 turning rings, candles riding a ring) over the left back corner outside the yard, 8-12 drifting open books that flap pages and glide round the yard outside the balustrade, 10 winged brass candle cups with living flames drifting the same way, desks/arrow rack/chalk board with archery diagrams, hanging house-less pennants with crest. React: books startle at a break, candle flames lean away and gutter then recover, potions slosh and bubble by glow. Paths keep the READABILITY LAW.
+
+### F fx
+fx.js: pooled GPU particles (max 3000 tier 2, 2-4 draws) + ribbon: arrow trail = ribbon of light with rune glyphs that hang in the air along the whole path and fade over 2.5 s; wake-up spiral on draw; release ring; bounce = hot sparks spraying along the reflection + rune burst + stone/brass dust; break = sparkle dust cloud in the disc's own colours lit by the sun, splinter needles, thin shock ring; last break bigger with gold; dust hangs and drifts in the beams; motes always; arrow dissolves into light moths at arrowend; win = slow rain of light petals. Particles bounce once on the floor. tw dust. Also calls ctx.glow for flashes.
+
+### U ui
+index.html: PWA head exactly like pages/bow-ricochet/index.html (pgs-build meta, ../_shared/update.js), importmap, `<canvas id="gl">`, `<div id="ui">`, `<script type=module src="src/main.js">`. Title "Glass Archery", small line "Wrenlight School, dusk class". Look: refined, engraved-brass thin type on near-clear dark violet glass, crest drawn in SVG, lots of space; system serif stack for the title. Sizes 344x882, 475x638, 704x823, 882x704, 816x568, 384x824, 1366x768. Tap targets >= 56 px, text >= 12 px (HUD >= 14), safe-area insets.
+Screens: load bar, menu (title over live 3D, Play, How, Settings, span data-pgs-build), how (3 lines + drawn gesture), HUD (4 disc pips, arrows left, score, multiplier that pops near the arrow, gear; gesture hint until first shot; HUD small and fades in flight), end card (stars, score, best, spare bonus, New glass (new seed), Same glass, Menu; accepts taps only 1 s after shown; sits low so the shards show), settings (quality auto/low/mid/high/max, sound + volume, reduced motion, haptics, seed field with Play, Tweak menu from config.TWEAKS by group with value, reset, Reset all; named presets save/load/delete; Copy preset code, Paste + Apply; Copy report; DEV badge on HUD when any tweak differs). Scrolls by touch. HUD display:none under menus. Copy report JSON: game, build, seed, stats (fps,p50,p95,tier,pr,gpu,calls,tris,screen,dpr), session, last 40 shots, tweaksChanged.
+API: progress, pop(text, worldPos, big), drag({sx,sy,x,y,ok}|null) (thin drag line + ring), show(screen), hide(), error(msg), setHud({...}), save {get,set}. ui calls api.play.newStage/retry, sets ctx.state via api.play.toMenu/toAim. save.js key 'glass-archery-v1' try/catch. sw.js game 'glass-archery', precache all files here. manifest orientation any. Icons (192, 512, maskable 512) with PIL: a glowing rose-window disc with an arrow crack. layout-gate.json {"version":1,"entry":"index.html","minStates":9,"canvas":true,"webgl":true,"settleMs":400,"soft":[],"waivers":[]}. Run python3 -I tools/check_pwa.py pages.
+
+### A audio
+All WebAudio synth, own seeded stream. L-HB-2: unlock on pointerdown + keydown, suspend when hidden, voice cap 24 with priority, peak < .9, resume().then. Generated reverb impulse of a tall glass hall. Bed: quiet air, distant drips, candle flicker, faint moth flutter, soft glass-harmonica drone that breathes (no music track). Draw creak + rising glass hum with pull; release thrum + whoosh; bounce chime: bell in one mode, pitch climbs with multiplier; break in layers: crack transient, body burst, many small tinkles in scale scattered over 1.5 s (rate follows timeScale), low thud for the last one plus reversed swell into slow-mo; regrow = tinkles played backwards, rising into a chord; win chord, star pings; plant rustle, page flutter. API: setVolume, setMuted, resume, tinkle(size, pan).
+
+### T tests
+tests/e2e.cjs (playwright from NODE_PATH, own static server on pages/, GL flags `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`, viewport 475x638 DPR 1, ?tier=0 unless stated): boots with 0 console errors; every __test state renders non-blank; real pointer drag shoots at the angle play reports; short pull cancels; bounce and break events fire; break clears pip and score = ring x mult; playing all arrows reaches end; New glass gives a new seed, Same glass same layout; same seed + same angle twice = same result; tweak change shows DEV and saves; preset code round trip; Copy report parses; reduced motion has timeScale 1; offline second load works; tier 2 frame: calls < 250 and tris < 400k printed. Fast: one page reused.
