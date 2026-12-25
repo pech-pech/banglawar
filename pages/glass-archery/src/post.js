@@ -221,7 +221,7 @@ export function createPost(ctx) {
 
         const k = 1 - Math.exp(-d * 7), ts = ctx.timeScale ?? 1;
         slow += ((tier > 0 && !ctx.reduced && ts < 0.4 ? 1 : 0) - slow) * k;
-        deep += ((ts < 0.4 ? 1 : ctx.state === 'end' ? -0.24 : 0) - deep) * (1 - Math.exp(-d * (ts < 0.4 ? 14 : 2.5)));   // the last break: dusk drops so the coloured shards carry the picture
+        deep += ((ts < 0.4 ? 1 : ctx.state === 'end' ? -0.8 : 0) - deep) * (1 - Math.exp(-d * (ts < 0.4 ? 14 : 2.5)));   // the last break: dusk drops so the coloured shards carry the picture
         dof += ((tier >= 3 && caps.depth && (ctx.state === 'menu' || ts < 0.3) ? 1 : 0) - dof) * k * 0.6;
         if (ctx.focus) { v3.copy(ctx.focus).applyMatrix4(cam.matrixWorldInverse); if (v3.z < -0.3) focusZ += (-v3.z - focusZ) * k; }
 

@@ -160,7 +160,7 @@ float flDisc(vec3 p, vec3 r){                                          // soft m
 vec3 flFake(vec3 p, vec3 r, vec3 rs, float sharp){                     // tier 0: far window and discs reflected by maths, no mirror pass
   vec3 c = flRoof(p,rs,sharp);
   vec3 r0 = r; r = rs;
-  if (r.z < -.02) { vec3 q = p + r*((-10.5-p.z)/r.z); float lod = mix(5.,2.5,sharp), over = smoothstep(.7,2.8,p.y + r.y*max(0.,(-6.5-p.z)/r.z));
+  if (r.z < -.02) { vec3 q = p + r*((-10.5-p.z)/r.z); float lod = mix(5.,3.6,sharp), over = smoothstep(.7,2.8,p.y + r.y*max(0.,(-6.5-p.z)/r.z));
     float ins = smoothstep(10.5,8.6,abs(q.x))*smoothstep(13.,10.2,q.y)*smoothstep(.02,.22,-r.z); vec4 w = textureLod(uWinTex,clamp(vec2((q.x+10.5)/21.,q.y/13.),0.,1.),lod);
     c = mix(c, mix(c*.45+vec3(.030,.026,.050), w.rgb*vec3(1.5,.75,.48), w.a*over), ins); }
   r = normalize(mix(rs,r0,.35*sharp));

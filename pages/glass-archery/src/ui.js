@@ -40,7 +40,7 @@ export function createUI(ctx) {
       <button type="button" class="btn primary" data-act="play">Play</button>
       <div class="pair"><button type="button" class="btn" data-act="how">How to play</button><button type="button" class="btn" data-act="settings">Settings</button></div>
       <p class="motto">Mend what you break</p>
-      <p class="build" data-pgs-build>build ${/^(__|$)/.test(window.PGS_BUILD || '') ? 'dev' : window.PGS_BUILD}</p>
+      <p class="build" ${/^(__|$)/.test(window.PGS_BUILD || '') ? '>build dev' : `data-pgs-build>build ${window.PGS_BUILD}`}</p>
     </nav>
   </section>`);
   const how = el(`<section id="s-how" class="screen sheet" role="dialog" aria-label="How to play">
@@ -104,7 +104,7 @@ export function createUI(ctx) {
       <button type="button" class="btn" data-act="report">Copy report</button>
       <div id="note" aria-live="polite"></div>
       <button type="button" class="btn" data-act="menu" id="setMenu">Back to menu</button>
-      <p class="build" data-pgs-build>build ${/^(__|$)/.test(window.PGS_BUILD || '') ? 'dev' : window.PGS_BUILD}</p>
+      <p class="build" ${/^(__|$)/.test(window.PGS_BUILD || '') ? '>build dev' : `data-pgs-build>build ${window.PGS_BUILD}`}</p>
     </div></div>
   </section>`);
   const dragSvg = el('<svg id="drag" aria-hidden="true" style="display:none"><circle class="zone" r="40"/><line class="shadow"/><line class="pull"/><circle class="tip" r="11"/></svg>');
