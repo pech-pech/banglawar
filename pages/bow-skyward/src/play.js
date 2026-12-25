@@ -5,7 +5,7 @@ import { buildRide, dirOf, wrap } from './camera.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 export const DRAW_PX = 40, STEP = 1 / 120, DRAG = 0.015, MUZZLE_UP = 1.45, REACH_PX = 260, BEACON_R = 3.2, HOME_R = 10;
-export const DEF = { gravity: 9.8, powerMax: 80, pullMax: 140, aimSensX: 0.09, aimSensY: 0.1, lookSens: 0.2, windK: 0.5, preview: 0.9, slowmo: 0.25, rideSec: 6, targetR: 1, targetsUp: 3 };
+export const DEF = { gravity: 9.8, powerMax: 80, pullMax: 140, aimSensX: 0.09, aimSensY: 0.1, lookSens: 0.2, aimHelp: 1, dinoHit: 1.3, preview: 0.9, slowmo: 0.25, autoCenter: 1, rideSec: 6, targetR: 1, targetsUp: 3 };
 
 // Pull (px) -> power 0..1 and pitch in degrees. Up to 70% pull mostly charges power, then the aim climbs 0.1 deg/px,
 // and past full power the climb quickens gently: fine control near the horizon, high beacons inside one thumb stroke.
@@ -18,19 +18,22 @@ export function pitchToPull(deg, o = DEF) { let a = DRAW_PX, b = 900; for (let i
 export function strokeGain(startY, height) { return clamp((REACH_PX - DRAW_PX) / Math.max(40, height - startY - 10 - DRAW_PX), 1, 2.4); }
 export const gearDy = (dy, gain) => (dy <= DRAW_PX ? dy : DRAW_PX + (dy - DRAW_PX) * gain);
 
-// env: {g, ax, az, beacon?:{x,y,z}}
+// Turns the speed towards c without changing it.
+function bend(p, v, c, q) {
+  const x = c.x - p.x, y = c.y - p.y, z = c.z - p.z, d = Math.hypot(x, y, z), sp = Math.hypot(v.x, v.y, v.z);
+  const nx = lerp(v.x / sp, x / d, q), ny = lerp(v.y / sp, y / d, q), nz = lerp(v.z / sp, z / d, q), l = sp / Math.hypot(nx, ny, nz);
+  v.x = nx * l; v.y = ny * l; v.z = nz * l;
+}
+// env: {g, beacon?:{x,y,z}, help?:{x,y,z}}. beacon = the ring to fly home into, help = a dinosaur just beside the path
 export function stepArrow(p, v, h, env) {
   const k = 1 - DRAG * h, vx = v.x, vy = v.y, vz = v.z;
-  v.x = v.x * k + env.ax * h; v.y = v.y * k - env.g * h; v.z = v.z * k + env.az * h;
+  v.x *= k; v.y = v.y * k - env.g * h; v.z *= k;
   const b = env.beacon;
   if (b) {
     const x = b.x - p.x, y = b.y - p.y, z = b.z - p.z, d = Math.hypot(x, y, z), sp = Math.hypot(v.x, v.y, v.z);
-    if (d < HOME_R && d > 0.4 && x * v.x + y * v.y + z * v.z > 0) {            // gentle pull into the ring
-      const q = 1 - Math.exp(-7 * h * Math.min(1, sp / 40));
-      const nx = lerp(v.x / sp, x / d, q), ny = lerp(v.y / sp, y / d, q), nz = lerp(v.z / sp, z / d, q), l = sp / Math.hypot(nx, ny, nz);
-      v.x = nx * l; v.y = ny * l; v.z = nz * l;
-    }
+    if (d < HOME_R && d > 0.4 && x * v.x + y * v.y + z * v.z > 0) bend(p, v, b, 1 - Math.exp(-7 * h * Math.min(1, sp / 40))); // gentle pull into the ring
   }
+  if (env.help) bend(p, v, env.help, 1 - Math.exp(-7 * h));
   p.x += (vx + v.x) * 0.5 * h; p.y += (vy + v.y) * 0.5 * h; p.z += (vz + v.z) * 0.5 * h;
 }
 // Segment against a disc. Returns {t, dist} or null. Both faces count.
@@ -76,9 +79,9 @@ export function beaconDisc(i) {
 }
 export const muzzleOf = station => { const s = ISLANDS[station].station; return { x: s.x, y: s.y + MUZZLE_UP, z: s.z }; };
 // Whole flight, pure. targets: list like spotTargets. -> {kind:'target'|'beacon'|'miss', ...}
-export function simulate({ from, yaw, pitch, speed, wind = { x: 0, z: 0 }, windK = DEF.windK, g = DEF.gravity, targets = [], beacon = null, max = 12 }) {
+export function simulate({ from, yaw, pitch, speed, g = DEF.gravity, targets = [], beacon = null, max = 12 }) {
   const p = { ...from }, d = dirOf(yaw, pitch), v = { x: d.x * speed, y: d.y * speed, z: d.z * speed }, a = {};
-  const env = { g, ax: wind.x * windK, az: wind.z * windK, beacon: beacon?.pos };
+  const env = { g, beacon: beacon?.pos };
   for (let t = 0; t < max; t += STEP) {
     a.x = p.x; a.y = p.y; a.z = p.z; stepArrow(p, v, STEP, env);
     let best = null;
@@ -89,11 +92,11 @@ export function simulate({ from, yaw, pitch, speed, wind = { x: 0, z: 0 }, windK
   }
   return { kind: 'miss', surface: 'cloud', time: max, pos: p };
 }
-// Yaw and pitch (radians) that put the arrow through `to`, wind included. null when out of range.
-export function solveShot({ from, to, speed, wind = { x: 0, z: 0 }, windK = DEF.windK, g = DEF.gravity }) {
+// Yaw and pitch (radians) that put the arrow through `to`. null when out of range.
+export function solveShot({ from, to, speed, g = DEF.gravity }) {
   const dx = to.x - from.x, dz = to.z - from.z, dist = Math.hypot(dx, dz), base = Math.atan2(-dx, -dz), fx = dx / dist, fz = dz / dist;
   let yaw = base, pitch = Math.atan2(to.y - from.y, dist) + g * dist / (2 * speed * speed);
-  const env = { g, ax: wind.x * windK, az: wind.z * windK };
+  const env = { g };
   for (let i = 0; i < 24; i++) {
     const p = { ...from }, d = dirOf(yaw, pitch), v = { x: d.x * speed, y: d.y * speed, z: d.z * speed }; let a = { ...p }, along = 0, prev = 0, ok = false;
     for (let t = 0; t < 12; t += STEP) { a = { ...p }; prev = along; stepArrow(p, v, STEP, env); along = (p.x - from.x) * fx + (p.z - from.z) * fz; if (along >= dist) { ok = true; break; } }
@@ -119,18 +122,16 @@ export function createPlay(ctx) {
   const want = { yaw: 0, pitch: IDLE, power: 0 }, aimV = { yaw: 0, pitch: 0, power: 0 };
   const arrow = { pos: new V3(), vel: new V3(), live: false };
   const p0 = new V3(), p1 = new V3(), sv = new V3(), from = new V3();
-  const stats = { shots: 0, hits: 0, best: 0, last: 0, longest: 0, streak: 0, bestStreak: 0, bulls: 0, rides: 0, dinos: 0 };
+  const stats = { shots: 0, hits: 0, best: 0, last: 0, longest: 0, streak: 0, bestStreak: 0, bulls: 0, rides: 0, dinos: 0, ghosts: 0 };
   const shots = [], timers = [], broken = new Set();
   let state = null, acc = 0, flown = 0, slow = false, impT = 0, impHold = 0, impSlow = 0, lastRt = null, held = null, freeze = false, arcOn = false, shot = null, ride = null;
   let turnDue = false, turnR = 0, turnV = 0;                                    // auto turn to the next target: what is left to turn, and its speed
   let placed = -1, ptr = null;                                                               // {id,x0,y0,x,y,gain,draw,moved,t0,early,hist}
 
   // ----- helpers
-  const env = { g: 9.8, ax: 0, az: 0, beacon: null };
-  function setEnv(wind) {
-    const w = ctx.U?.uWind?.value, k = wind ? tw('windK') : 0;
-    env.g = tw('gravity'); env.ax = (w?.x || 0) * k; env.az = (w?.z || 0) * k; env.beacon = null; return env;
-  }
+  const env = { g: 9.8, beacon: null, help: null };
+  const isOpen = () => (api().hunt ? api().hunt.open : true);                   // the beacon waits for enough ghosts
+  const prey = () => api().dinos?.prey?.() || [];
   function beacon() {
     const i = 1 - ctx.station, b = beaconDisc(i), q = api().targets?.beacon?.(i);
     if (q?.pos && Number.isFinite(q.pos.x)) b.pos = q.pos; b.r = Math.max(BEACON_R, q?.r || 0); return b;
@@ -149,12 +150,12 @@ export function createPlay(ctx) {
     if (on) { api().targets?.showArc?.(predict(tw('preview')), aim.power); arcOn = true; }
     else if (arcOn) { api().targets?.showArc?.(null, 0); arcOn = false; }
   }
-  // The dotted arc: what the bow will really do, gravity included, wind left for the player to read.
+  // The dotted arc: what the bow will really do, gravity included.
   const pool = [];
   function predict(sec = tw('preview'), dots = 30) {
     const out = []; if (!(sec > 0)) return out;
     muzzle(p0); const d = dirOf(aim.yaw, aim.pitch, {}), sp = Math.max(1, aim.power * tw('powerMax'));
-    const p = { x: p0.x, y: p0.y, z: p0.z }, v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, e = { g: tw('gravity'), ax: 0, az: 0 };
+    const p = { x: p0.x, y: p0.y, z: p0.z }, v = { x: d.x * sp, y: d.y * sp, z: d.z * sp }, e = { g: tw('gravity') };
     const n = Math.max(1, Math.round(sec / dots / STEP));
     for (let i = 0; i < dots; i++) {
       for (let j = 0; j < n; j++) stepArrow(p, v, STEP, e);
@@ -175,7 +176,7 @@ export function createPlay(ctx) {
   // After a hit or a landing the view turns to the next target. A miss keeps the player's own aim.
   function faceNext() {
     if (!turnDue) return; turnDue = false; turnR = turnV = 0;
-    const g = tw('autoCenter') >= 0.5 ? api().targets?.goal?.() : null; if (!g?.pos) return;
+    const g = tw('autoCenter') >= 0.5 ? api().hunt?.goal?.() : null; if (!g?.pos) return;
     const m = muzzleOf(ctx.station); turnR = wrap(want.yaw - Math.atan2(-(g.pos.x - m.x), -(g.pos.z - m.z)));
   }
   function turnStep(rdt) {                                                       // added on top of the thumb, so a pull during the turn still counts
@@ -188,7 +189,7 @@ export function createPlay(ctx) {
     turnDue = true;
     ctx.station = placed = i; broken.clear(); timers.length = 0;
     fallback = spotTargets(i, tw('targetR')).slice(0, tw('targetsUp'));
-    api().archer?.setStation?.(i); api().targets?.activate?.(i);
+    api().archer?.setStation?.(i); api().targets?.activate?.(i); api().hunt?.visit?.(i);
     want.yaw = aim.yaw = ISLANDS[i].station.yaw; aimV.yaw = 0;
     want.pitch = aim.pitch = IDLE; want.power = aim.power = 0; aimV.pitch = aimV.power = 0;
     api().archer?.setAim?.(aim.yaw, aim.pitch, 0);
@@ -204,8 +205,7 @@ export function createPlay(ctx) {
     muzzle(from); const d = dirOf(yaw, pitch, {}), sp = power * tw('powerMax');
     arrow.pos.copy(from); p0.copy(from); p1.copy(from); sv.set(d.x * sp, d.y * sp, d.z * sp); arrow.vel.copy(sv); arrow.live = true;
     acc = 0; flown = 0; brushed.clear(); slow = false; held = null; stats.shots++;
-    const w = ctx.U?.uWind?.value;
-    shot = { n: stats.shots, station: ctx.station, yaw: +(wrap(yaw - ISLANDS[ctx.station].station.yaw) * R2D).toFixed(2), pitch: +(pitch * R2D).toFixed(2), power: +power.toFixed(3), wind: w ? [+w.x.toFixed(2), +w.z.toFixed(2)] : [0, 0], res: null };
+    shot = { n: stats.shots, station: ctx.station, yaw: +(wrap(yaw - ISLANDS[ctx.station].station.yaw) * R2D).toFixed(2), pitch: +(pitch * R2D).toFixed(2), power: +power.toFixed(3), res: null };
     shots.push(shot); if (shots.length > 40) shots.shift();
     arc(false); api().archer?.release?.(); want.power = 0;
     setState('flight'); ctx.bus?.emit?.('release', { power });
@@ -231,16 +231,18 @@ export function createPlay(ctx) {
       const c = ev.T.pos, r = ev.T.r;
       impact(bull ? 1.7 : 1.3, bull ? 0.75 : 0.45);
       camImpact({ pos: { x: c.x, y: c.y, z: c.z }, normal: normalOf(ev.T), r, kind: 'target' });
-      A.targets?.hit?.(ev.T.id, pos, ev.score); turnDue = true;
+      A.targets?.hit?.(ev.T.id, pos, ev.score); A.hunt?.round?.(); turnDue = true;
       timers.push({ t: 3, id: ev.T.id });
       ctx.bus?.emit?.('hit', { pos, score: ev.score, kind: 'target', id: ev.T.id, dist, bull });
       return;
     }
     if (ev.kind === 'beacon') { shot.res = 'beacon'; stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist); stats.rides++; startRide(1 - ctx.station, pos, dir); return; }
     if (ev.kind === 'dino') {
-      shot.res = 'dino'; stats.dinos++; A.archer?.setArrow?.(arrow.pos, sv, false);
-      impact(1.5, 0.35); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: 1.9, kind: 'dino' });
-      ctx.bus?.emit?.('dinotouch', { pos, who: ev.who }); return;
+      shot.res = 'dino'; shot.who = ev.who; shot.dist = +dist.toFixed(1); A.archer?.setArrow?.(arrow.pos, sv, false);
+      stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist);
+      const q = prey().find(d => d.who === ev.who);
+      impact(1.9, 0.45); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: clamp((q?.r || 1.2) * 1.5, 1.9, 5.5), kind: 'dino' });
+      touched(ev.who, pos, dist); turnDue = true; return;
     }
     stats.streak = 0; shot.res = ev.surface;
     const solid = ev.surface === 'ground' || ev.surface === 'rock';
@@ -248,6 +250,11 @@ export function createPlay(ctx) {
     A.archer?.setArrow?.(arrow.pos, sv, false);
     impact(0.8, 0); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: ev.surface === 'cloud' ? 2.2 : 1.1, kind: ev.surface });
     ctx.bus?.emit?.('miss', { pos, surface: ev.surface });
+  }
+
+  function touched(who, pos, dist, through) {                                   // an arrow met a dinosaur: it feels it, then turns into a ghost
+    stats.dinos++; ctx.bus?.emit?.('dinotouch', through ? { pos, who, through } : { pos, who });
+    if (api().hunt?.hit?.(who, pos, dist)) stats.ghosts++;
   }
 
   // ----- ride
@@ -286,7 +293,7 @@ export function createPlay(ctx) {
       const h = discHit(a, b, T.pos, normalOf(T), T.r);
       if (h && (!best || h.t < best.t)) best = dead ? { kind: 'miss', surface: 'rock', t: h.t } : { kind: 'target', T, t: h.t, score: ringScore(h.dist, T.r) };
     }
-    const h = discHit(a, b, B.pos, B.normal, B.r); if (h && (!best || h.t < best.t)) best = { kind: 'beacon', t: h.t };
+    const h = B && discHit(a, b, B.pos, B.normal, B.r); if (h && (!best || h.t < best.t)) best = { kind: 'beacon', t: h.t };
     if (full) {
       const w = worldHit(a, b); if (w && (!best || w.t < best.t)) best = { kind: 'miss', surface: w.surface, t: w.t };
       const d = full === true && flown > 0.05 ? api().dinos?.hitTest?.(a, b) : null;
@@ -296,12 +303,12 @@ export function createPlay(ctx) {
     return best;
   }
   function stepFlight() {                                                       // one fixed step. true when it ended
-    p0.copy(p1); stepArrow(p1, sv, STEP, env); flown += STEP;
+    p0.copy(p1); aimHelp(); stepArrow(p1, sv, STEP, env); flown += STEP;
     let ev = testStep(p0, p1, curList, curB, true);
     if (ev?.kind === 'dino') {
       const end = pathEnd();
       if (end?.kind === 'beacon') {                                             // on course for the ring: a dino feels it, the arrow flies on
-        if (!brushed.has(ev.who)) { brushed.add(ev.who); stats.dinos++; ctx.bus?.emit?.('dinotouch', { pos: p1.clone().copy(ev.pos), who: ev.who, through: true }); }
+        if (!brushed.has(ev.who)) { brushed.add(ev.who); touched(ev.who, p1.clone().copy(ev.pos), from.distanceTo(p1), true); }
         ev = end.now ? end : null;
       }
     }
@@ -310,7 +317,23 @@ export function createPlay(ctx) {
     return false;
   }
   let curList = [], curB = null;
-  function prepFlight() { curList = targets(); for (const T of curList) if (T.active) broken.delete(T.id); curB = beacon(); setEnv(true); env.beacon = curB.pos; }
+  function prepFlight() { curList = targets(); for (const T of curList) if (T.active) broken.delete(T.id); curB = isOpen() ? beacon() : null; env.g = tw('gravity'); env.beacon = curB?.pos || null; env.help = null; }
+  function aimHelp() {                                                          // close to a living dinosaur: the arrow bends a little its way
+    env.help = null; const H = tw('aimHelp'); if (!(H > 0)) return;
+    const sp = sv.length() || 1; let best = 1e9;
+    for (const d of prey()) {
+      if (d.ghost) continue;
+      const x = d.pos.x - p1.x, y = d.pos.y - p1.y, z = d.pos.z - p1.z, al = (x * sv.x + y * sv.y + z * sv.z) / sp;
+      if (al < 0.5 || al > 22 || al > best) continue;
+      const off = Math.sqrt(Math.max(0, x * x + y * y + z * z - al * al)), r = d.kind === 'longneck' ? 2 : d.r * 0.6;
+      if (off > r && off < r + H + 0.3) { best = al; env.help = d.pos; }
+    }
+  }
+  function preyNear(a, b) {
+    const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, L = x * x + y * y + z * z || 1e-9;
+    for (const d of prey()) if (!d.ghost) { const k = clamp(((d.pos.x - a.x) * x + (d.pos.y - a.y) * y + (d.pos.z - a.z) * z) / L, 0, 1); if (Math.hypot(a.x + x * k - d.pos.x, a.y + y * k - d.pos.y, a.z + z * k - d.pos.z) < Math.min(2.2, d.r * 1.1)) return true; }
+    return false;
+  }
   const q0 = {}, q1 = {}, qv = {}, brushed = new Set();
   function pathEnd() {                                                          // what this arrow meets if no dino is in the way
     const e = testStep(p0, p1, curList, curB, 'world'); if (e) { e.now = true; return e; }
@@ -321,7 +344,7 @@ export function createPlay(ctx) {
   function willHit(sec) {
     q1.x = p1.x; q1.y = p1.y; q1.z = p1.z; qv.x = sv.x; qv.y = sv.y; qv.z = sv.z;
     const live = curList.filter(T => T.active);
-    for (let t = 0; t < sec; t += STEP) { q0.x = q1.x; q0.y = q1.y; q0.z = q1.z; stepArrow(q1, qv, STEP, env); if (testStep(q0, q1, live, curB, false)) return true; }
+    for (let t = 0; t < sec; t += STEP) { q0.x = q1.x; q0.y = q1.y; q0.z = q1.z; stepArrow(q1, qv, STEP, env); if (testStep(q0, q1, live, curB, false) || preyNear(q0, q1)) return true; }
     return false;
   }
   function updateFlight(dt) {
@@ -432,25 +455,25 @@ export function createPlay(ctx) {
     toAim(false);
   }
 
-  // Exact aim at a target id or 'beacon' (tests, screenshots). Wind as it is now.
+  // Exact aim at a target id or 'beacon' or a dinosaur's name (tests, screenshots).
   function solve(id) {
-    const T = id === 'beacon' ? beacon() : targets().find(q => q.id === id) || targets().filter(q => q.active)[0]; if (!T) return null;
+    const T = id === 'beacon' ? beacon() : typeof id === 'string' ? prey().find(q => q.who === id) : targets().find(q => q.id === id) || targets().filter(q => q.active)[0]; if (!T) return null;
     let s = null; const A = api().archer;
     for (let i = 0; i < 4; i++) {                                               // the arrow tip moves with the aim: settle both together
       if (s) A?.setAim?.(s.yaw, s.pitch, 1);
-      muzzle(from); s = solveShot({ from: { x: from.x, y: from.y, z: from.z }, to: T.pos, speed: tw('powerMax'), wind: ctx.U?.uWind?.value || undefined, windK: tw('windK'), g: tw('gravity') }); if (!s) break;
+      muzzle(from); s = solveShot({ from: { x: from.x, y: from.y, z: from.z }, to: T.pos, speed: tw('powerMax'), g: tw('gravity') }); if (!s) break;
     }
     A?.setAim?.(aim.yaw, aim.pitch, state === 'aim' ? aim.power : 0);
     return s && { ...s, power: 1 };
   }
-  function nearestActive() { const m = muzzleOf(ctx.station); return targets().filter(q => q.active).sort((a, b) => Math.hypot(a.pos.x - m.x, a.pos.z - m.z) - Math.hypot(b.pos.x - m.x, b.pos.z - m.z))[0]?.id; }
+  function nearestActive() { const g = api().hunt?.goal?.(); if (g) return g.id; const m = muzzleOf(ctx.station); return targets().filter(q => q.active).sort((a, b) => Math.hypot(a.pos.x - m.x, a.pos.z - m.z) - Math.hypot(b.pos.x - m.x, b.pos.z - m.z))[0]?.id; }
   // Ready-made moments for __test.goto and screenshots
   function goto(name, id) {
     if (name === 'menu') { toMenu(true); return true; }
     const s = name === 'aim-falls' ? 1 : name === 'aim' ? 0 : ctx.station || 0;
     toStation(s);                                                                 // always from the default view
     if (ptr) cancel(); toAim(true); api().cam?.update?.(1e-4);                    // settle the cut before the next mode starts from it
-    if (id != null && id !== 'beacon' && !targets().find(q => q.id === id)?.active) id = null;
+    if (id != null && typeof id !== 'string' && !targets().find(q => q.id === id)?.active) id = null;
     if (name === 'draw') { const a = solve(id ?? nearestActive()); if (a) { held = a; aim.yaw = want.yaw = a.yaw; } }
     else if (name === 'flight') { const a = solve(id ?? 'beacon'); if (a) fire(a.yaw, a.pitch, 1); }
     else if (name === 'impact') { const a = solve(id ?? nearestActive()); if (a) { fire(a.yaw, a.pitch, 1); prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; freeze = state === 'impact'; } }

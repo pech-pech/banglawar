@@ -1,12 +1,13 @@
 // Skyward sculptor (maker C). Creatures as signed distance fields -> skinned meshes, plus the living skin material.
 // sculpt(spec)               -> { geometry, bones }
-// makeCreature(shape, ctx, o) -> { root, mesh, bones, mat, height, blink(0..1), eyes, dispose() }
+// makeCreature(shape, ctx, o) -> { root, mesh, bones, mat, height, blink(0..1), eyes, setGhost(0..1), ghostK, dispose() }
 // Bone rest rotations are all identity, spec bone.pos is in model space. +X = the animal's LEFT, +Z = forward.
 import * as THREE from 'three';
-import { mulberry32, clamp, smooth } from './layout.js';
+import { mulberry32, clamp, smooth, LAKE } from './layout.js';
 
 let atmos = (m) => m;
-try { const a = await import('./atmos.js'); if (a.atmos) atmos = a.atmos; } catch (e) { /* plain fog-free skin */ }
+let AT = null;
+try { const a = await import('./atmos.js'); if (a.atmos) atmos = a.atmos; if (a.ATMOS_GLSL) AT = a; } catch (e) { /* plain fog-free skin */ }
 
 // ---------------------------------------------------------------- distance field
 const ROUND = 0, ELL = 1;
@@ -248,11 +249,23 @@ function pebbleTex() { // tileable pebbled hide: RG = slope, B = height, A = bro
 }
 const dummyU = { uSunDir: { value: new THREE.Vector3(0.3, 0.5, 0.8).normalize() }, uSunCol: { value: new THREE.Color(3, 2.6, 2) }, uSkyHor: { value: new THREE.Color(0.5, 0.6, 0.8) }, uDusk: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 } };
 
-export function skinMaterial(look = {}, ctx) {
+// The skin burns away along this field: noise, starting at the heart and running out to the tips. Skin and ghost share it, so they fit like two halves.
+const GHOST_FIELD = /* glsl */`
+uniform highp float gK; uniform highp vec4 gHeart; uniform highp float gFreq;
+highp float gh(highp vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+highp float gn(highp vec3 p){ highp vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(mix(gh(i), gh(i + vec3(1,0,0)), f.x), mix(gh(i + vec3(0,1,0)), gh(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(gh(i + vec3(0,0,1)), gh(i + vec3(1,0,1)), f.x), mix(gh(i + vec3(0,1,1)), gh(i + vec3(1,1,1)), f.x), f.y), f.z); }
+highp float gField(highp vec3 p){ return .42 * gn(p * gFreq + 7.) + .18 * gn(p * gFreq * 2.7 + 3.) + .4 * min(1., distance(p, gHeart.xyz) * gHeart.w); }
+highp float gEdge(){ return mix(.06, .96, gK); }`;
+
+// base = userData of the living skin plus the ghost uniforms: builds the burning twin. It costs a discard, so it is only worn during the change.
+export function skinMaterial(look = {}, ctx, base = null) {
   const U = { ...dummyU, ...(ctx && ctx.U) }, L = { scale: 1, bump: 1, stripes: 20, width: 0.35, spots: 0, rough: 0.72, glow: [0.2, 1, 0.9], fill: 0.2, ink: [0.05, 0.12, 0.16], sss: [1, 0.35, 0.15], ...look };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: L.rough, metalness: 0, side: L.sheets ? THREE.DoubleSide : THREE.FrontSide });
   mat.defines.SKYWARD_SKIN = 1;
   const ud = mat.userData; ud.glow = { value: 0 }; ud.pulse = { value: 0 }; ud.low = { value: 0 }; ud.tint = { value: new THREE.Color(1, 1, 1) };
+  if (base) Object.assign(ud, base.ud);
   const uni = { skTex: { value: pebbleTex() }, skGlow: ud.glow, skPulse: ud.pulse, skLow: ud.low, skFill: { value: L.fill }, skTint: ud.tint, skSun: U.uSunDir, skSunC: U.uSunCol, skHor: U.uSkyHor, skDusk: U.uDusk, skNight: U.uNight, skTime: U.uTime,
     skPat: { value: new THREE.Vector4(L.stripes, L.width, L.spots, L.scale) }, skBump: { value: L.bump }, skGlowC: { value: new THREE.Color(...L.glow) }, skInk: { value: new THREE.Color(...L.ink) }, skSss: { value: new THREE.Color(...L.sss) } };
   mat.onBeforeCompile = (s) => {
@@ -341,10 +354,83 @@ if (skLow < 0.5) { // pebble slope is known in rest space; carry it to the posed
   totalEmissiveRadiance += skGlowC * diffuseColor.rgb * pul * 0.9;
 }`);
   };
-  mat.customProgramCacheKey = () => 'skyward-skin';
+  if (base) { const plain = mat.onBeforeCompile; mat.onBeforeCompile = (s) => { plain(s); Object.assign(s.uniforms, base.uni);
+    s.fragmentShader = s.fragmentShader.replace('vec3 skSlope;', GHOST_FIELD + '\nvec3 skSlope; float gHot;')
+      .replace('#include <color_fragment>', `highp float gE = gField(skP) - gEdge(); if (gE < 0.0) discard;
+gHot = smoothstep(0.05, 0.0, gE);
+#include <color_fragment>`).replace('diffuseColor.rgb *= skTint;', 'diffuseColor.rgb *= skTint; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.78, 0.9), smoothstep(0.16, 0.0, gE) * 0.6);')
+      .replace('float on = skGlow', 'totalEmissiveRadiance += mix(vec3(0.0, 0.55, 0.8), vec3(2.6, 1.55, 0.55), gHot * gHot) * gHot * 1.5;\n  float on = skGlow'); }; }
+  mat.customProgramCacheKey = () => base ? 'skyward-skin-burn' : 'skyward-skin';
   mat.fog = false;
   return atmos(mat) || mat;
 }
+
+// ---------------------------------------------------------------- ghost: moonlight in the shape of the animal
+// pre writes depth only, so limbs never show through each other. body is premultiplied: it can cover bright grass and still glow at night.
+const GHOST_VS = /* glsl */`
+#include <common>
+#include <skinning_pars_vertex>
+attribute float mark; attribute float body; attribute vec4 skAux;
+uniform highp float gK; uniform vec4 gFade; uniform vec3 gBack; uniform float skTime;
+varying highp vec3 gP; varying vec3 gN; varying vec3 gR; varying vec3 gV; varying vec4 gM; varying vec4 gA;
+void main(){
+  #include <beginnormal_vertex>
+  #include <skinbase_vertex>
+  #include <skinnormal_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  float keep = gFade.y > 0. ? smoothstep(0., gFade.x, body) * smoothstep(-.03, 1., position.y / gFade.y) // tail tip and feet thin out
+    : smoothstep(-.04, .2, (position.z - gBack.x) / gBack.y) * (1. - .75 * smoothstep(.72, 1., abs(position.x) / gBack.z)); // flyer: trailing feet and wing tips
+  float live = gK * gK, t = skTime + gFade.w, L = gFade.z, q = dot(position, vec3(.9, 1.6, 2.1)) / L * 3.;
+  vec3 dr = vec3(sin(t * 1.5 + q), .35 * sin(t * 1.1 + q * 1.3 + 2.), cos(t * 1.25 + q * .8));
+  transformed += dr * live * L * (.004 + .035 * (1. - keep) * (1. - keep));
+  transformed += objectNormal * live * L * .003 * sin(t * 2.3 + q * 4.);
+  vec4 mv = modelViewMatrix * vec4(transformed, 1.);
+  gP = position; gN = normalMatrix * objectNormal; gV = -mv.xyz; gR = mv.xyz * mat3(viewMatrix); gM = vec4(mark, body, keep, position.y); gA = skAux;
+  gl_Position = projectionMatrix * mv;
+}`;
+const GHOST_PRE_FS = GHOST_FIELD + /* glsl */`
+varying highp vec3 gP; varying vec4 gM; varying vec3 gR; uniform vec3 gLake;
+void main(){ if (gM.z < .12 || (gK < 1. && gField(gP) > gEdge() + .004)) discard; gl_FragColor = vec4(0.); }`;
+const GHOST_FS = (at) => (at ? at.ATMOS_GLSL : 'float atmosFade(vec3 a, vec3 b){ return 1.; } vec3 applyAtmos(vec3 c, vec3 a, vec3 b){ return c; }') + GHOST_FIELD + /* glsl */`
+uniform float skTime, skLow, skNight, skDusk, skPulse, skGlow; uniform vec3 skHor, skSun, skGlowC, gEye, gLake; uniform vec4 skPat, gFade; uniform float gEyeR;
+varying highp vec3 gP; varying vec3 gN; varying vec3 gR; varying vec3 gV; varying vec4 gM; varying vec4 gA;
+void main(){
+  highp float e = gK < 1. ? gEdge() - gField(gP) : 1.; if (e < -.004) discard;
+  bool lo = skLow > .5; float t = skTime + gFade.w, sheet = step(.25, gA.x);
+  vec3 V = normalize(gV), N = normalize(gN); float nv = min(1., abs(dot(N, V))), fr = pow(1. - nv, 2.4), rim = smoothstep(.45, 1., 1. - nv);
+  // slow light that drifts from tail to head and up the legs
+  highp vec3 q = gP * gFreq * .8; vec3 dir = vec3(0., .22, .5) * t;
+  float w1 = gn(q - dir), w2 = lo ? w1 : gn(q * 2.3 - dir * 1.7 + w1 * 1.6), flow = smoothstep(.35, .85, .55 * w1 + .45 * w2);
+  // its own markings, now the brightest thing about it
+  float tri = abs(fract(gM.y * skPat.x + (w1 - .5) * .35) - .5) * 2., band = smoothstep(1. - skPat.y - .16, 1. - skPat.y + .16, tri + (gn(q * 3.1) - .5) * .45);
+  float mk = band * smoothstep(.06, .55, gM.x) * (1. - sheet) * (.55 + .6 * w1);
+  if (sheet > .5) { float fib = abs(fract(gA.y * (gA.x > .75 ? 17. : 5.)) - .5) * 2.; mk = smoothstep(.8, 1., fib) * .4 * smoothstep(.02, .25, gA.z) + gM.x * smoothstep(.55, .95, gA.x > .75 ? gA.z : gA.y) * .5; }
+  float dp = (gM.y - fract(t * .11) * 1.5 + .25) / .09, wave = exp(-dp * dp); // a slow heartbeat of light along the body
+  float day = 1. - skNight, amb = dot(skHor, vec3(.3, .5, .2));
+  float fall = smoothstep(-.35, 1., N.y * .0 + dot(normalize(mat3(viewMatrix) * vec3(.25, 1., .1)), N));
+  vec3 deep = mix(vec3(.05, .27, .42), vec3(.02, .13, .27), skNight), pale = mix(vec3(.50, .82, 1.0), vec3(.16, .50, .72), skNight), white = mix(vec3(.92, 1.06, 1.16), vec3(.55, 1., 1.15), skNight);
+  float air = gFade.y > 0. ? 0. : day, gain = mix(.55 + .75 * min(amb, 1.3), .72, skNight) * (1. - .22 * air); // against the bright sky the flyer is darker and denser inside, its outline does the talking
+  vec3 col = mix(deep, pale, clamp(-.05 + .45 * fall * fall + .75 * flow, 0., 1.)) * gain;
+  col += white * (fr * 1.5 + .4 * rim) * gain * mix(1.05, 1.25, skNight);
+  vec3 line = mix(vec3(.45, 1.15, 1.25), normalize(skGlowC + .25) * 1.5, .18);
+  col += line * mk * (.75 + .5 * flow + 1.6 * wave) * mix(1., .85, skNight);
+  col += pale * wave * .22 + white * flow * flow * .16 * (1. + skNight);
+  float a = .38 + .08 * day + .46 * rim + .12 * flow + .35 * mk;
+  if (sheet > .5) a = .34 + .4 * rim + .25 * flow + .4 * mk;
+  a += .16 * air; col = mix(col, col * vec3(.72, .9, 1.02), air);
+  // wisps: thin parts break into rising threads
+  float th = gn(vec3(q.x * 2.6, q.y * 1.1 - t * .55, q.z * 2.6)), keep = gM.z; a *= smoothstep(0., .45, keep - (1. - keep) * th * .75);
+  // eyes
+  float ed = distance(vec3(abs(gP.x), gP.yz), gEye) / gEyeR, eye = smoothstep(1.35, .55, ed), halo = exp(-ed * ed * .16);
+  col = mix(col, vec3(1.5, 2.3, 2.5) * mix(1.5, 1.1, skNight), eye) + vec3(.35, .9, 1.) * halo * .5; a = max(a, eye);
+  // legs under the lake are lost in the water
+  float wet = 1., wy = cameraPosition.y + gR.y; vec2 lk = cameraPosition.xz + gR.xz - gLake.xz; if (dot(lk, lk) < ${((LAKE.r + 2) ** 2).toFixed(1)}) wet = smoothstep(-.9, .25, wy - gLake.y);
+  // the edge where the skin has just gone
+  float hot = gK < 1. ? smoothstep(.045, 0., e) : 0.; col += vec3(.7, 1.3, 1.4) * hot * hot * 1.1; a = max(a, hot * .8) * wet;
+  a = clamp(a, 0., .97) * smoothstep(.15, .9, length(gR)); vec3 wp = cameraPosition + gR;
+  gl_FragColor = vec4(applyAtmos(col, wp, cameraPosition) * a, a);
+}`;
 
 // ---------------------------------------------------------------- eyes: ball + lids in one small mesh
 function buildEyes(e, ctx) {
@@ -389,7 +475,8 @@ function buildEyes(e, ctx) {
 }
 
 // ---------------------------------------------------------------- creature
-const cache = new WeakMap();
+const cache = new WeakMap(), warmed = new WeakMap(); let ghosts = 0;
+const speck = () => { const g = new THREE.BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3], ['color', 3], ['mark', 1], ['body', 1], ['skAux', 4], ['skinWeight', 4]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n)); g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(12), 4)); return g; };
 export function makeCreature(shape, ctx, opts = {}) {
   let sc = cache.get(shape); // herd shares one geometry
   if (!sc) { // full and light mesh live in the same buffers, so a mesh can switch (and cast its shadow) by index alone
@@ -410,10 +497,35 @@ export function makeCreature(shape, ctx, opts = {}) {
   const mesh = new THREE.SkinnedMesh(sc.geometry, mat); mesh.name = shape.name || 'creature'; mesh.castShadow = mesh.receiveShadow = true;
   root.add(mesh); mesh.bind(new THREE.Skeleton(list), new THREE.Matrix4());
   mesh.boundingSphere = sc.geometry.boundingSphere.clone(); mesh.boundingSphere.radius *= 1.3; // roomy: poses never pop out, no per-vertex recompute
-  let keep = null; const tIx = sc.light.index;
-  mesh.onBeforeShadow = (r, o, c, s, geo) => { keep = geo.index; geo.setIndex(tIx); }; mesh.onAfterShadow = (r, o, c, s, geo) => { geo.setIndex(keep); };
-  let back = null; mesh.onBeforeRender = (r, s, cam, geo) => { if (cam !== ctx.camera && ctx.tier < 3) { back = geo.index; geo.setIndex(tIx); } }; mesh.onAfterRender = (r, s, cam, geo) => { if (back) { geo.setIndex(back); back = null; } }; // the small lake mirror gets the light twin
+  let gk = 0, eyesOn = true, keep = null; const tIx = sc.light.index;
+  // while the skin burns its shadow is eaten too: fewer and fewer triangles, none from a ghost
+  mesh.onBeforeShadow = (r, o, c, s, geo) => { keep = geo.index; geo.setIndex(tIx); if (gk > 0) geo.setDrawRange(0, Math.floor(tIx.count / 3 * Math.max(0, 1 - gk * 1.4)) * 3); };
+  mesh.onAfterShadow = (r, o, c, s, geo) => { geo.setIndex(keep); if (gk > 0) geo.setDrawRange(0, Infinity); };
+  const mirrored = (mesh) => { let back = null; mesh.onBeforeRender = (r, s, cam, geo) => { if (cam !== ctx.camera && ctx.tier < 3) { back = geo.index; geo.setIndex(tIx); } }; mesh.onAfterRender = (r, s, cam, geo) => { if (back) { geo.setIndex(back); back = null; } }; }; mirrored(mesh); // the small lake mirror gets the light twin
   const eyes = buildEyes(shape.eye, ctx); bones.head.add(eyes.mesh);
-  return { root, mesh, bones, mat, height: shape.height, blink: eyes.blink, setLight(on, eyesOn = !on) { const g = on ? sc.light : sc.geometry; if (mesh.geometry !== g) mesh.geometry = g; eyes.mesh.visible = eyesOn; }, eyes: eyes.mesh, eyePos: shape.eye.pos,
-    dispose() { root.removeFromParent(); mat.dispose(); eyes.mesh.geometry.dispose(); eyes.mesh.material.dispose(); mesh.skeleton.dispose(); } };
+
+  // ghost twin: same skeleton, same buffers, hidden until the hit
+  const U = { ...dummyU, ...(ctx && ctx.U) }, ud = mat.userData, look = { stripes: 20, width: 0.35, spots: 0, scale: 1, glow: [0.2, 1, 0.9], ...shape.look }, R = sc.geometry.boundingSphere.radius, legs = !!bones.BLUp || !!bones.FLUp, box = sc.geometry.boundingBox || (sc.geometry.computeBoundingBox(), sc.geometry.boundingBox);
+  const gKu = { value: 0 }, heart = at.chest || at.hips || [0, shape.height / 2, 0], span = Math.max(Math.abs(box.max.z - heart[2]), Math.abs(box.min.z - heart[2]), box.max.x) || R;
+  const field = { gK: gKu, gHeart: { value: new THREE.Vector4(...heart, 1 / span) }, gFreq: { value: 3.4 / Math.sqrt(R) } };
+  const gu = { ...(AT ? AT.atmosUniforms(ctx) : {}), ...field, skTime: U.uTime, skNight: U.uNight, skDusk: U.uDusk, skHor: U.uSkyHor, skSun: U.uSunDir, skLow: ud.low, skGlow: ud.glow, skPulse: ud.pulse, skGlowC: { value: new THREE.Color(...look.glow) }, skPat: { value: new THREE.Vector4(look.stripes, look.width, look.spots, look.scale) },
+    gFade: { value: new THREE.Vector4(0.2, legs ? shape.height * 0.13 : 0, R, (ghosts = (ghosts + 1) % 64) * 2.7) }, gEye: { value: new THREE.Vector3(...shape.eye.pos.map((v, i) => v + at.head[i])) }, gEyeR: { value: shape.eye.r }, gBack: { value: new THREE.Vector3(box.min.z, box.max.z - box.min.z, box.max.x) }, gLake: { value: new THREE.Vector3(LAKE.x, LAKE.y, LAKE.z) } };
+  const gBase = { uniforms: gu, vertexShader: GHOST_VS, side: mat.side, fog: false, toneMapped: false };
+  const gPre = new THREE.ShaderMaterial({ ...gBase, name: 'GhostDepth', fragmentShader: GHOST_PRE_FS, transparent: true, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2, forceSinglePass: true });
+  const gMat = new THREE.ShaderMaterial({ ...gBase, name: 'Ghost', fragmentShader: GHOST_FS(AT), transparent: true, depthWrite: false, forceSinglePass: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  const burn = skinMaterial(shape.look, ctx, { ud, uni: field });
+  const twin = (m, g, name) => { const o = new THREE.SkinnedMesh(g, m); o.name = name; o.bind(mesh.skeleton, mesh.bindMatrix); o.castShadow = o.receiveShadow = false; o.visible = false; root.add(o); return o; };
+  const pre = twin(gPre, sc.geometry, 'ghost-depth'), ghost = twin(gMat, sc.geometry, 'ghost'); // same renderOrder and depth: three then draws by id, pre first, and far ghosts before near ones
+  pre.renderOrder = ghost.renderOrder = 5.5; mirrored(pre); mirrored(ghost); // over the water (it writes no depth), under halos and particles
+  // Shaders are ready before the first hit: E.warm() compiles hidden meshes too, and one empty triangle per program goes through the first real frame so the driver finishes its part.
+  const kind = `${mat.side}`, first = !warmed.has(ctx) || !warmed.get(ctx).has(kind); if (first) (warmed.get(ctx) || warmed.set(ctx, new Set()).get(ctx)).add(kind);
+  const seeds = [burn, gPre, gMat].map((m, i) => { const o = twin(m, speck(), 'ghost-warm'); o.receiveShadow = !i; o.frustumCulled = false; o.visible = first; o.onAfterRender = (r, s, cam) => { if (cam === ctx.camera) o.visible = false; }; return o; });
+  function setGhost(k) {
+    k = clamp(+k || 0, 0, 1); if (k === gk) return; gk = gKu.value = k;
+    const on = k > 0; pre.visible = ghost.visible = on; mesh.visible = k < 1; mesh.material = on ? burn : mat; eyes.mesh.visible = eyesOn && k < 0.3;
+    if (on) pre.boundingSphere = ghost.boundingSphere = mesh.boundingSphere; pre.frustumCulled = ghost.frustumCulled = mesh.frustumCulled;
+  }
+  return { root, mesh, bones, mat, height: shape.height, blink: eyes.blink, setGhost, get ghostK() { return gk; }, ghost,
+    setLight(on, wantEyes = !on) { const g = on ? sc.light : sc.geometry; if (mesh.geometry !== g) mesh.geometry = pre.geometry = ghost.geometry = g; eyesOn = wantEyes; eyes.mesh.visible = wantEyes && gk < 0.3; }, eyes: eyes.mesh, eyePos: shape.eye.pos,
+    dispose() { root.removeFromParent(); for (const m of [mat, burn, gPre, gMat]) m.dispose(); for (const o of seeds) o.geometry.dispose(); eyes.mesh.geometry.dispose(); eyes.mesh.material.dispose(); mesh.skeleton.dispose(); } };
 }

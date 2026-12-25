@@ -74,11 +74,13 @@ export class Governor {
   }
 }
 
-/* ------------------------------------------------------------------ pure: day cycle and wind */
+/* ------------------------------------------------------------------ pure: day cycle and sway */
 /** p 0..1.3 of the cycle -> day 0..1. Forward for 1, then an eased way back (a sunrise). */
 export const BACK = 0.3;
 export function dayAt(p) { if (p >= 0 && p <= 1) return p; p = ((p % (1 + BACK)) + 1 + BACK) % (1 + BACK); if (p <= 1) return p; const k = (p - 1) / BACK; return 1 - k * k * (3 - 2 * k); }
-/** Wind at time t: out = {x, z, gust}. Speed never above max. */
+/** M: no wind in the game. Only a light sway for grass, leaves and clouds is left; it never touches the arrow. */
+export const SWAY = 1.8;
+/** Sway at time t: out = {x, z, gust}. Speed never above max. */
 export function windAt(seed, t, max, out) {
   const s = (seed % 997) * 3.17, a0 = mulberry32(seed ^ 0x51ed)() * TAU;
   const a = a0 + 0.7 * noise2(t * 0.021 + s, 1.5) + 0.12 * noise2(t * 0.13 + s, 7.5);
@@ -211,7 +213,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
     const dt = ctx.dt = Math.min(0.05, rdt * ctx.timeScaleNow);
     ctx.time += dt;
     if (ctx.dayAuto && !still) { dayP = (dayP + rdt / (60 * config.get('dayMin'))) % (1 + BACK); ctx.day = dayAt(dayP); tellDay(false); }
-    windAt(ctx.seed, ctx.time, config.get('windMax'), wind);
+    windAt(ctx.seed, ctx.time, SWAY, wind);
     UU.uWind.value.set(wind.x, 0, wind.z); UU.uGust.value = wind.gust; UU.uTime.value = ctx.time;
     UU.uHit.value.w = Math.min(99, UU.uHit.value.w + dt);
     for (let i = 0; i < ORDER.length; i++) update(ORDER[i], dt);
