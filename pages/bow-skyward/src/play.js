@@ -5,7 +5,7 @@ import { buildRide, dirOf, wrap } from './camera.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 export const DRAW_PX = 40, STEP = 1 / 120, DRAG = 0.015, MUZZLE_UP = 1.45, REACH_PX = 260, BEACON_R = 3.2, HOME_R = 10;
-export const DEF = { gravity: 9.8, powerMax: 80, pullMax: 140, aimSensX: 0.09, aimSensY: 0.1, lookSens: 0.2, windK: 0.5, preview: 0.9, slowmo: 0.25, rideSec: 6, targetR: 1, targetsUp: 5 };
+export const DEF = { gravity: 9.8, powerMax: 80, pullMax: 140, aimSensX: 0.09, aimSensY: 0.1, lookSens: 0.2, windK: 0.5, preview: 0.9, slowmo: 0.25, rideSec: 6, targetR: 1, targetsUp: 3 };
 
 // Pull (px) -> power 0..1 and pitch in degrees. Up to 70% pull mostly charges power, then the aim climbs 0.1 deg/px,
 // and past full power the climb quickens gently: fine control near the horizon, high beacons inside one thumb stroke.

@@ -108,7 +108,7 @@ void main(){ float x=vP.x, y=vP.y; float e=exp(-x*x*7.)-.0009; float st=.55+.45*
 
 export function createTargets(ctx) {
   const U = ctx.U, scene = ctx.scene, NT = TARGET_SPOTS[0].length + TARGET_SPOTS[1].length, grp = new THREE.Group(); grp.name = 'targets'; scene.add(grp);
-  let seed0 = ctx.seed | 0, rnd = mulberry32(seed0 ^ 0x5a17); const tw = k => { const x = ctx.tw ? ctx.tw(k) : undefined; return x === undefined || x === null ? { targetR: 1, targetsUp: 5 }[k] : x; };
+  const tw = k => { const x = ctx.tw ? ctx.tw(k) : undefined; return x === undefined || x === null ? { targetR: 1, targetsUp: 3 }[k] : x; };
   /* discs */
   const dMat = craftMaterial(ctx, { key: 'disc', side: THREE.DoubleSide, vPars: DISC_VP, vNormal: 'vFace=normal.z; if(iSt.x>0.) objectNormal=skRot(vec3(aPr.xy,.4),(1.-exp(-2.6*iSt.x))*(2.5+4.5*aPr.z))*objectNormal;', vBegin: 'vSt=iSt; transformed=skBreak(transformed);', fPars: 'varying vec4 vSt; varying float vFace; vec3 gPaint=vec3(0.); float gGl=0.,gBr=0.;', fColor: DISC_FC, fEmit: DISC_FE });
   const dep = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); dep.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + DISC_VP).replace('#include <begin_vertex>', '#include <begin_vertex>\nvSt=iSt; vFace=0.; transformed=skBreak(transformed);'); }; dep.customProgramCacheKey = () => 'craft-disc-depth'; 
@@ -133,7 +133,7 @@ export function createTargets(ctx) {
   const spots = [], up = V(0, 1, 0), m4 = new THREE.Matrix4(), mb = new THREE.Matrix4(), q = new THREE.Quaternion(), a = V(0, 0, 0), b = V(0, 0, 0), c = V(0, 0, 0), sc = V(1, 1, 1), hid = new THREE.Matrix4().makeScale(0, 0, 0);
   TARGET_SPOTS.forEach((list, s) => { const S = ISLANDS[s].station; list.forEach((p, i) => { const pos = V(p.x, p.cy, p.z), n = V(S.x - p.x, S.y + 1.5 - p.cy, S.z - p.z); const flat = V(n.x, 0, n.z).normalize(); n.normalize(); spots.push({ id: s * 100 + i, idx: spots.length, station: s, i, spec: p, pos, normal: n, flat, r: p.r, active: false, act: 0, brk: 0, mode: 0, wave: 0, shown: true, twin: -1, lod: -1, slot: -1, hx: 0, hy: 0, mD: new THREE.Matrix4(), mP: new THREE.Matrix4() }); }); });
   for (const x of spots) for (const y of spots) if (x !== y && Math.hypot(x.pos.x - y.pos.x, x.pos.z - y.pos.z) < 3) x.twin = y.idx; // same rock used by both stations
-  let station = 0, visits = 0, tR = 0, tUp = 0, last = -1, pend = [];
+  let station = 0, visits = 0, tR = 0, tUp = 0;
   function layout() {
     tR = tw('targetR'); for (const s of spots) { s.r = s.spec.r * tR; s.shown = s.twin < 0 || s.station === station; const i = s.idx, k = s.r / 1.1;
       if (!s.shown) { for (const m of [flag, halo]) m.setMatrixAt(i, hid); continue; }
@@ -150,7 +150,7 @@ export function createTargets(ctx) {
     for (const s of spots) { s.slot = -1; if (s.lod < 0) continue; const L = LOD[s.lod], k = s.slot = n[s.lod]++; L.m.setMatrixAt(k, s.mD); L.post.setMatrixAt(k, s.mP); L.iHit.setXY(k, s.hx, s.hy); }
     LOD.forEach((L, i) => { L.m.count = L.post.count = n[i]; L.m.visible = L.post.visible = n[i] > 0; L.m.instanceMatrix.needsUpdate = L.post.instanceMatrix.needsUpdate = L.iHit.needsUpdate = true; });
   }
-  const byId = id => spots.find(s => s.id === id), upCount = () => { let n = 0; for (const s of spots) if (s.active) n++; return n; };
+  const byId = id => spots.find(s => s.id === id);
   const light = s => { s.active = true; if (s.brk > 0) { s.mode = 2; s.brk = Math.min(s.brk, 1.5); } };
 
   /* beacons */
@@ -177,27 +177,25 @@ export function createTargets(ctx) {
   const goalOut = { kind: 'target', id: null, pos: null, r: 1, left: 0 };
   const api = {
     group: grp,
-    activate(st) { if ((st ? 1 : 0) !== station) visits++; station = st ? 1 : 0; rnd = mulberry32((seed0 ^ 0x5a17) + visits * 7919); pend.length = 0; last = -1; for (const s of spots) { s.active = s.done = false; if (s.mode !== 1) s.mode = s.brk > 0 ? 2 : 0; } tUp = tw('targetsUp'); layout(); // the nearest ones first; seeded picks once every target here was hit
-      const n = Math.min(Math.round(tUp), listCache[station].length); if (n > 0) light(listCache[station][0]); if (n > 1) light(listCache[station][1]); let guard = 0; while (upCount() < n && guard++ < 20) api.pickNext(true);
+    activate(st) { if ((st ? 1 : 0) !== station) visits++; station = st ? 1 : 0; for (const s of spots) { s.active = s.done = false; if (s.mode !== 1) s.mode = s.brk > 0 ? 2 : 0; } tUp = tw('targetsUp'); layout(); // a few targets per visit: the nearest ones first, further ones each time you come back
+      const L = listCache[station], n = Math.min(Math.round(tUp), L.length), first = ((visits >> 1) * n) % L.length; for (let i = 0; i < L.length; i++) L[i].done = (i - first + L.length) % L.length >= n; while (api.pickNext());
       beacons.forEach((B, i) => { B.active = i !== station; }); },
-    reseed(n) { seed0 = n | 0; visits = 0; for (const s of spots) { s.brk = s.wave = s.mode = s.hx = s.hy = 0; } api.activate(station); for (const s of spots) s.act = s.active ? 1 : 0; },
+    reseed() { visits = 0; for (const s of spots) { s.brk = s.wave = s.mode = s.hx = s.hy = 0; } api.activate(station); for (const s of spots) s.act = s.active ? 1 : 0; },
     list: () => listCache[station], get: byId, get station() { return station; },
     // What to shoot next: the closest target not hit yet on this visit, then the beacon. {kind, id, pos, r, left}
     goal() { let g = null, left = 0; for (const s of listCache[station]) if (!s.done) { left++; if (s.active && !g) g = s; } // lists run near to far
       goalOut.left = left; if (left) { if (!g) return null; goalOut.kind = 'target'; goalOut.id = g.id; goalOut.pos = g.pos; goalOut.r = g.r; } else { const B = beacons[1 - station]; goalOut.kind = 'beacon'; goalOut.id = 'beacon'; goalOut.pos = B.pos; goalOut.r = B.r || BR; } return goalOut; },
-    pickNext(force) { // lights one free spot; returns its id or null (safe to call twice)
-      if (upCount() >= Math.round(tw('targetsUp'))) return null; let n = 0; const L = listCache[station]; let open = false; for (const s of L) if (!s.done) { open = true; if (!s.active && s.mode !== 1) { light(s); return s.id; } } if (open) return null; // hit ones stay dark until the island is cleared
-      for (const s of L) if (!s.active && s.id !== last && s.mode !== 1) n++; if (!n) return null; let k = Math.floor(rnd() * n); for (const s of L) if (!s.active && s.id !== last && s.mode !== 1 && k-- === 0) { light(s); return s.id; } return null; },
-    hit(id, pos, score) { const s = byId(id); if (!s || !s.active) return false; s.active = false; s.done = true; s.mode = 1; s.brk = 0; s.wave = 0.0001; s.delay = 0.10; s.score = score || 1; last = id;
-      a.crossVectors(up, s.normal).normalize(); b.crossVectors(s.normal, a); if (pos) c.copy(pos).sub(s.pos); else c.set(0, 0, 0); s.hx = c.dot(a) / s.r; s.hy = c.dot(b) / s.r; slots(true); pend.push(3); return true; },
+    pickNext() { // lights the next target of this visit that is still dark; returns its id or null (safe to call any time)
+      for (const s of listCache[station]) if (!s.done && !s.active && s.mode !== 1) { light(s); return s.id; } return null; },
+    hit(id, pos, score) { const s = byId(id); if (!s || !s.active) return false; s.active = false; s.done = true; s.mode = 1; s.brk = 0; s.wave = 0.0001; s.delay = 0.10; s.score = score || 1;
+      a.crossVectors(up, s.normal).normalize(); b.crossVectors(s.normal, a); if (pos) c.copy(pos).sub(s.pos); else c.set(0, 0, 0); s.hx = c.dot(a) / s.r; s.hy = c.dot(b) / s.r; slots(true); return true; },
     beacon: i => beacons[i],
     showArc(pts, power = 0) { if (!pts || pts.length < 2) { arcWant = 0; return; } arcWant = 1; const n = Math.min(ND, 30), M = pts.length - 1, ph = ((ctx.rt ?? ctx.time ?? 0) * 0.9) % 1, A = aP.array; // dots drift along the path
       for (let i = 0; i < n; i++) { const t = (i + ph) / n, f = t * M, k = Math.min(M - 1, Math.floor(f)), e = f - k, p = pts[k], r = pts[k + 1]; A[i * 4] = p.x + (r.x - p.x) * e; A[i * 4 + 1] = p.y + (r.y - p.y) * e; A[i * 4 + 2] = p.z + (r.z - p.z) * e; A[i * 4 + 3] = t; } arc.count = n; aP.needsUpdate = true; aMat.uniforms.uPower.value = power; },
     setTier(t) { for (const L of LOD) L.m.receiveShadow = L.post.receiveShadow = t >= 2; stones.receiveShadow = t >= 2; LOD[0].post.castShadow = t >= 1; lodTier = t; slots(); },
     update(dt) {
-      if (tw('targetR') !== tR) layout(); if (tw('targetsUp') !== tUp) { tUp = tw('targetsUp'); while (upCount() > Math.round(tUp)) { const s = spots.filter(x => x.active).pop(); s.active = false; } while (upCount() < Math.round(tUp) && api.pickNext()); }
-      for (let i = pend.length - 1; i >= 0; i--) if ((pend[i] -= dt) <= 0) { pend.splice(i, 1); api.pickNext(); }
-      if (!pend.length && upCount() < Math.round(tUp)) api.pickNext(); // a disc that was still broken when its turn came
+      if (tw('targetR') !== tR) layout(); if (tw('targetsUp') !== tUp) api.activate(station);
+      api.pickNext(); // a disc that was still broken when the visit began
       slots();
       for (const s of spots) { const k = s.idx;
         if (s.wave > 0) { s.wave += dt; if (s.wave > 0.5) s.wave = 0; }
