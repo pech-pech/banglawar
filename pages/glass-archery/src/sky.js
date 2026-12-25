@@ -32,8 +32,8 @@ vec3 clouds(vec3 d, vec3 c) {
   float n = fb(a + 0.6 * fb(a * 1.7 + 4.0)), n2 = fb(a + 0.6 * fb(a * 1.7 + 4.0) + normalize(uSunDir.xz) * vec2(0.10, 0.22));
   float den = smoothstep(0.44, 0.78, n) * vis;
   float edge = clamp((n - n2) * 3.4 + 0.45, 0.0, 1.0);
-  vec3 lit = mix(vec3(0.42, 0.19, 0.34), vec3(1.9, 0.80, 0.40), pow(s, 2.0));
-  vec3 shade = mix(vec3(0.075, 0.06, 0.17), vec3(0.40, 0.15, 0.24), s * s);
+  vec3 lit = mix(vec3(0.24, 0.12, 0.27), vec3(1.7, 0.70, 0.36), pow(s, 6.0));
+  vec3 shade = mix(vec3(0.075, 0.06, 0.17), vec3(0.30, 0.11, 0.20), s * s * s * s);
   c = mix(c, mix(shade, lit, edge), den * 0.82);
   float hi = fb(q * vec2(0.5, 3.6) - w * 1.6 + 9.0);
   c += lit * 0.22 * smoothstep(0.50, 0.85, hi) * vis;
@@ -142,7 +142,7 @@ void main() {
   c += vec3(2.6, 1.25, 0.42) * t.r * fl * (1.0 - 0.72 * vL.y);
   c += vec3(0.9, 0.38, 0.13) * pow(s, 60.0) * 0.8;
   float ends = 1.0 - smoothstep(0.40, 0.49, abs(vU.x - 0.5));              // hills sink into the dusk behind the side glass
-  gl_FragColor = vec4(c, t.a * ends * smoothstep(0.0, 0.09, vU.y));
+  gl_FragColor = vec4(c, t.a * ends * smoothstep(0.0, 0.09, vU.y) * (1.0 - smoothstep(8.0, 13.0, cameraPosition.y)));   // from the high aim camera the flat strips would show as smears and cut edges
 }` });
   const city = new THREE.Mesh(geo, cityMat);
   city.frustumCulled = false; city.renderOrder = -9; city.layers.enable(1);

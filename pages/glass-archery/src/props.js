@@ -111,7 +111,7 @@ function runes(g, rnd, x, y, w, h) {
     if (rnd() < 0.16) { x += h * 0.7; continue; }
     const k = floor(rnd() * 5), u = h * 0.55; g.moveTo(x, y); g.lineTo(x, y - h * (0.7 + 0.3 * rnd()));
     if (k === 0) g.lineTo(x + u, y - h * 0.3); else if (k === 1) g.quadraticCurveTo(x + u, y - h * 0.6, x, y - h * 0.2);
-    else if (k === 2) { g.moveTo(x - u * 0.3, y - h * 0.5); g.lineTo(x + u * 0.7, y - h * 0.75); } else if (k === 3) { g.moveTo(x + u * 0.6, y); g.lineTo(x + u * 0.6, y - h * 0.6); } else g.lineTo(x + u, y - h);
+    else if (k === 2) g.quadraticCurveTo(x + u * 0.9, y - h * 1.1, x + u * 0.7, y - h * 0.5); else if (k === 3) { g.moveTo(x + u * 0.6, y); g.lineTo(x + u * 0.6, y - h * 0.6); } else g.quadraticCurveTo(x + u * 0.4, y - h * 1.2, x + u, y - h * 0.8);
     x += h * 0.95;
   } g.stroke();
 }
@@ -331,8 +331,8 @@ export async function createProps(ctx) {
   const N_T = 512, track = new Float32Array(N_T * 3);
   {
     // both lanes pass behind and above the watcher flowers as the aim camera sees them: books must never hide those
-    const c = new THREE.CatmullRomCurve3([[7.0, 3.3, 5.2], [7.0, 3.6, 1.5], [7.0, 3.3, -2.5], [6.9, 3.5, -6.6], [5.2, 3.7, -8.4], [1.7, 3.5, -8.5], [-1.8, 3.8, -8.5], [-5.0, 3.6, -8.4], [-6.95, 3.6, -6.4], [-7.0, 3.35, -2], [-7.0, 3.65, 2], [-7.0, 3.3, 5.2],
-      [-7.4, 3.1, 6.6], [-7.9, 2.7, 4.5], [-7.95, 2.6, 0], [-7.9, 2.8, -4.5], [-7.7, 3.9, -8.2], [-4.4, 4.5, -9.2], [-1, 4.3, -9.2], [2.5, 4.6, -9.2], [5.5, 4.5, -9.0], [7.7, 3.6, -7.2], [7.95, 2.6, -2], [7.95, 2.7, 3], [7.4, 3.0, 6.4]].map((a) => V(...a)), true, 'centripetal');
+    const c = new THREE.CatmullRomCurve3([[7.0, 3.3, 5.2], [7.0, 3.6, 1.5], [7.0, 3.3, -2.5], [6.9, 3.9, -6.6], [5.2, 4.5, -8.4], [1.7, 4.5, -8.5], [-1.8, 4.7, -8.5], [-5.0, 4.5, -8.4], [-6.95, 3.9, -6.4], [-7.0, 3.35, -2], [-7.0, 3.65, 2], [-7.0, 3.3, 5.2],
+      [-7.4, 3.1, 6.6], [-7.9, 2.7, 4.5], [-7.95, 2.6, 0], [-7.9, 2.8, -4.5], [-7.7, 4.4, -8.2], [-4.4, 5.3, -9.2], [-1, 5.2, -9.2], [2.5, 5.4, -9.2], [5.5, 5.3, -9.0], [7.7, 4.2, -7.2], [7.95, 2.6, -2], [7.95, 2.7, 3], [7.4, 3.0, 6.4]].map((a) => V(...a)), true, 'centripetal');
     const K = 1500, acc = [0], pts = [c.getPoint(0)];
     for (let j = 1; j <= K; j++) { const q = c.getPoint(j / K); acc.push(acc[j - 1] + q.distanceTo(pts[j - 1]) * (q.z < -6.2 ? 2 : q.z < -1 ? 1.25 : 1)); pts.push(q); }
     for (let j = 0, k = 0; j < N_T; j++) { const s = acc[K] * j / N_T; while (acc[k + 1] < s) k++; const f = (s - acc[k]) / (acc[k + 1] - acc[k]); pts[k].clone().lerp(pts[k + 1], f).toArray(track, j * 3); }
@@ -552,7 +552,7 @@ export async function createProps(ctx) {
     for (const m of movers) {
       m.u += dt * rate * m.rate; route(m.u, T); T.y += 0.2 + sin(clock * 0.8 + m.ph) * 0.16;
       if (menuK > 0.001 && m.menu) { // menu: some wander through the hall itself, past the lens
-        const a = (m.u * 3 + m.id * 0.13) * TAU, k = smooth(0, 1, menuK); X.set(sin(a) * 3.3 + 0.2, (m.book ? 2.9 : 2.5) + 0.9 * sin(a * 2 + m.ph), -2.6 + cos(a) * 4.6); T.lerp(X, k);
+        const a = (m.u * 3 + m.id * 0.13) * TAU, k = smooth(0, 1, menuK); X.set(sin(a) * 3.3 + 0.2, (m.book ? 1.9 : 2.0) + 0.4 * sin(a * 2 + m.ph), -2.6 + cos(a) * 4.6); T.lerp(X, k);
       }
       if (m.wait >= 0 && (m.wait -= dt) < 0) {
         X.copy(m.p).sub(hitP).setY(0).normalize(); m.v.addScaledVector(X, 2.7 * m.kick).y += 3.1 * m.kick; m.fear = min(1.4, m.fear + m.kick); if (m.book && m.kick > 0.5) shed(m, 2 + floor(m.kick * 1.8));

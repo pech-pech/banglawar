@@ -1,7 +1,7 @@
 // Glass Archery fx (owner F): sparks, coloured glass dust, rune light trail, rings, motes, petals.
 // 3 draws: one stateless GPU particle pool (all motion is a closed form of ctx.time, so slow-mo is exact), one trail ribbon, one ring pool.
 import * as THREE from 'three';
-import { YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, mulberry32, noise2 } from './layout.js';
+import { YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
 
 const POOL = 3000, MOTES = 300, RINGS = 28, TIER_N = [800, 1700, 3000, 3000], TIER_AMT = [0.34, 0.62, 1, 1.15];
 const NS = 320, SLOTS = 2, FADE = 2.5;                       // trail samples per shot, shots kept, seconds
@@ -13,20 +13,14 @@ const TEAL = lin(ARCANE), GOLD = lin(EMBER), HOT = [1, 0.62, 0.24], STONE = [1, 
 // ---------- atlas: R = 16 glyphs of our own alphabet (halo + core), G = tiling smoke ----------
 function makeAtlas() {
   const S = 512, C = S / 4, cv = document.createElement('canvas'); cv.width = cv.height = S;
-  const g = cv.getContext('2d', { willReadFrequently: true }), rnd = mulberry32(9173);
+  const g = cv.getContext('2d', { willReadFrequently: true }), MARK_N = 16;
   g.fillStyle = '#000'; g.fillRect(0, 0, S, S); g.lineCap = g.lineJoin = 'round'; g.globalCompositeOperation = 'lighter';
-  for (let i = 0; i < 16; i++) {
-    const ox = (i % 4) * C + C / 2, oy = (i >> 2) * C + C / 2, p = new Path2D(), u = C * 0.29;
-    const L = (a, b, c, d) => { p.moveTo(ox + a * u, oy + b * u); p.lineTo(ox + c * u, oy + d * u); };
-    const A = (x, y, r, a, b) => { p.moveTo(ox + (x + Math.cos(a) * r) * u, oy + (y + Math.sin(a) * r) * u); p.arc(ox + x * u, oy + y * u, r * u, a, b); };
-    // a stem (straight, split or bowed), then 2 branches, then one mark: feather, moon, seed or eye
-    const stem = i % 3; if (stem === 0) L(0, -1, 0, 1); else if (stem === 1) { L(0, 1, 0, -0.1); L(0, -0.1, -0.55, -1); L(0, -0.1, 0.55, -1); } else A(-1.1, 0, 1.45, -0.75, 0.75);
-    const sx = stem === 2 ? 0.3 : 0;
-    for (let k = 0; k < 2; k++) { const y = -0.45 + k * 0.75 + rnd() * 0.2, d = rnd() < 0.5 ? -1 : 1; if (rnd() < 0.6) L(sx, y, sx + d * 0.6, y - 0.4 + rnd() * 0.7); else A(sx + d * 0.3, y, 0.3, d > 0 ? Math.PI : 0, d > 0 ? Math.PI * 2 : Math.PI); }
-    const m = (i * 7 + 3) % 4; if (m === 0) A(-0.62, 0.62, 0.16, 0, 6.3); else if (m === 1) A(0.62, 0.55, 0.3, 1.2, 4.6); else if (m === 2) { L(-0.5, 0.95, 0.5, 0.95); } else { A(0.6, -0.1, 0.05, 0, 6.3); A(-0.6, 0.1, 0.05, 0, 6.3); }
+  for (let i = 0; i < MARK_N; i++) {
+    const p = new Path2D(MARKS[i * 2 + 1]); g.setTransform(0.86, 0, 0, 0.86, (i % 4) * C + C / 2, (i >> 2) * C + C / 2);
     for (let w = 30; w > 9; w -= 3) { g.strokeStyle = 'rgba(255,255,255,.03)'; g.lineWidth = w; g.stroke(p); }
     g.strokeStyle = 'rgba(255,255,255,.4)'; g.lineWidth = 5; g.stroke(p); g.strokeStyle = '#fff'; g.lineWidth = 2.6; g.stroke(p);
   }
+  g.setTransform(1, 0, 0, 1, 0, 0);
   const src = g.getImageData(0, 0, S, S).data, out = new Uint8Array(S * S * 4), per = (x, y, n, s) => { // tiling value noise
     const fx = x * n, fy = y * n, a = 1 - x, b = 1 - y; return (noise2(fx, fy, s) * a + noise2(fx - n, fy, s) * x) * b + (noise2(fx, fy - n, s) * a + noise2(fx - n, fy - n, s) * x) * y;
   };
@@ -186,7 +180,8 @@ void main(){
   else { float spin = vX.y + (vKind == ${R_BOW} ? 0. : k*.12), w = max(.006, px*.6), N = 22., q = (fract(a + spin))*N; vec2 c = vec2(fract(q), (r - .73)/.2);
     float id = mod(floor(q)*7. + 3., 16.), rv = vKind == ${R_BOW} ? 1. : smoothstep(0., .08, .02 + k*1.3 - fract(a*2.)*.12);
     if (c.y > 0. && c.y < 1.) { float g = textureLod(uFxAtlas, (vec2(mod(id, 4.), floor(id*.25)) + vec2(1. - c.x, c.y))*.25, clamp(log2(px*.2*640.), 0., 4.)).r; m += g*g*1.2; }
-    m += ln(r - .965, w)*.9 + ln(r - .70, w)*.7; float st = abs(fract((a - spin*.6)*3.) - .5); m += ln(r*cos((st - .0)*2.0944) - .345, w)*.35*step(r, .69); m *= rv*(1. - smoothstep(.985, 1., r));
+    m += ln(r - .965, w)*.9 + ln(r - .70, w)*.7; float pe = .42 + .2*abs(cos((a - spin*.6)*25.1327)); m += (ln(r - pe, w) + .6*ln(r - pe*.52, w))*.4*step(r, .69);   // 8-petal rosette
+     m *= rv*(1. - smoothstep(.985, 1., r));
     float n = texture(uFxAtlas, vUv*.35 + vX.y).g; m *= vKind == ${R_BOW} ? 1. : smoothstep(k*1.2 - .3, k*1.2, n + .12); }
   if (m < .004) discard; o = vCol*m;
 }`;
@@ -313,7 +308,7 @@ export function createFx(ctx) {
     for (let k = count(270 * big); k--;) { at(0); const s = 0.4 + 4.6 * rnd() * rnd(), f = rnd() * 3.6, u = ball(); emit(GRAIN + OWN, wx, wy, wz, ox * s + d.x * f + u[0] * 0.7, 0.6 + u[1] * 1.7 + rnd() * 1.1, oz * s + d.z * f + u[2] * 0.7, 1.3 + rnd() * 2.9, lx, ly, tile, 0.007 + 0.009 * rnd() * rnd(), 2.1, 0.55, 1, hd * late); }
     for (let k = count(80 * big); k--;) { at(0); const s = 1 + rnd() * 4.2, f = 0.6 + rnd() * 4; emit(NEEDLE + OWN, wx, wy, wz, ox * s + d.x * f, 0.8 + rnd() * 3.4, oz * s + d.z * f, 1.6 + rnd() * 2.4, lx, ly, tile, 0.022 + 0.04 * rnd() * rnd(), 0.35, G, 1, hd * late); }
     const g = lin(RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))]), w = [g[0] * 0.6 + 0.4, g[1] * 0.6 + 0.35, g[2] * 0.6 + 0.35];
-    ring(R_SHOCK, p.x, p.y, p.z, 0, cs, sn, 0.5 * big, w, 2.6, 0.1, 2.1 * big); ring(R_STAR, p.x, p.y, p.z, 0, 1, 0, 0.13, w, ctx.reduced ? 2 : 6, 0.1, 0.62);
+    ring(R_SHOCK, p.x, p.y, p.z, 0, cs, sn, 0.5 * big, w, 2.6, 0.1, 2.1 * big); ring(R_STAR, p.x, p.y, p.z, 0, 1, 0, 0.13, w, ctx.reduced ? 2 : last ? 1 : 4, 0.1, last ? 0.42 : 0.6);
     ctx.glow?.(tmp.set(p.x, p.y + 0.2, p.z), RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))], last ? 1.7 : 2, last ? 3.8 : 3.4, last ? 0.32 : 0.4);
     if (last) {                                             // the last one: gold in everything
       for (let k = count(110); k--;) { const u = ball(), s = 1.2 + 5 * rnd() * rnd(); emit(GRAIN, p.x, p.y, p.z, u[0] * s + d.x * 1.8, u[1] * s * 0.7 + 1.5, u[2] * s + d.z * 1.8, 1.8 + rnd() * 3, 1, 0.58, 0.16, 0.005 + 0.007 * rnd(), 1.8, 0.7, 1); }

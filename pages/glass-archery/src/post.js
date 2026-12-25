@@ -149,7 +149,7 @@ function probe(renderer) {
 export function createPost(ctx) {
   const { renderer, scene, U } = ctx, caps = probe(renderer);
   const tw = (k, d) => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : d; };
-  let tier = ctx.tier ?? 2, main = null, W = 0, H = 0, slow = 0, dof = 0, focusZ = 12, volBad = false, frame = 0;
+  let tier = ctx.tier ?? 2, main = null, W = 0, H = 0, slow = 0, deep = 0, dof = 0, focusZ = 12, volBad = false, frame = 0;
   const V2 = () => new THREE.Vector2(), size = V2(), v3 = new THREE.Vector3(), zero = () => ({ value: null });
 
   const tri = new THREE.BufferGeometry();
@@ -221,13 +221,14 @@ export function createPost(ctx) {
 
         const k = 1 - Math.exp(-d * 7), ts = ctx.timeScale ?? 1;
         slow += ((tier > 0 && !ctx.reduced && ts < 0.4 ? 1 : 0) - slow) * k;
+        deep += ((ts < 0.4 ? 1 : ctx.state === 'end' ? -0.24 : 0) - deep) * (1 - Math.exp(-d * (ts < 0.4 ? 14 : 2.5)));   // the last break: dusk drops so the coloured shards carry the picture
         dof += ((tier >= 3 && caps.depth && (ctx.state === 'menu' || ts < 0.3) ? 1 : 0) - dof) * k * 0.6;
         if (ctx.focus) { v3.copy(ctx.focus).applyMatrix4(cam.matrixWorldInverse); if (v3.z < -0.3) focusZ += (-v3.z - focusZ) * k; }
 
         const f = film.uniforms, depth = main.depthTexture || null;
         uDepth.value = depth || black; uProjInv.value.copy(cam.projectionMatrixInverse);
         f.uCamW.value.copy(cam.matrixWorld); f.uCam.value.setFromMatrixPosition(cam.matrixWorld);
-        cam.getWorldDirection(v3); { const y = f.uCam.value.y, t = THREE.MathUtils.smoothstep(y, 3.5, 9); f.uLow.value = U?.uSunDir ? (1 - t) * THREE.MathUtils.clamp(0.35 + v3.dot(U.uSunDir.value), 0, 1) : 0; }
+        cam.getWorldDirection(v3); { const y = f.uCam.value.y, t = THREE.MathUtils.smoothstep(y, 3.5, 9); f.uLow.value = U?.uSunDir ? (1 - t) * THREE.MathUtils.clamp(0.35 + v3.dot(U.uSunDir.value), 0, 1) * (1 + 1.25 * deep) : 0; }
         let vol = null;
         if (api.volReady && depth && ctx.api?.vol?.render) try { vol = ctx.api.vol.render(depth, W, H); } catch (e) { volBad = true; console.error('[glass] vol off', e); }
         uVol.value = vol?.texture || black; uVolOn.value = vol ? 1 : 0; if (vol) f.uVolRes.value.set(vol.w, vol.h);

@@ -344,10 +344,10 @@ export async function createPlants(ctx) {
     varying vec3 vN,vP; varying vec4 vI; // t along, front 0..1, kind, leaf
     void main(){
       vec3 teal=vec3(.10,.95,.72), gold=vec3(1.,.55,.16);
-      vec3 a=vI.w>.5?vec3(.07,.19,.09):vec3(.06,.12,.06);
+      vec3 a=vI.w>.5?vec3(.10,.27,.10):vec3(.13,.21,.08); if(vI.z>.5) a*=1.5;
       vec3 c=vgShade(a,normalize(vN),vP,.7,.8,.3);
       if(vI.z>.5){ float run=pow(.5+.5*sin(vI.x*26.-vgTime*11.),4.), tip=smoothstep(.80,1.,vI.y);
-        c+=(teal*(.55+run*1.1)*(vI.w>.5?.55:1.)+gold*tip*2.6)*vgLife; }
+        c+=(teal*(.12+run*.95)*(vI.w>.5?.22:1.)+gold*tip*2.6)*vgLife; }
       gl_FragColor=vec4(applyFog(c,vP,cameraPosition),1.);
     }`;
   const tubeMat = mat('plants-tendril', `${CURVE}
@@ -355,7 +355,7 @@ export async function createPlants(ctx) {
     void main(){
       float g=grown(iR), t=position.x*g; vec3 c=cv(t,iR.x), d=cv(t+.015,iR.x)-cv(t-.015,iR.x); d=length(d)<1e-5?vec3(0.,1.,0.):normalize(d);
       vec3 x=normalize(cross(d,abs(d.y)>.9?vec3(1.,0.,0.):vec3(0.,1.,0.))), y=cross(d,x);
-      float r=(iR.z<.5?.02:iR.z<1.5?.05:.036)*(1.-.75*position.x*position.x)*step(.002,g);
+      float r=(iR.z<.5?.02:iR.z<1.5?.038:.028)*(1.-.75*position.x*position.x)*step(.002,g);
       if(iR.z>.5) r*=.35+.65*vgLife; if(position.x>.999) r=0.;
       vN=x*cos(position.y)+y*sin(position.y); vP=c+vN*r; vI=vec4(t,position.x,iR.z,0.);
       gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
@@ -372,11 +372,12 @@ export async function createPlants(ctx) {
     }`, tfs, {}, tU);
   const tubes = add(new THREE.Mesh(tgeo, tubeMat));
   const LS = 6, LV = 9, lgeo = new THREE.InstancedBufferGeometry(), nl = 8 * LS + (ROWS - 8) * LV;
-  { const src = build(ivy); lgeo.setAttribute('position', src.getAttribute('position')); lgeo.setIndex(src.getIndex());
+  { const sprig = builder(); sheet(sprig, 4, 2, (u, v, o) => { o[0] = v * .33 * Math.sin(Math.PI * Math.pow(u, .7)); o[1] = Math.abs(v) * .07 - u * u * .22; o[2] = u; setCol(o, DEEP, MID, .35 + .4 * u, .85, .25); });   // slim pointed leaf
+    const src = build(sprig); lgeo.setAttribute('position', src.getAttribute('position')); lgeo.setIndex(src.getIndex());
     const a = new Float32Array(nl * 4), b = new Float32Array(nl * 4); let q = 0;
     for (let r = 0; r < ROWS; r++) for (let i = 0, n = r < 8 ? LS : LV; i < n; i++, q++) {
       a.set(rowAttr.subarray(r * 4, r * 4 + 4), q * 4);
-      b.set([(i + .5 + rnd() * .4) / n * .93, i % 2 ? 1 : -1, r < 8 ? .11 + rnd() * .05 : (rowAttr[r * 4 + 2] === 1 ? .24 : .19) * (.8 + rnd() * .5), rnd() * TAU], q * 4);
+      b.set([(i + .5 + rnd() * .4) / n * .93, i % 2 ? 1 : -1, r < 8 ? .11 + rnd() * .05 : (rowAttr[r * 4 + 2] === 1 ? .25 : .19) * (.8 + rnd() * .5), rnd() * TAU], q * 4);
     }
     lgeo.setAttribute('iR', new THREE.InstancedBufferAttribute(a, 4)); lgeo.setAttribute('iL', new THREE.InstancedBufferAttribute(b, 4)); }
   const tleaves = add(new THREE.Mesh(lgeo, leafMatT));
@@ -492,7 +493,7 @@ export async function createPlants(ctx) {
     // what everybody looks at
     fly += ((flying ? 1 : 0) - fly) * Math.min(1, dt * (flying ? 14 : 2.2));
     if (flying) { F.x = UA.x; F.y = UA.y; F.z = UA.z; } F.w = fly;
-    let gx = BOW.x, gy = AH, gz = BOW.z, open = .42, glow = .55, lean = .16;
+    let gx = BOW.x, gy = AH, gz = BOW.z, open = .56, glow = .55, lean = .16;
     const aim = ctx.aim;
     if (flying) { gx = UA.x; gy = UA.y; gz = UA.z; open = .92; glow = 1.2; lean = .75; }
     else if (aim) { // while the player aims they look down the line, to where the arrow will first strike
@@ -510,7 +511,7 @@ export async function createPlants(ctx) {
       let tx = ax - hx, ty = ay - hy, tz = az - hz, l = Math.hypot(tx, ty, tz) || 1; tx /= l; ty /= l; tz /= l;
       if (w.nz) tx *= 1.35; else tz *= 1.35; // turn overplayed so it reads from the high camera
       const ww = Math.min(1, watch); tx = mix(w.nx, tx, ww) + Math.sin(T * .8 + w.ph) * .05; ty = mix(-.15, ty, ww) + Math.sin(T * 1.1 + w.ph * 3) * .04; tz = mix(w.nz, tz, ww) + Math.cos(T * .7 + w.ph) * .05;
-      ty = Math.max(ty, -.3); // faces stay lifted enough to be seen from above
+      ty = Math.max(ty, flying ? -.05 : menu || ended ? -.3 : .66); if (!flying && !menu && !ended) tz += .3; // faces stay lifted enough to be seen from above
       // semi-implicit spring, stable at dt .05
       const k = flying ? w.k : w.k * .35, c = 2 * .62 * Math.sqrt(k), dn = 1 / (1 + dt * c + dt * dt * k);
       w.vx = (w.vx + dt * k * (tx - w.dx)) * dn; w.vy = (w.vy + dt * k * (ty - w.dy)) * dn; w.vz = (w.vz + dt * k * (tz - w.dz)) * dn;

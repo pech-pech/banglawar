@@ -59,19 +59,19 @@ vec3 sunAt(vec3 p) {
     vec3 q = uSunDir * t - rel;
     float R = max(uDisc[i].w, 0.01);
     vec2 l = vec2(dot(q, X), dot(q, Y)) / R;
-    float r = length(l), e = 0.008 + 0.010 * t;
+    float r = length(l), e = 0.02 + 0.16 * t;
     if (r > 1.0 + e) continue;
     float cov = 1.0 - smoothstep(1.0 - e, 1.0 + e, r);
     int k = int(uDiscX[i].w + 0.5);
     vec2 uv = vec2(float(k % 2), float(k / 2)) * 0.5 + 0.25 + clamp(l, -1.0, 1.0) * 0.24;
-    float lod = log2(max(1.0, t * 0.007 / R * 0.24 * float(textureSize(uGlassTex, 0).x)));
+    float lod = 2.7 + log2(max(1.0, t * 0.016 / R * 0.24 * float(textureSize(uGlassTex, 0).x)));
     vec4 g = textureLod(uGlassTex, uv, lod);
     // slow lens ripple of old hand-made glass
     float rip = 1.0 + 0.22 * sin(l.x * 9.0 + uTime * 0.7 + 2.3 * sin(l.y * 7.0 - uTime * 0.5)) * atmSat(t * 0.6);
     // the glass gathers light: a disc in the shade of the wall still throws its picture
     // deep colours are lifted, pale ones kept, so every design paints a clear picture
     // (blue and green get a push: the low sun is so amber that they would die on the stone)
-    vec3 tint = g.rgb * vec3(0.92, 1.25, 2.1) * (5.2 / (0.36 + max(g.r, max(g.g, g.b))));
+    vec3 tint = g.rgb * vec3(0.92, 1.25, 2.1) * (2.2 / (0.36 + max(g.r, max(g.g, g.b))));
     vec3 through = max(c, vec3(0.80, 0.76, 0.74)) * tint * smoothstep(0.0, 0.9, g.a) * rip;
     c = mix(c, through, cov * atmSat(lit));
   }
@@ -111,9 +111,9 @@ vec3 glowSpec(vec3 p, vec3 n, vec3 v, float pw) {
 vec3 skyGrad(vec3 d) {
   float h = max(d.y, 0.0);
   float az = dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5;
-  float a2 = az * az, a4 = a2 * a2;
+  float a2 = az * az, a4 = a2 * a2 * a2 * a2;   // the glow stays near the sun, dusk is deep to the sides
   vec3 hor = mix(vec3(0.17, 0.12, 0.30), vec3(1.70, 0.70, 0.24), a4);
-  vec3 mid = mix(vec3(0.085, 0.075, 0.23), vec3(0.60, 0.25, 0.33), a4);
+  vec3 mid = mix(vec3(0.085, 0.075, 0.23), vec3(0.33, 0.13, 0.25), a4);
   vec3 zen = vec3(0.028, 0.036, 0.125);
   vec3 c = mix(hor, mid, smoothstep(0.0, 0.30, h));
   c = mix(c, zen, smoothstep(0.16, 0.80, h));

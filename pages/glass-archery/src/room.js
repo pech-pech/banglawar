@@ -1,7 +1,7 @@
 // Room: the glasshouse of Wrenlight. Far wall with rose window, iron side walls, roof, balustrade with runes, blockers.
 // Everything static is merged into a few meshes; all light tricks (window bleed, lamps, metal sheen) are analytic.
 import * as THREE from 'three';
-import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN, RUNES_SIDE, RUNES_FAR, ARCANE, mulberry32, noise2, fbm2, clamp, smooth } from './layout.js';
+import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN, RUNES_SIDE, RUNES_FAR, ARCANE, MARKS, mulberry32, noise2, fbm2, clamp, smooth } from './layout.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const lin = (hex, k = 1) => { const c = new THREE.Color(hex); return [c.r * k, c.g * k, c.b * k]; };
@@ -161,13 +161,10 @@ function stoneTextures(S) { // 3 m tile, 6 courses of worn ashlar: colour + norm
   const mk = (d, srgb) => { const t = new THREE.DataTexture(d, S, S); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; };
   return [mk(col, true), mk(nor)];
 }
-// Wrenlight rune alphabet: strokes on a 3 x 5 grid (a..o, row by row from the top), 'O' ring, 'D' dot, 'U'/'N' bowls at a point
-const GLYPHS = ['bn ad', 'bn df', 'am cg', 'bn gi Db', 'ao cm', 'dn fn bh', 'am ac co', 'bn Nh', 'bn Uh', 'dh hf hn Ob', 'bk km ko', 'am ai im', 'ch gh hi hm', 'bn aei', 'Oh bb hn', 'bd bf dn fn', 'ag gc hn', 'jb bl jl', 'bn Oh', 'dbf jnl bn', 'am co gi', 'bh gn in Dh', 'ae ec hn', 'Ob en jl', 'gbi gni', 'bn dh lh', 'Nb Un bn', 'cg gi im', 'bj jn nl lb Dh', 'am mc', 'Ue hn jl', 'Oh ab kn'];
 function paintGlyphs() {
   const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512; const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 1024, 512); g.lineCap = g.lineJoin = 'round';
-  const pt = (ch) => { const k = ch.charCodeAt(0) - 97; return [(k % 3 - 1) * 24, ((k / 3 | 0) - 2) * 19]; };
-  GLYPHS.forEach((def, i) => {
-    const draw = () => { for (const tok of def.split(' ')) { g.beginPath(); const T = tok[0]; if ('ODUN'.includes(T)) { const [x, y] = pt(tok[1]); if (T === 'O') g.arc(x, y, 13, 0, TAU); else if (T === 'D') { g.arc(x, y, 5, 0, TAU); } else if (T === 'U') g.arc(x, y, 22, 0, PI); else g.arc(x, y, 22, PI, TAU); } else [...tok].forEach((c, k) => g[k ? 'lineTo' : 'moveTo'](...pt(c))); g.stroke(); } };
+  MARKS.forEach((def, i) => {
+    const path = new Path2D(def), draw = () => g.stroke(path);
     g.setTransform(1, 0, 0, 1, (i % 8) * 128 + 64, (i / 8 | 0) * 128 + 64); g.globalCompositeOperation = 'lighter';
     g.strokeStyle = '#ff0000'; g.lineWidth = 7; draw();
     g.save(); g.beginPath(); g.rect(-63, -63, 126, 126); g.clip(); for (const [w, a] of [[36, .1], [28, .12], [21, .15], [15, .2], [10, .3]]) { g.strokeStyle = `rgba(0,255,0,${a})`; g.lineWidth = w; draw(); } g.restore();
@@ -392,7 +389,7 @@ export function createRoom(ctx) {
     C.at(x, 0, z, ry); C.box(-.5, .92, zc, .08, 1.84, .1, IRON, 0); C.box(0, WALL_H - .02, zc, 1, .1, .16, IRON, 0); for (const y of [.3, .83, 1.3]) C.box(0, y, zc, .93, .05, .08, IRON, 0); C.box(0, 1.485, zc, .2, .22, .02, IRON, 0);
     B.at(x, 0, z, ry); mtx.makeRotationX(TILT).setPosition(0, AH + .02, .14); B.m.multiply(mtx); B.box(0, 0, 0, .86, .46, .05, BRONZE, .014); C.m.multiply(mtx); C.box(0, 0, 0, .88, .46, .05, IRON, 0); // plate, leaning back
     for (const s of [-1, 1]) { B.box(0, s * .215, -.032, .88, .026, .02, BRASS, .006); B.box(s * .425, 0, -.032, .026, .43, .02, BRASS, .006); B.box(s * .36, 0, -.03, .05, .05, .015, BRASS, .012); }
-    let gl; do gl = runeRnd() * GLYPHS.length | 0; while (gl === lastG); lastG = gl;
+    let gl; do gl = runeRnd() * MARKS.length | 0; while (gl === lastG); lastG = gl;
     const base = [[1, -1], [-1, -1], [-1, 1], [1, -1], [-1, 1], [1, 1]]; for (const [a, c] of base) { vv.set(a * .41, c * .205, -.0285).applyMatrix4(B.m); RU.p.push(vv.x, vv.y, vv.z); RU.u.push(-a, c, gl % 8, gl / 8 | 0); RU.id.push(id); vv.set(0, 0, -1).transformDirection(B.m); RU.n.push(vv.x, vv.y, vv.z); }
     vv.set(0, 0, -.03).applyMatrix4(B.m); runeXYZ.set([vv.x, vv.y, vv.z], id * 3); B.m.makeRotationY(ry).setPosition(x, 0, z);
     const c = Math.cos(ry), s = Math.sin(ry), U1 = [-c, 0, s], at = (y) => [x + s * zc, y, z + c * zc]; // faces the yard

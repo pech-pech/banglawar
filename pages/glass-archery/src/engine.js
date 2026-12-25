@@ -176,7 +176,7 @@ export function createEngine(THREE, canvas, query) {
   /* pooled glows: slots 0 and 1 are held, 2..7 fade out by themselves */
   const col = new THREE.Color(), glows = Array.from({ length: 8 }, () => ({ i: 0, s: 1, t: 9, c: new THREE.Color() }));
   const left = (g) => (g.t >= g.s ? 0 : g.i * (1 - g.t / g.s) ** 2);
-  const showGlow = (k) => { const g = glows[k], a = left(g); U.uGlowCol.value[k].set(g.c.r * a, g.c.g * a, g.c.b * a); };
+  const showGlow = (k) => { const g = glows[k], a = left(g); U.uGlowCol.value[k].set(g.c.r * a, g.c.g * a, g.c.b * a); if (a === 0) U.uGlow.value[k].w = 0; };   // radius 0: shaders skip the slot
   ctx.glow = (pos, color, intensity = 1, radius = 3, seconds = 0.4) => {
     let k = 2; for (let j = 3; j < 8; j++) if (left(glows[j]) < left(glows[k])) k = j;
     const g = glows[k]; g.i = intensity; g.s = Math.max(0.01, seconds); g.t = 0; g.c.set(color);

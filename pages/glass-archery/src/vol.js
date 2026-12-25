@@ -92,9 +92,9 @@ void main(){
       vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
       acc += vivid(s.rgb, 2.9) * s.a * den;
     }
-    acc *= dt * .0165 * ph * mix(2.1, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
+    acc *= dt * .0165 * ph * mix(.55, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
     float la = lum(acc * sunW);
-    sum += acc * sunW * la / (la + mix(.2, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
+    sum += acc * sunW * la / (la + mix(.3, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
   }
 
   // 2. one coloured beam per standing disc: exact interval, so thin beams never fall between march steps

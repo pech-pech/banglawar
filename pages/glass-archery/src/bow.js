@@ -3,7 +3,7 @@
 // API: setAim(aim|null) (optional, ctx.aim is read anyway), setSpare(n) (n = arrows left, the nocked one included),
 //      arrow {pos (tip), dir, visible}, grip (Vector3), stats.
 import * as THREE from 'three';
-import { BOW, AH, YARD, ARCANE, EMBER, mulberry32, clamp, smooth } from './layout.js';
+import { BOW, AH, YARD, ARCANE, EMBER, MARKS, mulberry32, clamp, smooth } from './layout.js';
 
 const L = 1.06, PTS = 24, BRACE_Y = -0.055, DRAW = 0.36, SIZE = 1.2, ARROW = 1.04;   // limb length, centre line samples, bow drop, draw length, bow scale, arrow length
 const MAX_ARROWS = 10, MAX_DOTS = 96, GLYPHS = 8;
@@ -109,17 +109,10 @@ function arrowGeometry() {
 // Own rune alphabet: R = crisp stroke, G = soft halo. One row of 8.
 function runeAtlas() {
   const S = 128, cv = document.createElement('canvas'); cv.width = S * GLYPHS; cv.height = S;
-  const g = cv.getContext('2d'), rnd = mulberry32(90125); g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, S);
+  const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, S);
   g.globalCompositeOperation = 'lighter'; g.lineCap = g.lineJoin = 'round';
   for (let i = 0; i < GLYPHS; i++) {
-    const X = (k) => i * S + 42 + k * 22, Y = (k) => 26 + k * 25.5, path = new Path2D();
-    path.moveTo(X(1), Y(0)); path.lineTo(X(1), Y(3));                  // stem
-    let y = rnd() * 2 | 0; for (let k = 0; k < 2; k++) {
-      const s = rnd() < 0.5 ? 0 : 2, up = rnd() < 0.5 ? 1 : 0;
-      path.moveTo(X(1), Y(y + up)); path.lineTo(X(s), Y(y + 1 - up)); if (rnd() < 0.55) path.lineTo(X(1), Y(Math.min(3, y + 1.6))); y = Math.min(2, y + 1);
-    }
-    if (i % 3 === 0) { path.moveTo(X(1) + 9, Y(1.5)); path.arc(X(1), Y(1.5), 9, 0, 7); }
-    if (i % 3 === 1) { path.moveTo(X(0), Y(3)); path.quadraticCurveTo(X(1), Y(2.3), X(2), Y(3)); }
+    const path = new Path2D(MARKS[i * 4]); g.setTransform(0.92, 0, 0, 0.92, i * S + 64, 64);
     for (let w = 40; w > 6; w -= 3) { g.lineWidth = w; g.strokeStyle = 'rgb(0,13,0)'; g.stroke(path); }
     g.lineWidth = 9; g.strokeStyle = 'rgb(255,0,0)'; g.stroke(path);
   }

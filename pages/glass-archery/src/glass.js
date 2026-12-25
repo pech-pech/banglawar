@@ -328,6 +328,7 @@ void main(){
  // tumbling flash: when the flat face mirrors the rose window toward the lens
  float fl=pow(max(dot(r,normalize(vec3(0.,7.3,-10.5)-vW)),0.),90.); spec+=mix(vec3(1.),T,.35)*vec3(2.6,1.7,1.)*fl*loose*step(.4,vD.w)*1.5;
  spec=mix(min(spec,vec3(1.1)+T*.6),spec,loose); spec=spec/(1.+dot(spec,vec3(.05)));
+ spec*=mix(vec3(1.),.22+T*1.2,loose*.65);                                 // loose shards flash in their own colour, not white
  if(wall){ c=mix(pow(T,vec3(.75)),vec3(.6,.9,.8),.07)*(light*1.05+er*.3); spec*=1.2; }
  c+=dt.a*T*light*.35*(1.-step(1.5,vK));
  // cracks: a spider of spokes and rungs running out from the hit
@@ -335,8 +336,8 @@ void main(){
  if(hl.z>0.&&vK!=3.){ vec2 q=l-hl.xy; float rr=length(q)+1e-4, an=atan(q.y,q.x)/6.2831853+.5; float NS=23.; float wk=rr*9.+hl.w; float wob=(mix(h11(floor(wk)),h11(floor(wk)+1.),fract(wk))-.5)*.05;
   float u=(an+wob*.35/(rr+.25))*NS, id=floor(u), f=abs(fract(u)-.5); float ds=(.5-f)*6.28*rr/NS; float aa=min(fwidth(rr)*.6+.0007,.012); float keep=step(h11(id+hl.w)*.45,1.15-rr);
   cr=(1.-smoothstep(aa*.5,aa*1.6,ds))*keep; float g=rr*7.+h11(id*3.1+hl.w)*1.; float dr=abs(fract(g)-.5); cr=max(cr,(1.-smoothstep(aa*.5,aa*1.8,(.5-dr)/7.))*step(h11(floor(g)*7.7+id),.62)*smoothstep(1.1,.2,rr));
-  float ahead=step(rr,hl.z), hot=exp(-max(hl.z-rr,0.)*5.); vec3 cc=mix(vec3(1.,.93,.8),T,.25); float held=step(.2,vD.y); c*=1.+cr*ahead*held*.45; c+=cc*cr*ahead*(.5*(1.-held)*(lamp+dot(light,vec3(.2)))+3.2*hot*max(vD.z,lamp)); 
-  float impact=exp(-rr*rr*90.); c=mix(c,vec3(1.,.95,.88)*(light*.6+.3),impact*ahead*.4*(.5+dt.b)); }
+  float ahead=step(rr,hl.z), hot=exp(-max(hl.z-rr,0.)*5.); vec3 cc=mix(vec3(1.,.93,.8),T,.25); float held=step(.2,vD.y); c*=1.+cr*ahead*held*.45; c+=cc*cr*ahead*(.5*(1.-held)*(lamp+dot(light,vec3(.2)))+2.*hot*max(vD.z,lamp)); 
+  float impact=exp(-rr*rr*90.); c=mix(c,vec3(1.,.95,.88)*(light*.35+.2)*(.4+T),impact*ahead*.4*(.5+dt.b)); }
  // seams: fresh fracture edge, and the knitting glow of a regrown one
  float ed=1.-smoothstep(0.,.16,vE); if(vK==0.||vK==10.){ if(vK==10.) c+=mix(T,vec3(1.),.25)*ed*loose*(.18+.25*light); c+=vec3(1.5,.75,.28)*vD.x*(ed*2.6+.22)+T*vD.x*.9; } else if(vK<3.5) c+=vec3(1.6,.8,.3)*vD.x*1.3;
  c+=mix(T,vec3(1.),.1)*vD.z*loose*.3;
@@ -368,7 +369,8 @@ void main(){
   // coloured light that loose shards throw on the wet floor: slides in to meet each shard as it lands
   const cq = { p: [], c: [], i: [] }; for (const p of P) if (p.kind === GLASS) { const b = cq.p.length / 3; for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { cq.p.push(x, y, rad[p.id]); cq.c.push(p.c[0], p.c[1], p.d, p.id); } cq.i.push(b, b + 2, b + 1, b, b + 3, b + 2); }
   const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cq.p, 3)); cg.setAttribute('aC', new THREE.Float32BufferAttribute(cq.c, 4)); cg.setIndex(cq.i);
-  const caus = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: uni, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+  const uCau = { value: 1 };                                      // rising shards still hang in a stack: their light must not pile up to a false target
+  const caus = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: { ...uni, uCau }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */`precision highp float; attribute vec4 aC; ${POSE} uniform vec3 uSunDir; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
 void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1), d=poseTex(aC.w,2); vec3 n=qrot(q,vec3(0,0,1)); float y=max(a.y,0.);
  vec2 dir=-uSunDir.xz/uSunDir.y; vec2 c=a.xz+dir*(y+.035); float s=position.z*a.w*(1.15+y*.55); vec2 ax=normalize(dir), sd=vec2(-ax.y,ax.x);
@@ -376,7 +378,7 @@ void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1), d=poseTex(aC.w,2); vec3 
  float on=step(.5,d.y)*step(.01,a.w); vC=vec4(0,0,0,on*(.25+face)/(1.+y*y*1.6)); vU=(vec2(mod(aC.z,2.),floor(aC.z*.5+.01))+.5+aC.xy*.48)*.5;
  gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(on<.5) gl_Position=vec4(2,2,2,1); }`,
     fragmentShader: /* glsl */`precision highp float; ${have} ${decl('vec3', 'uSunCol')} uniform sampler2D uDesign; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
-void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoothstep(.75,.5,r)); vec3 T=textureLod(uDesign,vU,3.).rgb; vec3 L=sunAt(vW)*uSunCol*.17+vec3(.16,.13,.15); gl_FragColor=vec4(T*L*f*vC.a*1.7,1.); }` }));
+uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoothstep(.75,.5,r)); vec3 T=textureLod(uDesign,vU,3.).rgb; vec3 L=sunAt(vW)*uSunCol*.17+vec3(.16,.13,.15); gl_FragColor=vec4(T*L*f*vC.a*uCau*1.7,1.); }` }));
   caus.renderOrder = 4;
   for (const m of [glass, metal, caus]) { m.frustumCulled = false; m.matrixAutoUpdate = false; scene.add(m); } glass.layers.enable(1); metal.layers.enable(1);
 
@@ -553,7 +555,7 @@ void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoo
   }
 
   function update(dt) {
-    const T0 = performance.now(); lands = 0;
+    const T0 = performance.now(); lands = 0; uCau.value += ((ctx.state === 'regrow' ? .18 : 1) - uCau.value) * (ctx.state === 'regrow' ? 1 : 1 - Math.exp(-dt * 3));
     pullV += ((ctx.state === 'aim' ? pull : 0) - pullV) * (1 - Math.exp(-dt * 7));
     const ar = U.uArrow.value;
     for (let d = 0; d < 4; d++) {

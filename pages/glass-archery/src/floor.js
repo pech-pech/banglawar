@@ -134,7 +134,7 @@ const frag = (atmos) => /* glsl */`
 varying vec3 vW;
 ${atmos}
 uniform sampler2D uFA, uFN, uFTile, uFMirror; uniform mat4 uFMat; uniform vec4 uFRip[${SLOTS}];
-uniform float uFClock, uFWet, uFMirrorOn, uFMaxLod; uniform int uFTaps;
+uniform float uFClock, uFWet, uFMirrorOn, uFMaxLod, uFCalm, uFDim; uniform int uFTaps;
 float flHs(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 vec2 flRing(vec2 d, float age, float amp){       // slope of one spreading ring train
   float r=length(d)+1e-4, x=r-age*.62, e=x/(.05+.07*age);
@@ -151,14 +151,22 @@ vec3 flRoof(vec3 p, vec3 r, float sharp){
   vec2 a = abs(vec2(fract(u.x/1.5)-.5, fract(u.y/2.1)-.5))*vec2(1.5,2.1); float bar = max(1.-smoothstep(.03,.06,a.x), 1.-smoothstep(.07,.11,a.y));
   return c*(1.-.6*bar*inR*hi*sharp);
 }
+float flDisc(vec3 p, vec3 r){                                          // soft mask: this reflected ray meets a standing disc
+  float m = 0.;
+  for (int i=0;i<4;i++) { if (uDiscY[i].w<.02) continue; vec3 n=cross(uDiscY[i].xyz,uDiscX[i].xyz); float k=dot(uDisc[i].xyz-p,n)/dot(r,n); if (k<0.) continue;
+    m = max(m, smoothstep(1.5,1.02,length(p+r*k-uDisc[i].xyz)/uDisc[i].w)*uDiscY[i].w); }
+  return m;
+}
 vec3 flFake(vec3 p, vec3 r, vec3 rs, float sharp){                     // tier 0: far window and discs reflected by maths, no mirror pass
   vec3 c = flRoof(p,rs,sharp);
   vec3 r0 = r; r = rs;
-  if (r.z < -.02) { vec3 q = p + r*((-10.5-p.z)/r.z); float lod = mix(5.,1.5,sharp), over = smoothstep(1.5,1.9,p.y + r.y*max(0.,(-6.5-p.z)/r.z)); if (abs(q.x)<10.5 && q.y<13.) { vec4 w = textureLod(uWinTex,vec2((q.x+10.5)/21.,q.y/13.),lod); c = mix(vec3(.05,.045,.07), w.rgb*vec3(1.5,.75,.48), w.a*over); } }
+  if (r.z < -.02) { vec3 q = p + r*((-10.5-p.z)/r.z); float lod = mix(5.,2.5,sharp), over = smoothstep(.7,2.8,p.y + r.y*max(0.,(-6.5-p.z)/r.z));
+    float ins = smoothstep(10.5,8.6,abs(q.x))*smoothstep(13.,10.2,q.y)*smoothstep(.02,.22,-r.z); vec4 w = textureLod(uWinTex,clamp(vec2((q.x+10.5)/21.,q.y/13.),0.,1.),lod);
+    c = mix(c, mix(c*.45+vec3(.030,.026,.050), w.rgb*vec3(1.5,.75,.48), w.a*over), ins); }
   r = normalize(mix(rs,r0,.35*sharp));
   for (int i=0;i<4;i++) { vec3 n=cross(uDiscY[i].xyz,uDiscX[i].xyz); float k=dot(uDisc[i].xyz-p,n)/dot(r,n); if (k<0.||uDiscY[i].w<.02) continue;
     vec3 d=p+r*k-uDisc[i].xyz; vec2 l=vec2(dot(d,uDiscX[i].xyz),dot(d,uDiscY[i].xyz))/uDisc[i].w; if (dot(l,l)>1.) continue;
-    float t=uDiscX[i].w; vec4 g=textureLod(uGlassTex,(vec2(mod(t,2.),floor(t*.5))+l*.49+.5)*.5,1.); c=mix(c,g.rgb*g.a*1.8,uDiscY[i].w); }
+    float t=uDiscX[i].w; vec4 g=textureLod(uGlassTex,(vec2(mod(t,2.),floor(t*.5))+l*.49+.5)*.5,mix(1.,5.,uFCalm)); c=mix(c,g.rgb*g.a*mix(1.8,.7,uFCalm),uDiscY[i].w*mix(1.,smoothstep(1.,.35,length(l)),uFCalm)); }
   return c;
 }
 void main(){
@@ -187,8 +195,8 @@ void main(){
   alb = mix(alb, alb*alb*5.5, .18*damp*(1.-brass));
 
   // light that lands here
-  float sh = getShadowMask(); vec3 tint = sunAt(p), sun = uSunCol*tint*sh; float nl = max(dot(N,uSunDir),0.);
-  vec3 dif = sun*nl + mix(uGndCol,uSkyCol,.5+.5*N.y)*.95 + glowAt(p,N)*1.1;
+  float sh = getShadowMask(); float lowV = smoothstep(9.,3.5,cameraPosition.y)*uFDim; vec3 tint = sunAt(p), sun = uSunCol*tint*sh*mix(vec3(1.),vec3(.50,.47,.52),lowV); float nl = max(dot(N,uSunDir),0.);
+  vec3 dif = sun*nl + mix(uGndCol,uSkyCol,.5+.5*N.y)*.95 + glowAt(p,N)*mix(1.1,.55,lowV);
   vec3 col = alb*(1.-brass*.55)*dif;
 
   // Fresnel: water film on stone, lifted for the look (a real 2% at 50 degrees would hide the mirror) // admin default
@@ -204,17 +212,18 @@ void main(){
     vec3 q = p + vec3(N.x,0.,N.z)*mix(.55,1.15,pud);                                           // a slope n moves the image of height h by 2hn
     float len = soft*ro*1.5; vec4 a4 = uFMat*vec4(q,1.), b4 = uFMat*vec4(q+vec3(vd.x,0.,vd.y)*len,1.);
     vec2 a = a4.xy/a4.w, b = b4.xy/b4.w-a; float lod = min(soft*ro*9.*(1.-.5*smoothstep(8.,30.,dist)), uFMaxLod);
+    float dm = uFCalm > .01 ? uFCalm*flDisc(p,Rs) : 0.; lod = mix(lod, max(lod, uFMaxLod*.62), dm);   // while the player plans, a mirrored disc must not pass for a target
     float jit = (interleavedGn(gl_FragCoord.xy)-.5)*soft; vec4 m = vec4(0.); float ws = 0.;
     for (int i=0;i<5;i++) { if (i>=uFTaps) break; float k = uFTaps>1 ? (float(i)+.5+jit)/float(uFTaps)*2.-1. : 0.; float g = exp(-k*k*1.4);
       m += textureLod(uFMirror, clamp(a+b*k,.002,.998), lod)*g; ws += g; if (pud>.98) break; }
-    m /= ws; rc = min(m.rgb,vec3(12.)) + flRoof(p,Rs,pud)*(1.-clamp(m.a,0.,1.));
+    m /= ws; rc = min(m.rgb,vec3(12.))*(1.-.62*dm); if (m.a < .98) rc += flRoof(p,Rs,pud)*(1.-clamp(m.a,0.,1.));
   } else rc = flFake(p,R,Rs,pud);
   col = col*(1.-Fc) + rc*Fc*mix(1.,.72,ro);
 
   // sun on water: tight lobe in puddles, broad sheen on damp stone, sparks on the grit
   vec3 H = normalize(V+uSunDir); float nh = max(dot(N,H),0.), a2 = pow(max(ro,.11),4.), dd = nh*nh*(a2-1.)+1.;
   float spec = min(a2/(3.14159*dd*dd),60.)*(F+.04)*.25;
-  col += sun*nl*spec*mix(.5,1.,film);
+  col += sun*nl*spec*mix(.5,1.,film)*mix(1.,.5,lowV);
   float sp = pow(flHs(floor(p.xz*150.)),160.)*pow(nh,40.)*near*(1.-pud); col += sun*sp*1.6*film;
   #ifdef ATMOS_FUNCS
   col += glowSpec(p,N,V,mix(24.,260.,pud))*(F+.05)*.8;
@@ -306,7 +315,7 @@ export function createFloor(ctx) {
   const shared = {}; for (const k in U) shared[k] = U[k];
   if (at?.ATMOS_GLSL && at.atmosUniforms) Object.assign(shared, at.atmosUniforms(ctx));
   const mine = { uFA: { value: aRT.texture }, uFN: { value: nRT.texture }, uFTile: { value: tileTexture() }, uFMirror: { value: mRT.texture }, uFMat: { value: mat4 }, uFRip: { value: rip },
-    uFClock: { value: 0 }, uFWet: { value: 1 }, uFMirrorOn: { value: 0 }, uFMaxLod: { value: 5 }, uFTaps: { value: 5 } };
+    uFClock: { value: 0 }, uFWet: { value: 1 }, uFMirrorOn: { value: 0 }, uFMaxLod: { value: 5 }, uFCalm: { value: 1 }, uFDim: { value: 1 }, uFTaps: { value: 5 } };
   const mat = new THREE.ShaderMaterial({ lights: true, uniforms: Object.assign(base, shared, mine), vertexShader: VERT,
     fragmentShader: frag(at?.ATMOS_GLSL || FALLBACK).replace('void main(){', 'float interleavedGn(vec2 q){ return fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715)))); }\nvoid main(){') });
   mat.name = 'wetFloor';
@@ -356,6 +365,8 @@ export function createFloor(ctx) {
 
   function update(dt) {
     clock += dt; mine.uFClock.value = clock; mine.uFWet.value = ctx.tw('wet') ?? 1;
+    { const c = mine.uFCalm, g = ctx.state === 'aim' || ctx.state === 'regrow' ? 1 : 0; c.value += (g - c.value) * (1 - Math.exp(-dt * 5));
+      const d = mine.uFDim, h = ctx.state === 'end' || ctx.state === 'menu' ? .3 : 1; d.value += (h - d.value) * (1 - Math.exp(-dt * 2)); }
     for (const q of pend) if (q.t >= 0 && clock >= q.t) { q.t = -1; ripple(q.x, q.z, q.a); }
   }
   return { update, setTier, renderMirror, ripple, mesh, target: mRT };

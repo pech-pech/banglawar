@@ -486,6 +486,6 @@ export function createAudio(ctx, opts = {}) {
     setMuted(m) { muted = !!m; level(); },
     resume,
     tinkle,
-    debug: () => ({ state: ac?.state ?? 'none', voices: voices.length, peakVoices, stolen, dropped, queued: qLive, ac, nodes, samples: S }),
+    debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, ac, nodes, samples: S }),
   };
 }

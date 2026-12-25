@@ -2,7 +2,7 @@
 //   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--only name]
 // Software GL is slow and shared: take a GL slot around the whole run, e.g.
 //   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e.cjs
-// Names: files boot states drag cancel flight end determinism tweaks preset report reduced tier2 offline
+// Names: files boot states drag cancel flight end determinism pause sound tweaks preset report reduced tier2 offline
 // Game time is driven with __test.step(n) (60 Hz frames), so results do not depend on frame rate.
 'use strict';
 const fs = require('fs');
@@ -13,7 +13,7 @@ const { execFileSync } = require('child_process');
 
 const GAME = path.resolve(__dirname, '..');
 const PAGES = path.resolve(GAME, '..');
-const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'tweaks', 'preset', 'report', 'reduced', 'tier2', 'offline'];
+const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'pause', 'sound', 'tweaks', 'preset', 'report', 'reduced', 'tier2', 'offline'];
 const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 const VIEW = { width: 475, height: 638 };
@@ -395,6 +395,48 @@ const checks = {
     ok(runs[0] === runs[1] && runs[0].includes('shotdone'), 'determinism: same seed + angle twice = same result', `${runs[0].slice(-180)} VS ${runs[1].slice(-180)}`);
   },
 
+  async pause() {
+    const s0 = await fresh();
+    await page.evaluate((a) => window.__test.ctx.api.play.shoot(a), bestAngle(s0));
+    await step(10);
+    const at = () => page.evaluate(() => ({ s: window.__test.ctx.flight?.s ?? null, t: window.__test.ctx.time, state: window.__test.ctx.state }));
+    const a = await at();
+    await page.locator('#ui .gear').click({ timeout: 8000 });
+    await step(120);
+    const b = await at();
+    ok(a.s !== null && b.s === a.s && b.t === a.t, 'pause: gear stops a flying arrow', JSON.stringify([a, b]));
+    await click(/^close$/i);
+    await step(6);
+    const c = await at();
+    ok(c.s === null || c.s > a.s, 'pause: Close lets it fly on', JSON.stringify(c));
+    await finishShot();
+  },
+
+  async sound() {
+    await goto('settings');
+    const audio = () => page.evaluate(() => { const d = window.__test.ctx.api.audio.debug(); return { state: d.state, muted: d.muted, volume: d.volume, gain: d.target }; });
+    await page.mouse.click(5, 300);
+    await sleep(300);
+    const on = await audio();
+    ok(on.state === 'running', 'sound: a tap wakes the audio', JSON.stringify(on));
+    await click(/^sound/i);
+    const off = await audio();
+    const v = page.locator('#ui #volume');
+    await v.evaluate((e) => { e.value = 0.3; e.dispatchEvent(new Event('input', { bubbles: true })); });
+    await click(/^sound/i);
+    const back = await audio();
+    ok(!on.muted && off.muted && off.gain === 0 && !back.muted && back.volume === 0.3 && back.gain > 0 && back.gain < on.gain, 'sound: off, on and volume reach the mix', JSON.stringify([on, off, back]));
+    await page.evaluate(() => { window.__buzz = 0; Object.defineProperty(navigator, 'vibrate', { value: () => { window.__buzz++; return true; }, configurable: true }); });
+    const tap = page.locator('#ui [data-act=haptics]');
+    await tap.click(); const quiet = await page.evaluate(() => window.__buzz);
+    await tap.click(); const loud = await page.evaluate(() => window.__buzz);
+    ok(quiet === 0 && loud === 1, 'sound: haptics switch', `${quiet} ${loud}`);
+    await load(); await goto('settings');
+    ok((await audio()).volume === 0.3, 'sound: volume is saved');
+    await page.evaluate(() => localStorage.clear());
+    await load();
+  },
+
   async tweaks() {
     await openSettings();
     const before = await devShown();
@@ -415,6 +457,8 @@ const checks = {
     await setTweak('spareBonus', 30);
     const code = await copied(/copy preset/i);
     ok(code.length > 0, 'preset: Copy preset code gives a code');
+    await page.locator('#ui #presetName').fill('Fast');
+    await page.locator('#ui [data-act=presetsave]').click();
     await click(/reset all/i);
     ok((await tw('speed')) === 24 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
     const box = page.locator('#ui textarea, #ui input[type="text"][id*="code" i], #ui input[type="text"][name*="code" i], #ui input[placeholder*="code" i]').filter({ visible: true }).last();
@@ -422,6 +466,11 @@ const checks = {
     await box.fill(code, { timeout: 8000 });
     await click(/apply/i);
     ok((await tw('speed')) === 31 && (await tw('spareBonus')) === 30, 'preset: code round trip', `speed ${await tw('speed')} spareBonus ${await tw('spareBonus')} code ${code.slice(0, 80)}`);
+    await click(/reset all/i);
+    await page.locator('#ui [data-act=presetload]').click();
+    ok((await tw('speed')) === 31, 'preset: a named preset loads', await tw('speed'));
+    await page.locator('#ui [data-act=presetdel]').click();
+    ok((await page.locator('#ui [data-act=presetload]').count()) === 0, 'preset: and can be deleted');
     await page.evaluate(() => localStorage.clear());
     await load();
   },
