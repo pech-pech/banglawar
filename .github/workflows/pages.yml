@@ -25,6 +25,8 @@ jobs:
           node-version: 20
       - name: Check PWA contract
         run: python3 tools/check_pwa.py pages
+      - name: Build games home page from pages/<game>/game.json
+        run: python3 tools/build_index.py pages
       - name: Stamp build id
         run: python3 tools/stamp_build.py pages
       - uses: actions/upload-pages-artifact@v3
