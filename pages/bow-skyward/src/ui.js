@@ -1,0 +1,482 @@
+// Screens, HUD and settings. Plain DOM over the canvas; only reads the game through ctx.
+import * as config from './config.js';
+import * as save from './save.js';
+import { ISLANDS } from './layout.js';
+
+const S = save.data;
+const RING = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z';
+const icon = (d, cls = '') => `<svg class="sk-ic ${cls}" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const GEAR = icon('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>');
+const WIND = icon('<path d="M12 21V4M6 10l6-6 6 6"/>', 'sk-wind-ic');
+const DRAWING = `<svg class="sk-gesture" viewBox="0 0 200 150" role="img" aria-label="Drag down, then let go">
+  <path class="sk-g-arc" d="M22 58 Q 100 -14 172 40"/>
+  <g class="sk-g-target"><circle cx="175" cy="45" r="11"/><circle cx="175" cy="45" r="4"/></g>
+  <path class="sk-g-path" d="M100 62 V128 M90 116 L100 130 L110 116"/>
+  <g class="sk-g-finger"><circle cx="100" cy="62" r="17"/><circle cx="100" cy="62" r="7"/></g></svg>`;
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const k in attrs || {}) {
+    const v = attrs[k];
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k === 'html') n.innerHTML = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) n.append(c);
+  return n;
+}
+const btn = (text, id, onclick, cls = '') => el('button', { type: 'button', id, class: 'sk-btn ' + cls, onclick, text });
+const dayName = (t) => (t < 0.2 ? 'Golden day' : t < 0.5 ? 'Sunset' : t < 0.8 ? 'Dusk' : 'Night');
+
+export function createUI(ctx) {
+  const root = document.getElementById('ui') || document.body.appendChild(el('div', { id: 'ui' }));
+  root.textContent = '';
+  save.load();
+
+  const TWEAKS = config.TWEAKS || [];
+  const tw = (k) => (ctx.tw ? ctx.tw(k) : config.get?.(k));
+  const changed = () => ({ ...(config.diff?.() || {}) });
+  const emit = (name, data) => ctx.bus?.emit(name, data);
+  const applyValues = (obj) => { // presets and codes hold non-default values only: reset first
+    config.reset?.();
+    let n = 0;
+    for (const d of TWEAKS) {
+      const v = obj[d.key];
+      if (typeof v === 'number' && Number.isFinite(v)) { config.set?.(d.key, Math.min(d.max, Math.max(d.min, v))); n++; }
+    }
+    keepTweaks();
+    return n;
+  };
+  const keepTweaks = () => { S.tweaks = changed(); save.persist(); };
+  applyValues(S.tweaks);
+  config.onChange?.(() => { keepTweaks(); refreshBadges(); });
+
+  /* ---------- settings that live outside the tweak list ---------- */
+  const url = new URLSearchParams(location.search);
+  const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+  let audioSeen = null;
+  function applyAudio() {
+    const a = ctx.api?.audio;
+    if (!a) return;
+    audioSeen = a;
+    a.setVolume?.(S.volume);
+    a.setMuted?.(!S.sound);
+  }
+  function applyQuality() { ctx.quality = S.quality; } // the engine's setter takes it from here
+  function applyDay() {
+    ctx.dayAuto = S.dayAuto;
+    if (!S.dayAuto && !url.has('day') && !url.has('still')) ctx.setDay?.(S.day);
+  }
+  function applyReduced() {
+    const r = S.reduced ?? !!motionQuery?.matches;
+    ctx.reduced = r;
+    document.documentElement.classList.toggle('sk-reduced', r);
+  }
+  applyReduced();
+  applyQuality();
+  applyDay();
+
+  /* ---------- layers ---------- */
+  const hud = el('div', { class: 'sk-hud', hidden: true });
+  const overlay = el('div', { class: 'sk-overlay', hidden: true });
+  const pops = el('div', { class: 'sk-pops', 'aria-hidden': 'true' });
+  const veil = el('div', { class: 'sk-veil' });
+
+  const barFill = el('i');
+  const loadLabel = el('p', { text: 'Loading', role: 'status' });
+  const loading = el('div', { class: 'sk-load' }, el('h1', { class: 'sk-title', text: 'Skyward' }), el('div', { class: 'sk-bar' }, barFill), loadLabel);
+  root.append(hud, pops, loading, overlay, veil);
+
+  const windArrow = el('span', { class: 'sk-wind-arrow', html: WIND });
+  const windText = el('b', { text: '0.0' });
+  const lastText = el('b', { text: '' });
+  const streakText = el('span', { text: '' });
+  const last = el('div', { class: 'sk-chip sk-last', hidden: true }, el('span', { class: 'sk-ring', html: icon(`<path d="${RING}"/><circle cx="12" cy="12" r="3"/>`) }), lastText, streakText);
+  const dev = el('span', { class: 'sk-dev', text: 'DEV', hidden: true });
+  const fps = el('span', { class: 'sk-fps', hidden: true });
+  const gear = el('button', { type: 'button', class: 'sk-gear', 'aria-label': 'Settings', html: GEAR, onclick: () => show('settings') });
+  const hint = el('div', { class: 'sk-hint', hidden: true }, el('div', { html: DRAWING }), el('b', { text: 'Drag down, then let go' }), el('span', { text: 'Slide back up to cancel' }));
+  const beaconArrow = el('span', { class: 'sk-beacon-arrow', html: icon('<path d="M12 3l8 16-8-4.5L4 19z"/>') });
+  const beaconText = el('span', { class: 'sk-beacon-text' });
+  const beacon = el('div', { class: 'sk-beacon', hidden: true }, beaconArrow, beaconText);
+  hud.append(
+    el('div', { class: 'sk-top' },
+      el('div', { class: 'sk-left' }, el('div', { class: 'sk-chip sk-wind', 'aria-label': 'Wind' }, windArrow, windText, el('span', { text: 'm/s' })), last),
+      el('div', { class: 'sk-right' }, fps, dev, gear)),
+    hint, beacon);
+
+  /* ---------- session record (for the report) ---------- */
+  const session = { shots: 0, hits: 0, bestRing: 0, longestHit: 0, streak: 0 };
+  const shots = [];
+  let shot = null;
+  const buzz = (p) => { if (S.haptics) try { navigator.vibrate?.(p); } catch { /* not allowed yet */ } };
+  const record = (o) => {
+    if (!shot) return;
+    Object.assign(shot, o);
+    shot = null;
+  };
+  let lastTimer = 0;
+  function clearLast() { clearTimeout(lastTimer); last.hidden = true; last.classList.remove('sk-gone', 'sk-bump', 'sk-bull'); }
+  function setLast(text, bull) {
+    lastText.textContent = text;
+    streakText.textContent = session.streak > 1 ? 'Streak ' + session.streak : '';
+    last.classList.toggle('sk-bull', !!bull);
+    last.hidden = false; last.classList.remove('sk-gone');
+    clearTimeout(lastTimer); lastTimer = setTimeout(() => { last.classList.add('sk-gone'); lastTimer = setTimeout(clearLast, 500); }, 3000); // shows, then gets out of the way
+    last.classList.remove('sk-bump'); void last.offsetWidth; last.classList.add('sk-bump');
+  }
+  const on = (n, fn) => ctx.bus?.on(n, fn);
+  on('release', (e) => {
+    session.shots++;
+    shot = { n: session.shots, station: ctx.station | 0, power: +(+e?.power || 0).toFixed(2), wind: +windSpeed().toFixed(1), result: 'flying' };
+    shots.push(shot);
+    if (shots.length > 40) shots.shift();
+    if (!S.hintDone) { S.hintDone = true; save.persist(); }
+    hint.hidden = true;
+    buzz(12);
+  });
+  on('hit', (e) => {
+    session.hits++;
+    session.streak++;
+    session.bestRing = Math.max(session.bestRing, e.score | 0);
+    session.longestHit = Math.max(session.longestHit, Math.round(e.dist || 0));
+    record({ result: 'hit', score: e.score, id: e.id, dist: Math.round(e.dist || 0) });
+    setLast(e.bull ? 'Bullseye ' + e.score : 'Ring ' + e.score, e.bull);
+    buzz(e.bull ? [20, 40, 45] : 28);
+  });
+  on('miss', (e) => { session.streak = 0; record({ result: 'miss ' + (e?.surface || '') }); setLast('Miss'); });
+  on('beacon', (e) => { record({ result: 'beacon', to: e?.to }); buzz([15, 30, 15, 30, 60]); });
+  on('dinotouch', (e) => !e?.through && record({ result: 'dino ' + (e?.who || '') }));
+  on('cancel', () => { shot = null; });
+  on('state', (e) => {
+    const s = e?.s ?? e?.state ?? ctx.state;
+    if (s === 'menu' && !screen) show('menu');
+    else if (s !== 'menu' && (screen === 'menu' || screen === 'how')) hide();
+  });
+
+  /* ---------- screens ---------- */
+  let screen = 'load';
+  let from = 'hud'; // where Settings returns to
+
+  function setState(s) {
+    if (ctx.state === s) return;
+    ctx.state = s;
+    emit('state', { s });
+  }
+  function mount(name, panel) {
+    screen = name;
+    loading.hidden = true;
+    hud.hidden = true;
+    pops.textContent = '';
+    overlay.className = 'sk-overlay sk-ov-' + name;
+    overlay.replaceChildren(panel);
+    overlay.hidden = false;
+  }
+  function hide() {
+    screen = null;
+    loading.hidden = true;
+    overlay.hidden = true;
+    overlay.replaceChildren();
+    hud.hidden = false;
+    hint.hidden = S.hintDone;
+    if (ctx.state === 'menu') setState('aim');
+    refreshBadges();
+    frame();
+  }
+  function show(name) {
+    if (audioSeen !== ctx.api?.audio) applyAudio();
+    if (name === 'menu') { mount('menu', menuPanel()); setState('menu'); ctx.api?.cam?.set?.('menu'); }
+    else if (name === 'how') { mount('how', howPanel()); setState('menu'); }
+    else if (name === 'settings') {
+      if (screen !== 'settings') from = screen === 'menu' || screen === 'how' ? 'menu' : 'hud';
+      renderSettings();
+    } else if (name === 'load') { screen = 'load'; loading.hidden = false; hud.hidden = true; overlay.hidden = true; }
+    else hide();
+    emit('ui', { name });
+  }
+  function play() {
+    applyAudio();
+    ctx.api?.audio?.resume?.();
+    applyDay();
+    hide();
+    if (ctx.api?.play?.start) ctx.api.play.start(ctx.station);
+    else ctx.api?.cam?.set?.('aim');
+    emit('ui', { name: 'play' });
+  }
+  const buildStamp = () => el('span', { 'data-pgs-build': '', class: 'sk-build', text: window.PGS_BUILD ? 'build ' + window.PGS_BUILD : '' });
+
+  function menuPanel() {
+    return el('div', { class: 'sk-menu' },
+      el('header', null, el('h1', { class: 'sk-title', text: 'Skyward' }), el('p', { class: 'sk-sub', text: 'A bow above the clouds' })),
+      el('nav', null,
+        btn('Play', 'sk-play', play, 'sk-primary'),
+        el('div', { class: 'sk-pair' }, btn('How to play', 'sk-howbtn', () => show('how')), btn('Settings', 'sk-setbtn', () => show('settings'))),
+        buildStamp()));
+  }
+  function howPanel() {
+    return el('div', { class: 'sk-card sk-how' },
+      el('h2', { text: 'How to play' }),
+      el('div', { html: DRAWING }),
+      el('ol', null,
+        el('li', { text: 'Drag down to draw. Let go to shoot.' }),
+        el('li', { text: 'Swipe left or right to look around.' }),
+        el('li', { text: 'Hit the glowing beacon to fly to the other island.' })),
+      btn('Play', 'sk-play', play, 'sk-primary'),
+      btn('Back', 'sk-back', () => show('menu')));
+  }
+
+  /* ---------- settings ---------- */
+  let tweaksOpen = false;
+  let dayInput = null, dayValue = null;
+
+  function toggle(label, id, value, fn) {
+    const b = el('button', { type: 'button', id, class: 'sk-switch', role: 'switch', 'aria-checked': String(!!value) }, el('span', { text: label }), el('i'));
+    b.addEventListener('click', () => {
+      const v = b.getAttribute('aria-checked') !== 'true';
+      b.setAttribute('aria-checked', String(v));
+      fn(v);
+    });
+    return b;
+  }
+  function slider(id, label, min, max, step, value, fn) {
+    return el('input', { type: 'range', id, min, max, step, value, 'aria-label': label, oninput: (e) => fn(+e.target.value) });
+  }
+
+  function renderSettings(note, keepName) {
+    const old = overlay.querySelector('.sk-settings');
+    const scroll = screen === 'settings' && old ? old.scrollTop : 0;
+
+    const msg = el('p', { class: 'sk-note', id: 'sk-msg', role: 'status', text: note || '' });
+    const out = el('textarea', { class: 'sk-field', id: 'sk-out', readonly: true, rows: 4, 'aria-label': 'Copy text', hidden: true });
+    const copy = (text) => {
+      out.value = text;
+      const fallback = () => {
+        out.hidden = false;
+        out.focus(); out.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch { /* copy by hand */ }
+        msg.textContent = ok ? 'Copied.' : 'Select the text below and copy it.';
+        out.scrollIntoView({ block: 'nearest' });
+      };
+      try { navigator.clipboard.writeText(text).then(() => { msg.textContent = 'Copied.'; }, fallback); } catch { fallback(); }
+    };
+
+    const quality = el('div', { class: 'sk-seg', role: 'radiogroup', 'aria-label': 'Quality' }, save.QUALITIES.map((q) =>
+      el('button', { type: 'button', role: 'radio', id: 'q-' + q, 'aria-checked': String(S.quality === q), text: q[0].toUpperCase() + q.slice(1),
+        onclick: () => { save.set('quality', q); applyQuality(); renderSettings(); } })));
+
+    const day = S.dayAuto ? ctx.day ?? S.day : S.day;
+    dayValue = el('b', { text: dayName(day) });
+    let autoSwitch = null;
+    dayInput = slider('sk-day', 'Time of day', 0, 1, 0.01, day, (v) => {
+      S.day = v; S.dayAuto = false; save.persist();
+      autoSwitch.setAttribute('aria-checked', 'false');
+      ctx.dayAuto = false;
+      ctx.setDay?.(v);
+      dayValue.textContent = dayName(v);
+    });
+    autoSwitch = toggle('Time moves on its own', 'sk-dayauto', S.dayAuto, (v) => {
+      S.dayAuto = v; S.day = +dayInput.value; save.persist(); applyDay();
+    });
+
+    const row = (d) => {
+      if (d.min === 0 && d.max === 1 && d.step === 1) { // on/off values read better as a switch
+        const sw = toggle(d.label, 'tw-' + d.key, !!tw(d.key), (v) => { config.set?.(d.key, +v); keepTweaks(); refreshBadges(); });
+        const back = btn('Reset', 'rs-' + d.key, () => { config.set?.(d.key, d.def); keepTweaks(); sw.setAttribute('aria-checked', String(!!d.def)); refreshBadges(); }, 'sk-small');
+        back.setAttribute('aria-label', 'Reset ' + d.label);
+        return el('div', { class: 'sk-row sk-flag' }, sw, back);
+      }
+      const val = el('b');
+      const input = slider('tw-' + d.key, d.label, d.min, d.max, d.step, tw(d.key), (v) => { config.set?.(d.key, v); keepTweaks(); label(); });
+      const label = () => {
+        val.textContent = String(+(+tw(d.key)).toFixed(3));
+        val.classList.toggle('sk-mod', d.key in changed());
+      };
+      label();
+      const reset = btn('Reset', 'rs-' + d.key, () => { config.set?.(d.key, d.def); keepTweaks(); input.value = tw(d.key); label(); refreshBadges(); }, 'sk-small');
+      reset.setAttribute('aria-label', 'Reset ' + d.label);
+      return el('div', { class: 'sk-row' }, el('label', { for: 'tw-' + d.key }, el('span', { text: d.label }), val), el('div', null, input, reset));
+    };
+    const groups = new Map();
+    for (const d of TWEAKS) {
+      if (!groups.has(d.group)) groups.set(d.group, []);
+      groups.get(d.group).push(d);
+    }
+
+    const name = el('input', { type: 'text', id: 'sk-pname', class: 'sk-field', maxlength: 24, placeholder: 'Preset name', 'aria-label': 'Preset name' });
+    name.value = keepName || '';
+    const paste = el('textarea', { id: 'sk-paste', class: 'sk-field', rows: 2, placeholder: 'Paste preset code', 'aria-label': 'Paste preset code' });
+    const presets = Object.keys(S.presets).map((n) => el('div', { class: 'sk-preset' },
+      el('span', { text: n }),
+      btn('Load', null, () => { applyValues(S.presets[n] || {}); renderSettings('Loaded ' + n); }, 'sk-small'),
+      btn('Delete', null, () => { delete S.presets[n]; save.persist(); renderSettings('Deleted ' + n); }, 'sk-small')));
+
+    const tweaks = el('details', { class: 'sk-tweaks', ontoggle: (e) => { tweaksOpen = e.target.open; } },
+      el('summary', { id: 'sk-tweaksbtn', text: 'Tweak menu' }),
+      [...groups].map(([g, list]) => [el('h4', { text: String(g || 'Game') }), list.map(row)]),
+      btn('Reset all', 'sk-resetall', () => { config.reset?.(); keepTweaks(); renderSettings('All tweaks reset'); }),
+      el('h4', { text: 'Presets' }),
+      name,
+      btn('Save preset', 'sk-psave', () => {
+        const n = name.value.trim();
+        if (!n || n === '__proto__') { renderSettings('Type a preset name first'); return; }
+        S.presets[n] = changed();
+        save.persist();
+        renderSettings('Saved ' + n, n);
+      }),
+      presets,
+      btn('Copy preset code', 'sk-pcopy', () => copy(JSON.stringify(changed()))),
+      paste,
+      btn('Apply code', 'sk-papply', () => {
+        let obj = null;
+        try { obj = JSON.parse(paste.value); } catch { /* not a code */ }
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { msg.textContent = 'That is not a preset code.'; msg.scrollIntoView({ block: 'nearest' }); return; }
+        const count = applyValues(obj);
+        renderSettings('Applied ' + count + (count === 1 ? ' value' : ' values'));
+      }));
+    tweaks.open = tweaksOpen;
+
+    const close = () => (from === 'menu' ? show('menu') : hide());
+    const panel = el('div', { class: 'sk-card sk-settings' },
+      el('div', { class: 'sk-head' }, el('h2', { text: 'Settings' }), btn('Done', 'sk-close', close, 'sk-primary sk-small')),
+      msg,
+      el('h3', { text: 'Quality' }), quality,
+      el('p', { class: 'sk-note', text: 'Auto keeps it smooth first, then pretty.' }),
+      el('h3', null, el('span', { text: 'Time of day' }), dayValue), dayInput, autoSwitch,
+      el('h3', { text: 'Sound and feel' }),
+      toggle('Sound', 'sk-sound', S.sound, (v) => { save.set('sound', v); applyAudio(); }),
+      el('div', { class: 'sk-vol' }, el('span', { text: 'Volume' }), slider('sk-volume', 'Volume', 0, 1, 0.05, S.volume, (v) => { save.set('volume', v); applyAudio(); })),
+      toggle('Less motion', 'sk-reduced', ctx.reduced, (v) => { save.set('reduced', v); applyReduced(); }),
+      toggle('Vibration', 'sk-haptics', S.haptics, (v) => { save.set('haptics', v); buzz(20); }),
+      tweaks,
+      btn('Copy report', 'sk-report', () => copy(report())),
+      out,
+      from === 'hud' ? btn('Main menu', 'sk-quit', () => show('menu')) : null,
+      buildStamp());
+    mount('settings', panel);
+    panel.scrollTop = scroll;
+  }
+
+  function report() {
+    const st = ctx.stats || {};
+    const p = ctx.api?.play;
+    const played = typeof p?.stats === 'function' ? p.stats() : p?.stats;
+    return JSON.stringify({
+      game: 'bow-skyward', build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
+      stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
+      settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
+      session: { ...session, ...(played || {}) }, shots, tweaksChanged: changed(),
+    });
+  }
+
+  /* ---------- live HUD ---------- */
+  const text = (n, v) => { if (n._v !== v) { n._v = v; n.textContent = v; } };
+  const windSpeed = () => { const w = ctx.U?.uWind?.value; return w ? Math.hypot(w.x, w.z) : 0; };
+  const screenPos = { x: 0, y: 0, vx: 0, vy: 0, front: false };
+  function project(px, py, pz) { // world -> CSS px, without allocating
+    const cam = ctx.camera;
+    if (!cam) return false;
+    const v = cam.matrixWorldInverse.elements, p = cam.projectionMatrix.elements;
+    const x = v[0] * px + v[4] * py + v[8] * pz + v[12];
+    const y = v[1] * px + v[5] * py + v[9] * pz + v[13];
+    const z = v[2] * px + v[6] * py + v[10] * pz + v[14];
+    const w = p[3] * x + p[7] * y + p[11] * z + p[15];
+    screenPos.vx = x; screenPos.vy = y; screenPos.front = w > 0;
+    if (w !== 0) {
+      screenPos.x = ((p[0] * x + p[4] * y + p[8] * z + p[12]) / w * 0.5 + 0.5) * innerWidth;
+      screenPos.y = (0.5 - (p[1] * x + p[5] * y + p[9] * z + p[13]) / w * 0.5) * innerHeight;
+    }
+    return true;
+  }
+  function refreshBadges() { dev.hidden = Object.keys(changed()).length === 0; }
+
+  function frameBeacon() {
+    const to = 1 - (ctx.station | 0);
+    const I = ISLANDS[to], here = ISLANDS[1 - to].station;
+    const b = ctx.api?.targets?.beacon?.(to)?.pos;
+    const bx = b ? b.x : I.beacon.x, by = b ? b.y : I.beacon.cy, bz = b ? b.z : I.beacon.z;
+    if (ctx.state !== 'aim' || !project(bx, by, bz)) { beacon.hidden = true; return; }
+    beacon.hidden = false;
+    const W = innerWidth, H = innerHeight;
+    const inside = screenPos.front && screenPos.x > 28 && screenPos.x < W - 28 && screenPos.y > 84 && screenPos.y < H - 40;
+    let x = screenPos.x, y = screenPos.y - 40, a = Math.PI; // on screen: a small marker above the beacon, pointing down
+    if (!inside) {
+      let dx = screenPos.vx, dy = -screenPos.vy;
+      if (Math.abs(dx) < 1e-3 && Math.abs(dy) < 1e-3) dy = 1;
+      const rx = W / 2 - 52, ry = H / 2 - 116, k = 1 / Math.max(Math.abs(dx) / rx, Math.abs(dy) / Math.max(60, ry));
+      x = W / 2 + dx * k; y = H / 2 + dy * k; a = Math.atan2(dx, -dy);
+    }
+    x = Math.min(W - 64, Math.max(64, x)); y = Math.min(H - 56, Math.max(108, y));
+    beacon.classList.toggle('sk-on', inside);
+    beacon.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+    beaconArrow.style.transform = `rotate(${a.toFixed(2)}rad)`;
+    text(beaconText, 'Beacon ' + Math.round(Math.hypot(bx - here.x, bz - here.z)) + ' m');
+  }
+
+  let windAngle = 0;
+  function frame() {
+    if (audioSeen !== ctx.api?.audio) applyAudio();
+    if (screen === 'settings' && S.dayAuto && dayInput && ctx.day != null && document.activeElement !== dayInput) {
+      dayInput.value = ctx.day; text(dayValue, dayName(ctx.day));
+    }
+    if (screen) return;
+    const w = ctx.U?.uWind?.value, cam = ctx.camera;
+    if (w && cam) { // arrow up = wind blows away from you, turning with the view
+      const e = cam.matrixWorld.elements;
+      const fx = -e[8], fz = -e[10];
+      const a = Math.atan2(w.x * -fz + w.z * fx, w.x * fx + w.z * fz);
+      if (Math.abs(a - windAngle) > 0.02) { windAngle = a; windArrow.style.transform = `rotate(${a.toFixed(2)}rad)`; }
+    }
+    text(windText, windSpeed().toFixed(1));
+    const want = !!tw('showFps');
+    fps.hidden = !want;
+    if (want) text(fps, Math.round(ctx.stats?.fps || 0) + ' fps');
+    hint.hidden = S.hintDone || ctx.state !== 'aim' || !!ctx.api?.play?.drawing;
+    frameBeacon();
+  }
+  const loop = () => { frame(); raf = requestAnimationFrame(loop); };
+  let raf = requestAnimationFrame(loop);
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && screen === 'settings') (from === 'menu' ? show('menu') : hide());
+  });
+  motionQuery?.addEventListener?.('change', applyReduced);
+
+  let fadeTimer = 0;
+  return {
+    update() {}, setTier() {},
+    dispose() { cancelAnimationFrame(raf); root.textContent = ''; },
+    progress(p, label) {
+      barFill.style.transform = `scaleX(${Math.min(1, Math.max(0, p || 0))})`;
+      if (label) loadLabel.textContent = String(label);
+      if (p >= 1 && screen === 'load') show('menu');
+    },
+    pop(str, worldPos) {
+      if (screen) return;
+      let x = innerWidth / 2, y = innerHeight * 0.3;
+      if (worldPos && project(worldPos.x, worldPos.y, worldPos.z) && screenPos.front) { x = screenPos.x; y = screenPos.y; }
+      const n = el('span', { class: 'sk-pop', text: String(str) });
+      n.style.left = Math.min(innerWidth - 70, Math.max(70, x)) + 'px';
+      n.style.top = Math.min(innerHeight - 60, Math.max(100, y)) + 'px';
+      pops.append(n);
+      setTimeout(() => n.remove(), 1500);
+      while (pops.childElementCount > 6) pops.firstChild.remove();
+    },
+    fade(onOff, sec = 0.4) {
+      clearTimeout(fadeTimer);
+      veil.style.transitionDuration = sec + 's';
+      veil.classList.toggle('sk-dark', !!onOff);
+      if (onOff) fadeTimer = setTimeout(() => veil.classList.remove('sk-dark'), (sec + 4) * 1000); // never stay dark for good
+    },
+    show, hide, report,
+    reset() { clearLast(); pops.textContent = ''; }, // a fresh scene starts with a clean HUD
+    get screen() { return screen; },
+    error(msg) {
+      mount('error', el('div', { class: 'sk-card sk-error', role: 'alert' },
+        el('h2', { text: 'Something went wrong' }),
+        el('p', { text: String(msg || 'The game stopped.') }),
+        btn('Reload', 'sk-reload', () => location.reload(), 'sk-primary')));
+    },
+  };
+}

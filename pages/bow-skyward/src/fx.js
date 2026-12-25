@@ -1,0 +1,566 @@
+// Maker F: every particle, ribbon and wind line in Skyward.
+// All motion is solved in the vertex shader from birth time, so the CPU only writes a particle once, when it is born.
+// Draw calls: burst pool 1, arrow trail 1, ambient (pollen, leaves, fireflies) 1, wind lines 1. No allocation per frame.
+import * as THREE from 'three';
+import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y } from './layout.js';
+
+const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6;
+const STRIDE = 20;
+const POOL = 4500;
+const TIERS = [ // cap = live burst particles, k = spawn count scale
+  { cap: 700, k: 0.4, amb: 130, wind: 9 },
+  { cap: 1600, k: 0.7, amb: 300, wind: 16 },
+  { cap: 3000, k: 1.0, amb: 560, wind: 24 },
+  { cap: 4500, k: 1.4, amb: 900, wind: 34 },
+];
+const AMB_MAX = 900, WIND_MAX = 34, WIND_SEG = 44;
+const TRAIL_N = 100, TRAIL_LIFE = 1.25;
+const DRIFT_WRAP = 308; // shared multiple of the 28 m and 44 m ambient boxes
+
+// Ring band colours (linear): white, black (shown as violet), blue, red, gold.
+const BANDS = [[1.0, 0.94, 0.84], [0.5, 0.3, 1.0], [0.14, 0.52, 1.0], [1.0, 0.16, 0.13], [1.0, 0.6, 0.13]];
+
+const COMMON = /* glsl */`
+uniform float uT, uPx, uFogDen, uNight, uDusk;
+uniform vec3 uWind, uSunDir, uSunCol, uSkyTop, uSkyHor;
+float h11(float p){ p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
+vec3 h31(float p){ vec3 q = fract(vec3(p) * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
+float fogKeep(float d){ return clamp(exp(-d * uFogDen), .3, 1.); }
+vec3 anyPerp(vec3 n){ return normalize(abs(n.y) < .95 ? cross(vec3(0,1,0), n) : cross(vec3(1,0,0), n)); }
+vec3 ahead(){ return -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]); } // view direction: boxes sit in front of the lens, not around it
+const vec4 GONE = vec4(2., 2., 2., 1.);
+`;
+
+const BURST_VS = /* glsl */`
+in vec4 iPos, iVel, iCol, iPar, iPhy;
+out vec2 vUv; out vec4 vCol; out float vAlpha; out vec3 vLit;
+flat out float vKind; flat out float vSeed; flat out float vExtra; out float vN;
+${COMMON}
+void main(){
+  float t = uT - iPos.w, life = iVel.w;
+  if (t < 0. || t >= life) { gl_Position = GONE; return; }
+  float n = t / life, kind = iPar.z, seed = iPar.w, drag = iPhy.x;
+  float e = drag > .01 ? exp(-drag * t) : 1., k = drag > .01 ? (1. - e) / drag : t;
+  bool ring = kind > 3.5 && kind < 4.5;
+  vec3 vel = iVel.xyz * e, p = iPos.xyz;
+  if (!ring && kind < 5.5) {
+    float fall = drag > .01 ? (t - k) / drag : .5 * t * t;
+    vel.y -= iPhy.y * (drag > .01 ? k : t);
+    p += iVel.xyz * k; p.y -= iPhy.y * fall;
+    p += uWind * iPhy.z * (t - (1. - exp(-1.1 * t)) / 1.1);
+    if (kind < 3.5 && kind != 1.) { // small curl so nothing travels on a straight wire
+      float a = seed * 40. + t * 2.6; p += vec3(sin(a), sin(a * .73 + 2.), cos(a * .9)) * .16 * min(t, 1.6) * iPhy.z;
+    }
+  }
+  float grow = 1. - pow(1. - n, kind == 3. || ring ? 3. : 2.);
+  float size = mix(iPar.x, iPar.y, grow);
+  float a = 1.;
+  vec4 mv = viewMatrix * vec4(p, 1.);
+  float dist = -mv.z;
+  if (dist < .2) { gl_Position = GONE; return; }
+  vec2 c = position.xy;
+  vUv = c; vN = n; vKind = kind; vSeed = seed; vExtra = iPhy.w; vLit = vec3(1.);
+  if (kind == 0. || kind == 5.) {
+    float minS = 1.3 * dist / uPx, s = max(size, minS);
+    a *= min(1., size * size / (s * s) * 1.6);
+    if (kind == 0.) a *= smoothstep(0., .08, n) * (1. - n) * (.75 + .25 * sin(uT * 14. + seed * 60.));
+    else a *= (1. - n) * (1. - n);
+    if (kind == 5.) { float r = seed * 1.5 + .3 * n; c = mat2(cos(r), sin(r), -sin(r), cos(r)) * c; }
+    mv.xy += c * s;
+  } else if (kind == 1.) {
+    vec3 vv = mat3(viewMatrix) * vel; vec2 d = vv.xy; float l = length(d);
+    d = l > 1e-3 ? d / l : vec2(0., 1.);
+    float s = max(size, .8 * dist / uPx);
+    a *= min(1., size / s * 1.4) * (1. - n * n) * smoothstep(0., .04, n);
+    mv.xyz += vec3(d * c.y + vec2(-d.y, d.x) * c.x, 0.) * s + vv * iPhy.w * (c.y * .5 - .5);
+  } else if (kind == 2.) {
+    float an = t * (2.2 + seed * 3.) + seed * 30.;
+    vec3 ax = normalize(h31(seed * 91.) - .5);
+    vec3 u = anyPerp(ax), w = cross(ax, u);
+    vec3 r1 = u * cos(an) + w * sin(an), r2 = normalize(cross(r1, ax) + ax * .7);
+    p += (r1 * c.x * .62 + r2 * c.y) * size; mv = viewMatrix * vec4(p, 1.);
+    vec3 nn = normalize(cross(r1, r2)), V = normalize(cameraPosition - p);
+    float dl = dot(nn, uSunDir), back = step(dot(nn, V) * dl, 0.);
+    vLit = mix(uSkyHor, uSkyTop, .4) * .5 + uSunCol * abs(dl) * mix(.3, .42, back);
+    a *= smoothstep(0., .1, n) * (1. - smoothstep(.65, 1., n));
+  } else if (kind == 6.) { // big petal hinged at the heart: iVel = outward, iPhy.xyz = flower normal, extra = how far it opens
+    vec3 nn = normalize(iPhy.xyz), ou = normalize(iVel.xyz), sd = cross(nn, ou);
+    float open = 1. - exp(-t * 5.5); open += .07 * sin(t * 9.) * exp(-t * 2.4);
+    float y = c.y * .5 + .5, th = iPhy.w * open * (.55 + .6 * y) + .05 * sin(t * 2. + seed * 6.);
+    vec3 ax = ou * sin(th) + nn * cos(th);
+    size = iPar.x * open + (iPar.y - iPar.x) * n; p = iPos.xyz + uWind * .16 * n * n * life + vec3(0., .5 * n * n, 0.);
+    p += ax * (y * 2. * size + .06) + sd * c.x * size * .62 + (nn * .3 * size) * (c.x * c.x) * y;
+    mv = viewMatrix * vec4(p, 1.);
+    vLit = vec3(y); a *= smoothstep(0., .06, n) * (1. - smoothstep(.45, 1., n));
+  } else if (kind == 3.) {
+    float r = seed * TAU_ + t * (seed - .5) * .8; vec2 q = mat2(cos(r), sin(r), -sin(r), cos(r)) * c;
+    mv.xy += q * size;
+    vec3 L = mat3(viewMatrix) * uSunDir; L.xy = L.xy * mat2(cos(r), sin(r), -sin(r), cos(r)); // light in the turned sprite frame
+    vLit = L;
+    a *= smoothstep(0., .07, n) * pow(1. - n, 1.4) * smoothstep(.4, 2.5, dist);
+  } else {
+    vec3 nn = normalize(iVel.xyz), u = anyPerp(nn), w = cross(nn, u);
+    p += (u * c.x + w * c.y) * size; mv = viewMatrix * vec4(p, 1.);
+    a *= pow(1. - n, 1.6);
+  }
+  float fk = fogKeep(dist);
+  vCol = iCol; vAlpha = a * mix(1., fk, .8);
+  if (kind != 3.) vAlpha *= smoothstep(.25, 1.1, dist);
+  gl_Position = projectionMatrix * mv;
+}`;
+
+const BURST_FS = /* glsl */`
+in vec2 vUv; in vec4 vCol; in float vAlpha; in vec3 vLit; in float vN;
+flat in float vKind; flat in float vSeed; flat in float vExtra;
+out vec4 outC;
+uniform vec3 uSunCol, uSkyTop, uSkyHor, uSunDir;
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h21(i), h21(i + vec2(1,0)), f.x), mix(h21(i + vec2(0,1)), h21(i + vec2(1,1)), f.x), f.y); }
+void main(){
+  float r2 = dot(vUv, vUv), a; vec3 col = vCol.rgb;
+  if (vKind == 0.) {
+    if (r2 > 1.) discard;
+    float g = 1. - r2; g *= g; float core = g * g * g; a = g * .35 + core; col = mix(col, vec3(dot(col, vec3(.4))), core * .35) * (1. + core * 1.5);
+  } else if (vKind == 1.) {
+    float x = 1. - vUv.x * vUv.x, y = vUv.y * .5 + .5; a = x * x * y * y * (1. - smoothstep(.9, 1., y)); col *= 1. + 1.6 * y * x;
+  } else if (vKind == 2.) { // petal: notched teardrop with a soft vein
+    float y = vUv.y * .5 + .5, w = .86 * pow(max(y, 0.), .55) * sqrt(max(1. - y * y * y * y, 0.));
+    float ed = w - abs(vUv.x) - .16 * smoothstep(.22, 0., abs(vUv.x)) * smoothstep(.8, 1., y);
+    if (ed <= 0.) discard;
+    a = smoothstep(0., .1, ed);
+    col *= vLit * (.72 + .5 * y) * (1. - .22 * smoothstep(.08, 0., abs(vUv.x)));
+    col += vCol.rgb * vExtra; // extra = own glow
+  } else if (vKind == 6.) {
+    float y = vUv.y * .5 + .5, w = .95 * pow(max(y, 0.), .7) * sqrt(max(1. - pow(y, 5.), 0.)), e = w - abs(vUv.x); if (e <= 0.) discard;
+    float edge = smoothstep(.2, 0., e), vein = pow(abs(sin(vUv.x / max(w, .05) * 7.)), 6.) * (1. - y);
+    a = smoothstep(0., .05, e) * (.42 + .5 * edge + .25 * vein) * smoothstep(0., .22, y); 
+    col = mix(col * vec3(1., .55, .4), col, y) * (.6 + 1.2 * edge + .55 * vein);
+  } else if (vKind == 3.) {
+    if (r2 > 1.) discard;
+    float nz = vn(vUv * 1.9 + vSeed * 57.) * .62 + vn(vUv * 4.6 + vSeed * 91. + vN * 1.5) * .38;
+    float d = (1. - r2) * (.35 + 1.3 * nz) - .28 - vN * .22; if (d <= 0.) discard;
+    a = smoothstep(0., .55, d) * (vExtra > 0. ? vExtra : .8);
+    vec3 nn = normalize(vec3(vUv + (nz - .5) * .9, .55 + .4 * sqrt(1. - r2)));
+    float w = dot(nn, vLit) * .5 + .5, rim = pow(max(-vLit.z, 0.), 3.) * (1. - a);
+    col *= mix(uSkyTop, uSkyHor, .65) * 1.05 + uSunCol * (.1 + .26 * w * w + .4 * rim + .16 * max(-vLit.z, 0.) * (1. - .6 * a));
+  } else if (vKind == 4.) { // shock ring: bright thin front, soft wake inside, broken a little by noise
+    float r = sqrt(r2); if (r > 1.) discard;
+    float th = vExtra, x = (r - .93) / th; float front = exp(-x * x * (x > 0. ? 14. : 5.));
+    float wake = smoothstep(.15, .93, r) * step(r, .93) * .2;
+    float ang = atan(vUv.y, vUv.x), nz = vn(vec2(cos(ang), sin(ang)) * 4. + vSeed * 31. + vN * 2.);
+    a = (front * .8 + wake * .6 * nz) * (.3 + .95 * nz) * smoothstep(1., .985, r); col *= 1. + front * front * .5;
+  } else { // star flash
+    float r = sqrt(r2); if (r > 1.) discard;
+    vec2 q = abs(vUv); float s = max(0., 1. - q.x * 26. * (.05 + q.y)) * (1. - q.y) + max(0., 1. - q.y * 26. * (.05 + q.x)) * (1. - q.x);
+    float g = 1. - r; a = s * s * g * .7 + g * g * g * g * g * 1.6; col *= 1. + a;
+  }
+  a *= vAlpha; float al = clamp(a, 0., 1.);
+  // premultiplied: add = 1 gives pure light, add = 0 gives a normal see-through sprite
+  outC = vec4(min(max(col, 0.) * mix(al, a, vCol.a), vec3(40.)), al * (1. - vCol.a));
+}`;
+
+const TRAIL_VS = /* glsl */`
+in vec4 iA, iB, iC, iD; // four neighbours, xyz + birth
+out vec2 vUv; out float vAge; flat out float vStrand;
+uniform float uLife, uPower; uniform vec3 uHead;
+${COMMON}
+vec3 curl(vec4 p, vec3 dir, float strand){
+  float a = clamp(uT - p.w, 0., 9.), g = a * a;
+  vec3 q = p.xyz + uWind * .55 * g;
+  float ph = dot(p.xyz, vec3(.31, .23, .37));
+  q += vec3(sin(ph * 1.3 + a * 2.), sin(ph + a * 1.4 + 1.7) * .8, cos(ph * 1.1 - a * 1.8)) * .34 * g;
+  if (strand > .5) {
+    vec3 u = anyPerp(dir), w = cross(dir, u);
+    float th = dot(p.xyz, dir) * .5 + strand * 3.14159 - uT * 1.5, r = .05 + .34 * a;
+    q += (u * cos(th) + w * sin(th)) * r * smoothstep(0., .12, a);
+  }
+  return q;
+}
+void main(){
+  float strand = position.z; vec3 dB = normalize(iA.xyz - iC.xyz + 1e-5), dC = normalize(iB.xyz - iD.xyz + 1e-5);
+  bool far_ = position.x > .5; vec4 P = far_ ? iC : iB;
+  float age = clamp((uT - P.w) / uLife, 0., 1.);
+  if (uT - iC.w > uLife + .3) { gl_Position = GONE; return; }
+  vec3 b = curl(iB, dB, strand), c = curl(iC, dC, strand);
+  vec3 a = curl(iA, dB, strand), d = curl(iD, dC, strand);
+  vec3 p = far_ ? c : b, tn = normalize((far_ ? b - d : a - c) + 1e-5);
+  vec3 V = cameraPosition - p; float dist = length(V);
+  vec3 side = cross(tn, V / dist); float sl = length(side); side = sl > .02 ? side / sl : anyPerp(tn);
+  float w = strand < .5 ? mix(.05, .13, age) : .016 + .012 * age;
+  w = max(w, 1.0 * dist / uPx);
+  p += side * position.y * w;
+  vUv = vec2(position.y, age); vStrand = strand;
+  vAge = pow(1. - age, strand < .5 ? 2.2 : 1.3) * smoothstep(1.2, 5., dist) * mix(1., fogKeep(dist), .6) * smoothstep(.0, .8, distance(p, uHead)) * (strand < .5 ? .9 : .6);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+}`;
+const TRAIL_FS = /* glsl */`
+in vec2 vUv; in float vAge; flat in float vStrand; out vec4 outC; uniform float uPower; uniform float uNight;
+void main(){
+  float x = 1. - vUv.x * vUv.x, core = x * x * x * x;
+  vec3 hot = vec3(1., .56, .17), cool = mix(vec3(1., .42, .2), vec3(.25, .6, 1.), uNight * .8);
+  vec3 c = vStrand < .5 ? mix(mix(vec3(.62, .13, .03), vec3(.1, .16, .5), uNight * .8), mix(hot * 1.6, cool, smoothstep(0., .4, vUv.y)), core) : mix(mix(vec3(1., .40, .07), vec3(.3, .75, 1.), uNight), cool, vUv.y * .7) * mix(1.1, 1.6, uNight);
+  float a = (x * .35 + core) * vAge;
+  a = vStrand < .5 ? min(1., (x * .8 + core * .4)) * vAge : a;
+  outC = vec4(c * a * mix(.6, 1.15, uPower), a * (vStrand < .5 ? .95 : mix(.9, .55, uNight)));
+}`;
+
+const AMB_VS = /* glsl */`
+in vec4 iPos, iRnd; // pollen, leaf: xyz 0..1. firefly: world xyz. w = kind
+out vec2 vUv; out vec4 vCol; flat out float vKind;
+uniform vec3 uDrift; uniform float uGust;
+${COMMON}
+void main(){
+  float kind = iPos.w; vec2 c = position.xy; vec3 p; float a = 1.; vec4 mv; vUv = c; vKind = kind; vec3 col;
+  if (kind < 1.5) {
+    float box = kind < .5 ? 28. : 44., h = box * .5;
+    vec3 wob = vec3(sin(uT * (.5 + iRnd.x) + iRnd.y * 40.), sin(uT * (.4 + iRnd.z * .8) + iRnd.w * 40.), cos(uT * (.6 + iRnd.y * .5) + iRnd.x * 40.));
+    vec3 w = iPos.xyz * box + uDrift + wob * (kind < .5 ? .35 : .9);
+    w.y -= kind < .5 ? 0. : uT * .55;
+    vec3 cen = cameraPosition + ahead() * h * .7, rel = mod(w - cen + h, box) - h; p = cen + rel;
+    vec3 q = abs(rel) / h; a = 1. - smoothstep(.72, 1., max(q.x, max(q.y, q.z)));
+  } else {
+    float s = uT * (.25 + iRnd.x * .3); p = iPos.xyz + vec3(sin(s + iRnd.y * 40.) * 1.6 + sin(s * 2.7 + iRnd.z * 9.) * .5, sin(s * 1.6 + iRnd.w * 40.) * .55, cos(s * .9 + iRnd.z * 40.) * 1.6) + uWind * .06 * sin(s * .7);
+  }
+  mv = viewMatrix * vec4(p, 1.); float dist = -mv.z; if (dist < .3 || a <= 0.) { gl_Position = GONE; return; }
+  vec3 V = (cameraPosition - p) / dist; float toSun = max(dot(-V, uSunDir), 0.), fwd = pow(toSun, 6.);
+  a *= smoothstep(.4, 2.2, dist);
+  if (kind < .5) {
+    float s0 = .016 + .026 * iRnd.x * iRnd.x, s = max(s0, 1.15 * dist / uPx); a *= min(1., 2.2 * s0 * s0 / (s * s));
+    float day = 1. - .85 * uNight; a *= day * (.25 + .75 * smoothstep(-.2, .7, sin(uT * (1. + iRnd.z * 2.) + iRnd.w * 50.)));
+    col = uSunCol * (.12 + 1.1 * fwd) + uSkyHor * .3; mv.xy += c * s; vCol = vec4(col * a, a * .15);
+  } else if (kind < 1.5) {
+    a *= step(iRnd.w, .45 + .55 * uGust) * (1. - .6 * uNight);
+    float an = uT * (1.6 + iRnd.x * 2.4) + iRnd.y * 40.; vec3 ax = normalize(iRnd.xzw - .45);
+    vec3 u = anyPerp(ax), w = cross(ax, u), r1 = u * cos(an) + w * sin(an), r2 = normalize(cross(r1, ax) + ax * .8);
+    float s = .08 + .07 * iRnd.z; p += (r1 * c.x * .55 + r2 * c.y) * s; mv = viewMatrix * vec4(p, 1.);
+    vec3 nn = normalize(cross(r1, r2)); float dl = dot(nn, uSunDir);
+    vec3 tint = iRnd.y < .4 ? vec3(.42, .5, .1) : iRnd.y < .72 ? vec3(.85, .42, .08) : vec3(.95, .42, .5);
+    col = tint * (mix(uSkyTop, uSkyHor, .5) * .6 + uSunCol * abs(dl) * (.3 + .5 * step(dot(nn, V) * dl, 0.)));
+    vCol = vec4(col * a, a);
+  } else {
+    float on = smoothstep(.15, .85, max(uNight, uDusk * .75)); if (on <= 0.) { gl_Position = GONE; return; }
+    float b = pow(max(0., sin(uT * (.7 + iRnd.x * .9) + iRnd.y * 60.)), 3.) * .95 + .05;
+    float s0 = .085, s = max(s0, 1.7 * dist / uPx); a *= on * b * min(1., 3. * s0 * s0 / (s * s)) * mix(1., fogKeep(dist), .7);
+    mv.xy += c * s; col = mix(vec3(.75, 1., .22), vec3(1., .72, .2), iRnd.z) * 3.4; vCol = vec4(col * a, 0.);
+  }
+  gl_Position = projectionMatrix * mv;
+}`;
+const AMB_FS = /* glsl */`
+in vec2 vUv; in vec4 vCol; flat in float vKind; out vec4 outC;
+void main(){
+  float a;
+  if (vKind > .5 && vKind < 1.5) { float y = vUv.y * .5 + .5, w = 1.5 * y * (1. - y) * 2.; float e = w - abs(vUv.x); if (e <= 0.) discard; a = smoothstep(0., .12, e) ; outC = vCol * a * vec4(vec3(1. - .3 * smoothstep(.09, 0., abs(vUv.x))), 1.); return; }
+  float g = max(0., 1. - dot(vUv, vUv)); g *= g; a = vKind > 1.5 ? g * .22 + pow(g, 6.) * 1.3 : g;
+  outC = vCol * a;
+}`;
+
+const WIND_VS = /* glsl */`
+in vec4 iRnd; out vec2 vUv; out float vA; uniform float uGust, uAmt;
+${COMMON}
+vec3 path(float s, vec3 dir, vec3 side, float len, vec4 h, float loopOn){
+  float x = s * len, bend = 1.4 + h.x * 1.8;
+  vec3 q = dir * x + vec3(0,1,0) * sin(s * (4. + h.y * 3.) + h.z * 6.) * bend * .5 + side * sin(s * (3. + h.z * 3.) + h.x * 6.) * bend;
+  float f = smoothstep(.42, .72, s) * 6.28318, r = (.9 + h.w * .9) * loopOn;
+  return q + dir * sin(f) * r + vec3(0,1,0) * (1. - cos(f)) * r;
+}
+void main(){
+  float life = 3.6 + iRnd.x * 2.6, cy = uT / life + iRnd.y, id = floor(cy), n = cy - id;
+  float ws = length(uWind.xz); if (ws < .15) { gl_Position = GONE; return; }
+  vec3 dir = vec3(uWind.x, 0., uWind.z) / ws, side = vec3(-dir.z, 0., dir.x);
+  float sd = id * 7.31 + iRnd.z * 311.; vec3 h = h31(sd), box = vec3(84., 26., 84.);
+  vec4 hh = vec4(h31(sd + 3.7), h11(sd + 9.1)); float loopOn = step(.55, hh.w), len = 13. + 13. * hh.x + ws;
+  vec3 f = ahead(), cen = cameraPosition + vec3(f.x * 32., f.y * 12. + 4., f.z * 32.), rel = mod(h * box - cen + box * .5, box) - box * .5;
+  vec3 q = abs(rel) / (box * .5); float a = 1. - smoothstep(.75, 1., max(q.x, max(q.y, q.z)));
+  float win = .38 + .2 * hh.y, u = position.x, s = n * (1. + win) - u * win; float sc = clamp(s, 0., 1.);
+  vec3 base = cen + rel - dir * len * .5;
+  vec3 p = base + path(sc, dir, side, len, hh, loopOn), p2 = base + path(sc + .008, dir, side, len, hh, loopOn);
+  vec3 V = cameraPosition - p; float dist = length(V); vec3 sdv = cross(normalize(p2 - p), V / dist); sdv /= max(length(sdv), .05);
+  float w = (.04 + .04 * hh.z) * sin(3.14159 * clamp(u, 0., 1.)), ww = max(w, .7 * dist / uPx);
+  p += sdv * position.y * ww;
+  a *= pow(sin(3.14159 * u), 1.5) * smoothstep(0., .1, s) * (1. - smoothstep(.9, 1., s)) * smoothstep(2.5, 7., dist) * min(1., .25 + w / ww);
+  vA = a * (.55 + .8 * uGust) * smoothstep(.2, 2.4, ws) * uAmt * step(h11(sd + 5.5), .62 + .5 * uGust);
+  vUv = vec2(u, position.y); gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
+}`;
+const WIND_FS = /* glsl */`
+in vec2 vUv; in float vA; out vec4 outC; uniform vec3 uSkyHor, uSunCol; uniform float uNight;
+void main(){ float x = 1. - vUv.y * vUv.y, a = x * x * vA;
+  vec3 c = mix(vec3(1.), uSkyHor, .35) * mix(.75, .35, uNight) + uSunCol * .06; outC = vec4(c * a * .8, a * .35); }`;
+
+export function createFx(ctx) {
+  const U = ctx.U, scene = ctx.scene, bus = ctx.bus;
+  const rng = mulberry32(((ctx.seed | 0) ^ 0x5F0F0) >>> 0);
+  const uT = { value: 0 }, uPx = { value: 600 }, uDrift = { value: new THREE.Vector3() };
+  const shared = { uT, uPx, uFogDen: U.uFogDen, uNight: U.uNight, uDusk: U.uDusk, uWind: U.uWind, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyTop: U.uSkyTop, uSkyHor: U.uSkyHor };
+  const mat = (vs, fs, extra) => new THREE.ShaderMaterial({
+    glslVersion: THREE.GLSL3, vertexShader: vs.replace('TAU_', '6.28318'), fragmentShader: fs, uniforms: { ...shared, ...extra },
+    transparent: true, depthWrite: false, depthTest: true, side: THREE.DoubleSide, toneMapped: false, fog: false, forceSinglePass: true,
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+  });
+  const addMesh = (geo, m, order, name) => { const o = new THREE.Mesh(geo, m); o.frustumCulled = false; o.renderOrder = order; o.name = name; o.matrixAutoUpdate = false; o.castShadow = o.receiveShadow = false; scene.add(o); return o; };
+  const quad = () => { const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); return g; };
+
+  // ---------- burst pool ----------
+  const data = new Float32Array(POOL * STRIDE);
+  for (let i = 0; i < POOL; i++) data[i * STRIDE + 3] = -1e6; // born long ago = dead
+  const buf = new THREE.InstancedInterleavedBuffer(data, STRIDE, 1).setUsage(THREE.DynamicDrawUsage);
+  const bGeo = quad();
+  ['iPos', 'iVel', 'iCol', 'iPar', 'iPhy'].forEach((n, i) => bGeo.setAttribute(n, new THREE.InterleavedBufferAttribute(buf, 4, i * 4)));
+  const bMat = mat(BURST_VS, BURST_FS), burst = addMesh(bGeo, bMat, 10, 'fx-burst');
+  burst.visible = false;
+  const rA = { start: 0, count: 0 }, rB = { start: 0, count: 0 };
+  let T = 0, cap = TIERS[2].cap, K = 1, cur = 0, fresh = 0, pendStart = 0, pendN = 0, deadAt = 0, delay = 0;
+
+  function emit(x, y, z, vx, vy, vz, life, c, gain, add, s0, s1, kind, drag, grav, wind, extra) {
+    const o = cur * STRIDE, b = T + delay;
+    data[o] = x; data[o + 1] = y; data[o + 2] = z; data[o + 3] = b;
+    data[o + 4] = vx; data[o + 5] = vy; data[o + 6] = vz; data[o + 7] = life;
+    data[o + 8] = c[0] * gain; data[o + 9] = c[1] * gain; data[o + 10] = c[2] * gain; data[o + 11] = add;
+    data[o + 12] = s0; data[o + 13] = s1; data[o + 14] = kind; data[o + 15] = rng();
+    data[o + 16] = drag; data[o + 17] = grav; data[o + 18] = wind; data[o + 19] = extra;
+    cur = (cur + 1) % cap; fresh++;
+    if (b + life > deadAt) deadAt = b + life;
+  }
+  function flush() { // upload only the slots written since the last real upload
+    if (!fresh) return;
+    const waiting = buf.updateRanges.length > 0;
+    if (!waiting) { pendN = 0; pendStart = ((cur - fresh) % cap + cap) % cap; }
+    pendN = Math.min(cap, pendN + fresh); fresh = 0;
+    buf.updateRanges.length = 0;
+    if (pendN >= cap) { rA.start = 0; rA.count = cap * STRIDE; buf.updateRanges.push(rA); } else {
+      const first = Math.min(pendN, cap - pendStart);
+      rA.start = pendStart * STRIDE; rA.count = first * STRIDE; buf.updateRanges.push(rA);
+      if (pendN > first) { rB.start = 0; rB.count = (pendN - first) * STRIDE; buf.updateRanges.push(rB); }
+    }
+    buf.needsUpdate = true;
+  }
+  const nK = (n) => Math.max(1, Math.round(n * K));
+  const rs = () => rng() * 2 - 1;
+  // disc basis around a normal, kept in plain numbers
+  let nx = 0, ny = 0, nz = 1, ux = 1, uy = 0, uz = 0, wx = 0, wy = 1, wz = 0;
+  function basis(x, y, z) {
+    const l = Math.hypot(x, y, z) || 1; nx = x / l; ny = y / l; nz = z / l;
+    if (Math.abs(ny) < 0.95) { const q = Math.hypot(nz, nx); ux = nz / q; uy = 0; uz = -nx / q; } else { ux = 1; uy = 0; uz = 0; const d = nx; ux -= d * nx; uy -= d * ny; uz -= d * nz; const q = Math.hypot(ux, uy, uz); ux /= q; uy /= q; uz /= q; }
+    wx = ny * uz - nz * uy; wy = nz * ux - nx * uz; wz = nx * uy - ny * ux;
+  }
+  function faceStation(p) { const s = ISLANDS[ctx.station | 0].station; basis(s.x - p.x, 0, s.z - p.z); }
+
+  const WHITE = [1, 1, 1], WARM = [1, 0.8, 0.5], GOLD = [1, 0.6, 0.16], CYAN = [0.3, 0.8, 1], ROSE = [1, 0.32, 0.5], LILAC = [0.66, 0.45, 1],
+    DUST = [0.62, 0.5, 0.34], ROCK = [0.5, 0.47, 0.46], CLOUD = [0.95, 0.95, 1], WATER = [0.7, 0.88, 1], GRASS = [0.35, 0.5, 0.12], CREAM = [1, 0.85, 0.68];
+  const AMBER = [1, 0.36, 0.05], BLOOMC = [[1, 0.36, 0.05], [1, 0.52, 0.09], [1, 0.74, 0.28]];
+  const PETALS = [ROSE, LILAC, CREAM, CYAN], RIDE = [GOLD, CYAN, ROSE, LILAC];
+
+  function hit(pos, score = 5, bull = score >= 10) {
+    faceStation(pos);
+    const s = clamp(score, 1, 10) / 10, c = BANDS[clamp(((score - 1) / 2) | 0, 0, 4)], calm = ctx.reduced ? 0.5 : 1;
+    const x = pos.x + nx * 0.18, y = pos.y + ny * 0.18, z = pos.z + nz * 0.18;
+    emit(x, y, z, 0, 0, 0, 0.42 + 0.3 * s, c, (bull ? 1.3 : 1.8 + 2 * s) * calm, 1, 1.2 + 2.6 * s, 0.5, STAR, 0, 0, 0, 0);
+    emit(x, y, z, 0, 0, 0, 0.3, WARM, (bull ? 1 : 2) * calm, 1, 0.5, 1.6 + 1.4 * s, GLOW, 0, 0, 0, 0);
+    const rings = bull ? 0 : score >= 7 ? 2 : 1; // the flower brings its own
+    for (let i = 0; i < rings; i++) { delay = i * 0.09; emit(x, y, z, nx + rs() * 0.12 * i, ny + rs() * 0.12 * i, nz, 0.75 + 0.18 * i, i === 1 ? WARM : c, (1.7 - 0.5 * i) * calm, 1, 0.3, (1.5 + 2.2 * s) * (1 + 0.45 * i), RING, 0, 0, 0, 0.05); }
+    delay = 0;
+    for (let i = nK(18 + 46 * s); i--;) { // hot streaks thrown back towards the archer and out along the disc
+      const a = rng() * TAU, sp = (4 + 12 * rng()) * (0.6 + s), f = 2 + rng() * 7, ca = Math.cos(a) * sp, sa = Math.sin(a) * sp;
+      emit(x, y, z, ux * ca + wx * sa + nx * f, uy * ca + wy * sa + ny * f, uz * ca + wz * sa + nz * f, 0.5 + rng() * 0.7, rng() < 0.35 ? WARM : c, 2.2 + 2.5 * rng(), 1, 0.022 + 0.02 * rng(), 0.006, SPARK, 2.6, 6, 0.25, 0.05);
+    }
+    for (let i = nK(12 + 26 * s); i--;) { // slow embers that the wind takes
+      const a = rng() * TAU, sp = 1 + 5 * rng(), ca = Math.cos(a) * sp, sa = Math.sin(a) * sp, f = rng() * 2.5;
+      emit(x, y, z, ux * ca + wx * sa + nx * f, uy * ca + wy * sa + 0.6, uz * ca + wz * sa + nz * f, 1.2 + 1.8 * rng(), rng() < 0.3 ? WARM : c, 1.8, 1, 0.05 + 0.05 * rng(), 0.015, GLOW, 2.4, -0.25, 0.8, 0);
+    }
+    for (let i = nK(4); i--;) emit(x, y, z, rs() * 1.6 + nx, 0.3 + rng(), rs() * 1.6 + nz, 0.9 + 0.5 * rng(), CREAM, 0.7, 0, 0.25, 0.8 + 0.5 * rng(), PUFF, 2.2, -0.2, 0.6, 0.35);
+    if (bull) flower(x, y, z);
+  }
+  function flower(x, y, z) { // gold bloom: strong drag parks each petal on a rose curve, then the wind lifts the whole flower off
+    for (let l = 0; l < 3; l++) { const m = [9, 8, 6][l], turn = l * 0.36 + rng() * 0.1; // the flower itself
+      for (let i = 0; i < m; i++) { const a = turn + i / m * TAU, ca = Math.cos(a), sa = Math.sin(a); delay = (2 - l) * 0.05; emit(x + nx * 0.06 * l, y + ny * 0.06 * l, z + nz * 0.06 * l, ux * ca + wx * sa, uy * ca + wy * sa, uz * ca + wz * sa, 2.3 - 0.25 * l + 0.3 * rng(), BLOOMC[l], 1.0, 0.38, [1.15, 0.85, 0.52][l], [1.35, 0.98, 0.58][l], BLOOM, nx, ny, nz, [1.32, 1.0, 0.62][l]); } } delay = 0;
+    const n = nK(110), D = 5.5;
+    for (let i = 0; i < n; i++) {
+      const lay = i % 3, R = [3.3, 2.3, 1.25][lay], a = rng() * TAU, lobes = [2.5, 2.5, 4][lay], off = lay === 1 ? Math.PI / 5 : 0;
+      const env = 0.3 + 0.7 * Math.pow(Math.abs(Math.cos((a + off) * lobes)), 0.7), r = R * env * Math.sqrt(0.12 + 0.88 * rng()), ca = Math.cos(a) * r * D, sa = Math.sin(a) * r * D;
+      const f = (1.1 - 0.4 * r) * D * 0.6 + rs() * 0.5;
+      emit(x, y, z, ux * ca + wx * sa + nx * f, uy * ca + wy * sa + ny * f, uz * ca + wz * sa + nz * f, 2.0 + 2.0 * rng(), lay === 2 ? CREAM : lay ? AMBER : GOLD, 0.62, 0.12, 0.13 + 0.05 * rng(), 0.15, PETAL, D, 1.4, 0.75, 0.5 + 0.6 * rng());
+    }
+    for (let i = nK(60); i--;) { // light dust tracing the petal outline
+      const a = rng() * TAU, r = 3.5 * (0.3 + 0.7 * Math.pow(Math.abs(Math.cos(a * 2.5)), 0.7)) * D, ca = Math.cos(a) * r, sa = Math.sin(a) * r;
+      emit(x, y, z, ux * ca + wx * sa, uy * ca + wy * sa, uz * ca + wz * sa, 1.2 + 1.6 * rng(), GOLD, 2.4, 1, 0.06, 0.03, GLOW, D, -0.3, 0.8, 0);
+    }
+    for (let i = 0; i < 2; i++) { delay = 0.1 + 0.16 * i; emit(x, y, z, nx, ny, nz, 1.2, GOLD, 1.1, 1, 0.5, 4.6 + 2.4 * i, RING, 0, 0, 0, 0.035); } delay = 0;
+  }
+  function petals(pos, n = 70) { // an arrow turned to light on a dinosaur
+    emit(pos.x, pos.y, pos.z, 0, 0, 0, 0.6, ROSE, 1.3, 1, 0.4, 1.7, GLOW, 0, 0, 0, 0);
+    emit(pos.x, pos.y, pos.z, 0, 1, 0, 1.1, ROSE, 1.4, 1, 0.2, 2.6, RING, 0, 0, 0, 0.12);
+    for (let i = nK(n); i--;) {
+      const a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), sp = 2 + 5 * rng(), c = PETALS[(rng() * 4) | 0];
+      if (i % 3) emit(pos.x, pos.y, pos.z, Math.cos(a) * q * sp, h * sp + 1.4, Math.sin(a) * q * sp, 1.8 + 2.2 * rng(), c, 0.62, 0.08, 0.13 + 0.07 * rng(), 0.15, PETAL, 3.2, 1.1, 0.8, 0.7 + 0.9 * rng());
+      else emit(pos.x, pos.y, pos.z, Math.cos(a) * q * sp, h * sp + 1, Math.sin(a) * q * sp, 1 + 1.5 * rng(), c, 2.6, 1, 0.07, 0.02, GLOW, 2.6, -0.5, 0.7, 0);
+    }
+  }
+  function dust(pos, big = 1, rock = false) {
+    const x = pos.x, y = pos.y + 0.12, z = pos.z, c = rock ? ROCK : DUST;
+    for (let i = nK(8 * big); i--;) { const a = rng() * TAU, sp = 0.8 + 2.4 * rng(); emit(x, y, z, Math.cos(a) * sp, 0.4 + 1.6 * rng(), Math.sin(a) * sp, 0.9 + 0.9 * rng(), c, 0.9, 0, 0.12 * big, (0.4 + 0.5 * rng()) * big, PUFF, 3, -0.15, 0.6, 0.55); }
+    for (let i = nK(12 * big); i--;) { const a = rng() * TAU, sp = 1 + 3 * rng(); emit(x, y, z, Math.cos(a) * sp, 2 + 3.5 * rng(), Math.sin(a) * sp, 0.6 + 0.6 * rng(), rock ? ROCK : rng() < 0.6 ? GRASS : DUST, 1, 0, 0.025 + 0.03 * rng(), 0.02, PETAL, 0.8, 9.8, 0.15, 0); }
+  }
+  function splash(pos, big = false) {
+    const b = big ? 2 : 1, x = pos.x, y = pos.y + 0.05, z = pos.z;
+    emit(x, y, z, 0, 1, 0, 0.9 * b, WATER, 0.7, 0.6, 0.15, 1.6 * b, RING, 0, 0, 0, 0.1);
+    for (let i = nK(26 * b); i--;) { const a = rng() * TAU, sp = (0.5 + 1.8 * rng()) * b; emit(x, y, z, Math.cos(a) * sp, (2.4 + 3.6 * rng()) * Math.sqrt(b), Math.sin(a) * sp, 0.55 + 0.5 * rng() * b, WATER, 1.1, 0.45, 0.022 + 0.02 * rng(), 0.012, SPARK, 0.5, 9.8, 0.2, 0.035); }
+    for (let i = nK(7 * b); i--;) emit(x, y, z, rs() * b, 1 + 1.6 * rng() * b, rs() * b, 0.6 + 0.5 * rng(), CLOUD, 0.8, 0, 0.15, 0.6 * b, PUFF, 2.4, 2, 0.5, 0.3);
+  }
+  function cloudPuff(pos) {
+    const x = pos.x, y = Math.max(pos.y, CLOUD_Y) + 21, z = pos.z; // cloud tops billow well above the mean height
+    for (let i = nK(26); i--;) { const a = rng() * TAU, sp = 3 + 9 * rng(), up = 6 + 15 * rng() * rng(); emit(x, y, z, Math.cos(a) * sp, up, Math.sin(a) * sp, 2 + 2.2 * rng(), CLOUD, 1.05, 0, 1, 3.5 + 4.5 * rng(), PUFF, 1.7, 1.2, 0.5, 0); }
+    emit(x, y + 1.5, z, 0, 1, 0, 1.8, CLOUD, 0.7, 0.8, 1.5, 15, RING, 0, 0, 0, 0.16);
+    for (let i = nK(24); i--;) emit(x, y, z, rs() * 6, 6 + 9 * rng(), rs() * 6, 1.2 + 1.4 * rng(), WARM, 1.8, 1, 0.09, 0.03, GLOW, 1.3, 2, 0.6, 0);
+  }
+  const tmp = new THREE.Vector3(), camV = new THREE.Vector3(), camP = new THREE.Vector3(), fwd = new THREE.Vector3(), headV = new THREE.Vector3();
+  function release(power) {
+    const a = ctx.api.archer; ctx.camera.getWorldDirection(fwd);
+    if (a?.muzzle) { const r = a.muzzle(tmp); if (r && r !== tmp) tmp.copy(r); } else tmp.copy(ctx.camera.position).addScaledVector(fwd, 4); // admin default
+    basis(fwd.x, fwd.y, fwd.z); const x = tmp.x, y = tmp.y, z = tmp.z, p = 0.4 + 0.6 * power;
+    emit(x + nx * 0.5, y + ny * 0.5, z + nz * 0.5, nx, ny, nz, 0.4, WARM, 1.5 * p, 1, 0.08, 0.5 + 0.7 * p, RING, 0, 0, 0, 0.12);
+    for (let i = nK(16 * p); i--;) { const an = rng() * TAU, sp = 0.4 + 1.6 * rng(), f = 3 + 9 * rng(), ca = Math.cos(an) * sp, sa = Math.sin(an) * sp; emit(x, y, z, ux * ca + wx * sa + nx * f, uy * ca + wy * sa + ny * f, uz * ca + wz * sa + nz * f, 0.35 + 0.5 * rng(), rng() < 0.5 ? GOLD : CYAN, 2.2, 1, 0.015, 0.005, SPARK, 3.5, 0, 0.3, 0.045); }
+    for (let i = nK(4); i--;) emit(x, y, z, nx * 1.6 + rs() * 0.5, 0.2 + rs() * 0.3, nz * 1.6 + rs() * 0.5, 0.5 + 0.4 * rng(), CREAM, 0.35, 0.3, 0.06, 0.32, PUFF, 3, -0.2, 0.8, 0);
+  }
+  function beaconBurst(pos) {
+    faceStation(pos); const x = pos.x, y = pos.y, z = pos.z;
+    emit(x, y, z, 0, 0, 0, 0.9, CREAM, ctx.reduced ? 1.5 : 4.5, 1, 7, 2, STAR, 0, 0, 0, 0);
+    for (let i = 0; i < 4; i++) { delay = 0.12 * i; emit(x, y, z, nx, ny, nz, 1.4, i & 1 ? CYAN : GOLD, 2.4, 1, 1, 7 + 4 * i, RING, 0, 0, 0, 0.05); } delay = 0;
+    for (let i = nK(170); i--;) { const a = rng() * TAU, r = 2.6 + rng() * 0.5, ca = Math.cos(a), sa = Math.sin(a), sp = 3 + 8 * rng(), sw = 7; // born on the ring, spun off along it
+      const ox = ux * ca + wx * sa, oy = uy * ca + wy * sa, oz = uz * ca + wz * sa, tx = wx * ca - ux * sa, ty = wy * ca - uy * sa, tz = wz * ca - uz * sa;
+      emit(x + ox * r, y + oy * r, z + oz * r, ox * sp + tx * sw, oy * sp + ty * sw, oz * sp + tz * sw, 1 + 1.6 * rng(), RIDE[i & 1], 2.6, 1, i % 3 ? 0.05 : 0.1, 0.02, i % 3 ? SPARK : GLOW, 1.7, -0.4, 0.4, 0.09); }
+  }
+
+  // ---------- arrow trail ----------
+  const td = new Float32Array(TRAIL_N * 4); for (let i = 0; i < TRAIL_N; i++) td[i * 4 + 3] = -1e6;
+  const tBuf = new THREE.InstancedInterleavedBuffer(td, 4, 1).setUsage(THREE.DynamicDrawUsage), tGeo = new THREE.InstancedBufferGeometry();
+  { const v = [], ix = []; for (let s = 0; s < 3; s++) { const o = s * 4; v.push(0, -1, s, 0, 1, s, 1, -1, s, 1, 1, s); ix.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); } tGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); tGeo.setIndex(ix); }
+  ['iA', 'iB', 'iC', 'iD'].forEach((n, i) => tGeo.setAttribute(n, new THREE.InterleavedBufferAttribute(tBuf, 4, i * 4)));
+  const uHead = { value: new THREE.Vector3() }, uPower = { value: 1 };
+  const tMat = mat(TRAIL_VS, TRAIL_FS, { uLife: { value: TRAIL_LIFE }, uHead, uPower }), trail = addMesh(tGeo, tMat, 11, 'fx-trail');
+  tGeo.instanceCount = 0; trail.visible = false;
+  let tN = 0, tEnd = -1, tDist = 0, tDirty = false; // tN = committed points after the lead + head pair
+  const setP = (i, x, y, z, t) => { const o = i * 4; td[o] = x; td[o + 1] = y; td[o + 2] = z; td[o + 3] = t; };
+  function trailMove(pos, vel) {
+    const x = pos.x, y = pos.y, z = pos.z, v = Math.hypot(vel.x, vel.y, vel.z) || 1;
+    if (tN === 0) { for (let i = 0; i < TRAIL_N; i++) setP(i, x, y, z, T); tN = 1; tDist = 0; }
+    const d = Math.hypot(x - td[8], y - td[9], z - td[10]);
+    if (d > 45) { tN = 0; return; } // teleported: start again next frame
+    if (d > 0.7) {
+      td.copyWithin(8, 4, (TRAIL_N - 1) * 4); if (tN < TRAIL_N - 3) tN++;
+      const steps = Math.min(4, Math.max(1, Math.round(d * 0.7 * K)));
+      for (let i = 0; i < steps; i++) { const f = rng(); emit(td[8] + (x - td[8]) * f, td[9] + (y - td[9]) * f, td[10] + (z - td[10]) * f, vel.x * 0.05 + rs() * 0.7, vel.y * 0.05 + rs() * 0.7, vel.z * 0.05 + rs() * 0.7, 0.6 + 1.1 * rng(), rng() < 0.6 ? GOLD : CYAN, 2, 1, 0.03 + 0.03 * rng(), 0.01, GLOW, 1.5, 0.2, 0.7, 0); }
+    }
+    setP(1, x, y, z, T); setP(0, x + vel.x / v * 0.2, y + vel.y / v * 0.2, z + vel.z / v * 0.2, T);
+    uHead.value.set(x, y, z); tEnd = T + TRAIL_LIFE; tDirty = true;
+  }
+
+  // ---------- ambient ----------
+  const aGeo = quad();
+  {
+    const p = new Float32Array(AMB_MAX * 4), r = new Float32Array(AMB_MAX * 4), g = mulberry32(((ctx.seed | 0) ^ 0xF1EF) >>> 0);
+    const fly = [0, 0, 0];
+    const place = () => {
+      for (let k = 0; k < 40; k++) {
+        const w = g(), a = g() * TAU; let cx, cz, rad;
+        if (w < 0.3) { cx = HERD_HOME.x; cz = HERD_HOME.z; rad = 26 * Math.sqrt(g()); } else if (w < 0.55) { cx = 0; cz = 16; rad = 14 * Math.sqrt(g()); } else if (w < 0.85) { cx = LAKE.x; cz = LAKE.z; rad = LAKE.r * (0.75 + 0.55 * g()); } else { cx = 6; cz = -238; rad = 16 * Math.sqrt(g()); }
+        const x = cx + Math.cos(a) * rad, z = cz + Math.sin(a) * rad, y = groundY(x, z);
+        if (y === null) continue;
+        const ground = Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? Math.max(y, LAKE.y) : y;
+        fly[0] = x; fly[1] = ground + 0.5 + 2.2 * g() * g(); fly[2] = z; return;
+      }
+    };
+    const pattern = [0, 2, 1, 0, 2, 1, 0, 2, 0, 1];
+    for (let i = 0; i < AMB_MAX; i++) {
+      const kind = pattern[i % 10], o = i * 4;
+      if (kind === 2) { place(); p[o] = fly[0]; p[o + 1] = fly[1]; p[o + 2] = fly[2]; } else { p[o] = g(); p[o + 1] = g(); p[o + 2] = g(); }
+      p[o + 3] = kind; for (let j = 0; j < 4; j++) r[o + j] = g();
+    }
+    aGeo.setAttribute('iPos', new THREE.InstancedBufferAttribute(p, 4)); aGeo.setAttribute('iRnd', new THREE.InstancedBufferAttribute(r, 4));
+  }
+  const ambient = addMesh(aGeo, mat(AMB_VS, AMB_FS, { uDrift, uGust: U.uGust }), 9, 'fx-ambient');
+
+  // ---------- wind lines ----------
+  const wGeo = new THREE.InstancedBufferGeometry();
+  {
+    const v = [], ix = [], r = new Float32Array(WIND_MAX * 4), g = mulberry32(((ctx.seed | 0) ^ 0x71D) >>> 0);
+    for (let i = 0; i <= WIND_SEG; i++) { v.push(i / WIND_SEG, -1, 0, i / WIND_SEG, 1, 0); if (i < WIND_SEG) { const o = i * 2; ix.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); } }
+    for (let i = 0; i < r.length; i++) r[i] = g();
+    wGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); wGeo.setIndex(ix); wGeo.setAttribute('iRnd', new THREE.InstancedBufferAttribute(r, 4));
+  }
+  const uAmt = { value: 1 }, windMesh = addMesh(wGeo, mat(WIND_VS, WIND_FS, { uGust: U.uGust, uAmt }), 8, 'fx-wind');
+
+  // ---------- events ----------
+  let riding = false, rideAcc = 0, ringAcc = 0, camInit = false, drawP = 0, moteAcc = 0;
+  const offs = [], on = (n, f) => { const o = bus?.on?.(n, f); if (typeof o === 'function') offs.push(o); };
+  on('draw', (e) => { drawP = e?.power || 0; });
+  on('cancel', () => { drawP = 0; });
+  on('release', (e) => { drawP = 0; tN = 0; uPower.value = e?.power ?? 1; release(uPower.value); });
+  on('arrowmove', (e) => { if (e?.pos && e.vel) trailMove(e.pos, e.vel); });
+  on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
+  on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
+  on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
+  on('splash', (e) => { if (e?.pos) splash(e.pos, !!e.big); });
+  on('step', (e) => { // feet: only where it can be seen, and never on the lake (splash does that)
+    if (!e?.pos || ctx.tier < 1) return; const p = e.pos, c = ctx.camera.position, d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
+    if (d > (e.big ? 90 : 32) || (islandAt(p.x, p.z)?.id === 1 && Math.hypot(p.x - LAKE.x, p.z - LAKE.z) < LAKE.r)) return;
+    const n = e.big ? 5 : 1; for (let i = 0; i < n; i++) emit(p.x, p.y + 0.08, p.z, rs() * (e.big ? 1.6 : 0.5), 0.3 + 0.4 * rng(), rs() * (e.big ? 1.6 : 0.5), 0.7 + 0.5 * rng(), DUST, 0.8, 0, 0.08, e.big ? 1.1 : 0.32, PUFF, 2.5, -0.1, 0.5, 0);
+  });
+  on('roar', (e) => { if (!e?.pos) return; const p = e.pos, c = ctx.camera.position; for (let i = 0; i < 3; i++) { delay = 0.22 * i; emit(p.x, p.y, p.z, c.x - p.x, c.y - p.y, c.z - p.z, 1.5, i & 1 ? CYAN : CREAM, 0.7, 1, 0.6, 9 + 3 * i, RING, 0, 0, 0, 0.14); } delay = 0; });
+  on('flap', (e) => { if (!e?.pos || ctx.tier < 2) return; const p = e.pos; for (let i = 0; i < 3; i++) emit(p.x + rs() * 4, p.y - 0.4, p.z + rs() * 1.5, rs(), -2.5 - rng(), rs(), 0.8 + 0.4 * rng(), CLOUD, 0.35, 0.4, 0.3, 1.5, PUFF, 1.8, 0, 0.6, 0); });
+  on('beacon', (e) => { if (e?.pos) beaconBurst(e.pos); });
+  on('ridestart', () => { riding = true; rideAcc = ringAcc = 0; });
+  on('rideend', () => { riding = false; const s = ISLANDS[ctx.station | 0].station; tmp.set(s.x, s.y + 0.1, s.z); // light settles where the archer appears
+    emit(s.x, s.y + 0.15, s.z, 0, 1, 0, 1.4, GOLD, 1.6, 1, 0.4, 3.6, RING, 0, 0, 0, 0.08);
+    for (let i = nK(60); i--;) { const a = rng() * TAU, r = 0.5 + rng() * 0.6; emit(s.x + Math.cos(a) * r, s.y + rng() * 2, s.z + Math.sin(a) * r, -Math.sin(a) * 2.2, 0.8 + 1.8 * rng(), Math.cos(a) * 2.2, 1 + 1.4 * rng(), rng() < 0.5 ? GOLD : CYAN, 2, 1, 0.05, 0.015, GLOW, 1.4, -0.4, 0.3, 0); } });
+
+  function ride(dt) { // a loose tube of light that the camera flies down
+    const cam = ctx.camera; if (camV.lengthSq() > 9) fwd.copy(camV).normalize(); else cam.getWorldDirection(fwd);
+    basis(fwd.x, fwd.y, fwd.z); const speed = clamp(camV.length(), 12, 70);
+    rideAcc += dt * 330 * K;
+    while (rideAcc >= 1) {
+      rideAcc -= 1; const ahead = speed * (0.35 + 0.75 * rng()), a = rng() * TAU, r = 2.8 + 4.5 * rng() * rng(), ca = Math.cos(a), sa = Math.sin(a), c = RIDE[((a / TAU * 4 + T * 0.8) | 0) & 3], sw = 3.5;
+      const px = camP.x + nx * ahead + (ux * ca + wx * sa) * r, py = camP.y + ny * ahead + (uy * ca + wy * sa) * r, pz = camP.z + nz * ahead + (uz * ca + wz * sa) * r;
+      const vx = (wx * ca - ux * sa) * sw - nx * 9, vy = (wy * ca - uy * sa) * sw - ny * 9, vz = (wz * ca - uz * sa) * sw - nz * 9;
+      if (rng() < 0.7) emit(px, py, pz, vx, vy, vz, 1.3, c, 2.2, 1, 0.036, 0.02, SPARK, 0, 0, 0, 0.22); else emit(px, py, pz, vx * 0.2, vy * 0.2, vz * 0.2, 1.5, c, 2.4, 1, 0.07, 0.03, GLOW, 0, 0, 0.3, 0);
+    }
+    ringAcc += dt; if (ringAcc > 0.42) { ringAcc = 0; const d = speed * 0.95; emit(camP.x + nx * d, camP.y + ny * d, camP.z + nz * d, nx, ny, nz, 1.25, RIDE[(rng() * 4) | 0], 1.1, 1, 4.5, 8.5, RING, 0, 0, 0, 0.035); }
+  }
+
+  const size = new THREE.Vector2(); let bufH = 638, sizeAge = 9;
+  function update(dt) {
+    dt = dt > 0 ? dt : 0; T += dt;
+    if (T > 1800 && T > deadAt && T > tEnd && !riding) { T -= 1800; deadAt = 0; tEnd = -1; for (let i = 0; i < POOL; i++) data[i * STRIDE + 3] = -1e6; tN = 0; fresh = 0; buf.updateRanges.length = 0; buf.needsUpdate = true; } // keep shader time precise in long sessions
+    uT.value = T;
+    if (++sizeAge > 15) { sizeAge = 0; const r = ctx.renderer; if (r?.getDrawingBufferSize) bufH = r.getDrawingBufferSize(size).y || bufH; }
+    const cam = ctx.camera; uPx.value = 0.5 * bufH * cam.projectionMatrix.elements[5];
+    const w = U.uWind.value, d = uDrift.value;
+    d.x = (d.x + w.x * dt) % DRIFT_WRAP; d.y = (d.y + (w.y || 0) * dt) % DRIFT_WRAP; d.z = (d.z + w.z * dt) % DRIFT_WRAP;
+    headV.setFromMatrixPosition(cam.matrixWorld);
+    if (camInit && dt > 1e-4) { tmp.copy(headV).sub(camP).divideScalar(dt); if (tmp.lengthSq() < 40000) camV.lerp(tmp, 0.3); } camInit = true; camP.copy(headV);
+    if (riding && !ctx.reduced && dt > 0) ride(dt);
+    if (drawP > 0.45 && ctx.api.archer?.muzzle && dt > 0) { // light gathers at the arrow head on a strong pull
+      moteAcc += dt * 34 * K * drawP;
+      while (moteAcc >= 1) { moteAcc -= 1; const r = ctx.api.archer.muzzle(tmp) || tmp, a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), R = 0.35 + 0.35 * rng(), k = -3.2; // drag 3 lets it stop near the tip
+        const x = Math.cos(a) * q * R, y = h * R, z = Math.sin(a) * q * R; emit(r.x + x, r.y + y, r.z + z, x * k, y * k, z * k, 0.55, rng() < 0.6 ? GOLD : CYAN, 2 * drawP, 1, 0.012, 0.028, GLOW, 3, 0, 0, 0); }
+    }
+    flush();
+    burst.visible = T < deadAt;
+    trail.visible = T < tEnd && tN > 1;
+    tGeo.instanceCount = Math.min(tN, TRAIL_N - 3);
+    if (tDirty) { tBuf.needsUpdate = true; tDirty = false; }
+    windMesh.visible = Math.hypot(w.x, w.z) > 0.15;
+  }
+  function reset() { // drop every burst and trail at once
+    for (let i = 0; i < POOL; i++) data[i * STRIDE + 3] = -1e6;
+    deadAt = 0; tEnd = -1; tN = 0; fresh = 0; pendN = cap; drawP = 0; moteAcc = 0;
+    rA.start = 0; rA.count = cap * STRIDE; buf.updateRanges.length = 0; buf.updateRanges.push(rA); buf.needsUpdate = true; // a pending full upload: flush() then keeps it full
+  }
+  function setTier(t) {
+    const q = TIERS[clamp(t | 0, 0, 3)];
+    if (cap !== q.cap) { fresh = 0; buf.updateRanges.length = 0; buf.needsUpdate = true; cap = q.cap; cur %= cap; pendN = cap; }
+    K = q.k; bGeo.instanceCount = cap; aGeo.instanceCount = q.amb; wGeo.instanceCount = ctx.reduced ? q.wind >> 1 : q.wind;
+  }
+  setTier(ctx.tier ?? 2);
+  function dispose() { for (const f of offs) f(); for (const m of [burst, trail, ambient, windMesh]) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } }
+  return { update, setTier, reset, dispose, hit, petals, dust, splash, cloudPuff, beaconBurst, emit, KIND: { GLOW, SPARK, PETAL, PUFF, RING, STAR, BLOOM } };
+}
