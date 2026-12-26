@@ -187,7 +187,7 @@ void main(){
   vec3 alb = A.rgb*A.rgb;
 
   // water
-  float w = A.a + (uFWet-1.)*.32;
+  float w = A.a + (uFWet-1.)*.32 ; w = mix(w, min(w,.50), smoothstep(6.,10.,p.z));                             // by the bow: damp stones, no big pool (it mirrored the dark gable as one flat shape)
   float pud = smoothstep(.49,.565,w), damp = clamp(uFWet,0.,1.)*smoothstep(.10,.5,w);
   float film = clamp(uFWet,0.,1.5)*mix(.45,1.,damp);
   vec2 wn = (texture2D(uFTile,p.xz*.31+uFClock*vec2(.011,.017)).ba + texture2D(uFTile,p.zx*.53-uFClock*vec2(.019,.008)).ba - 1.)*.045;

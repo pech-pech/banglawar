@@ -267,3 +267,4 @@ textarea{resize:vertical}
 }
 /* narrow phones: the four glass stack two by two so the buttons keep their 56 px */
 @media (max-width:420px){.hudbar .pips{display:grid;grid-template-columns:repeat(2,24px);justify-self:start}.hudbar .pips svg{width:24px}}
+@media (max-aspect-ratio:1/1){#s-hud.topview .hint{bottom:calc(var(--hb,14px) + var(--sb))}#s-hud.topview .hint.wait{visibility:hidden}}

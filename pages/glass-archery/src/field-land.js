@@ -70,11 +70,11 @@ export class Kit {
   geo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setIndex(this.i); return g; }
 }
 export const M4 = (x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => new THREE.Matrix4().compose(V(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), V(sx, sy, sz));
-export function stoneGeo(seed) {  // unit stone, soft worn corners
-  const g = new THREE.BoxGeometry(1, 1, 1, 2, 2, 2), P = g.attributes.position, N = g.attributes.normal, v = V();
+export function stoneGeo(seed, n = 2, round = 3, rough = .13) {  // unit stone, soft worn corners. n = cells per edge, round = 7 keeps flat faces flat
+  const g = new THREE.BoxGeometry(1, 1, 1, n, n, n), P = g.attributes.position, N = g.attributes.normal, v = V();
   for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).multiplyScalar(2); const l = Math.pow(Math.abs(v.x) ** 8 + Math.abs(v.y) ** 8 + Math.abs(v.z) ** 8, .125);
-    const k = (1 + .13 * (noise2(v.x * 1.7 + seed * 9 + 20, v.y * 1.9 + v.z * 1.3 + 20, seed) - .5) * 2) / l * .52; P.setXYZ(i, v.x * k, v.y * k, v.z * k);
-    const n = V(Math.sign(v.x) * Math.abs(v.x) ** 3, Math.sign(v.y) * Math.abs(v.y) ** 3, Math.sign(v.z) * Math.abs(v.z) ** 3).normalize(); N.setXYZ(i, n.x, n.y, n.z); }
+    const k = (1 + rough * (noise2(v.x * 1.7 + seed * 9 + 20, v.y * 1.9 + v.z * 1.3 + 20, seed) - .5) * 2) / l * .52; P.setXYZ(i, v.x * k, v.y * k, v.z * k);
+    const m = V(Math.sign(v.x) * Math.abs(v.x) ** round, Math.sign(v.y) * Math.abs(v.y) ** round, Math.sign(v.z) * Math.abs(v.z) ** round).normalize(); N.setXYZ(i, m.x, m.y, m.z); }
   return g;
 }
 

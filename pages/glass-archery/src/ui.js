@@ -1,7 +1,7 @@
 // UI (owner U): load bar, menu, how, HUD, end card, settings, tweak menu. DOM only, all inside #ui.
 import * as cfg from './config.js';
 import { save, parseCode } from './save.js';
-import { DISC_COUNT } from './layout.js';
+import { DISC_COUNT, BOW, AH } from './layout.js';
 
 const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['max', 'Max']];
 const IN_GAME = new Set(['regrow', 'aim', 'flight']);
@@ -269,6 +269,7 @@ export function createUI(ctx) {
   }
   function paintView() {
     const third = ctx.view === 'third', to = third ? 'top' : 'third';
+    hud.classList.toggle('topview', !third);      // from above the bow sits low on the screen: css lifts the hint clear of it
     const b = $('.viewbtn', hud);
     b.innerHTML = VIEW_ICON[to];
     b.setAttribute('aria-label', third ? 'View: from above' : 'View: behind bow');
@@ -363,6 +364,16 @@ export function createUI(ctx) {
     const w = m[3] * x + m[7] * y + m[11] * z + m[15];
     if (!(w > 0)) return null;
     return { x: ((m[0] * x + m[4] * y + m[8] * z + m[12]) / w * 0.5 + 0.5) * innerWidth, y: (0.5 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w * 0.5) * innerHeight };
+  }
+  /* From above, the bow's height on the screen follows the aspect: the hint goes under it when there is room, else over it. */
+  const hintEl = $('.hint', hud), bowAt = { x: BOW.x, y: AH, z: BOW.z }; let hintB = -1;
+  hintEl.classList.add('wait');
+  function placeHint() {
+    if (hintEl.hidden || ctx.view === 'third' || ctx.state !== 'aim') return;
+    const q = project(bowAt); if (!q) return;
+    const h = hintEl.offsetHeight || 56, b = Math.round(innerHeight - q.y > 40 + h + 22 ? 14 : innerHeight - q.y + 42);
+    if (Math.abs(b - hintB) > 3) { hintB = b; hintEl.style.setProperty('--hb', b + 'px'); }
+    hintEl.classList.remove('wait');
   }
   const inX = (x, m) => Math.max(m, Math.min(innerWidth - m, x));
   const inY = (y) => Math.max(92, Math.min(innerHeight - 30, y));
@@ -552,7 +563,7 @@ export function createUI(ctx) {
         if (h.discs.length !== d.length) fromStage();
         for (let i = 0; i < d.length; i++) if (d[i].up === false) h.discs[i] = false; // 'stage' raises them again
       }
-      if (current === 'hud') paintHud();
+      if (current === 'hud') { paintHud(); placeHint(); }
     },
     setTier() {},
   };

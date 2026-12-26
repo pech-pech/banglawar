@@ -144,15 +144,16 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
     totalEmissiveRadiance += vec3(TEAL)*e; }
   #endif`.replace('TEAL', TEAL)); }; return A.atmos(m); };
   const wallMat = stoneMat(true, true), cols = [0xb8ab92, 0x9c9484, 0xc6b594, 0x8a877c, 0xb09c7e].map((c) => new THREE.Color(c)), tint = new THREE.Color();
-  const cut = (g) => { const i = [...g.index.array]; i.splice(72, 24); g.setIndex(i); g.clearGroups(); return g; };       // nobody sees the underside
+  const cut = (g) => { const i = [...g.index.array], f = i.length / 6; i.splice(f * 3, f); g.setIndex(i); g.clearGroups(); return g; };       // nobody sees the underside
   const stoneMesh = (g, max, parent) => { const m = new THREE.InstancedMesh(g, wallMat, max); m.frustumCulled = false; m.receiveShadow = true; m.matrixAutoUpdate = false; m.count = 0; parent.add(m); return m; };
-  const lay = (m, s) => { const j = m.count++; m.setMatrixAt(j, M4(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8])); m.setColorAt(j, tint.copy(cols[(s[9] * 5) | 0]).multiplyScalar(.62 + .4 * ((s[9] * 37) % 1))); };
+  let bStones = null;                                                        // blockers a shade darker: their sunlit ends went pale beside the lens
+  const lay = (m, s) => { const j = m.count++; m.setMatrixAt(j, M4(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8])); m.setColorAt(j, tint.copy(cols[(s[9] * 5) | 0]).multiplyScalar((.62 + .4 * ((s[9] * 37) % 1)) * (m === bStones ? .7 : 1))); };
   const walls = [cut(stoneGeo(1)), cut(stoneGeo(2))].map((g) => stoneMesh(g, Math.ceil(stones.length / 2), G)); stones.forEach((s, i) => lay(walls[i & 1], s));
   put(core.geo(), new THREE.MeshBasicMaterial({ color: 0x0c100a }), { castShadow: true });
   put(stoneK.geo(), stoneMat(false));
 
   /* blockers: rise out of the turf, sink back into it */
-  const blk = new THREE.Group(); G.add(blk); const NS = NBLK * 110, bStones = stoneMesh(walls[0].geometry, NS, blk);
+  const blk = new THREE.Group(); G.add(blk); const NS = NBLK * 110; bStones = stoneMesh(cut(stoneGeo(1, 5, 7, .02)), NS, blk);     // the tail camera passes these at arm's length: finer and flatter than the walls
   const bCore = new THREE.InstancedMesh(unit, new THREE.MeshBasicMaterial({ color: 0x10140c }), NBLK); bCore.frustumCulled = false; bCore.castShadow = true; bCore.count = 0; blk.add(bCore);
   function buildBlocks() {
     bStones.count = 0; const list = (ctx.stage?.blocks || []).slice(0, NBLK); bCore.count = list.length;

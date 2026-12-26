@@ -325,9 +325,9 @@ export function createBow(ctx) {
     const step = Math.min(0.24, 1.15 / Math.max(1, n)), a = (i - (n - 1) / 2) * step + 0.10, bob = Math.sin(t * 1.3 + i * 1.1) * 0.03 * (ctx.reduced ? 0.3 : 1);
     o.set(BOW.x + 1.95 + Math.sin(a) * 1.15, AH - 0.05 + i * 0.035 + bob, BOW.z + 0.95 - Math.cos(a) * 1.15);
     oq.setFromEuler(eu.set(0.10 + bob * 0.6, -a, Math.sin(t * 0.8 + i) * 0.3));
-    if (S.third > 0.001) {                                            // tips up, vanes by the floor, splayed so each one counts
-      const j = i - (n - 1) / 2, lean = j * Math.min(0.17, 0.9 / Math.max(1, n)) + 0.06, len = 0.93;
-      p3.set(BOW.x + 1.75 + j * Math.min(0.08, 0.4 / Math.max(1, n)) + Math.sin(lean) * len, 0.07 + Math.cos(lean) * len + bob * 0.5, BOW.z - 2.05 - j * 0.02);
+    if (S.third > 0.001) {                                            // tips up, vanes above the bow limb as the low lens sees it, splayed so each one counts
+      const thin = 1 - smooth(0.42, 0.7, (ctx.w || 1) / (ctx.h || 1)), j = i - (n - 1) / 2, lean = j * Math.min(0.17, 0.9 / Math.max(1, n)) + 0.06, len = 0.93;
+      p3.set(BOW.x + 1.75 - 0.3 * thin + j * Math.min(0.08, 0.4 / Math.max(1, n)) + Math.sin(lean) * len, 0.52 + 0.16 * thin + Math.cos(lean) * len + bob * 0.5, BOW.z - 2.05 - j * 0.02);
       q3.setFromAxisAngle(axZ, -lean).multiply(qUp);
       const k = smooth(0, 1, S.third); o.lerp(p3, k); o.y += Math.sin(k * Math.PI) * 0.25; oq.slerp(q3, k);
     }
