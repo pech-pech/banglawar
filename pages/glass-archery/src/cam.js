@@ -25,6 +25,31 @@ const cruise = (u) => { const a = 0.24, p = 1 / (1 - a); return u < a ? p * u * 
 
 const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
+/** Ground distance from a point to a blocker: box, round trunk or turned mirror (slice 3). 0 inside. */
+export function gapTo(b, x, z) {
+  if (b.kind === 'round') return Math.max(0, Math.hypot(x - b.cx, z - b.cz) - b.r);
+  if (b.kind !== 'mirror') return Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.z - z, 0, z - b.z - b.h));
+  const c = Math.cos(b.ang), s = Math.sin(b.ang), rx = x - b.cx, rz = z - b.cz;
+  return Math.hypot(Math.max(0, Math.abs(rx * c + rz * s) - b.w / 2), Math.max(0, Math.abs(rz * c - rx * s) - b.h / 2));
+}
+/** Where a ray enters a blocker, or Infinity when it misses or starts inside. */
+export function enterAt(b, x, z, dx, dz) {
+  if (b.kind === 'round') {
+    const px = b.cx - x, pz = b.cz - z, k = b.r * b.r - (px * dz - pz * dx) ** 2;
+    if (k <= 0) return Infinity;
+    const a = px * dx + pz * dz - Math.sqrt(k); return a > -1e-3 ? a : Infinity;
+  }
+  let hw = b.w / 2, hh = b.h / 2, px = b.x + hw - x, pz = b.z + hh - z;
+  if (b.kind === 'mirror') {                 // the same slab test in the mirror's own axes
+    const c = Math.cos(b.ang), s = Math.sin(b.ang), rx = b.cx - x, rz = b.cz - z, ux = dx * c + dz * s;
+    px = rx * c + rz * s; pz = rz * c - rx * s; dz = dz * c - dx * s; dx = ux;
+  }
+  let a = -1e9, e = 1e9;
+  if (Math.abs(dx) < 1e-6) { if (Math.abs(px) >= hw) return Infinity; } else { const m = px / dx, n = hw / Math.abs(dx); a = m - n; e = m + n; }
+  if (Math.abs(dz) < 1e-6) { if (Math.abs(pz) >= hh) return Infinity; } else { const m = pz / dz, n = hh / Math.abs(dz); a = Math.max(a, m - n); e = Math.min(e, m + n); }
+  return e > Math.max(a, 1e-4) && a > -1e-3 ? a : Infinity;
+}
+
 /** Path point at length s, written to out (x, z). */
 function pathAt(path, s, out) {
   const g = path.segs; let i = 0;
@@ -160,7 +185,7 @@ export function createCam(ctx) {
   /** Lowest height for a low lens: clears a blocker's top when it stands over one. */
   function overBlocks(x, z) {
     let g = 9; const bl = (ctx.stage && ctx.stage.blocks) || [];
-    for (let i = 0; i < bl.length; i++) { const b = bl[i]; g = Math.min(g, Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.z - z, 0, z - b.z - b.h))); }
+    for (let i = 0; i < bl.length; i++) g = Math.min(g, gapTo(bl[i], x, z));
     return BOX.y + (BLOCK_H + 0.17 - BOX.y) * smooth(0.75, 0.12, g);
   }
 
@@ -182,14 +207,7 @@ export function createCam(ctx) {
   /** Free distance behind the arrow before a blocker stands between it and the lens. */
   function roomBehind(x, z, dx, dz, want) {
     const bl = ctx.stage.blocks || [];
-    for (let i = 0; i < bl.length; i++) {
-      const b = bl[i]; let a = -1e9, e = 1e9;
-      if (Math.abs(dx) < 1e-6) { if (x <= b.x || x >= b.x + b.w) continue; }
-      else { const p = (b.x - x) / dx, q2 = (b.x + b.w - x) / dx; a = Math.min(p, q2); e = Math.max(p, q2); }
-      if (Math.abs(dz) < 1e-6) { if (z <= b.z || z >= b.z + b.h) continue; }
-      else { const p = (b.z - z) / dz, q2 = (b.z + b.h - z) / dz; a = Math.max(a, Math.min(p, q2)); e = Math.min(e, Math.max(p, q2)); }
-      if (e > Math.max(a, 1e-4) && a > -1e-3) want = Math.min(want, Math.max(0, a - 0.15));
-    }
+    for (let i = 0; i < bl.length; i++) want = Math.min(want, Math.max(0, enterAt(bl[i], x, z, dx, dz) - 0.15));
     return want;
   }
   function tailPose(f, dt) {
@@ -319,7 +337,7 @@ export function createCam(ctx) {
     const bl = ctx.stage.blocks || [];
     for (let i = 1; i < 12; i++) {
       const k = i / 12, px = x + (dx - x) * k, pz = z + (dz - z) * k, py = y + (AH - y) * k;
-      for (const b of bl) if (py < BLOCK_H + 0.1 && px > b.x - 0.15 && px < b.x + b.w + 0.15 && pz > b.z - 0.15 && pz < b.z + b.h + 0.15) return true;
+      for (const b of bl) if (py < BLOCK_H + 0.1 && gapTo(b, px, pz) < 0.15) return true;
     }
     return false;
   }
@@ -344,7 +362,7 @@ export function createCam(ctx) {
   /** Lowest safe lens height here: over blockers and the bow, free air elsewhere. */
   function floorAt(x, z) {
     let g = bowGap(x, z);
-    for (const b of ctx.stage.blocks || []) g = Math.min(g, Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.z - z, 0, z - b.z - b.h)));
+    for (const b of ctx.stage.blocks || []) g = Math.min(g, gapTo(b, x, z));
     return 1.7 + 0.65 * smooth(1.6, 0.5, g);
   }
   function shatterPose(dt) {

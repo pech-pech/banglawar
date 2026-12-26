@@ -1,4 +1,5 @@
 // Live tweaks (owner E). Pure: no DOM, no THREE. Saving and named presets belong to ui.js / save.js.
+import { WORLDS } from './worlds.js';
 const t = (key, label, group, min, max, step, def) => ({ key, label, group, min, max, step, def });
 export const TWEAKS = [
   t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 12),
@@ -36,11 +37,35 @@ export const TWEAKS = [
   t('wind', 'Wind in the grass', 'Fields', 0, 2.5, 0.05, 1),
   t('beams', 'Field light beams', 'Fields', 0, 2, 0.05, 1),
   t('watch', 'Plants watch', 'Light', 0, 2, 0.05, 1),
+  // Slice 3. Two worlds drift with their own numbers, so those two are factors; the rest is one world's own value.
+  t('driftAmp', 'Drift swing: clouds, river (x)', 'World twists', 0, 1.5, 0.05, 1),
+  t('driftTime', 'Drift period: clouds, river (x)', 'World twists', 0.4, 3, 0.05, 1),
+  t('rate', 'Mirror turn rate: desert (rad/s)', 'World twists', 0, 1.5, 0.05, WORLDS.desert.twist.mirrors.rate),
+  t('iceSpeed', 'Speed per ice wall: lake (x)', 'World twists', 1, 2, 0.05, WORLDS.lake.twist.iceSpeed),
+  t('pts', 'Lantern points: river', 'World twists', 0, 30, 1, WORLDS.river.twist.lanterns.pts),
+  t('beamPeriod', 'Beam period: storm (s)', 'World twists', 2, 15, 0.5, WORLDS.storm.twist.beam.period),
 ];
 const defs = new Map(TWEAKS.map((d) => [d.key, d]));
 const vals = new Map(TWEAKS.map((d) => [d.key, d.def]));
 const subs = new Set();
 const tell = (key, v) => { for (const f of [...subs]) try { f(key, v); } catch (e) { console.error('[glass] tweak listener', e); } };
+
+/** A world's twist with the sliders laid over it. The same object until a twist slider moves, so === tells "changed".
+ *  The stage keeps the one it was made with (rules.js), so a slider never bends a round that has begun. */
+const TWIST_KEYS = TWEAKS.filter((d) => d.group === 'World twists').map((d) => d.key), laid = new WeakMap();
+export function twistOf(tw) {
+  if (!tw || TWIST_KEYS.every((k) => vals.get(k) === defs.get(k).def)) return tw;
+  const stamp = TWIST_KEYS.map((k) => vals.get(k)).join(), old = laid.get(tw);
+  if (old && old.stamp === stamp) return old.o;
+  const o = { ...tw }, v = (k) => vals.get(k);
+  if (tw.drift) o.drift = { ...tw.drift, amp: tw.drift.amp * v('driftAmp'), period: tw.drift.period * v('driftTime') };
+  if (tw.mirrors) o.mirrors = { ...tw.mirrors, rate: v('rate') };
+  if (tw.iceSpeed) o.iceSpeed = v('iceSpeed');
+  if (tw.lanterns) o.lanterns = { ...tw.lanterns, pts: v('pts') };
+  if (tw.beam) o.beam = { ...tw.beam, period: v('beamPeriod') };
+  laid.set(tw, { stamp, o });
+  return o;
+}
 
 export const get = (key) => vals.get(key);
 /** Clamped, snapped to the step. Unknown keys and non-numbers are ignored. Returns the stored value. */

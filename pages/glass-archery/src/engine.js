@@ -120,7 +120,7 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'light', 'sky', 'field', 'fieldset', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 
 const VIEWS = ['top', 'third'];
@@ -144,7 +144,7 @@ export function createEngine(THREE, canvas, query) {
   renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 220);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, L.NEW_WORLD ? 700 : 220);   // the new worlds have far mountains and a 600 m sky
   camera.position.set(0, 28.7, 25.7); camera.lookAt(0, 0, 4);      // stand-in until cam.js solves the rest pose for the 22 m yard
   scene.add(camera);
 
@@ -183,7 +183,7 @@ export function createEngine(THREE, canvas, query) {
   /** Save the pick and load the page again: layout.js bakes the level for the life of the page. False when locked. */
   ctx.goLevel = (id, enter = 'aim') => {
     if (!L.LEVEL_IDS.includes(id)) return false;
-    const open = id === 'hall' || (save.isOpen ? save.isOpen(id) : !!save.get('unlocked', {})[id]);
+    const open = id === 'hall' || (save.isOpen ? save.isOpen(id) : !!save.get('unlocked', {}).fields);
     if (!open) return false;
     save.set('level', id);
     try { sessionStorage.setItem('ga-enter', enter === 'menu' ? 'menu' : 'aim'); } catch (_) { /* then the menu comes first */ }
@@ -286,7 +286,7 @@ export function createEngine(THREE, canvas, query) {
   function draw(rdt) {
     if (sizeDirty) sizeAll();
     renderer.info.reset(); camera.updateMatrixWorld();
-    guard('field', 'follow');                                     // grass patches sit round this frame's camera
+    guard('world', 'follow'); guard('field', 'follow');                                     // grass patches sit round this frame's camera
     guard('floor', 'renderMirror');
     // Set after the mirror pass: a shadow map drawn for the mirror camera would hold layer 1 objects only.
     const every = ctx.tier >= 2 ? 1 : ctx.tier === 1 ? 2 : 4;
@@ -360,10 +360,11 @@ export function createEngine(THREE, canvas, query) {
   function bestAngle(k, far = 0) {
     const st = ctx.stage, plan = api.rules?.planShot;
     if (plan) {
-      const o = { bounces: get('bounces'), flightLen: get('flightLen') }; let best = -Math.PI / 2, n = -1;
+      const o = { bounces: get('bounces'), flightLen: get('flightLen'), speed: get('speed') }; let best = -Math.PI / 2, n = -1;
       for (let i = 0; i <= 480; i++) {
-        const a = -Math.PI * (0.03 + 0.94 * i / 480), h = plan(st, a, o).hits;
-        const v = h.length + (h.length ? h[0].ring * 0.01 - (h[0].at < far ? 10 : 0) : 0); if (v > n) { n = v; best = a; }
+        const a = -Math.PI * (0.03 + 0.94 * i / 480), p = plan(st, a, o), h = p.hits;   // the stage's own clock is the release time
+        let lids = 0; for (const e of p.events || []) if (e.type === 'lid') lids++;    // a black lid is no hit, but it must go first
+        const v = h.length + lids * 0.6 + (h.length ? h[0].ring * 0.01 - (h[0].at < far ? 10 : 0) : 0); if (v > n) { n = v; best = a; }
       }
       return best;
     }

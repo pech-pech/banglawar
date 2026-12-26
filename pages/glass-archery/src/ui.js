@@ -1,12 +1,15 @@
 // UI (owner U): load bar, menu, how, HUD, end card, settings, tweak menu. DOM only, all inside #ui.
 import * as cfg from './config.js';
 import { save, parseCode } from './save.js';
-import { DISC_COUNT, BOW, AH } from './layout.js';
+import { DISC_COUNT, WORLDS, LEVEL_IDS, BOW, AH } from './layout.js';
 
 const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['max', 'Max']];
 const IN_GAME = new Set(['regrow', 'aim', 'flight']);
-const LEVELS = [['hall', 'Glass hall', 'dusk class'], ['fields', 'Green fields', 'morning class']];
-const LOCK_HINT = `Break all ${DISC_COUNT} glass in the hall`;
+const LOCK_HINT = `Break all ${DISC_COUNT} glass in the hall to open it`;
+// the line under the picker: what is special there. The old two have no `say` in worlds.js
+const ABOUT = { hall: 'The first class. Nothing moves here.', fields: 'Open air and long grass. Nothing moves here.' };
+const about = (id) => WORLDS[id].say || ABOUT[id] || '';
+const SAY_TIMES = 3, SAY_MS = 5200;   // the twist hint: the first 3 rounds of a level, then never again
 const RIDE_HINTS = 4;   // "Hold to ride the arrow" is shown at most this often
 
 const svg = (body, box = '0 0 24 24', cls = '') => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${body}</svg>`;
@@ -17,11 +20,21 @@ const ICON = {
   star: svg('<path d="M20 2l4.6 12.2L38 15l-10.4 8.4L31 36l-11-7-11 7 3.400-12.600L2 15l13.400-.8z"/><path class="facet" d="M20 2v27M38 15L9 36M2 15l29 21M15.4 14.2L20 29l4.600-14.800" />', '0 0 40 38'),
 };
 // level card pictures, in the same engraved line as the crest
-const art = (body) => `<svg class="lvart" viewBox="0 0 120 60" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`;
+const art = (body) => `<svg class="lvart" viewBox="0 0 120 60" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`;   // class ac = the world's one light colour (ui.css)
 const LEVEL_ART = {
   hall: art('<path d="M10 56V26L60 4l50 22v30M4 56h112"/><path d="M16 29L60 10l44 19" stroke-width=".6"/><circle cx="60" cy="27" r="9"/><circle cx="60" cy="27" r="3"/><path d="M60 18v18M51 27h18M54 21l12 12M66 21L54 33" stroke-width=".6"/><path d="M22 52V37q6-9 12 0v15zM86 52V37q6-9 12 0v15zM28 31v21M92 31v21M46 52v-7q4-6 8 0v7M66 52v-7q4-6 8 0v7"/>'),
   fields: art('<circle cx="30" cy="17" r="7"/><path d="M30 4v3M17 17h3M21 8l2 2M39 8l-2 2M36 25l10 16M28 28l3 17M41 21l18 10" stroke-width=".6"/><path d="M4 42q26-16 52-5t60-6"/><path d="M76 45V21q9-15 18 0v24M80 45V23q5-9 10 0v22M85 14v31M72 45h26" /><path d="M4 56h112M12 56q0-7-4-11M14 56q1-9 6-13M30 56q-1-6-5-9M33 56q1-8 5-10M54 56q0-7-4-10M57 56q2-7 6-9M102 56q-1-7-5-11M106 56q1-8 6-12"/>'),
+  lake: art('<g class="ac"><path d="M8 24q12-14 24-7t25-6 25 5 30-10"/><path d="M14 18V8M22 15V4M30 16V5M39 17V7M48 14V3M58 11V2M67 11V3M76 14V5M86 16V6M96 12V3M105 9V2" stroke-width=".6"/></g><path d="M4 38l16-9 12 6 18-11 15 10 14-6 18 9 19-5M4 38h112"/><path d="M18 56l16-9 13 3 11-12M34 47l-7-9M47 50l9 6M74 56l5-9 17-3 8-6M79 47l-9-4M96 44l12 6" stroke-width=".7"/>'),
+  clouds: art('<path d="M34 20q26-19 52 0-26 15-52 0zM34 20h52"/><path d="M47 13q-3 7 0 13M60 6v21M73 13q3 7 0 13" stroke-width=".6"/><path d="M42 24l6 12M78 24l-6 12M55 27l1 9M65 27l-1 9" stroke-width=".6"/><path d="M40 36h40l-6 9H47zM86 20l10-7v14zM40 36l-6-3"/><path class="ac" d="M6 54q0-8 9-8 3-8 11-5 7-4 11 4 7-1 8 6 6-4 11 1 5-5 11-1 3-8 12-5 7-6 13 1 10-1 10 7"/><path class="ac" d="M6 22q2-5 7-3 5-4 9 2M98 34q3-5 8-2 5-2 7 3" stroke-width=".7"/>'),
+  desert: art('<g class="ac"><circle cx="24" cy="15" r="7"/><path d="M24 3v2M24 25v2M12 15h2M34 15h2M15.500 6.500L17 8M32.500 6.500L31 8M15.500 23.500L17 22M32.500 23.500L31 22" stroke-width=".7"/></g><path d="M56 48L60 8l26 5-3 37M60 12l22 4M56 48q14 5 27 2"/><path d="M64 38l12-16M65 28l7-9M70 43l9-12" stroke-width=".6"/><path class="ac" d="M31 21l37 9L48 46" stroke-width=".7" stroke-dasharray="3 2.500"/><path d="M4 46q24-13 48 2M83 45q14-9 33-3M4 56q28-10 56-2t56-3"/>'),
+  river: art('<path d="M4 5q56 9 112-1M60 9v4M54 13h12M54 35h12M60 35v3M57 38v5M60 38v6M63 38v5M24 7.500v5M20 12.500h8M20 27.500h8M24 27.500v5M96 7v5M92 12h8M92 27h8M96 27v5"/><g class="ac"><path d="M54 13q-14 11 0 22M66 13q14 11 0 22M20 12.500q-9 7.500 0 15M28 12.500q9 7.500 0 15M92 12q-9 7.500 0 15M100 12q9 7.500 0 15"/><path d="M49 18.500h22M47 24h26M49 29.500h22M16 17.500h16M16 22.500h16M88 17h16M88 22h16" stroke-width=".7"/></g><path d="M4 48q7-5 14 0t14 0 14 0 14 0 14 0 14 0 14 0 14 0M18 56q7-5 14 0t14 0 14 0 14 0 14 0 14 0"/>'),
+  autumn: art('<path d="M55 56q4-12 2-24M66 56q-4-12-2-22M57 34L44 23M58 30l-4-14M64 34l13-12M63 30l4-16M50 28l-9 1M71 28l9 2"/><g class="ac"><path d="M37 32q-10-2-6-11-3-9 8-10 3-8 13-6 9-5 17 1 11-1 12 8 9 5 3 13-1 8-10 6"/><path d="M22 32q5-4 8 0-4 4-8 0zM93 22q5-4 8 0-4 4-8 0zM30 46q5-4 8 0-4 4-8 0zM86 42q5-4 8 0-4 4-8 0zM104 38q4-3 7 0-3 3-7 0z" stroke-width=".8"/></g><path d="M4 56h112M46 56q5-4 9-4M75 56q-5-4-9-4"/><path d="M8 50h16M96 51h14" stroke-width=".6"/>'),
+  forge: art('<path d="M4 56l22-13 24-26h20l22 24 24 15z"/><path d="M34 41l5-2M84 41l-6-4M28 50l9-3M96 50l-10-2" stroke-width=".6"/><g class="ac"><path d="M50 17q5 4 10 0t10 0M56 19q-3 10 2 16t-3 13 2 8M64 19q3 8-1 14t5 13-1 10"/><path d="M60 13q-7-6 0-11 6 5 0 11zM46 11l-3-4M74 11l3-4M41 15l-5-1M79 15l5-1M52 6l-1-3M69 6l1-3" /></g>'),
+  moon: art('<g class="ac"><circle cx="78" cy="19" r="15"/><path d="M66 11q6-2 8 2t6 1 2 6-6 3-5 8M84 6q-3 4 1 6t7 3M86 24q-4 1-3 5" stroke-width=".8"/></g><path d="M4 48q56-19 112 0"/><ellipse cx="34" cy="49" rx="9" ry="2.500"/><ellipse cx="88" cy="50" rx="7" ry="2"/><ellipse cx="60" cy="55" rx="5" ry="1.500"/><path d="M22 41V27M22 27q-6-2-5-8 4 1 5 5 1-4 5-5 1 6-5 8zM44 37V28M44 28q-4-1-4-6 3 1 4 4 1-3 4-4 0 5-4 6zM22 36q4 0 5-4"/><path d="M8 9v4M6 11h4M48 6v4M46 8h4M108 34v4M106 36h4M104 8v2M103 9h2M34 14v2M33 15h2" stroke-width=".7"/>'),
+  storm: art('<path d="M53 48l3-28h9l3 28M54 20h13M56 20v-8h9v8M55 12l5.500-7 5.500 7zM55 30h11M54.500 39h12.500"/><g class="ac"><path d="M65 14l49-9M65 18l49 11M56 14L22 8M56 18l-34 7" stroke-width=".9"/><circle cx="60.500" cy="16" r="1.600"/></g><path d="M44 50q4-5 9-2h15q6-2 9 2"/><path d="M4 48q8-8 16-1 2 3 0 5M20 50q8-7 16 0t16 2 16 0 16-1 16-3 16-2M4 57q9-5 18 0t18 0 18 0 18 0 18 0 18 0"/><path d="M12 32l-3 7M28 33l-3 7M42 31l-3 7M86 36l-3 7M100 37l-3 7M112 35l-2 5" stroke-width=".7"/>'),
 };
+const MINI_STAR = svg('<path d="M10 1.500l2.500 5.700 6.200.6-4.700 4.100 1.400 6.100L10 14.800 4.600 18 6 11.900 1.300 7.800l6.200-.6z"/>', '0 0 20 20');
+const FLAME = svg('<path d="M12 2c1 5 7 7 7 13a7 7 0 0 1-14 0c0-3 2-5 3-7 1 2 2 2 2 3 2-3 1-6 2-9z" fill="#ff8a2c" stroke="#ffe2a0" stroke-width="1.200" stroke-linejoin="round"/><path d="M12 12c1 2 3 3 3 5a3 3 0 0 1-6 0c0-2 2-3 3-5z" fill="#fff0b8"/>');
 const PADLOCK = svg('<path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4.5" y="11" width="15" height="11" rx="2" fill="#1c1138" stroke="currentColor" stroke-width="1.4"/><path d="M12 15v3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>', '0 0 24 24', 'padlock');
 // the view button shows where it takes you
 const VIEW_ICON = {
@@ -52,13 +65,15 @@ export function createUI(ctx) {
   // ---- DOM ----
   const menu = el(`<section id="s-menu" class="screen" aria-label="Menu">
     <header class="masthead">${crest}<h1>Glass Archery</h1><p class="school"><span>Wrenlight School</span><i></i><span>dusk class</span></p></header>
+    <div class="dock">
+    <div class="levels" role="group" aria-label="Worlds">${LEVEL_IDS.map((id) => `<button type="button" class="level lv-${id}" data-act="level" data-v="${id}">${LEVEL_ART[id] || LEVEL_ART.fields}<b>${WORLDS[id].name}</b><i>${WORLDS[id].cls}</i><span></span></button>`).join('')}</div>
+    <p class="about" aria-live="polite"></p>
     <nav class="menunav">
-      <div class="levels">${LEVELS.map(([id, name]) => `<button type="button" class="level" data-act="level" data-v="${id}">${LEVEL_ART[id]}<b>${name}</b><span></span></button>`).join('')}</div>
       <button type="button" class="btn primary" data-act="play">Play</button>
       <div class="pair"><button type="button" class="btn" data-act="how">How to play</button><button type="button" class="btn" data-act="settings">Settings</button></div>
       <p class="motto">Mend what you break</p>
       <p class="build" ${/^(__|$)/.test(window.PGS_BUILD || '') ? '>build dev' : `data-pgs-build>build ${window.PGS_BUILD}`}</p>
-    </nav>
+    </nav></div>
   </section>`);
   const how = el(`<section id="s-how" class="screen sheet" role="dialog" aria-label="How to play">
     <div class="panel">
@@ -84,7 +99,9 @@ export function createUI(ctx) {
       <button type="button" class="gear" data-act="settings" aria-label="Settings">${ICON.gear}</button></div>
     </div>
     <span class="devbadge" hidden>DEV</span>
+    <p class="say" role="status" hidden></p>
     <div class="multchip" aria-hidden="true" hidden></div>
+    <div class="flame" aria-hidden="true" hidden>${FLAME}</div>
     <p class="ridehint" hidden>Hold to ride the arrow</p>
     <div class="hint" hidden>
       <svg viewBox="0 0 44 64" aria-hidden="true"><path d="M22 14v34" fill="none" stroke="#d9b46a" stroke-width="1.2" stroke-dasharray="2 5"/><circle cx="22" cy="14" r="9" fill="none" stroke="#d9b46a" stroke-width="1"/><g class="finger"><circle cx="22" cy="14" r="7" fill="#f4e4bd"/></g></svg>
@@ -96,10 +113,10 @@ export function createUI(ctx) {
       <h2 id="endTitle"></h2>
       <div class="stars" role="img">${ICON.star}${ICON.star}${ICON.star}</div>
       <p class="bigscore" id="endScore">0</p>
-      <p class="unlocked" role="status" hidden>Green fields open</p>
+      <p class="unlocked" role="status" hidden>Nine worlds open</p>
       <dl><div><dt>Best</dt><dd id="endBest">0</dd></div><div><dt id="endSpareL">Spare bonus</dt><dd id="endSpare">0</dd></div></dl>
-      <div class="endbtns"><button type="button" class="btn primary" data-act="gofields" hidden>Go to green fields</button><button type="button" class="btn primary" data-act="newglass">New glass</button>
-      <div class="pair"><button type="button" class="btn" data-act="sameglass">Same glass</button><button type="button" class="btn" data-act="menu">Menu</button></div></div>
+      <div class="endbtns"><button type="button" class="btn primary" data-act="pick" hidden>Pick a world</button><button type="button" class="btn primary" data-act="next" hidden></button>
+      <button type="button" class="btn" data-act="newglass">New glass</button><button type="button" class="btn" data-act="sameglass">Same glass</button><button type="button" class="btn" data-act="menu">Menu</button></div>
     </div>
   </section>`);
   const settings = el(`<section id="s-settings" class="screen" role="dialog" aria-label="Settings">
@@ -157,6 +174,30 @@ export function createUI(ctx) {
       rows.set(d.key, { row, input: $('input', row), out: $('output', row), group: groups.get(d.group), d });
     }
   }
+  // World twists: this level's own numbers. Tweaks of that group in config.js are sliders like all others; the rest is a read-only list
+  const TWISTS = 'World twists', twistRows = [];
+  {
+    const flat = (o, path = []) => Object.entries(o || {}).flatMap(([k, v]) => (v && typeof v === 'object' ? flat(v, [...path, k]) : [[...path, k]]));
+    const dig = (o, path) => path.reduce((v, k) => (v == null ? v : v[k]), o);
+    const base = (WORLDS[ctx.level] || WORLDS.hall).twist, paths = flat(base).filter((q) => !cfg.TWEAKS.some((d) => d.key === q.at(-1)));
+    let g = [...root.querySelectorAll('#tweaks .group')].find((x) => $('span', x).textContent === TWISTS);
+    if (!g) {
+      g = el('<div class="group"><button type="button" class="grouphead" data-act="group" aria-expanded="false"><span></span><em></em></button><div class="groupbody" hidden></div></div>');
+      $('span', g).textContent = TWISTS;
+      $('#tweaks', settings).append(g);
+    }
+    const body = $('.groupbody', g), words = (q) => { const t = q.map((k) => ({ n: 'count', r: 'radius (m)', pts: 'points', amp: 'swing (m)', period: 'period (s)', rate: 'turn rate', half: 'half width' })[k] || k).join(' ').replace(/([A-Z])/g, ' $1').toLowerCase(); return t[0].toUpperCase() + t.slice(1); };
+    if (!paths.length && !body.childElementCount) body.append(el('<p class="twist">Nothing special in this level.</p>'));
+    for (const q of paths) {
+      const r = el('<p class="twist"><span></span><b></b></p>');
+      $('span', r).textContent = words(q);
+      body.append(r);
+      twistRows.push(() => {   // ctx.cfg (rules maker) wins when it holds the same key, else the world record
+        const c = ctx.cfg, v = dig(c?.twist, q) ?? dig(c, q) ?? dig(base, q);
+        $('b', r).textContent = typeof v === 'number' ? String(+v.toFixed(3)) : String(v);
+      });
+    }
+  }
   const clean = (obj) => {
     const o = {};
     for (const d of cfg.TWEAKS) if (obj && Object.hasOwn(obj, d.key) && Number.isFinite(+obj[d.key])) o[d.key] = +obj[d.key];
@@ -170,6 +211,7 @@ export function createUI(ctx) {
       r.out.textContent = String(v);
       r.row.classList.toggle('changed', key in changed);
     }
+    for (const f of twistRows) f();
     for (const g of root.querySelectorAll('#tweaks .group')) {
       const n = g.querySelectorAll('.tw.changed').length;
       $('em', g).textContent = n ? n + ' changed' : '';
@@ -203,8 +245,9 @@ export function createUI(ctx) {
     const shots = session?.shots || [];
     return JSON.stringify({
       game: 'glass-archery', build: window.PGS_BUILD || 'dev', seed: ctx.stage?.seed ?? ctx.seed ?? null,
-      level: ctx.level || 'hall', view: ctx.view || 'top', unlocked: save.get('unlocked', {}),
-      best: Object.fromEntries(LEVELS.map(([id]) => [id, save.best(id)])),
+      level: ctx.level || 'hall', levelName: WORLDS[ctx.level]?.name, view: ctx.view || 'top', unlocked: save.get('unlocked', {}),
+      best: Object.fromEntries(LEVEL_IDS.map((id) => [id, save.best(id)])),
+      stars: save.get('stars', {}),
       stats: { fps: s.fps, p50: s.p50, p95: s.p95, tier: s.tier ?? ctx.tier, pr: s.pr, gpu: s.gpu, calls: s.calls, tris: s.tris,
         screen: innerWidth + 'x' + innerHeight, dpr: window.devicePixelRatio || 1 },
       session: session ? { ...session, shots: undefined } : null,
@@ -254,18 +297,27 @@ export function createUI(ctx) {
   const buzz = (p) => { if (pref.haptics && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(p); } catch (_) {} };
 
   // ---- levels and view ----
-  const level = ctx.level === 'fields' ? 'fields' : 'hall';
-  const cls = LEVELS.find(([id]) => id === level)[2];
-  for (const s of root.querySelectorAll('.school span:last-child')) s.textContent = cls;
+  const level = LEVEL_IDS.includes(ctx.level) ? ctx.level : 'hall';
+  const nextOf = (id) => LEVEL_IDS[(LEVEL_IDS.indexOf(id) + 1) % LEVEL_IDS.length];
+  const levelRow = $('.levels', menu);
+  let picked = level, nope = false;   // a tap picks a card, Play goes there: the page loads again only once
+  for (const s of root.querySelectorAll('.school span:last-child')) s.textContent = WORLDS[level].cls;
   function paintLevels() {
-    for (const b of menu.querySelectorAll('.level')) {
+    for (const b of levelRow.children) {
       const id = b.dataset.v, open = save.isOpen(id) || id === level;
       b.classList.toggle('locked', !open);
-      b.classList.toggle('live', id === level);
-      if (id === level) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
-      const n = save.best(id);
-      $('span', b).innerHTML = open ? (n ? `Best ${n}` : 'No score yet') : PADLOCK + LOCK_HINT;
+      b.classList.toggle('live', id === picked);
+      b.setAttribute('aria-pressed', String(id === picked));
+      const n = save.best(id), st = save.stars(id);
+      $('span', b).innerHTML = !open ? PADLOCK + 'Locked'
+        : n ? `Best ${n}` + (st ? `<em role="img" aria-label="${st} of 3 stars">${[1, 2, 3].map((i) => (i <= st ? MINI_STAR.replace('class=""', 'class="lit"') : MINI_STAR)).join('')}</em>` : '') : 'No score yet';
     }
+    const all = save.isOpen('fields');
+    $('.about', menu).textContent = nope ? LOCK_HINT : picked === 'hall' && !all ? `Break all ${DISC_COUNT} glass here to open nine worlds.` : about(picked);
+  }
+  function centerPicked() {
+    const b = levelRow.querySelector('.live');
+    if (b) levelRow.scrollLeft = b.offsetLeft - (levelRow.clientWidth - b.offsetWidth) / 2;
   }
   function paintView() {
     const third = ctx.view === 'third', to = third ? 'top' : 'third';
@@ -290,7 +342,6 @@ export function createUI(ctx) {
       paintEnd();
       if (current !== 'end') endAt = performance.now();
     }
-    if (name === 'menu') paintLevels();
     if (name === 'hud' || name === 'settings') paintView();
     if (name === 'settings') { paintPrefs(); paintTweaks(); paintPresets(); $('#note', settings).textContent = ''; $('#setMenu', settings).hidden = back === 'menu'; }
     if (name === 'menu') { back = 'menu'; pendingEnd = null; }
@@ -302,7 +353,8 @@ export function createUI(ctx) {
       s.inert = !on;
     }
     if (changed && name === 'settings') $('.scroll', settings).scrollTop = 0;
-    if (changed && name !== 'hud') drag(null);
+    if (changed && name !== 'hud') { drag(null); sayOff(); }
+    if (name === 'menu') { nope = false; paintLevels(); if (changed) centerPicked(); }
     if (name === 'hud') paintHud();
   }
   function hide() {
@@ -355,6 +407,22 @@ export function createUI(ctx) {
     $('.quiver', hud).setAttribute('aria-label', h.arrows + ' arrows left');
   }
 
+  // ---- the twist of this world, one line under the bar; it fades by itself and takes no touch ----
+  const say = $('.say', hud);
+  let sayDue = true, sayTimer = 0;
+  function sayOff() { clearTimeout(sayTimer); say.hidden = true; }
+  function sayOn() {
+    if (!sayDue || !WORLDS[level].say) return;
+    sayDue = false;
+    const said = save.get('said', {}), n = Number(said[level]) || 0;
+    if (n >= SAY_TIMES) return;
+    save.set('said', { ...said, [level]: n + 1 });
+    say.textContent = WORLDS[level].say;
+    say.hidden = false;
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(sayOff, SAY_MS);
+  }
+
   // ---- world-space labels ----
   function project(p) {
     const c = ctx.camera;
@@ -377,12 +445,17 @@ export function createUI(ctx) {
   }
   const inX = (x, m) => Math.max(m, Math.min(innerWidth - m, x));
   const inY = (y) => Math.max(92, Math.min(innerHeight - 30, y));
-  function pop(text, worldPos, big) {
+  let lastPop = '', lastPopAt = 0;
+  function pop(text, worldPos, big, kind) {
     if (/^\s*[x×]\s*\d/.test(String(text))) return; // the multiplier chip already says it
+    const now = performance.now(), same = String(text) + '|' + (worldPos ? worldPos.x.toFixed(1) + worldPos.z.toFixed(1) : '');
+    if (same === lastPop && now - lastPopAt < 80) return;   // play and the bus may both tell of one lantern or lid
+    lastPop = same; lastPopAt = now;
     const q = project(worldPos) || { x: innerWidth / 2, y: innerHeight * 0.4 };
     const p = el('<b class="pop"></b>');
     p.textContent = text;
     if (big) p.classList.add('big');
+    if (kind) p.classList.add(kind);
     p.style.left = inX(q.x, big ? 120 : 50) + 'px';
     p.style.top = inY(q.y) + 'px';
     pops.append(p);
@@ -401,6 +474,14 @@ export function createUI(ctx) {
       chip.classList.remove('bump'); void chip.offsetWidth; chip.classList.add('bump');
     }
     chip.style.transform = `translate(${inX(q.x + 26, 40)}px, ${inY(q.y - 34)}px)`;
+  }
+
+  const flame = $('.flame', hud);
+  let burning = false;
+  function burn(on, pos) {
+    if (on !== burning) { burning = on; flame.hidden = !on; }
+    const q = on && project(pos);
+    if (q) flame.style.transform = `translate(${inX(q.x + 26, 40) - 46}px, ${inY(q.y - 34)}px)`;   // left of the multiplier chip
   }
 
   // ---- drag line ----
@@ -425,10 +506,12 @@ export function createUI(ctx) {
     const win = !!d.win, stars = d.stars || 0, score = d.score ?? h.score;
     const lv = d.level || level;
     const best = d.best ?? Math.max(score, save.best(lv));
-    const opened = !!d.unlocked;
+    const opened = !!d.unlocked, next = nextOf(lv), goOn = win && !opened && save.isOpen(next);
     $('.unlocked', end).hidden = !opened;
-    $('[data-act=gofields]', end).hidden = !opened;
-    $('[data-act=newglass]', end).classList.toggle('primary', !opened);
+    $('[data-act=pick]', end).hidden = !opened;
+    const nb = $('[data-act=next]', end);
+    nb.hidden = !goOn; nb.dataset.v = next; nb.textContent = 'Next: ' + WORLDS[next].name;
+    $('[data-act=newglass]', end).classList.toggle('primary', !opened && !goOn);
     end.classList.toggle('opened', opened);
     const per = cfg.get('spareBonus'), spare = win ? h.arrows : 0;
     $('#endTitle', end).textContent = win ? 'Every glass broken' : 'The quiver is empty';
@@ -443,7 +526,10 @@ export function createUI(ctx) {
 
   // ---- actions ----
   // play.toAim resumes a half-played round and grows new glass when the last one is finished
-  function startPlay() { show('hud'); play()?.toAim?.(); }
+  function startPlay() {
+    if (picked !== level && ctx.goLevel) { if (ctx.goLevel(picked, 'aim') !== false) return; picked = level; }
+    show('hud'); play()?.toAim?.();
+  }
   function newRound(same, seed) {
     endData = null; pendingEnd = null;
     show('hud');
@@ -453,12 +539,15 @@ export function createUI(ctx) {
     play: startPlay,
     level: (b) => {
       const id = b.dataset.v;
-      if (id === level) return;
-      if (save.isOpen(id)) { ctx.goLevel?.(id, 'menu'); return; }
+      nope = !save.isOpen(id) && id !== level;
+      if (!nope) picked = id;
+      paintLevels();
+      if (!nope) { b.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: ctx.reduced ? 'auto' : 'smooth' }); return; }
       b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
       buzz(30);
     },
-    gofields: () => ctx.goLevel?.('fields', 'aim'),
+    pick: () => { picked = nextOf(level); acts.menu(); },
+    next: (b) => { if (ctx.goLevel?.(b.dataset.v, 'aim') === false) acts.menu(); },
     view: () => setView(ctx.view === 'third' ? 'top' : 'third'),
     setview: (b) => setView(b.dataset.v),
     how: () => show('how'),
@@ -505,12 +594,16 @@ export function createUI(ctx) {
   // ---- bus ----
   const bus = ctx.bus;
   const fromStage = () => { h.discs = (ctx.stage?.discs || []).map((d) => d.up !== false); };
-  bus?.on('stage', () => { fromStage(); h.score = 0; h.mult = 1; h.arrows = cfg.get('arrows'); follow(null, 1); paintHud(); });
-  bus?.on('release', () => { shot = true; h.arrows = Math.max(0, h.arrows - 1); drag(null); paintHud(); });
+  bus?.on('stage', () => { sayDue = true; burn(false); fromStage(); h.score = 0; h.mult = 1; h.arrows = cfg.get('arrows'); follow(null, 1); paintHud(); });
+  bus?.on('release', () => { shot = true; sayOff(); h.arrows = Math.max(0, h.arrows - 1); drag(null); paintHud(); });
   bus?.on('break', (e) => { if (h.discs[e.disc] !== undefined) h.discs[e.disc] = false; h.score += e.pts || 0; paintHud(); buzz(e.last ? [30, 40, 70] : 18); });
   bus?.on('bounce', () => buzz(7));
-  bus?.on('arrowmove', (e) => follow(e.pos, e.mult));
-  bus?.on('arrowend', () => follow(null, 1));
+  // extras of the worlds; play's own setHud follows and has the last word on the score
+  bus?.on('lantern', (e) => { h.score += e?.pts || 0; paintHud(); pop('+' + (e?.pts ?? 0), e?.pos, false, 'small'); buzz(12); });
+  bus?.on('lid', (e) => { h.score += e?.pts || 0; paintHud(); pop(e?.pts ? 'Lid +' + e.pts : 'Lid off', e?.pos, false, 'lid'); buzz([12, 30, 12]); });
+  bus?.on('fire', (e) => { burn(true, e?.pos); buzz([8, 20, 25]); });
+  bus?.on('arrowmove', (e) => { follow(e.pos, e.mult); if (burning) burn(true, e.pos); });
+  bus?.on('arrowend', () => { follow(null, 1); burn(false); });
   // hold = the tail camera: the HUD steps back; the hint teaches it in the first flights only
   const ride = $('.ridehint', hud);
   const rideOff = () => { ride.hidden = true; };
@@ -531,15 +624,16 @@ export function createUI(ctx) {
   bus?.on('view', paintView);
   bus?.on('end', (d) => {
     if (d?.unlocked) save.unlock('fields');
+    if (d?.win) save.setStars(d.level || level, d.stars);
     endData = { ...d };
     if (current === 'settings' || current === 'how') pendingEnd = endData; else show('end', endData);
   });
   bus?.on('state', ({ s }) => {
     hud.classList.toggle('flying', s === 'flight');
-    if (s !== 'flight') follow(null, 1);
+    if (s !== 'flight') { follow(null, 1); burn(false); }
     const overlay = current === 'settings' || current === 'how';
     if (s === 'menu') { if (!overlay) show('menu'); }
-    else if (IN_GAME.has(s)) { if (current === 'load' || current === 'menu' || current === 'end' || current === 'none') show('hud'); }
+    else if (IN_GAME.has(s)) { if (current === 'load' || current === 'menu' || current === 'end' || current === 'none') show('hud'); if (s === 'aim' && current === 'hud') sayOn(); }
     else if (s === 'end') { if (!overlay) show('end'); }
   });
 

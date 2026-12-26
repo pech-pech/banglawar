@@ -1,8 +1,9 @@
 // Glass Archery audio (maker A). All WebAudio synth, no assets. Samples are synthesised once at boot
 // into AudioBuffers, so playing a sound is one source + gain + pan (cheap on a phone).
-// The level is baked (FIELDS): glass hall or open fields. Both have the tail-camera air (bus 'hold').
+// The level is baked: glass hall, green fields (OUTDOOR), or one of the new worlds (NEW_WORLD, record WS below).
+// Every level has the tail-camera air (bus 'hold') and the same notes for break and bounce.
 // Chain: voices -> mix (+ hall or open-air reverb) -> compressor -> trim -> soft ceiling (< .87) -> volume.
-import { mulberry32, clamp, FIELDS } from './layout.js';
+import { mulberry32, clamp, OUTDOOR, NEW_WORLD, LEVEL, WORLD } from './layout.js';
 
 const MAX_VOICES = 24;
 const SR = 44100;                         // rate of the synthesised samples (the context resamples)
@@ -52,6 +53,14 @@ function noise(d, rnd, at, sec, f, q, env, mode = 'band', amp = 1) {
     d[i0 + i] += (mode === 'band' ? band : mode === 'low' ? lo : hi) * env(u, i / SR) * amp;
   }
 }
+const chirp = (d, at, sec, f0, f1, amp) => {                 // gliding whistle with a soft edge
+  const i0 = (at * SR) | 0, n = Math.min(d.length - i0, (sec * SR) | 0);
+  for (let i = 0, ph = 0; i < n; i++) {
+    const u = i / n, e = Math.sin(Math.PI * u);
+    ph += TAU * (f0 + (f1 - f0) * u) / SR;
+    d[i0 + i] += (Math.sin(ph) + 0.12 * Math.sin(2 * ph)) * e * e * amp;
+  }
+};
 const reverse = (b) => buffer(b.duration, (d) => { d.set(b.getChannelData(0)); d.reverse(); });
 
 function makeSamples(rnd) {
@@ -130,8 +139,8 @@ function makeSamples(rnd) {
     partial(d, 185, 1, 0.035); partial(d, 463, 0.5, 0.025); partial(d, 1240, 0.3, 0.018);
     noise(d, rnd, 0, 0.025, () => 2600, 0.8, (u) => (1 - u) * (1 - u), 'band', 0.7);
   });
-  // ambience
-  S.drip = buffer(0.25, (d) => {
+  // ambience (the new worlds bring their own)
+  if (!NEW_WORLD) S.drip = buffer(0.25, (d) => {
     let ph = 0;
     for (let i = 0; i < d.length; i++) {
       const t = i / SR;
@@ -139,26 +148,27 @@ function makeSamples(rnd) {
       d[i] = Math.sin(ph) * Math.min(1, t / 0.002) * Math.exp(-t / 0.035);
     }
   });
-  S.flicker = buffer(0.35, (d) => {
+  if (!NEW_WORLD) S.flicker = buffer(0.35, (d) => {
     for (let k = 0; k < 7; k++) noise(d, rnd, R(0, 0.3), R(0.004, 0.02), () => R(500, 1400), 1.2, (u) => Math.sin(Math.PI * u), 'band', R(0.3, 1));
   });
   S.flutter = buffer(0.8, (d) => noise(d, rnd, 0, 0.8, () => 750, 1.1,
     (u, t) => Math.sin(Math.PI * u) * Math.pow(0.5 + 0.5 * Math.sin(TAU * 27 * t), 3), 'band'));
-  S.rustle = buffer(0.9, (d) => {
+  if (!NEW_WORLD) S.rustle = buffer(0.9, (d) => {
     for (let k = 0; k < 40; k++) {
       const at = R(0, 0.82), w = Math.sin(Math.PI * at / 0.9);
       noise(d, rnd, at, R(0.01, 0.06), () => R(2500, 6000), 0.7, (u) => Math.sin(Math.PI * u), 'band', w * R(0.2, 0.8));
     }
   });
-  S.pages = buffer(0.6, (d) => {
+  if (!NEW_WORLD) S.pages = buffer(0.6, (d) => {
     for (let k = 0; k < 6; k++) noise(d, rnd, k * 0.08 + R(0, 0.02), 0.06, (u) => 1800 + 2500 * u, 0.8, (u) => Math.pow(Math.sin(Math.PI * u), 2), 'band', 1 - k * 0.11);
   });
-  S.air = buffer(3, (d) => noise(d, rnd, 0, 3, () => 900, 0.6, () => 1, 'low'));
+  if (!NEW_WORLD) S.air = buffer(3, (d) => noise(d, rnd, 0, 3, () => 900, 0.6, () => 1, 'low'));
   // tail camera / flight air: flat noise for a loop (no fade, so no blip at the seam)
   S.hiss = new AudioBuffer({ length: 2 * SR, sampleRate: SR, numberOfChannels: 1 });
   const h = S.hiss.getChannelData(0);
   for (let i = 0; i < h.length; i++) h[i] = rnd() * 2 - 1;
-  if (FIELDS) fieldSamples(S, rnd, R);
+  if (NEW_WORLD) worldSamples(S, rnd, R);
+  else if (OUTDOOR) fieldSamples(S, rnd, R);
   return S;
 }
 
@@ -175,14 +185,6 @@ function fieldSamples(S, rnd, R) {
     noise(d, rnd, 0, 0.018, () => 3100, 1.1, (u) => (1 - u) * (1 - u), 'band', 1.2);
     partial(d, 820, 0.5, 0.008); partial(d, 2150, 0.3, 0.005); partial(d, 240, 0.4, 0.012);
   });
-  const chirp = (d, at, sec, f0, f1, amp) => {                 // gliding whistle with a soft edge
-    const i0 = (at * SR) | 0, n = Math.min(d.length - i0, (sec * SR) | 0);
-    for (let i = 0, ph = 0; i < n; i++) {
-      const u = i / n, e = Math.sin(Math.PI * u);
-      ph += TAU * (f0 + (f1 - f0) * u) / SR;
-      d[i0 + i] += (Math.sin(ph) + 0.12 * Math.sin(2 * ph)) * e * e * amp;
-    }
-  };
   S.birds = [
     buffer(1.6, (d) => {                                       // lark: a fast rolling trill
       for (let k = 0, t = 0; k < 16; k++, t += R(0.07, 0.1)) { const f = R(3200, 4600); chirp(d, t, R(0.04, 0.065), f, f * R(0.8, 1.3), R(0.5, 1)); }
@@ -198,6 +200,256 @@ function fieldSamples(S, rnd, R) {
            * (0.85 + 0.15 * Math.sin(TAU * 27 * t)) * e * e * e;
     }
   });
+}
+
+// ---------------------------------------------------------------- the eight new worlds (slice 3)
+// One record per world, only the one of this page is ever built. All of it is data for the shared player below:
+// ir      room echo {len, pre, tau, on (soft start), dark (0 bright..1 closed), slaps [[s, gain]], e energy}, wet = its return level
+// loops   the steady bed {buf, type, f, q, g, wide, gustG, gustF, lfo}; level = g + gustG * gust, colour = f + gustF * gust
+// tones   slow warm sines [hz, level, breath hz] (moon only)
+// spots   sounds now and then {s sample set, at first, every [a, b], g, rate, rev, lp, pan, twice (chance to answer), notes}
+// hits    arrow on a surface, by block kind, wall = the yard edge; g gain
+// settle  shards landing {s, g, rate, lp, share (rest is the thin glass tinkle), tink its level}, hush = the long one after a break
+const WORLD_SOUND = {
+  lake: { ir: { len: 2.4, pre: 0.05, tau: 0.42, on: 0.05, dark: 0.35, slaps: [[0.19, 0.16], [0.33, -0.1], [0.52, 0.06]], e: 0.6 }, wet: 0.6,
+    gust: { len: [4, 8], gap: [2, 7] },
+    loops: [{ buf: 'wind', type: 'bandpass', f: 1250, q: 1.1, g: 0.034, gustG: 0.055, gustF: 700, lfo: 0.07 }],
+    spots: [{ s: 'groan', at: 2.5, every: [7, 15], g: [0.05, 0.1], rate: [0.75, 1.25], rev: 1.5, lp: 900 },
+      { s: 'pew', at: 6, every: [9, 21], g: [0.012, 0.026], rate: [0.75, 1.2], rev: 2, lp: 3200, twice: 0.35 }],
+    hits: { wall: 'ice', box: 'ice', g: 0.15 }, settle: { s: 'snow', g: 0.075, rate: [0.8, 1.3], share: 0.75, tink: 0.45 }, hush: 0.09 },
+  clouds: { ir: { len: 1.5, pre: 0.04, tau: 0.26, on: 0.12, dark: 0.6, slaps: [], e: 0.4 }, wet: 0.55,
+    gust: { len: [4, 9], gap: [1, 5] },
+    loops: [{ buf: 'wind', type: 'bandpass', f: 720, q: 0.6, g: 0.056, gustG: 0.07, gustF: 480, lfo: 0.06 }],
+    spots: [{ s: 'rope', at: 1.8, every: [4, 9], g: [0.025, 0.05], rate: [0.8, 1.2], rev: 0.5, lp: 2600 },
+      { s: 'farbell', at: 4, every: [8, 17], g: [0.016, 0.028], rate: [1, 1], rev: 2, lp: 2000, twice: 0.5, notes: [-12, -5, 0, -8] }],
+    hits: { wall: 'pier', box: 'pier', g: 0.24 }, settle: { s: 'puff', g: 0.05, rate: [0.8, 1.3], share: 0.6, tink: 0.45 }, hush: 0.05 },
+  desert: { ir: { len: 0.8, pre: 0.03, tau: 0.12, on: 0.01, dark: 0.3, slaps: [[0.067, 0.2], [0.118, -0.13], [0.19, 0.07]], e: 0.4 }, wet: 0.55,
+    gust: { len: [3, 7], gap: [1, 5] },
+    loops: [{ buf: 'wind', type: 'lowpass', f: 380, q: 0.5, g: 0.085, gustG: 0.14, gustF: 420, lfo: 0.08 },
+      { buf: 'wind', type: 'bandpass', f: 4600, q: 0.7, g: 0.007, gustG: 0.05, gustF: 1300, rate: 1.4 }],
+    spots: [{ s: 'sand', at: 3, every: [5, 11], g: [0.018, 0.034], rate: [0.7, 1.1], rev: 0.2, lp: 7000 }],
+    hits: { wall: 'sandstone', box: 'sandstone', mirror: 'bronze', g: 0.2 }, settle: { s: 'grit', g: 0.065, rate: [0.8, 1.4], share: 0.65, tink: 0.45 }, hush: 0.05 },
+  river: { ir: { len: 1.0, pre: 0.02, tau: 0.17, on: 0.02, dark: 0.55, slaps: [[0.05, 0.13], [0.12, 0.07]], e: 0.45 }, wet: 0.55,
+    loops: [{ buf: 'water', type: 'lowpass', f: 2600, q: 0.5, g: 0.075, wide: 0.6, lfo: 0.09 },
+      { buf: 'crickets', type: 'highpass', f: 2500, q: 0.5, g: 0.022, lfo: 0.043 }],
+    spots: [{ s: 'moor', at: 2, every: [3.5, 9], g: [0.03, 0.06], rate: [0.8, 1.25], rev: 0.8, lp: 1800, twice: 0.5, gap: [0.25, 0.6] }],
+    hits: { wall: 'plank', box: 'plank', g: 0.22 }, settle: { s: 'plip', g: 0.06, rate: [0.7, 1.5], share: 0.85, tink: 0.4 }, hush: 0.06 },
+  autumn: { ir: { len: 1.2, pre: 0.015, tau: 0.2, on: 0.03, dark: 0.65, slaps: [[0.031, 0.14], [0.054, -0.12], [0.083, 0.1], [0.127, -0.08], [0.171, 0.06]], e: 0.4 }, wet: 0.55,
+    gust: { len: [3, 7], gap: [1, 4] },
+    loops: [{ buf: 'wind', type: 'lowpass', f: 520, q: 0.5, g: 0.05, gustG: 0.12, gustF: 750, lfo: 0.07 },
+      { buf: 'leaves', type: 'highpass', f: 900, q: 0.5, g: 0.024, gustG: 0.09, gustF: 0, wide: 0.7 }],
+    spots: [{ s: 'bird', at: 3, every: [6, 15], g: [0.01, 0.02], rate: [0.92, 1.06], rev: 1.6, lp: 4200, twice: 0.35 },
+      { s: 'leaf', at: 1.5, every: [2, 6], g: [0.015, 0.03], rate: [0.8, 1.3], rev: 0.3 }],
+    hits: { wall: 'mossrock', box: 'mossrock', round: 'bark', g: 0.24 }, settle: { s: 'leaf', g: 0.06, rate: [0.9, 1.5], share: 0.7, tink: 0.4 }, hush: 0.06 },
+  forge: { ir: { len: 2.2, pre: 0.025, tau: 0.38, on: 0.03, dark: 0.75, slaps: [[0.041, 0.18], [0.077, -0.14], [0.13, 0.1]], e: 0.75 }, wet: 0.65,
+    loops: [{ buf: 'rumble', type: 'lowpass', f: 420, q: 0.5, g: 0.07, lfo: 0.09 },
+      { buf: 'bubbling', type: 'lowpass', f: 1500, q: 0.5, g: 0.045, wide: 0.5, lfo: 0.13 }],
+    spots: [{ s: 'hammer', at: 3, every: [7, 14], g: [0.022, 0.034], rate: [0.97, 1.03], rev: 2, lp: 1700, twice: 0.75, gap: [0.72, 0.78] },
+      { s: 'blob', at: 1.2, every: [1.5, 5], g: [0.02, 0.045], rate: [0.7, 1.3], rev: 0.7 }],
+    hits: { wall: 'iron', box: 'iron', g: 0.17 }, settle: { s: 'cinder', g: 0.05, rate: [0.8, 1.3], share: 0.45, tink: 0.5 }, hush: 0.05 },
+  moon: { ir: { len: 2.8, pre: 0.03, tau: 0.6, on: 0.25, dark: 0.55, slaps: [], e: 0.8 }, wet: 0.7,
+    loops: [{ buf: 'wind', type: 'lowpass', f: 300, q: 0.5, g: 0.008, lfo: 0.05 }],
+    tones: [[D4 / 2, 0.0062, 0.041], [D4 * semi(7) / 2, 0.0046, 0.029], [D4 * semi(2), 0.0028, 0.053], [D4 * semi(6), 0.0014, 0.023]],
+    spots: [],
+    hits: { wall: 'moonstone', box: 'moonstone', g: 0.2 }, settle: { s: 'silver', g: 0.028, rate: [1, 1], share: 0.6, tink: 0.4, notes: true }, hush: 0.02 },
+  storm: { ir: { len: 0.9, pre: 0.02, tau: 0.15, on: 0.01, dark: 0.45, slaps: [[0.028, 0.16], [0.061, -0.1]], e: 0.4 }, wet: 0.5,
+    gust: { len: [3, 6], gap: [0.5, 3] },
+    loops: [{ buf: 'rain', type: 'highpass', f: 700, q: 0.5, g: 0.085, gustG: 0.04, gustF: 0, wide: 0.75 },
+      { buf: 'wind', type: 'bandpass', f: 420, q: 0.8, g: 0.05, gustG: 0.1, gustF: 330, lfo: 0.09 }],
+    spots: [{ s: 'wave', at: 0.8, every: [4, 7.5], g: [0.06, 0.12], rate: [0.8, 1.15], rev: 0.5, lp: 3500 },
+      { s: 'thunder', at: 7, every: [14, 32], g: [0.09, 0.16], rate: [0.8, 1.15], rev: 1, lp: 700 }],
+    hits: { wall: 'wetstone', box: 'wetstone', g: 0.22 }, settle: { s: 'plip', g: 0.05, rate: [0.9, 1.7], share: 0.5, tink: 0.5 }, hush: 0.05 },
+};
+const WS = NEW_WORLD ? WORLD_SOUND[LEVEL] ?? WORLD_SOUND.clouds : null;
+
+// a loop without a seam: what would come after the end is blended into the start
+function loopBuffer(sec, fill, mix = 0.3) {
+  const n = (sec * SR) | 0, m = (mix * SR) | 0, t = new Float32Array(n + m);
+  fill(t);
+  for (let i = 0; i < m; i++) { const a = i / m * Math.PI / 2; t[i] = t[i] * Math.sin(a) + t[n + i] * Math.cos(a); }
+  const b = new AudioBuffer({ length: n, sampleRate: SR, numberOfChannels: 1 }), d = b.getChannelData(0);
+  let peak = 1e-9;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(t[i]));
+  for (let i = 0; i < n; i++) d[i] = t[i] / peak;
+  return b;
+}
+// one gliding tone; f and env are functions of 0..1
+function glide(d, at, sec, f, env, amp = 1) {
+  const i0 = (at * SR) | 0, n = Math.min(d.length - i0, (sec * SR) | 0);
+  for (let i = 0, ph = 0; i < n; i++) { const u = i / n; ph += TAU * f(u) / SR; d[i0 + i] += Math.sin(ph) * env(u) * amp; }
+}
+const bell2 = (u) => Math.pow(Math.sin(Math.PI * u), 2), hump = (u) => Math.sin(Math.PI * u), fall = (u) => (1 - u) * (1 - u);
+
+function worldSamples(S, rnd, R) {
+  const many = (n, sec, fill) => Array.from({ length: n }, (_, i) => buffer(sec, (d) => fill(d, i)));
+  // an arrow tip on something: modes [hz, level, decay s], and the contact noise {f, sec, level}
+  const hit = (sec, modes, f, len, amp) => buffer(sec, (d) => {
+    for (const [hz, a, tau] of modes) partial(d, hz, a, tau, 0, 0.0008);
+    noise(d, rnd, 0, len, () => f, 0.9, fall, 'band', amp);
+  });
+  const puff = (n, sec, f, q = 0.6) => many(n, sec, (d) => noise(d, rnd, 0, sec, (u) => R(0.97, 1.03) * f * (1.2 - 0.6 * u), q, (u) => Math.min(1, u / 0.08) * fall(u), 'band'));
+  const grains = (d, n, sec, lo, hi, w0, w1, w = () => 1) => {
+    for (let k = 0; k < n; k++) { const at = R(0, sec), f = R(lo, hi); noise(d, rnd, at, R(w0, w1), () => f, 1, hump, 'band', w(at / sec) * R(0.2, 1)); }
+  };
+  const drop = (d, at, f, amp, tau = 0.03) => glide(d, at, tau * 6, (u) => f * (1 + 0.9 * Math.min(1, u * 4)), (u) => Math.min(1, u * 60) * Math.exp(-u * 6) * (1 - u), amp);
+  if (WS.loops.some((l) => l.buf === 'wind')) S.wind = loopBuffer(5, (d) => { for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1; });
+
+  ({
+    lake() {
+      S.groan = many(1, 4.2, (d) => {                             // the ice sheet shifting far out: slow bent low tones
+        const f0 = 86;                                          // one sample, the pitch differs each time
+        for (const [m, a] of [[1, 1], [2.02, 0.7], [3.1, 0.4], [4.7, 0.2]]) {
+          glide(d, 0, 4.2, (u) => f0 * m * (1 - 0.32 * u + 0.05 * Math.sin(9 * u + m) + 0.02 * Math.sin(41 * u)), (u) => bell2(Math.pow(u, 0.6)) * (0.7 + 0.3 * Math.sin(u * 60 + m)), a);
+        }
+        noise(d, rnd, 0, 4.2, (u) => 260 - 120 * u, 3, (u) => bell2(Math.pow(u, 0.5)), 'band', 0.5);
+      });
+      S.pew = many(2, 0.9, (d) => {                             // a crack running through the sheet: highs come first
+        const top = R(2200, 3000);
+        glide(d, 0, 0.85, (u) => 170 + top * Math.exp(-u * 9), (u) => Math.min(1, u * 90) * Math.exp(-u * 5) * (1 - u), 1);
+        glide(d, 0.012, 0.8, (u) => 260 + 1.6 * top * Math.exp(-u * 13), (u) => Math.min(1, u * 90) * Math.exp(-u * 8) * (1 - u), 0.4);
+      });
+      S.ice = hit(0.9, [[D4 * 4, 0.7, 0.16], [D4 * 6.02, 0.55, 0.12], [D4 * 9.1, 0.4, 0.08], [D4 * 13.4, 0.25, 0.04], [310, 0.5, 0.02]], 5200, 0.014, 0.8);
+      S.snow = many(3, 0.32, (d) => { noise(d, rnd, 0, 0.32, () => 3800, 0.5, (u) => Math.min(1, u / 0.12) * fall(u), 'band', 0.8); grains(d, 14, 0.24, 2500, 7000, 0.004, 0.014, (u) => 1 - u); });
+      S.hush = buffer(2, (d) => { noise(d, rnd, 0, 2, (u) => 5200 - 3000 * u, 0.5, (u) => Math.min(1, u / 0.1) * fall(u), 'band'); grains(d, 120, 1.7, 3000, 8000, 0.004, 0.02, fall); });
+    },
+    clouds() {
+      S.rope = many(3, 1.3, (d) => {                            // a mooring line taking the load
+        const f = R(260, 380);
+        for (let t = 0.02, k = R(0.05, 0.07); t < 1.15; t += k * R(0.85, 1.15)) {
+          const a = hump(t / 1.2) * R(0.5, 1);
+          partial(d, f * (1 + 0.3 * t), a, 0.012, t, 0.001); partial(d, f * 2.7, a * 0.4, 0.006, t, 0.001);
+          k = 0.022 + 0.05 * Math.abs(t - 0.6);
+        }
+      });
+      S.farbell = [buffer(3.6, (d) => {
+        for (const [m, a, tau] of [[0.5, 0.3, 1], [1, 1, 0.9], [1.002, 0.5, 0.9], [2, 0.4, 0.5], [2.99, 0.18, 0.3], [4.1, 0.1, 0.16]]) partial(d, D4 * 2 * m, a, tau, 0, 0.006);
+      })];
+      S.pier = hit(0.45, [[147, 1, 0.055], [331, 0.7, 0.035], [612, 0.4, 0.022], [1130, 0.2, 0.012]], 1700, 0.02, 0.7);
+      S.puff = puff(3, 0.4, 1100);
+      S.hush = puff(1, 1.4, 1500)[0];
+    },
+    desert() {
+      S.sand = many(2, 2.2, (d) => { grains(d, 220, 2.1, 4200, 9000, 0.003, 0.016, bell2); noise(d, rnd, 0, 2.2, () => 6200, 0.6, bell2, 'band', 0.3); });
+      S.bronze = buffer(2, (d) => {                             // a struck mirror: a small bright gong, tuned to the bell
+        for (const [m, a, tau] of [[1, 0.8, 0.4], [1.006, 0.5, 0.42], [1.5, 0.5, 0.3], [2.52, 0.4, 0.22], [3.74, 0.35, 0.14], [5.1, 0.25, 0.08], [7.3, 0.15, 0.04]]) partial(d, D4 * m, a, tau, 0, 0.0012);
+        noise(d, rnd, 0, 0.012, () => 3600, 1, fall, 'band', 0.5);
+      });
+      S.sandstone = hit(0.16, [[210, 0.6, 0.016], [540, 0.4, 0.01], [1300, 0.2, 0.006]], 1900, 0.03, 1);
+      S.grit = many(3, 0.26, (d) => { noise(d, rnd, 0, 0.2, () => 2600, 0.6, (u) => Math.min(1, u / 0.06) * fall(u), 'band', 0.8); grains(d, 16, 0.2, 3000, 7000, 0.003, 0.01, (u) => 1 - u); });
+      S.hush = buffer(1.4, (d) => { grains(d, 130, 1.3, 3000, 8000, 0.003, 0.014, fall); noise(d, rnd, 0, 1.4, () => 3600, 0.6, (u) => Math.min(1, u / 0.08) * fall(u), 'band', 0.3); });
+    },
+    river() {
+      S.water = loopBuffer(6, (d) => {
+        noise(d, rnd, 0, 7, (u) => 520 + 130 * Math.sin(u * 40) + 90 * Math.sin(u * 97), 0.7, (u) => 0.75 + 0.25 * Math.sin(u * 61), 'band', 0.8);
+        for (let k = 0; k < 170; k++) drop(d, R(0, 6.2), R(380, 1300), R(0.05, 0.28), R(0.012, 0.035));
+      });
+      S.crickets = loopBuffer(7, (d) => {                       // two singers, each with its own beat
+        for (const [f, beat, amp, t0] of [[4180, 0.62, 1, 0.4], [4720, 0.83, 0.5, 0.7]]) {
+          for (let t = t0; t < 6.6; t += beat * R(0.92, 1.1)) {
+            if (rnd() < 0.22) continue;
+            for (let p = 0; p < 4; p++) glide(d, t + p * 0.034, 0.022, () => f, bell2, amp * (0.7 + 0.1 * p));
+          }
+        }
+      });
+      S.moor = many(3, 0.3, (d) => { const f = R(180, 260); partial(d, f, 1, 0.04, 0, 0.003); partial(d, f * 2.3, 0.4, 0.022, 0, 0.002); partial(d, f * 4.1, 0.12, 0.01); });
+      S.plank = hit(0.35, [[236, 1, 0.04], [548, 0.7, 0.028], [1190, 0.4, 0.016], [2100, 0.15, 0.008]], 2300, 0.014, 0.6);
+      S.plip = many(3, 0.3, (d) => { drop(d, 0, R(650, 900), 1, 0.028); if (rnd() < 0.7) drop(d, R(0.05, 0.09), R(1000, 1500), 0.4, 0.018); });
+      S.hush = buffer(1.5, (d) => { noise(d, rnd, 0, 0.7, (u) => 2600 - 1600 * u, 0.6, (u) => Math.min(1, u / 0.06) * fall(u), 'band', 0.8); for (let k = 0; k < 26; k++) { const t = 1.25 * Math.pow(rnd(), 1.4); drop(d, t, R(500, 1500), 0.7 - 0.45 * t, R(0.012, 0.03)); } });
+      S.pop = buffer(0.25, (d) => { noise(d, rnd, 0, 0.2, (u) => 900 - 500 * u, 0.8, (u) => Math.min(1, u / 0.05) * fall(u), 'band'); partial(d, 180, 0.5, 0.025, 0, 0.002); });
+    },
+    autumn() {
+      S.leaves = loopBuffer(6, (d) => { grains(d, 900, 6.25, 2200, 6500, 0.006, 0.04); noise(d, rnd, 0, 7, () => 3400, 0.6, () => 1, 'band', 0.12); });
+      S.leaf = many(3, 0.5, (d) => grains(d, 24, 0.44, 1800, 5200, 0.005, 0.035, hump));
+      S.bird = [
+        buffer(1.3, (d) => { chirp(d, 0, 0.36, 2650, 2560, 1); chirp(d, 0.5, 0.5, 2130, 2050, 0.8); }),
+        buffer(0.9, (d) => { for (let k = 0; k < 4; k++) chirp(d, k * 0.19, 0.08, 3500 - 180 * k, 2700 - 120 * k, 1 - 0.15 * k); }),
+      ];
+      S.bark = hit(0.3, [[168, 1, 0.034], [372, 0.55, 0.02], [790, 0.25, 0.011]], 1250, 0.035, 1);
+      S.mossrock = hit(0.16, [[230, 0.5, 0.014], [760, 0.3, 0.007]], 2100, 0.02, 1);
+      S.hush = buffer(1.5, (d) => grains(d, 90, 1.4, 1800, 6000, 0.006, 0.04, fall));
+    },
+    forge() {
+      S.rumble = loopBuffer(6, (d) => {
+        noise(d, rnd, 0, 7, (u) => 110 + 30 * Math.sin(u * 23), 0.9, (u) => 0.8 + 0.2 * Math.sin(u * 37), 'low');
+        noise(d, rnd, 0, 7, () => 260, 1.2, (u) => 0.5 + 0.5 * Math.sin(u * 53), 'band', 0.35);
+      });
+      const blob = (d, at, f, amp) => { glide(d, at, 0.16, (u) => f * (1 + 1.1 * u), (u) => Math.min(1, u * 12) * fall(u), amp); noise(d, rnd, at + 0.09, 0.05, () => f * 4, 1, fall, 'band', amp * 0.3); };
+      S.bubbling = loopBuffer(6, (d) => { for (let k = 0; k < 90; k++) blob(d, R(0, 6.1), R(110, 330), R(0.15, 0.8)); });
+      S.blob = many(3, 0.5, (d) => { blob(d, 0, R(90, 150), 1); if (rnd() < 0.7) blob(d, R(0.12, 0.25), R(160, 260), 0.5); });
+      S.hammer = [buffer(1.6, (d) => { for (const [m, a, tau] of [[1, 1, 0.3], [1.5, 0.5, 0.22], [2.76, 0.6, 0.2], [4.1, 0.3, 0.1], [5.4, 0.25, 0.07]]) partial(d, D4 * 2 * m, a, tau); noise(d, rnd, 0, 0.03, () => 1800, 0.8, fall, 'band', 1); })];
+      S.iron = hit(0.9, [[D4 * 1.5, 0.6, 0.11], [D4 * 2, 0.6, 0.15], [D4 * 4.03, 0.5, 0.13], [D4 * 6.7, 0.35, 0.07], [D4 * 10.2, 0.2, 0.035]], 3000, 0.012, 0.9);
+      S.cinder = many(3, 0.35, (d) => { noise(d, rnd, 0, 0.35, () => 5200, 0.6, (u) => Math.min(1, u / 0.04) * fall(u), 'high', 0.35); partial(d, R(600, 900), 0.8, 0.012); partial(d, R(1500, 2300), 0.4, 0.007); });
+      S.hush = buffer(1.6, (d) => { noise(d, rnd, 0, 1.6, () => 4200, 0.5, (u) => Math.min(1, u / 0.05) * fall(u), 'band', 0.4); grains(d, 60, 1.4, 1200, 5000, 0.002, 0.008, fall); });
+      S.ignite = buffer(1.2, (d) => {                           // the flame takes: a soft low thump, then a roaring breath
+        noise(d, rnd, 0, 1.2, (u) => 260 + 1500 * bell2(Math.pow(u, 0.5)), 0.7, (u) => Math.pow(hump(Math.pow(u, 0.4)), 1.5), 'band', 1);
+        noise(d, rnd, 0.02, 0.8, () => 3800, 0.7, (u) => bell2(Math.pow(u, 0.5)), 'band', 0.3);
+        glide(d, 0, 0.35, (u) => 120 - 60 * u, (u) => Math.min(1, u * 20) * fall(u), 0.7);
+      });
+      S.crackle = loopBuffer(3, (d) => {
+        noise(d, rnd, 0, 4, (u) => 420 + 160 * Math.sin(u * 90), 0.7, (u) => 0.7 + 0.3 * Math.sin(u * 137), 'band', 0.5);
+        for (let k = 0; k < 85; k++) { const f = R(1400, 6000); noise(d, rnd, R(0, 3.2), R(0.002, 0.008), () => f, 1.4, fall, 'band', R(0.3, 1.2)); }
+      }, 0.2);
+      S.lid = buffer(0.9, (d) => {                              // black lava glass giving way: low, dry, no ring
+        noise(d, rnd, 0, 0.05, () => 1100, 0.7, (u) => Math.exp(-u * 6), 'band', 1.5);
+        for (let k = 0; k < 12; k++) partial(d, 130 * Math.pow(6, rnd()), R(0.15, 0.45), R(0.015, 0.05), R(0, 0.05));
+        glide(d, 0, 0.4, (u) => 105 - 50 * u, (u) => Math.min(1, u * 40) * fall(u), 1);
+        for (let k = 0; k < 18; k++) { const t = 0.05 + 0.7 * Math.pow(rnd(), 1.5), f = R(400, 1700); noise(d, rnd, t, R(0.006, 0.025), () => f, 1.2, fall, 'band', 0.8 * (1 - t)); }
+      });
+    },
+    moon() {
+      S.moonstone = hit(0.4, [[156, 1, 0.05], [318, 0.5, 0.03], [D4 * 2, 0.15, 0.08]], 700, 0.02, 0.4);
+      S.silver = [0, 1].map(() => buffer(1.6, (d) => { partial(d, D4 * 4, 1, 0.3, 0, 0.012); partial(d, D4 * 4 * R(1.002, 1.004), 0.6, 0.32, 0, 0.012); partial(d, D4 * 8.02, 0.15, 0.12, 0, 0.006); }));
+      S.hush = buffer(2.6, (d) => noise(d, rnd, 0, 2.6, (u) => 1500 - 700 * u, 0.6, (u) => bell2(Math.pow(u, 0.5)), 'band'));
+    },
+    storm() {
+      S.rain = loopBuffer(5, (d) => {
+        noise(d, rnd, 0, 6, () => 4800, 0.4, () => 1, 'band', 0.28);
+        grains(d, 1300, 5.27, 1800, 8000, 0.002, 0.008);
+      });
+      S.wave = many(1, 5, (d) => {                              // rises, breaks on the rock, drains away
+        const e = (u) => (u < 0.34 ? Math.pow(u / 0.34, 2.2) : Math.exp(-(u - 0.34) * 5) * (1 - u) / 0.66);
+        noise(d, rnd, 0, 5, (u) => 260 + 1500 * e(u), 0.6, e, 'band');
+        noise(d, rnd, 0, 5, () => 150, 0.8, (u) => bell2(Math.pow(u, 0.7)), 'low', 0.6);
+        noise(d, rnd, 1.6, 3.2, (u) => 4600 - 1800 * u, 0.6, (u) => Math.min(1, u / 0.08) * fall(u), 'band', 0.3);
+      });
+      S.thunder = many(2, 6, (d) => {
+        for (let k = 0; k < 6; k++) { const at = k ? R(0.1, 3) : 0, f = R(70, 190); noise(d, rnd, at, R(1.5, 2.8), (u) => f * (1.5 - 0.8 * u), 0.9, (u) => Math.min(1, u / 0.12) * fall(u), 'low', (1 - at / 4) * R(0.5, 1)); }
+        noise(d, rnd, 0, 5, () => 330, 0.8, (u) => Math.min(1, u / 0.05) * Math.exp(-u * 5) * (1 - u), 'band', 0.5);
+      });
+      S.wetstone = buffer(0.4, (d) => {
+        noise(d, rnd, 0, 0.018, () => 2700, 1, fall, 'band', 1.1); partial(d, 250, 0.5, 0.014); partial(d, 880, 0.4, 0.008);
+        noise(d, rnd, 0.012, 0.22, () => 5200, 0.6, (u) => Math.min(1, u / 0.1) * fall(u), 'band', 0.35);
+        for (let k = 0; k < 4; k++) drop(d, R(0.03, 0.18), R(1100, 2200), 0.16, 0.012);
+      });
+      S.plip = many(3, 0.25, (d) => { drop(d, 0, R(900, 1300), 1, 0.02); noise(d, rnd, 0, 0.05, () => 5000, 0.8, fall, 'band', 0.4); });
+      S.hush = buffer(1.3, (d) => { noise(d, rnd, 0, 1.2, (u) => 5200 - 2500 * u, 0.6, (u) => Math.min(1, u / 0.06) * fall(u), 'band', 0.5); for (let k = 0; k < 12; k++) drop(d, R(0.05, 1), R(900, 2000), R(0.1, 0.4), 0.014); });
+    },
+  })[LEVEL]?.();
+  // paper lantern: a warm soft-edged chime, nominal D5
+  if (WORLD.twist.lanterns) S.chime = buffer(2.2, (d) => {
+    for (const [m, a, tau] of [[1, 1, 0.5], [1.003, 0.4, 0.55], [0.5, 0.25, 0.5], [2, 0.3, 0.28], [3, 0.1, 0.14], [4.02, 0.05, 0.08]]) partial(d, D4 * 2 * m, a, tau, 0, 0.007);
+  });
+}
+
+function worldImpulse(ac, rnd) {
+  const { len: sec, pre, tau, on, dark, slaps, e: energy } = WS.ir;
+  const sr = ac.sampleRate, len = (sec * sr) | 0, ir = ac.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    let lp = 0, e = 0;
+    for (let i = (pre * sr) | 0; i < len; i++) {
+      const t = i / sr, a = (1 - dark) * (0.25 + 0.75 * Math.exp(-(t - pre) / tau)) + 0.05;
+      lp += a * (rnd() * 2 - 1 - lp);
+      d[i] = lp * Math.exp(-t / tau) * Math.min(1, (t - pre) / on) * Math.min(1, (sec - t) / (sec * 0.15));
+      e += d[i] * d[i];
+    }
+    const k = energy / Math.sqrt(e);
+    for (let i = 0; i < len; i++) d[i] *= k;
+    for (const [t, g] of slaps) {                               // a far wall is no mirror: each slap is a tiny soft cluster
+      for (let j = 0; j < 4; j++) d[((t + (ch ? 0.006 : 0) + j * 0.0011 + rnd() * 0.0008) * sr) | 0] += g * [0.5, 1, 0.7, 0.3][j] * 0.6;
+    }
+  }
+  return ir;
 }
 
 // open air: a short, thin scatter off the walls, no hall tail
@@ -240,11 +492,11 @@ function impulse(ac, rnd) {
   return ir;
 }
 
-function ceilingCurve() {
+function ceilingCurve(knee = 0.68, room = 0.19) {
   const c = new Float32Array(4097);
   for (let i = 0; i < c.length; i++) {
     const x = i / 2048 - 1, a = Math.abs(x);
-    c[i] = Math.sign(x) * (a <= 0.68 ? a : 0.68 + 0.19 * Math.tanh((a - 0.68) / 0.19));
+    c[i] = Math.sign(x) * (a <= knee ? a : knee + room * Math.tanh((a - knee) / room));
   }
   return c;
 }
@@ -276,14 +528,14 @@ export function createAudio(ctx, opts = {}) {
     ac = context;
     mix = ac.createGain(); mix.gain.value = 0.85;
     send = ac.createGain(); send.gain.value = 0.3;
-    const verb = ac.createConvolver(); verb.normalize = false; verb.buffer = (FIELDS ? openImpulse : impulse)(ac, mulberry32(0x9A11));
-    const wet = ac.createGain(); wet.gain.value = FIELDS ? 0.55 : 0.8;
+    const verb = ac.createConvolver(); verb.normalize = false; verb.buffer = (NEW_WORLD ? worldImpulse : OUTDOOR ? openImpulse : impulse)(ac, mulberry32(0x9A11));
+    const wet = ac.createGain(); wet.gain.value = NEW_WORLD ? WS.wet : OUTDOOR ? 0.55 : 0.8;
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 30;
     const comp = ac.createDynamicsCompressor();
     comp.threshold.value = -12; comp.knee.value = 10; comp.ratio.value = 6;
     comp.attack.value = 0.002; comp.release.value = 0.2;
     const trim = ac.createGain(); trim.gain.value = 0.78;       // undoes the compressor's built-in make-up
-    const ceil = ac.createWaveShaper(); ceil.curve = ceilingCurve();
+    const ceil = ac.createWaveShaper(); ceil.curve = NEW_WORLD ? ceilingCurve(0.34, 0.15) : ceilingCurve();   // new worlds never pass .49
     vol = ac.createGain(); vol.gain.value = muted ? 0 : volume;
     mix.connect(hp); send.connect(verb); verb.connect(wet); wet.connect(hp);
     hp.connect(comp); comp.connect(trim); trim.connect(ceil); ceil.connect(vol); vol.connect(ac.destination);
@@ -344,7 +596,8 @@ export function createAudio(ctx, opts = {}) {
       const o = ac.createOscillator(), g = ac.createGain();
       o.frequency.value = hz; g.gain.value = depth; o.connect(g); g.connect(param); o.start();
     };
-    if (FIELDS) windBed(lfo);
+    if (NEW_WORLD) worldBed(lfo);
+    else if (OUTDOOR) windBed(lfo);
     else hallBed(lfo);
     hum = ac.createGain(); hum.gain.value = 0;
     humOsc = [1, 2.004, 3.01].map((m, i) => {
@@ -361,6 +614,36 @@ export function createAudio(ctx, opts = {}) {
     windG = ac.createGain(); windG.gain.value = 0.04 * wind();
     air.connect(windF); windF.connect(windG); windG.connect(bedBus); air.start();
     lfo(0.083, 90, windF.frequency);
+  }
+  // loops, tones and (forge) the burning arrow's crackle: fixed nodes, the gusts steer them in newWorld()
+  const layers = [];
+  let fireG = null, burning = false;
+  function worldBed(lfo) {
+    for (const l of WS.loops) {
+      const f = ac.createBiquadFilter(), g = ac.createGain(), k = l.buf === 'wind' ? wind() : 1;
+      f.type = l.type; f.frequency.value = l.f; f.Q.value = l.q; g.gain.value = l.g * k;
+      for (const side of l.wide ? [-1, 1] : [0]) {                // wide: the same loop left and right, half a turn apart
+        const src = ac.createBufferSource(); src.buffer = S[l.buf]; src.loop = true; src.playbackRate.value = (l.rate ?? 1) * (1 + 0.013 * side);
+        if (side) {
+          const p = ac.createStereoPanner(); p.pan.value = side * l.wide; src.connect(p); p.connect(f);
+        } else src.connect(f);
+        src.start(0, side > 0 ? S[l.buf].duration / 2 : 0);
+      }
+      f.connect(g); g.connect(bedBus);
+      if (l.lfo) lfo(l.lfo, l.g * 0.22 * k, g.gain);
+      layers.push({ l, f, g });
+    }
+    (WS.tones ?? []).forEach(([hz, lvl, breath], i) => {
+      const g = ac.createGain(), s = ac.createGain(); g.gain.value = lvl; s.gain.value = 0.9;
+      for (const m of [1, 1.0023]) { const o = ac.createOscillator(); o.frequency.value = hz * m * (1 + i * 0.0004); o.connect(g); o.start(); }
+      g.connect(bedBus); g.connect(s); s.connect(bedSend);
+      lfo(breath, lvl * 0.7, g.gain);
+    });
+    if (S.crackle) {
+      const src = ac.createBufferSource(); src.buffer = S.crackle; src.loop = true;
+      fireG = ac.createGain(); fireG.gain.value = 0;
+      src.connect(fireG); fireG.connect(mix); src.start();
+    }
   }
   function hallBed(lfo) {
     const air = ac.createBufferSource(); air.buffer = S.air; air.loop = true;
@@ -389,8 +672,19 @@ export function createAudio(ctx, opts = {}) {
   }
   // metres per real second, relative to the normal 12
   const pace = () => clamp(fin(ctx?.flight?.speed, 12) * fin(ctx?.scale, 1) / 12, 0.1, 3);
+  let lastV = 0, sinceBounce = 9;
   function steerAir(tc) {
     const t = ac.currentTime, v = flying ? pace() : 1;
+    if (fireG) {
+      burning = flying && !!ctx?.flight?.burn;
+      fireG.gain.setTargetAtTime(burning ? (held ? 0.13 : 0.075) : 0, t, burning ? 0.12 : 0.06);
+    }
+    if (NEW_WORLD) {                           // louder and higher with the arrow's own speed: each ice bounce is heard
+      airG.gain.setTargetAtTime(!flying ? 0 : (held ? 0.15 : 0.022) * clamp(Math.pow(v, 1.4), held ? 0.5 : 0.2, 2.2), t, tc);
+      airBp.frequency.setTargetAtTime((held ? 1100 : 850) * v, t, tc);
+      airSrc.playbackRate.setTargetAtTime(clamp(0.5 + 0.5 * v, 0.5, 1.9), t, tc);
+      return;
+    }
     airG.gain.setTargetAtTime(!flying ? 0 : held ? 0.17 * clamp(0.5 + 0.5 * v, 0.55, 1.4) : 0.016, t, tc);
     airBp.frequency.setTargetAtTime((held ? 1150 : 850) * Math.pow(v, 0.7), t, tc);
     airSrc.playbackRate.setTargetAtTime(clamp(0.6 + 0.4 * v, 0.5, 1.6), t, tc);
@@ -400,6 +694,15 @@ export function createAudio(ctx, opts = {}) {
     bedLp.frequency.setTargetAtTime(held ? 900 : OPEN_HZ, t, tc);
     bedBus.gain.setTargetAtTime(held ? 0.65 : 1, t, tc);
     bedSend.gain.setTargetAtTime(held ? 0.5 : 1, t, tc);
+  }
+  // the ice let the arrow go faster: a short rush that starts higher after every boost
+  function rush() {
+    const v = fin(ctx?.flight?.speed, 0);
+    if (lastV > 0 && v > lastV * 1.08 && sinceBounce < 0.3) {
+      const k = clamp(v / Math.max(1, fin(ctx?.tw?.('speed'), 12)), 1, 2.5);
+      play(S.whoosh, { gain: 0.07 * k, rate: 0.8 * k * k, prio: 5, rev: 0.6 });
+    }
+    lastV = v;
   }
   function hold(on) {
     if (!live()) return;
@@ -436,9 +739,15 @@ export function createAudio(ctx, opts = {}) {
 
   // ---- bounce: one bell per bounce, a lydian step (two of them past the first) up per multiplier
   const bellStep = (mult) => clamp(Math.round((clamp(fin(mult, 1), 1, 40) - 1) * 2), 0, 14);
+  function surface(e) {
+    const kind = e.kind === 'block' ? ctx?.stage?.blocks?.[e.block]?.kind ?? 'box' : 'wall';
+    return S[WS.hits[kind] ?? WS.hits.box] ?? S.tick;
+  }
   function bounce(e = {}) {
     const d = bellStep(e.mult), pan = clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7);
-    if (FIELDS) play(S.tick, { gain: e.kind === 'block' ? 0.24 : 0.19, rate: (e.kind === 'block' ? 1.15 : 1) * R(0.9, 1.1), pan, prio: 5, rev: 0.4 });
+    sinceBounce = 0;
+    if (NEW_WORLD) play(surface(e), { gain: WS.hits.g * (e.kind === 'block' ? 1.15 : 1), rate: R(0.96, 1.04), pan, prio: 5, rev: 0.6 });
+    else if (OUTDOOR) play(S.tick, { gain: e.kind === 'block' ? 0.24 : 0.19, rate: (e.kind === 'block' ? 1.15 : 1) * R(0.9, 1.1), pan, prio: 5, rev: 0.4 });
     else play(S.knock, { gain: e.kind === 'block' ? 0.2 : 0.14, rate: e.kind === 'near' ? 1.7 : e.kind === 'block' ? 1.35 : R(0.9, 1.1), pan, prio: 5, rev: 0.5 });
     if (held) doppler(pan);
     play(S.bell, { gain: 0.3, rate: semi(degree(d)), pan, prio: 7, rev: 1.1 });
@@ -469,15 +778,16 @@ export function createAudio(ctx, opts = {}) {
     play(S.burst, { gain: 0.34, rate: 0.9 + ring * 0.018 + R(-0.03, 0.03), pan, when: 0.022, prio: 8, rev: 0.7 });
     // the scoring note: higher for a better ring
     play(S.bell, { gain: 0.11, rate: semi(degree(Math.round(ring / 2) + 2)), pan, when: 0.05, prio: 6, rev: 1.2 });
-    const n = FIELDS ? (tier === 0 ? 9 : last ? 22 : 15) : tier === 0 ? 18 : last ? 46 : 32;
+    const n = OUTDOOR ? (tier === 0 ? 9 : last ? 22 : 15) : tier === 0 ? 18 : last ? 46 : 32;
     for (let i = 0; i < n; i++) {
       const u = (i + rnd()) / n, at = 0.045 + 1.5 * Math.pow(u, 1.7);
       const oct = 12 * ((rnd() * rnd() * 2.6) | 0);
       push(at, 0, semi(SHARDS[(rnd() * SHARDS.length) | 0] + oct - (rnd() < 0.2 ? 12 : 0)) * R(0.996, 1.004),
-        (FIELDS ? 0.075 : 0.125) * (1 - 0.75 * u) * R(0.45, 1), clamp(pan + R(-0.55, 0.55) * (0.3 + u), -1, 1));
+        (OUTDOOR ? 0.075 : 0.125) * (1 - 0.75 * u) * R(0.45, 1), clamp(pan + R(-0.55, 0.55) * (0.3 + u), -1, 1));
     }
     if (last) play(S.thud, { gain: 0.5, when: 0.0, prio: 9, rev: 0.35 });
-    if (FIELDS) play(S.grass[0], { gain: 0.05, rate: R(1.3, 1.7), pan, when: 0.2, prio: 1, rev: 0.2 });
+    if (NEW_WORLD) play(S.hush, { gain: WS.hush, rate: R(0.9, 1.1), pan: pan * 0.6, when: 0.22, prio: 2, rev: 0.4 });
+    else if (OUTDOOR) play(S.grass[0], { gain: 0.05, rate: R(1.3, 1.7), pan, when: 0.2, prio: 1, rev: 0.2 });
     else {
       play(S.pages, { gain: 0.05, rate: R(0.9, 1.15), pan: -pan, when: 0.18, prio: 1 });
       play(S.rustle, { gain: 0.035, rate: R(0.8, 1.1), pan: R(-0.8, 0.8), when: 0.25, prio: 1 });
@@ -489,11 +799,33 @@ export function createAudio(ctx, opts = {}) {
   function tinkle(size = 0.3, pan = 0) {
     if (!live()) return;
     const now = ac.currentTime;
-    if (now - lastTinkle < (FIELDS ? 0.075 : 0.03) && now >= lastTinkle) return;
+    if (now - lastTinkle < (OUTDOOR ? 0.075 : 0.03) && now >= lastTinkle) return;
     lastTinkle = now;
     const s = clamp(fin(size, 0.3), 0, 1);
+    if (NEW_WORLD && rnd() < WS.settle.share) {                  // the ground answers: snow, sand, leaves, water...
+      const o = WS.settle, set = S[o.s];
+      play(set[(rnd() * set.length) | 0], { gain: o.g * (0.45 + 0.55 * s), rate: (o.notes ? semi(SHARDS[(rnd() * SHARDS.length) | 0]) : R(o.rate[0], o.rate[1])) * (1.15 - 0.3 * s), pan, prio: 1, rev: 0.4 });
+      return;
+    }
     const note = SHARDS[(rnd() * SHARDS.length) | 0] + (s > 0.6 ? -12 : s > 0.3 ? 0 : 12);
-    play(S.tinkle[(rnd() * S.tinkle.length) | 0], { gain: (0.03 + 0.055 * s) * (FIELDS ? 0.55 : 1), rate: semi(note), pan: clamp(fin(pan, 0), -1, 1), prio: 1, rev: 0.6, lp: FIELDS ? 4500 : 0 });
+    play(S.tinkle[(rnd() * S.tinkle.length) | 0], { gain: (0.03 + 0.055 * s) * (NEW_WORLD ? WS.settle.tink : OUTDOOR ? 0.55 : 1), rate: semi(note), pan: clamp(fin(pan, 0), -1, 1), prio: 1, rev: 0.6, lp: OUTDOOR ? 4500 : 0 });
+  }
+
+  // ---- lantern, fire, lid
+  let lamps = 0;                                                // lanterns lit this round: each one a step up the scale
+  function lantern(e = {}) {
+    const n = Math.min(lamps++, 14), pan = clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7);
+    const at = (k) => semi(SHARDS[k % 5] + 12 * Math.floor(k / 5));
+    if (S.pop) play(S.pop, { gain: 0.1, pan, prio: 5, rev: 0.4 });
+    play(S.chime, { gain: 0.2, rate: at(n), pan, when: 0.01, prio: 7, rev: 1.2 });
+    play(S.chime, { gain: 0.07, rate: at(n + 2), pan: -pan, when: 0.13, prio: 4, rev: 1.4 });
+  }
+  function fire(e = {}) {
+    play(S.ignite, { gain: 0.24, rate: R(0.95, 1.05), pan: clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7), prio: 7, rev: 0.6 });
+    airT = 0;                                                   // the crackle starts with the next update
+  }
+  function lid(e = {}) {
+    play(S.lid, { gain: 0.42, rate: R(0.94, 1.06), pan: clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7), prio: 8, rev: 0.6 });
   }
 
   // ---- regrow: tinkles played backwards, climbing into a chord
@@ -571,6 +903,35 @@ export function createAudio(ctx, opts = {}) {
       if (v) { v.p.pan.setValueAtTime(-side * 0.9, v.start); v.p.pan.linearRampToValueAtTime(side * 0.9, v.end); }
     }
   }
+  // ---- new worlds: one gust for all loops, and the sounds that come now and then
+  const spots = (WS?.spots ?? []).map((o) => ({ o, t: o.at }));
+  function newWorld(real) {
+    const w = wind(), gust = WS.gust;
+    gustAge += real;
+    if (gust && (tGust -= real) < 0) {
+      gustLen = R(gust.len[0], gust.len[1]); gustAge = 0; gustAmp = R(0.45, 1); tGust = gustLen + R(gust.gap[0], gust.gap[1]);
+    }
+    if (gust && (tWind -= real) < 0) {
+      tWind = 0.12;
+      const g = gustAge < gustLen ? gustAmp * Math.pow(Math.sin(Math.PI * gustAge / gustLen), 2) : 0;
+      for (const { l, f, g: out } of layers) {
+        const k = l.buf === 'wind' ? w : l.buf === 'leaves' ? Math.min(1, w) : 1;
+        out.gain.setTargetAtTime((l.g + (l.gustG ?? 0) * g) * k, ac.currentTime, 0.3);
+        if (l.gustF) f.frequency.setTargetAtTime(l.f + l.gustF * g, ac.currentTime, 0.35);
+      }
+    }
+    for (const p of spots) {
+      if ((p.t -= real) >= 0) continue;
+      const o = p.o, set = S[o.s];
+      p.t = R(o.every[0], o.every[1]);
+      const buf = set[(rnd() * set.length) | 0], pan = R(-0.85, 0.85), gain = R(o.g[0], o.g[1]), n = o.notes;
+      const rate = n ? semi(n[(rnd() * n.length) | 0]) : R(o.rate[0], o.rate[1]);
+      play(buf, { gain, rate, pan, prio: 0, rev: o.rev, lp: o.lp ?? 0, amb: true });
+      if (o.twice && rnd() < o.twice) {
+        play(buf, { gain: gain * 0.65, rate: n ? semi(n[(rnd() * n.length) | 0]) : rate, pan, when: o.gap ? R(o.gap[0], o.gap[1]) : R(1.4, 2.4), prio: 0, rev: o.rev, lp: o.lp ?? 0, amb: true });
+      }
+    }
+  }
   function hall(real) {
     if ((tDrip -= real) < 0) { tDrip = R(1.2, 4.5); play(S.drip, { gain: R(0.012, 0.035), rate: R(0.7, 1.35), pan: R(-0.9, 0.9), prio: 0, rev: 1.6, amb: true }); }
     if ((tFlick -= real) < 0) { tFlick = R(0.5, 2); play(S.flicker, { gain: R(0.008, 0.02), rate: R(0.8, 1.2), pan: R(-0.8, 0.8), prio: 0, rev: 0.3, amb: true }); }
@@ -596,11 +957,14 @@ export function createAudio(ctx, opts = {}) {
     }
     watchSwell();
     if (drawing && ctx?.state !== 'aim' && ctx?.state !== 'regrow') slack(0.05);
+    sinceBounce += real;
     if (flying) {
+      if (ctx?.flight && WS && WORLD.twist.iceSpeed) rush();
       if (!ctx?.flight) land();
       else if ((airT -= real) < 0) { airT = 0.08; steerAir(held ? 0.1 : 0.13); }
     }
-    if (FIELDS) fields(real);
+    if (NEW_WORLD) newWorld(real);
+    else if (OUTDOOR) fields(real);
     else hall(real);
   }
 
@@ -614,19 +978,21 @@ export function createAudio(ctx, opts = {}) {
     // a slower arrow leaves lower and longer; the flight air then lasts as long as the flight
     play(S.thrum, { gain: 0.2 + 0.16 * p, rate: 0.82 + 0.18 * p, prio: 7, rev: 0.5 });
     play(S.whoosh, { gain: 0.08 + 0.08 * p, rate: 0.62 + 0.26 * p, when: 0.02, prio: 6, rev: 0.7 });
-    flying = true; airT = 0;
+    flying = true; airT = 0; lastV = 0;
     if (live()) steerAir(0.08);
   });
   on('hold', (e) => hold(e?.on));
   on('bounce', bounce);
   on('break', brk);
+  if (WORLD.twist.lanterns) on('lantern', lantern);
+  if (WORLD.twist.fires) { on('fire', fire); on('lid', lid); }
   on('arrowend', (e) => {
     land();
     const pan = clamp(fin(e?.pos?.x, 0) / 7, -0.7, 0.7);
     play(S.flutter, { gain: 0.07, rate: 1.4, pan, prio: 3, rev: 1 });
     play(S.tinkleRev[0], { gain: 0.04, rate: semi(7), pan, prio: 3, rev: 1.4 });
   });
-  on('stage', () => { swellDone = false; land(); regrow(); });
+  on('stage', () => { swellDone = false; lamps = 0; land(); regrow(); });
   on('end', end);
   on('ui', () => play(S.tinkle[0], { gain: 0.05, rate: semi(12), prio: 6, rev: 0.4 }));
 
@@ -635,7 +1001,7 @@ export function createAudio(ctx, opts = {}) {
     if (offline) return Promise.resolve(true);
     if (!Ctor || document.hidden) return Promise.resolve(false);
     try {
-      if (!ac || ac.state === 'closed') { voices.length = 0; build(new Ctor({ latencyHint: 'interactive' })); }
+      if (!ac || ac.state === 'closed') { voices.length = layers.length = 0; build(new Ctor({ latencyHint: 'interactive' })); }
       if (ac.state === 'running') return Promise.resolve(true);
       return ac.resume().then(() => {
         lastAc = ac.currentTime;
@@ -664,6 +1030,6 @@ export function createAudio(ctx, opts = {}) {
     setMuted(m) { muted = !!m; level(); },
     resume,
     tinkle,
-    debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, ac, nodes, samples: S }),
+    debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, burning, lamps, ac, nodes, samples: S }),
   };
 }

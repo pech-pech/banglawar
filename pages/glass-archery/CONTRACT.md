@@ -185,3 +185,40 @@ Never move inside x -5..5, y > 1.8 (lens and arrow air); aim-view READABILITY LA
 Near rail (z = 15.5+) hidden while ctx.view === 'third' && state is aim/draw: owner listens 'view' and checks at build.
 Shots: `node /tmp/ga/shot.cjs --level hall|fields --mods all --view aim|third|third2|tail|menu|dive|far|side|top --out /tmp/ga/<you>/a.png` (header lists more flags: --cam, --js, --more, --tier; default 475x638; --mods list for fewer = much faster; omit --view to use cam.js). SLOW software GL, 3 slots shared by 14 makers: use few modules, max ~6 shots, only look at what you changed. Mock source: /tmp/ga/mock (hall-harness.js, field-src/, tail.js, tp.js).
 Return: path + max 3 lines.
+
+---
+# SLICE 3 (2026-12-26): eight new outdoor worlds. Adds to slice 2; outranks it where they differ.
+M's words: "Separately come up with new level concepts. Atleast 10 new worlds" / "Add all outdoor ones. Build out now" / "Mockups not needed." The list M read (look, then play) is binding:
+1 lake **Frozen lake.** Night, aurora above, clear ice below. Arrow slides faster after each ice-wall bounce. Glass breaks into snow.
+2 clouds **Cloud harbor.** Sky ships, white cloud floor, sunrise. Targets ride on ships that drift side to side.
+3 desert **Desert mirror ruins.** Gold dunes, hot sun, big mirrors. Mirrors turn slowly, so bounce angle changes.
+4 river **Lantern river.** Warm night, paper lanterns, wood bridges. Targets float down river. Hit lantern on way = more points.
+5 autumn **Autumn forest.** Red leaves fall, low fog, deer far away. Tree trunks are blockers. Arrow pulls leaf trail behind it.
+6 forge **Volcano forge.** Black rock, lava light, sparks. Arrow through fire = burning arrow, breaks 2 stacked glass.
+7 moon **Moon garden.** Low gravity, Earth in sky, silver flowers. Shards float up. Arrow flies longer, one more bounce.
+8 storm **Storm lighthouse.** Rain, big waves, turning light beam. Beam shows hidden targets only when it sweeps past.
+All open with the same hall win that opens the fields (admin default).
+
+## Fixed by the lead (read only)
+src/worlds.js = all data (light, sky, grade, shard, chip, dust, twist). layout.js: WORLD (record of this page's level), OUTDOOR (all but hall), FIELDS (green fields only), NEW_WORLD. main.js loads `./world/<id>.js` as module `world` for new worlds instead of field + fieldset. A colour that looks wrong in the record: the world maker says so in the report, and overrides nothing.
+Work in /home/user/bw2 (own worktree), NOT /home/user/banglawar. Shots: `node /tmp/gw/shot.cjs --level <id> --mods light,world --view aim|third|tail|far|menu --out /tmp/gw/<you>/a.png` (`--mods all` = whole game, slower). Slow software GL shared by many: max ~6 shots each.
+
+## Rules data (rules maker fills it, all others read it)
+ctx.stage gains, by WORLD.twist: `t` clock s. discs[i]: x,z = live place, x0,z0 = home, `drift` {ax,az,w,ph}?, `lid` bool (forge). blocks[i]: {x,z,w,h, kind 'box'|'round'|'mirror', cx,cz, r (round), ang rad (mirror: turn about cx,cz; w,h = size at ang 0)}. x,z,w,h of a round = its bounding box. `lanterns` [{x,z,r,lit}] , `fires` [{x,z,r}].
+Clock: t runs with dt while state is aim/draw/regrow/menu. In flight t = t at release + s / (release speed without ice boost), so holding, skipping and slow-mo slow the glass too and results never change. Mirrors stand still during a flight.
+ctx.flight gains `burn` bool. Events: 'lantern' {i,pos,pts}, 'fire' {i,pos} (arrow catches fire), 'lid' {disc,pos,dir,ring,pts} (black lid breaks, glass below still stands; a burning arrow does lid and break in one pass).
+Storm: world.discLit(i) 0..1, glass multiplies the disc's light and alpha by it; 1 in flight and regrow. Always hittable.
+
+## World file API
+`export function createWorld(ctx)` -> { update(dt), setTier(t), follow?(), runePos(wall, idx, out?), discLit?(i) }. It owns EVERYTHING you see outside bow, discs, stands and particles from fx: sky dome, ground, yard edge walls with rune plates, near rail (hidden in 3rd view aim/draw), blockers from ctx.stage on 'stage' (live kind/ang read each frame), carriers under discs when WORLD.stand is false (follow live disc x,z; disc hangs at y AH), scenery all round (also behind the player), weather. Import shared parts from src/world-kit.js (KIT maker; until it lands, use its signatures and stub locally in your scratch):
+```
+skyDome(ctx, glslBody)        sphere with ATMOS_GLSL; body gets vec3 d (dir), must write vec3 c starting as skyCol(d); returns mesh
+runePlates(ctx, {color, glow, y, inset, tilt, w, h})   22 a side + 10 far, one draw; reacts to 'bounce' (flare, stay softly lit, neighbours ripple), clears on 'stage'; returns {runePos, update, mesh}
+nearRail(ctx, mesh)           hides mesh in 3rd person aim/draw
+liquid(ctx, {color, deep, foam, wave, gloss, size, y, ice, flow})   animated water / ice / lava-like plane with fake sky + sun + uGlow + disc glow reflection (no mirror pass); returns {mesh, ripple(x,z,a), update}
+weather(ctx, {kind:'snow'|'leaf'|'ember'|'rain'|'dust'|'star'|'petal', count, box:[x,y,z], color, size, speed})   GPU points or cards, one draw, no per frame CPU; returns {mesh, setCount(k)}
+follow: grassPatch(ctx, {near, mid, colorA, colorB, height, density, inYard:true, sway})   short grass / reeds / silver stems; returns {update, setTier, follow}
+```
+and Kit, M4, V, stoneGeo, noiseTex, hAt from field-land.js. Lit materials through ctx.api.atmos.atmos(material).
+Budget per world, main pass tier 2: world <= 30 draws, <= 170k triangles, tier 0/1 half of it. castShadow only on walls, blockers, carriers.
+Look bar: as good as the green fields and the hall; strong own silhouette and own palette, everything alive; must differ at first glance. READABILITY LAW: discs brightest and clearest from the aim lens (y ~25). The yard floor |x|<5, z -6.5..15.5 is flat at y 0 (cloud floor may puff up to .25). Nothing in x +-5.5 above y 1.8; nothing tall near the aim lens ray (z 14..30, |x| < 12: max y 6).

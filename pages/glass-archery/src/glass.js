@@ -1,12 +1,17 @@
 // Stained glass discs: real lead-cut cells, crack, shatter, settle, regrow. Everything is "pieces" posed by one data texture.
 import * as THREE from 'three';
-import { FIELDS, ROOM, AH, DISC_R, DISC_TILT, SUN, YARD, WALL_H, BLOCK_H, RING_COLORS, mulberry32, noise2, clamp, smooth } from './layout.js';
+import { LEVEL, WORLD, OUTDOOR, NEW_WORLD, ROOM, AH, DISC_R, DISC_TILT, SUN, YARD, WALL_H, BLOCK_H, RING_COLORS, mulberry32, noise2, clamp, smooth } from './layout.js';
 
 const TAU = Math.PI * 2, HT = 0.0115;                         // glass half thickness (unit disc space)
-const INTACT = 0, WAIT = 1, FLY = 2, SLEEP = 3, REGROW = 4, HIDE = 5, FOLLOW = 6, SETTLE = 7;
-const GLASS = 0, LEAD = 1, RIM = 2, SLIVER = 3, CELL = 4;
-const REST = [0.30, 0.06, 0.26, 0.34, 0.24], MU = [0.34, 0.6, 0.4, 0.3, 0.34];
-const BOUNCE = FIELDS ? .4 : 1, GRIP = FIELDS ? .85 : .6, DRAG = FIELDS ? 3.6 : 2.2, BED = FIELDS ? .024 : 0;   // fields: grass swallows the shards, they lie on top of the short blades
+const INTACT = 0, WAIT = 1, FLY = 2, SLEEP = 3, REGROW = 4, HIDE = 5, FOLLOW = 6, SETTLE = 7, SINK = 8;
+const GLASS = 0, LEAD = 1, RIM = 2, SLIVER = 3, CELL = 4, LID = 5, STAND = 9;
+const REST = [0.30, 0.06, 0.26, 0.34, 0.24, 0.28], MU = [0.34, 0.6, 0.4, 0.3, 0.34, 0.4];
+const SH = NEW_WORLD ? WORLD.shard : OUTDOOR ? { bounce: .4, grip: .85, drag: 3.6, g: 1, bed: .024 } : { bounce: 1, grip: .6, drag: 2.2, g: 1, bed: 0 };   // fields: grass swallows the shards, they lie on top of the short blades
+const BOUNCE = SH.bounce, GRIP = SH.grip, DRAG = SH.drag, BED = SH.bed, GRAV = SH.g ?? 1;
+// where broken glass goes: snow = turns into flakes, float = rises and fades, water / cloud = goes under. null = lies on the ground
+const LAND = { lake: 'snow', moon: 'float', river: 'water', clouds: 'cloud' }[LEVEL] || null, SNOW = LAND === 'snow', FLOAT = LAND === 'float', UNDER = LAND === 'water' || LAND === 'cloud', SURF = LAND === 'cloud' ? .15 : .01;
+const HAS_STAND = WORLD.stand !== false, BEAM = !!WORLD.twist?.beam, LIDS = Math.min(4, WORLD.twist?.lids | 0), LID_R = .995, LID_UP = .065;
+const v3 = (c) => `vec3(${c.map((x) => (+x).toFixed(4)).join(',')})`;
 const RINGS = [1, 0.8, 0.6, 0.4, 0.3];                       // lead circles; heart cell inside the last, gold drawn to .2
 const DESIGNS = [                                            // cells per band, swirl, ring wave amplitude, waves
   { n: [16, 12, 12, 6], swirl: 0.0, amp: 0.022, wave: 12, sharp: 0 },   // wren: petals
@@ -204,10 +209,10 @@ function addBar(B, pts, sec, cc, id, tile, kind) {
   for (let i = 0; i < rows.length - 1; i++) { const a = rows[i][0], b = rows[i][3], c = rows[i + 1][3], d = rows[i + 1][0]; B.sh.push(a, b, c, a, c, d); }   // a flat ribbon throws the same shadow
   for (const [r, f] of [[rows[0], 1], [rows[rows.length - 1], 0]]) for (let k = 1; k < m - 1; k++) f ? B.i.push(r[0], r[k + 1], r[k]) : B.i.push(r[0], r[k], r[k + 1]);
 }
-function addStand(B0, id) { // local z up here is world y (posed with identity quat: x, y up, z)
+function addStand(B0, id, tile) { // local z up here is world y (posed with identity quat: x, y up, z)
   const top = AH - 0.13, prof = [[.0, .0], [.17, .0], [.175, .018], [.12, .035], [.05, .055], [.026, .1], [.017, .2], [.014, .42], [.03, .46], [.034, .485], [.016, .52], [.012, .74], [.02, .8], [.036, .84], [.02, .87], [.0, .88]].map(([r, y]) => [r, y / .88 * top]);
   const tri = [], B = { i: tri };
-  const R = 10, V = (x, y, z, a, b, c) => B0.v(x, y, z, a, b, c, 0, 0, id, 0, .5, 2);
+  const R = 10, V = (x, y, z, a, b, c) => B0.v(x, y, z, a, b, c, 0, 0, id, tile, .5, 2);
   let prev = null;
   prof.forEach(([r, y], j) => { const a = prof[Math.max(0, j - 1)], b = prof[Math.min(prof.length - 1, j + 1)], nr = b[1] - a[1], ny = a[0] - b[0], row = []; for (let i = 0; i <= R; i++) { const t = i / R * TAU, c = Math.cos(t), s = Math.sin(t); row.push(V(r * c, y, r * s, nr * c, ny, nr * s)); } if (prev) for (let i = 0; i < R; i++) B.i.push(prev[i], row[i], row[i + 1], prev[i], row[i + 1], prev[i + 1]); prev = row; });
   for (let l = 0; l < 3; l++) { // cup of three leaves, two sided
@@ -220,10 +225,11 @@ function addStand(B0, id) { // local z up here is world y (posed with identity q
 
 /* ---------- shaders ---------- */
 const POSE = /* glsl */`
-uniform highp sampler2D uPose;
+uniform highp sampler2D uPose;${BEAM ? ' uniform float uLit[4];' : ''}
 vec4 poseTex(float id, int k){ int i=int(id+.5); return texelFetch(uPose, ivec2((i%128)*3+k, i/128), 0); }
 vec3 qrot(vec4 q, vec3 v){ return v+2.*cross(q.xyz, cross(q.xyz,v)+q.w*v); }
 // a flying shard (w = .55) close to the lens (the tail camera flies through the burst) slides off the view axis and shrinks: it never fills the screen
+${LAND ? 'float poseMorph(inout vec4 d){ float m=floor(d.w*.5+.01); d.w-=m*2.; return m*.01; }' : ''}   // w = state + 2 * floor(100 * morph)
 void nearLens(inout vec4 a, float w){ if(w<.4||w>.9) return; vec3 d=a.xyz-cameraPosition; float l=length(d); if(l>1.35) return;
  vec3 f=-vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]); vec3 s=d-f*dot(d,f)-vec3(0.,.12,0.);
  a.xyz+=s/max(length(s),1e-3)*(1.-smoothstep(.45,1.35,l))*.4; a.w*=1.-.72*(1.-smoothstep(.3,1.25,l)); }
@@ -269,18 +275,24 @@ export async function createGlass(ctx) {
       const c = pts[3].slice(), p = piece({ d, kind: RIM, c, hull: hull(pts, c), h: .022 }); addBar(OB, pts, [[.022, .004], [.01, .025], [-.012, .026], [-.026, .009], [-.022, -.016], [.014, -.019]], c, p.id, d, 1);
     }
   }
-  const stands = [0, 1, 2, 3].map((d) => { const p = piece({ d, kind: 9, c: [0, 0], hull: [0, 0], h: 0 }); addStand(OB, p.id); return p; });
+  const stands = [0, 1, 2, 3].map((d) => { const p = piece({ d, kind: STAND, c: [0, 0], hull: [0, 0], h: 0 }); if (HAS_STAND) addStand(OB, p.id, d); return p; });
+  // black lids (forge): a small pool, each one is lent to a covered disc
+  const LB = new Buf(), lids = [];
+  for (let k = 0; k < LIDS; k++) {
+    const ring = []; for (let i = 0; i < 24; i++) ring.push([LID_R * Math.cos(i * TAU / 24), LID_R * Math.sin(i * TAU / 24), 0]);
+    lids.push({ d: -1, on: false, ids: shatterCell(ring, 20, rnd).map((f) => { const c = centroid(f), p = piece({ d: 0, kind: LID, c, hull: hull(f, c), h: .016 }); addGlass(LB, f, c, [c[0] * .6, c[1] * .6], p.id, k, .016, .012); return p.id; }) });
+  }
   const NP = P.length; for (const cs of cellsOf) for (const c of cs) { c.id = P.length; c.h = HT; P.push(c); }
   const N = P.length;
 
   /* state */
   const F = () => new Float32Array(N), px = F(), py = F(), pz = F(), vx = F(), vy = F(), vz = F(), qx = F(), qy = F(), qz = F(), qw = F().fill(1), wx = F(), wy = F(), wz = F();
   const mode = new Uint8Array(N), kind = new Uint8Array(N), dsc = new Uint8Array(N), rad = F(), hh = F(), cx = F(), cy = F(), scl = F().fill(1), heat = F(), glint = F(), bend = F(), bendT = F(), timer = F(), age = F(), parent = new Int32Array(N).fill(-1), layer = new Uint8Array(N), gcell = new Int32Array(N).fill(-1), HV = new Float32Array(N * 12);
-  const sx = F(), sy = F(), sz = F(), s0x = F(), s0y = F(), s0z = F(), s0w = F(), t0 = F(), t1 = F(), rnA = F(), rnB = F(), s0b = F(), crk = F();
-  for (const p of P) { const i = p.id; kind[i] = p.kind; dsc[i] = p.d; cx[i] = p.c[0]; cy[i] = p.c[1]; hh[i] = p.h; rad[i] = Math.max(.012, radOf(p.hull)); for (let k = 0; k < 12; k++) HV[i * 12 + k] = p.hull[k % p.hull.length]; rnA[i] = rnd(); rnB[i] = rnd(); if (p.kind === SLIVER || p.kind === CELL) mode[i] = HIDE; }
+  const sx = F(), sy = F(), sz = F(), s0x = F(), s0y = F(), s0z = F(), s0w = F(), t0 = F(), t1 = F(), rnA = F(), rnB = F(), s0b = F(), crk = F(), mor = F(), s0k = F(), s0m = F();
+  for (const p of P) { const i = p.id; kind[i] = p.kind; dsc[i] = p.d; cx[i] = p.c[0]; cy[i] = p.c[1]; hh[i] = p.h; rad[i] = Math.max(.012, radOf(p.hull)); for (let k = 0; k < 12; k++) HV[i * 12 + k] = p.hull[k % p.hull.length]; rnA[i] = rnd(); rnB[i] = rnd(); if (p.kind === SLIVER || p.kind === CELL || p.kind === LID) mode[i] = HIDE; }
   const rows = Math.ceil(NP / 128), data = new Float32Array(128 * 3 * rows * 4), pose = new THREE.DataTexture(data, 384, rows, THREE.RGBAFormat, THREE.FloatType);
-  const uPose = { value: pose }, uWake = { value: new THREE.Vector4() }, uHitL = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -1, 0)) }, uDesign = { value: tex.own }, uDetail = { value: detail }, uR = { value: DISC_R };
-  const G = [0, 1, 2, 3].map((i) => ({ x: 0, z: 0, state: 'up', t: 9, light: 1, bob: i * 1.7, Q: new THREE.Quaternion(), X: new THREE.Vector3(), Y: new THREE.Vector3(), N: new THREE.Vector3(), C: new THREE.Vector3(), near: 0, heatT: 0 }));
+  const uPose = { value: pose }, uWake = { value: new THREE.Vector4() }, uHitL = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -1, 0)) }, uDesign = { value: tex.own }, uDetail = { value: detail }, uR = { value: DISC_R }, uLit = { value: [1, 1, 1, 1] };
+  const G = [0, 1, 2, 3].map((i) => ({ x: 0, z: 0, state: 'up', t: 9, light: 1, bob: i * 1.7, Q: new THREE.Quaternion(), X: new THREE.Vector3(), Y: new THREE.Vector3(), N: new THREE.Vector3(), C: new THREE.Vector3(), near: 0, heatT: 0, vx: 0, vz: 0, lit: 1, lid: 0, dip: 0 }));
   let R = DISC_R, tier = ctx.tier ?? 2, regT = -1, regDur = 2.2, regK = 1, pull = 0, pullV = 0, breaks = 0, lands = 0, blocks = stage?.blocks || [];
   const NG = 96, NZ = 176, GZ = YARD.z0 - 1.5, GL = YARD.h + 4, grid = new Uint8Array(NG * NZ), cellAt = (x, z) => { const a = Math.floor((x + 7) / 14 * NG), b = Math.floor((z - GZ) / GL * NZ); return a < 0 || b < 0 || a >= NG || b >= NZ ? -1 : b * NG + a; };
   const unGrid = (i) => { if (gcell[i] >= 0) { if (grid[gcell[i]]) grid[gcell[i]]--; gcell[i] = -1; } };
@@ -288,26 +300,30 @@ export async function createGlass(ctx) {
 
   /* materials */
   const have = A?.ATMOS_GLSL || FALLBACK, decl = (type, n, arr = '') => (new RegExp('uniform[^;]*\\b' + n + '\\b').test(have) ? '' : `uniform ${type} ${n}${arr};\n`);
-  const uni = { ...(A?.atmosUniforms ? A.atmosUniforms(ctx) : {}), uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyCol: U.uSkyCol, uGndCol: U.uGndCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uPose, uWake, uHitL, uDesign, uDetail, uR };
+  const uni = { ...(A?.atmosUniforms ? A.atmosUniforms(ctx) : {}), uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyCol: U.uSkyCol, uGndCol: U.uGndCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uPose, uWake, uHitL, uDesign, uDetail, uR, uLit };
   const gmat = new THREE.ShaderMaterial({
     uniforms: uni, transparent: true, depthWrite: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`precision highp float; attribute vec4 aC; attribute vec2 aE; ${POSE}
-varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying vec4 vD; flat varying float vK,vT;
-void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2); nearLens(a,vD.w); vK=aE.y; vE=aE.x; vT=aC.z;
+varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying vec4 vD; flat varying float vK,vT;${LAND ? ' flat varying float vM; varying vec2 vP;' : ''}
+void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2);${LAND ? ' vM=poseMorph(vD); vP=vec2(0.);' : ''} nearLens(a,vD.w); vK=aE.y; vE=aE.x; vT=aC.z;
  vec3 p=position; vL=vec3(p.xy+aC.xy,p.z);
  float hide=(vK==3.&&vD.y<.5)?0.:1.;            // fracture walls stay folded until the piece is loose
  vX=qrot(q,vec3(1,0,0)); vY=qrot(q,vec3(0,1,0)); vN=qrot(q,normal);
- vW=a.xyz+qrot(q,p*a.w*hide); gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(a.w<1e-4) gl_Position=vec4(2,2,2,1); }`,
+ vW=a.xyz+qrot(q,p*a.w*hide);${SNOW ? `
+ if(vM>.01){ // a flake: faces the lens in the air, lies flat on the ice, only its soft face is left
+  float s=smoothstep(.2,.7,vM); vec3 cr=vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]);
+  vec3 nn=normalize(mix(vec3(0.,1.,0.),normalize(cameraPosition-a.xyz),smoothstep(.03,.5,a.y))), X=normalize(cr-nn*dot(cr,nn)), Y=cross(nn,X); vec2 u2=(vK==0.||vK==10.)&&vE<.5?normalize(p.xy+1e-5)*2.:vec2(0.); vP=u2; vec2 r2=u2*(.05+.035*fract(aC.w*.618));
+  vW=mix(vW,a.xyz+(X*r2.x+Y*r2.y)*a.w,s); vN=normalize(mix(vN,nn,s)+vec3(0.,1e-3,0.)); }` : ''} gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(a.w<1e-4) gl_Position=vec4(2,2,2,1); }`,
     fragmentShader: /* glsl */`precision highp float; ${have}
-${decl('float', 'uTime')}${decl('vec3', 'uSunDir')}${decl('vec3', 'uSunCol')}${decl('vec3', 'uGndCol')}${decl('sampler2D', 'uWinTex')}uniform sampler2D uDesign,uDetail; uniform vec4 uWake,uHitL[4];
+${decl('float', 'uTime')}${decl('vec3', 'uSunDir')}${decl('vec3', 'uSunCol')}${decl('vec3', 'uGndCol')}${decl('sampler2D', 'uWinTex')}${decl('vec3', 'uSkyCol')}uniform sampler2D uDesign,uDetail; uniform vec4 uWake,uHitL[4];${BEAM ? ' uniform float uLit[4];' : ''}${LAND ? ' flat varying float vM; varying vec2 vP;' : ''}
 varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying vec4 vD; flat varying float vK,vT;
 float h11(float p){ return fract(sin(p*127.1)*43758.5453); }
 // what a ray sees: the lit far wall, the dim hall, or the wet floor mirroring both
 vec3 winEnv(vec3 p, vec3 d){ float k=1.;
- if(d.y<0.){ float tf=-p.y/min(d.y,-1e-3); if(d.z>-.02||tf<(-10.5-p.z)/d.z){ p+=d*tf; d.y=-d.y; ${FIELDS ? 'return vec3(.10,.17,.05);' : 'k=.42;'} } }
- vec3 s=skyCol(d)*.55;
+ if(d.y<0.){ float tf=-p.y/min(d.y,-1e-3); if(d.z>-.02||tf<(-10.5-p.z)/d.z){ p+=d*tf; d.y=-d.y; ${NEW_WORLD ? `return ${v3(WORLD.refl)};` : OUTDOOR ? 'return vec3(.10,.17,.05);' : 'k=.42;'} } }
+ vec3 s=${NEW_WORLD && /vec3 skySoft\(/.test(have) ? 'skySoft' : 'skyCol'}(d)*.55;
  if(d.z<-.02){ vec2 h=p.xy+d.xy*((-10.5-p.z)/d.z); if(abs(h.x)<10.5&&h.y<13.&&h.y>0.){ vec4 w=texture2D(uWinTex,vec2((h.x+10.5)/21.,h.y/13.));
-  vec3 g=mix(vec3(3.4,1.55,.62),vec3(1.1,.62,1.15),smoothstep(1.,10.,h.y)); s=mix(s*.3,w.rgb*g,w.a${FIELDS ? '*step(.02,1.-min(w.r,min(w.g,w.b)))' : ''}); } }
+  vec3 g=mix(vec3(3.4,1.55,.62),vec3(1.1,.62,1.15),smoothstep(1.,10.,h.y)); s=mix(s*.3,w.rgb*g,w.a${OUTDOOR ? '*step(.02,1.-min(w.r,min(w.g,w.b)))' : ''}); } }
  s+=uSunCol*pow(max(dot(d,uSunDir),0.),220.)*1.6; return s*k; }
 void main(){
  vec2 l=vL.xy; int ti=int(vT+.5); vec2 tuv=(vec2(mod(vT,2.),floor(vT*.5+.01))+.5+l*.48)*.5;
@@ -329,7 +345,7 @@ void main(){
  float F=.045+.955*pow(1.-nv,5.);
  if(vK==1.){ F=min(1.,F+.10); c*=1.18; }
  vec3 hv=normalize(Vv+uSunDir); float sp=pow(max(dot(nf,hv),0.),420.)*26.+pow(max(dot(nf,hv),0.),70.)*.16;
- vec3 spec=er*F*${FIELDS ? 'mix(.30+T*.55,vec3(1.5),loose)' : 'mix(1.15,1.8,loose)'}+sun*sp;
+ vec3 spec=er*F*${OUTDOOR ? 'mix(.30+T*.55,vec3(1.5),loose)' : 'mix(1.15,1.8,loose)'}+sun*sp;
  // tumbling flash: when the flat face mirrors the rose window toward the lens
  float fl=pow(max(dot(r,normalize(vec3(0.,7.3,-10.5)-vW)),0.),90.); spec+=mix(vec3(1.),T,.35)*vec3(2.6,1.7,1.)*fl*loose*step(.4,vD.w)*1.5;
  spec=mix(min(spec,vec3(1.1)+T*.6),spec,loose); spec=spec/(1.+dot(spec,vec3(.05)));
@@ -348,6 +364,7 @@ void main(){
  c+=mix(T,vec3(1.),.1)*vD.z*loose*.3;
  c+=spec; float al=mix(.92,.8,loose); if(wall) al=.9; al=min(1.,al+F*.4);
  c=applyFog(c,vW,cameraPosition); c=min(c,vec3(24.)); if(!(c.r+c.g+c.b<1e4)) c=vec3(0.);
+ ${SNOW ? `if(vM>.01){ float s=smoothstep(.15,.7,vM); vec3 w=vec3(.93,.98,1.04)*(dot(uSkyCol*.75+uSunCol*.24,vec3(.3,.5,.2))+.12); w=applyFog(w,vW,cameraPosition); float sa=(vK==0.||vK==10.)?smoothstep(1.,.25,length(vP))*.88:0.; al=mix(al,sa,s); c=mix(c*mix(al,1.,.35),w*al,s); if(al<.03) discard; gl_FragColor=vec4(c,al); return; }` : ''}${UNDER ? `float up=1.-vM; if(up<.02) discard; c=mix(${LAND === 'cloud' ? 'uSkyCol*.6+uSunCol*.14' : v3(WORLD.refl)},c,up); c*=up; al*=up;` : ''}${BEAM ? 'float lit=vD.w>.9?uLit[ti]:1.; if(lit<.015) discard; c*=lit; al*=lit;' : ''}
  gl_FragColor=vec4(c*mix(al,1.,.35),al); }`,
   });
   const omat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .42, metalness: .85 });
@@ -355,14 +372,14 @@ void main(){
   const patch = (m, lit) => {
     const old = m.onBeforeCompile, key = m.customProgramCacheKey?.bind(m);
     m.onBeforeCompile = (s, r) => {
-      old?.call(m, s, r); s.uniforms.uPose = uPose;
-      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aC; attribute vec2 aE; varying vec4 vGl; varying vec3 vGp; ${POSE}`)
+      old?.call(m, s, r); s.uniforms.uPose = uPose; if (BEAM) s.uniforms.uLit = uLit;
+      s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aC; attribute vec2 aE; varying vec4 vGl; varying vec3 vGp; varying vec2 vMo; ${POSE}`)
         .replace('#include <beginnormal_vertex>', 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2); vec3 objectNormal=qrot(gq,normalize(normal-vec3(2.*gd.y*position.xy,0.)*step(aE.y,1.5)));')
-        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} ${lit ? 'nearLens(ga,gd.w); ' : ''}vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
-      if (lit) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGl; varying vec3 vGp;')
+        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} vMo=vec2(0.,1.); ${LAND ? 'vMo.x=poseMorph(gd); ' : ''}${BEAM ? 'if(gd.w>.9||aE.y>1.5) vMo.y=uLit[int(aC.z+.5)]; ' : ''}${lit ? 'nearLens(ga,gd.w); ' : BEAM ? 'if(vMo.y<.5) ga.w=0.; ' : ''}vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
+      if (lit) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGl; varying vec3 vGp; varying vec2 vMo;')
         .replace('#include <color_fragment>', `#include <color_fragment>
- float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.018,.02,.032),vec3(.03,.033,.05),gn); else diffuseColor.rgb=mix(vec3(.44,.23,.07),vec3(.62,.35,.115),gn);`)
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vGl.y<.5 ? .66 : .36+.14*gn;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vGl.y<.5 ? .25 : .9;')
+ float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.018,.02,.032),vec3(.03,.033,.05),gn); else diffuseColor.rgb=mix(vec3(.44,.23,.07),vec3(.62,.35,.115),gn);${SNOW ? ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.72,.86,.95),vMo.x*(.55+.45*gn));' : ''}${LAND === 'cloud' ? ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),vMo.x);' : ''}${BEAM ? ' if(vMo.y<.98&&fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))))>=(vMo.y-.07)/.91) discard;' : ''}`)
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(vGl.y<.5 ? .66 : .36+.14*gn, .95, vMo.x);').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = (vGl.y<.5 ? .25 : .9)*(1.-vMo.x*.9);')
         .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
  float gh=vGl.x; totalEmissiveRadiance+=vec3(2.6,.95,.22)*gh*gh+vec3(.7,.12,.02)*gh; if(vGl.y>.5) totalEmissiveRadiance+=vec3(.8,.36,.09)*max(vGl.w-.55,0.)*.8; totalEmissiveRadiance+=vec3(1.,.62,.3)*vGl.z*vGl.z*.12;`);
     };
@@ -380,12 +397,28 @@ void main(){
 void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1), d=poseTex(aC.w,2); vec3 n=qrot(q,vec3(0,0,1)); float y=max(a.y,0.);
  vec2 dir=-uSunDir.xz/uSunDir.y; vec2 c=a.xz+dir*(y+.035); float s=position.z*a.w*(1.15+y*.55); vec2 ax=normalize(dir), sd=vec2(-ax.y,ax.x);
  float face=abs(dot(n,uSunDir)); vW=vec3(c+sd*position.x*s+ax*position.y*s*(1.25+.9*face),.014).xzy; vQ=position.xy; 
- float on=step(.5,d.y)*step(.01,a.w); vC=vec4(0,0,0,on*(.25+face)/(1.+y*y*1.6)); vU=(vec2(mod(aC.z,2.),floor(aC.z*.5+.01))+.5+aC.xy*.48)*.5;
+ ${LAND ? 'float mo=poseMorph(d); ' : ''}float on=step(.5,d.y)*step(.01,a.w)${LAND ? '*max(0.,1.-mo*1.6)*step(0.,a.y)' : ''}; vC=vec4(0,0,0,on*(.25+face)/(1.+y*y*1.6)); vU=(vec2(mod(aC.z,2.),floor(aC.z*.5+.01))+.5+aC.xy*.48)*.5;
  gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(on<.5) gl_Position=vec4(2,2,2,1); }`,
     fragmentShader: /* glsl */`precision highp float; ${have} ${decl('vec3', 'uSunCol')} uniform sampler2D uDesign; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
 uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoothstep(.75,.5,r)); vec3 T=textureLod(uDesign,vU,3.).rgb; vec3 L=sunAt(vW)*uSunCol*.17+vec3(.16,.13,.15); gl_FragColor=vec4(T*L*f*vC.a*uCau*1.7,1.); }` }));
   caus.renderOrder = 4;
-  for (const m of [glass, metal, caus]) { m.frustumCulled = false; m.matrixAutoUpdate = false; scene.add(m); } glass.layers.enable(1); metal.layers.enable(1);
+  // obsidian lid: black mirror face, red heat in the fracture lines, hot walls when it is torn apart
+  const lid = LIDS ? new THREE.Mesh(LB.geo(), new THREE.ShaderMaterial({ uniforms: uni,
+    vertexShader: /* glsl */`precision highp float; attribute vec4 aC; attribute vec2 aE; ${POSE} varying vec3 vW,vN,vL; varying float vE; flat varying vec4 vD; flat varying float vK;
+void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2); nearLens(a,vD.w); vK=aE.y; vE=aE.x; vL=vec3(position.xy+aC.xy,position.z); vN=qrot(q,normal);
+ vW=a.xyz+qrot(q,position*a.w); gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(a.w<1e-4) gl_Position=vec4(2,2,2,1); }`,
+    fragmentShader: /* glsl */`precision highp float; ${have} ${decl('float', 'uTime')}${decl('vec3', 'uSunDir')}${decl('vec3', 'uSunCol')}uniform sampler2D uDetail; varying vec3 vW,vN,vL; varying float vE; flat varying vec4 vD; flat varying float vK;
+void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=texture2D(uDetail,vL.xy*.9); n=normalize(n+vec3(dt.r-.5,0.,dt.g-.5)*.5); if(dot(n,V)<0.) n=-n; float nv=max(dot(n,V),0.), loose=step(vD.w,.9), k=mod(vK,10.);
+ vec3 r=reflect(-V,n), sky=r.y>0.?skyCol(r):${v3(WORLD.refl || [0, 0, 0])}; float F=.05+.95*pow(1.-nv,5.);
+ vec3 c=vec3(.012,.010,.014)*(sunAt(vW)*uSunCol*max(dot(n,uSunDir),0.)+.6)+min(sky,vec3(1.6))*F*.8+uSunCol*pow(max(dot(n,normalize(V+uSunDir)),0.),160.)*1.1+glowAt(vW,n)*.05;
+ float beat=.78+.22*sin(uTime*2.1+vL.x*3.+vL.y*2.), crack=vK>9.5&&k<.5?exp(-vE*vE*260.)+.22*exp(-vE*9.):0.;
+ float vein=1.-smoothstep(.0,.035,abs(dt.b-.5)); crack+=vein*.10*smoothstep(.75,.1,vE)*step(k,.5);
+ float lr=length(vL.xy), iron=smoothstep(.90,.915,lr)*step(k,1.5); crack=mix(crack,0.,iron); crack+=(1.-smoothstep(.006,.016,abs(lr-.90)))*step(k,.5)*1.1; c=mix(c,vec3(.035,.028,.028)*(.5+dt.b+max(dot(n,uSunDir),0.)*1.2),iron);   // dark iron band, one red-hot line inside it
+ float hot=mix(beat,.12+vD.x*1.5,loose); c+=vec3(3.4,.42,.05)*crack*hot; if(k==3.) c+=vec3(2.6,.42,.06)*(hot*.7);
+ if(k==1.) c+=vec3(.10,.025,.012)*(1.-loose);                                 // thin warm lip: the black disc keeps an edge on black rock
+ c+=vec3(1.,.5,.25)*vD.z*loose*.12; c=applyFog(c,vW,cameraPosition); gl_FragColor=vec4(min(c,vec3(12.)),1.); }` })) : null;
+  if (lid) { lid.renderOrder = 6; lid.layers.enable(1); A?.passRanges?.(lid, lid.geometry.userData.ranges); }
+  for (const m of lid ? [glass, metal, caus, lid] : [glass, metal, caus]) { m.frustumCulled = false; m.matrixAutoUpdate = false; scene.add(m); } glass.layers.enable(1); metal.layers.enable(1);
 
   /* poses */
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Vector3(), LP = { x: 0, y: 0, z: 0 };
@@ -394,18 +427,43 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
     const cy1 = Math.cos(yw), sy1 = Math.sin(yw), st = Math.sin(tl), ct = Math.cos(tl);
     g.Y.set(0, st, -ct); g.X.set(1, rl, 0).normalize(); g.X.addScaledVector(g.Y, -g.X.dot(g.Y)).normalize();
     _e.copy(g.X); g.X.multiplyScalar(cy1).addScaledVector(g.Y, sy1); g.Y.multiplyScalar(cy1).addScaledVector(_e, -sy1); g.N.crossVectors(g.X, g.Y);
-    g.Q.setFromRotationMatrix(_m.makeBasis(g.X, g.Y, g.N)); g.C.set(g.x, AH + Math.sin(s) * .016, g.z);
-    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, R); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light);
+    g.Q.setFromRotationMatrix(_m.makeBasis(g.X, g.Y, g.N)); g.C.set(g.x, AH + Math.sin(s) * .016 - g.dip, g.z);
+    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, R); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light * g.lit * (1 - .85 * g.lid));
   }
-  const seat = (i) => { const g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R; px[i] = g.C.x + g.X.x * a + g.Y.x * b; py[i] = g.C.y + g.X.y * a + g.Y.y * b; pz[i] = g.C.z + g.X.z * a + g.Y.z * b; qx[i] = g.Q.x; qy[i] = g.Q.y; qz[i] = g.Q.z; qw[i] = g.Q.w; };
-  function restore(d) { const g = G[d]; g.state = 'up'; g.light = 1; uHitL.value[d].z = -1; for (let i = 0; i < N; i++) if (dsc[i] === d && kind[i] !== 9) { unGrid(i); mode[i] = kind[i] === SLIVER || kind[i] === CELL ? HIDE : INTACT; scl[i] = 1; bend[i] = bendT[i] = 0; parent[i] = -1; crk[i] = 0; } }
+  const seat = (i) => { const g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R; px[i] = g.C.x + g.X.x * a + g.Y.x * b; py[i] = g.C.y + g.X.y * a + g.Y.y * b; pz[i] = g.C.z + g.X.z * a + g.Y.z * b; qx[i] = g.Q.x; qy[i] = g.Q.y; qz[i] = g.Q.z; qw[i] = g.Q.w; if (kind[i] === LID) { px[i] += g.N.x * LID_UP; py[i] += g.N.y * LID_UP; pz[i] += g.N.z * LID_UP; } };
+  // the stage is the truth: glass that floats or sails is read again every frame
+  function live(d, dt) { const g = G[d], q = ctx.stage?.discs?.[d]; if (!q) return; const dx = q.x - g.x, dz = q.z - g.z; if (dt > 0) { const j = Math.abs(dx) + Math.abs(dz) > .5 ? 0 : 1 / dt; g.vx = clamp(dx * j, -3, 3); g.vz = clamp(dz * j, -3, 3); } g.x = q.x; g.z = q.z; }
+  function setLid(k, d, m) { const l = lids[k]; l.d = d; l.on = d >= 0; for (const i of l.ids) { unGrid(i); dsc[i] = Math.max(0, d); mode[i] = l.on ? m : HIDE; if (m === INTACT) { scl[i] = 1; crk[i] = 0; heat[i] = 0; } } }
+  function syncLids(dt) {
+    for (let d = 0; d < 4; d++) {
+      const g = G[d], want = !!ctx.stage?.discs?.[d]?.lid && g.state !== 'down'; let k = lids.findIndex((l) => l.on && l.d === d);
+      if (want && k < 0 && g.state === 'up') { k = lids.findIndex((l) => l.d < 0); if (k >= 0) setLid(k, d, INTACT); } else if (!want && k >= 0) { setLid(k, -1, HIDE); k = -1; }
+      g.lid += ((k >= 0 ? 1 : 0) - g.lid) * (1 - Math.exp(-dt * 9));
+    }
+  }
+  function restore(d) { const g = G[d]; g.state = 'up'; g.light = 1; uHitL.value[d].z = -1; for (let i = 0; i < N; i++) if (dsc[i] === d && kind[i] === LID) { if (mode[i] === REGROW) { mode[i] = INTACT; scl[i] = 1; crk[i] = 0; } } else if (dsc[i] === d && kind[i] !== STAND) { unGrid(i); mode[i] = kind[i] === SLIVER || kind[i] === CELL ? HIDE : INTACT; scl[i] = 1; bend[i] = bendT[i] = 0; parent[i] = -1; crk[i] = mor[i] = 0; } }
   function place(st) { R = st.R || DISC_R; uR.value = R; blocks = st.blocks || []; st.discs.forEach((q, d) => { if (G[d]) { G[d].x = q.x; G[d].z = q.z; } }); }
 
   /* break */
+  function lidBreak(ev) { // the black glass bursts, hot at every edge; the coloured glass under it only takes the knock
+    const d = ev.disc, g = G[d], l = lids.find((q) => q.on && q.d === d); if (!g || !l) return;
+    live(d, 0); frame(d); l.on = false; g.dip = .05;
+    const dir = ev.dir || { x: 0, y: 0, z: -1 }, p = ev.pos || g.C, ox = p.x - g.C.x, oz = p.z - g.C.z;
+    for (const i of l.ids) {
+      if (mode[i] === REGROW) scl[i] = 1; mode[i] = INTACT; seat(i);
+      const lx = px[i] - g.C.x, lz = pz[i] - g.C.z, hx = lx - ox, hz = lz - oz, r = Math.hypot(hx, hz) + .01, q = Math.hypot(lx, lz) + .01, side = hx * -dir.z + hz * dir.x, near = Math.exp(-r * r * 2.2), nl = Math.exp(-side * side * 9), a = rnA[i], b = rnB[i];
+      const out = .9 + 1.3 * a + 1.1 * near, fwd = .4 + 2.6 * nl * (.4 + b);
+      vx[i] = (lx / q * .6 + hx / r * .6) * out + dir.x * fwd + g.vx; vz[i] = (lz / q * .6 + hz / r * .6) * out + dir.z * fwd + g.vz; vy[i] = 1.3 + 1.6 * b + 1.8 * near * a;
+      wx[i] = hz / r * (4 + 9 * a); wz[i] = -hx / r * (4 + 9 * b); wy[i] = (a - .5) * 8;
+      mode[i] = WAIT; timer[i] = .004 + r * .03; age[i] = 0; heat[i] = 1.5 + near; glint[i] = 0; parent[i] = -1;
+    }
+    for (let i = 0; i < NP; i++) if (dsc[i] === d && mode[i] === INTACT && kind[i] !== STAND) heat[i] = Math.max(heat[i], .45 * Math.exp(-3 * Math.hypot(px[i] - p.x, pz[i] - p.z)));
+    impulse(p, 1.6, .5);
+  }
   function shatter(ev) {
     const d = ev.disc, g = G[d]; if (!g || g.state === 'down') return;
     if (g.state === 'grow') { restore(d); for (let i = 0; i < N; i++) if (dsc[i] === d) heat[i] *= .3; }
-    frame(d); breaks++;
+    live(d, 0); frame(d); if (LIDS && lids.some((l) => l.on && l.d === d)) lidBreak(ev); breaks++;
     const rn = mulberry32(((ctx.stage?.seed ?? ctx.seed ?? 1) * 31 + breaks * 977 + d * 131) | 0), dir = ev.dir || { x: 0, y: 0, z: -1 }, amt = tw('shards', 1);
     const ox = ev.pos.x - g.C.x, oy = ev.pos.y - g.C.y, oz = ev.pos.z - g.C.z; let hx = (ox * g.X.x + oy * g.X.y + oz * g.X.z) / R, hy = (ox * g.Y.x + oy * g.Y.y + oz * g.Y.z) / R; const hl = Math.hypot(hx, hy); if (hl > .94) { hx *= .94 / hl; hy *= .94 / hl; }
     let ax = dir.x * g.X.x + dir.y * g.X.y + dir.z * g.X.z, ay = dir.x * g.Y.x + dir.y * g.Y.y + dir.z * g.Y.z; const al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
@@ -418,14 +476,14 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
       if (K !== RIM && rn() < .16 + last * .14) { fwd *= -.7; up *= 1.25; }                       // spall thrown back at the archer
       if (K === GLASS && r > .7 && rn() < .3) { up *= .25; out *= .4; fwd *= .35; }                  // far cells just lose their hold and drop
       const ux = lx / r, uy = ly / r, sd = Math.sign(side) * nl * 1.1 * m, U0 = ux * out + ax * fwd - ay * sd + j() * .9 * m, V0 = uy * out + ay * fwd + ax * sd + j() * .9 * m;
-      vx[i] = g.X.x * U0 + g.Y.x * V0 + g.N.x * up; vy[i] = g.X.y * U0 + g.Y.y * V0 + g.N.y * up; vz[i] = g.X.z * U0 + g.Y.z * V0 + g.N.z * up;
+      vx[i] = g.vx + g.X.x * U0 + g.Y.x * V0 + g.N.x * up; vy[i] = g.X.y * U0 + g.Y.y * V0 + g.N.y * up; vz[i] = g.vz + g.X.z * U0 + g.Y.z * V0 + g.N.z * up;
       const sp = (K === SLIVER ? 26 : K === LEAD ? 7 : K === RIM ? 3 : 4 + 11 * nh + 6 * rn()) * sz, tw2 = 1.5 + rn() * sp * .5;   // tumble about the axis across its flight
       wx[i] = (-uy * g.X.x + ux * g.Y.x) * tw2 + j() * sp; wy[i] = (-uy * g.X.y + ux * g.Y.y) * tw2 + j() * sp; wz[i] = (-uy * g.X.z + ux * g.Y.z) * tw2 + j() * sp;
       timer[i] = (.010 + r * .037 + rn() * .016 + (K === LEAD ? .02 : K === RIM ? .035 : 0)) * (k || 1); mode[i] = WAIT; age[i] = 0; glint[i] = 0;
       if (K === LEAD) bendT[i] = j() * 5.5 * (.4 + nh) * Math.min(1, .2 / rad[i]); else if (K === RIM) bendT[i] = j() * .55;
     };
     for (const c of cellsOf[d]) {
-      const r = Math.hypot(c.c[0] - hx, c.c[1] - hy), split = c.fr.length < 2 || (tier > 0 && (c.band === 4 || rn() < (1.25 - r * 1.05) * Math.min(1.3, .35 + .65 * amt)));
+      const r = Math.hypot(c.c[0] - hx, c.c[1] - hy), split = LAND || c.fr.length < 2 || (tier > 0 && (c.band === 4 || rn() < (1.25 - r * 1.05) * Math.min(1.3, .35 + .65 * amt)));
       if (split || (tier === 0 && c.band === 4)) for (const f of c.fr) launch(f.id);
       else { launch(c.id); for (const f of c.fr) { mode[f.id] = WAIT; timer[f.id] = timer[c.id]; parent[f.id] = c.id; } }
     }
@@ -455,43 +513,88 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
   /* regrow */
   function regrow() {
     const st = ctx.stage; if (!st) return; const first = regT === -1 && !breaks && !regrow.done; regrow.done = true;
-    for (let i = 0; i < NP; i++) if (kind[i] !== 9 && mode[i] === HIDE && kind[i] !== SLIVER) mode[i] = INTACT;
-    place(st); regDur = clamp(tw('regrow', 2.2), .3, 6); regT = 0; regK = 1;
-    for (let d = 0; d < 4; d++) { G[d].state = 'grow'; G[d].light = 0; uHitL.value[d].z = -1; frame(d); }
+    for (let i = 0; i < NP; i++) if (kind[i] !== STAND && mode[i] === HIDE && kind[i] !== SLIVER && kind[i] !== LID) mode[i] = INTACT;
+    place(st); regDur = clamp(tw('regrow', 2.2), .3, 6); regT = 0; regK = 1; if (LIDS) { lids.forEach((l, k) => setLid(k, -1, HIDE)); let k = 0; st.discs.forEach((q, d) => { if (q.lid && G[d] && k < LIDS) setLid(k++, d, REGROW); }); }
+    for (let d = 0; d < 4; d++) { G[d].state = 'grow'; G[d].light = G[d].vx = G[d].vz = 0; uHitL.value[d].z = -1; frame(d); }
     for (let i = NP; i < N; i++) mode[i] = HIDE;
     for (let i = 0; i < NP; i++) {
       if (kind[i] === 9) { sx[i] = px[i]; sz[i] = pz[i]; s0x[i] = first ? 0 : scl[i]; continue; }
       if (mode[i] === HIDE) continue; unGrid(i);
-      if (first) { const a = rnA[i] * TAU, r = .4 + 2.2 * rnB[i], g = G[dsc[i]]; px[i] = clamp(g.x + r * Math.cos(a), -4.7, 4.7); pz[i] = clamp(g.z + r * Math.sin(a), YARD.z0 + .3, YARD.z1 - .7); py[i] = .02 + BED; _q.setFromAxisAngle(_e.set(1, 0, 0), -Math.PI / 2); _q2.setFromAxisAngle(_e.set(0, 1, 0), a * 3); _q.premultiply(_q2); qx[i] = _q.x; qy[i] = _q.y; qz[i] = _q.z; qw[i] = _q.w; }
-      sx[i] = px[i]; sy[i] = py[i]; sz[i] = pz[i]; s0x[i] = qx[i]; s0y[i] = qy[i]; s0z[i] = qz[i]; s0w[i] = qw[i]; s0b[i] = bend[i]; bendT[i] = 0; parent[i] = -1; mode[i] = REGROW; crk[i] = 1; glint[i] = 0;
+      if (kind[i] === LID) { const g = G[dsc[i]]; px[i] = g.x + (rnA[i] - .5) * 3; pz[i] = g.z + (rnB[i] - .5) * 3; py[i] = .03; scl[i] = 0; }
+      if (first && LAND && kind[i] !== LID) { scl[i] = FLOAT ? .15 : SNOW ? 1.4 : 0; mor[i] = SNOW ? 1 : 0; }
+      if (first) { const a = rnA[i] * TAU, r = .4 + 2.2 * rnB[i], g = G[dsc[i]]; px[i] = clamp(g.x + r * Math.cos(a), -4.7, 4.7); pz[i] = clamp(g.z + r * Math.sin(a), YARD.z0 + .3, YARD.z1 - .7); py[i] = FLOAT ? 2 + 2.5 * rnB[i] : UNDER ? -.3 : .02 + BED; _q.setFromAxisAngle(_e.set(1, 0, 0), -Math.PI / 2); _q2.setFromAxisAngle(_e.set(0, 1, 0), a * 3); _q.premultiply(_q2); qx[i] = _q.x; qy[i] = _q.y; qz[i] = _q.z; qw[i] = _q.w; }
+      sx[i] = px[i]; sy[i] = py[i]; sz[i] = pz[i]; s0x[i] = qx[i]; s0y[i] = qy[i]; s0z[i] = qz[i]; s0w[i] = qw[i]; s0b[i] = bend[i]; s0k[i] = scl[i]; s0m[i] = mor[i]; bendT[i] = 0; parent[i] = -1; mode[i] = REGROW; crk[i] = 1; glint[i] = 0;
       const r = Math.min(1, Math.hypot(cx[i], cy[i])), late = kind[i] === LEAD ? .035 : kind[i] === RIM ? -.05 : 0;
       t0[i] = regDur * (.01 + .16 * rnA[i]); t1[i] = regDur * clamp(.46 + .44 * (1 - r) + .06 * rnB[i] + late, .3, .97);
+      if (kind[i] === LID) { t0[i] = regDur * (.45 + .1 * rnA[i]); t1[i] = regDur * (.86 + .12 * r); }
       if (kind[i] === SLIVER) t1[i] = regDur * (.35 + .4 * rnB[i]);
     }
   }
   function stepRegrow(dt) {
     regT += dt * regK; let busy = false;
     for (let i = 0; i < NP; i++) {
+      if (kind[i] === 9 && !HAS_STAND) { scl[i] = 0; continue; }
       if (kind[i] === 9) { const u = regT / regDur, g = G[dsc[i]]; if (u < .28) { scl[i] = s0x[i] * (1 - smooth(0, .26, u)); px[i] = sx[i]; pz[i] = sz[i]; } else { px[i] = g.x; pz[i] = g.z; const v = clamp((u - .3) / .42, 0, 1); scl[i] = v <= 0 ? 0 : 1 + Math.exp(-5 * v) * Math.cos(v * 9) * -1 * (1 - v); heat[i] = Math.max(heat[i], v > 0 && v < 1 ? .5 * (1 - v) : 0); } continue; }
       if (mode[i] !== REGROW) continue;
       const u = clamp((regT - t0[i]) / (t1[i] - t0[i]), 0, 1), g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R;
-      const tx = g.C.x + g.X.x * a + g.Y.x * b, ty = g.C.y + g.X.y * a + g.Y.y * b, tz = g.C.z + g.X.z * a + g.Y.z * b;
+      const tx = g.C.x + g.X.x * a + g.Y.x * b, ty = g.C.y + g.X.y * a + g.Y.y * b + (kind[i] === LID ? g.N.y * LID_UP : 0), tz = g.C.z + g.X.z * a + g.Y.z * b + (kind[i] === LID ? g.N.z * LID_UP : 0);
       const e = u * u * (3 - 2 * u) * .75 + (1 - (1 - u) ** 3) * .25 * u, f = 1 - e, dx = tx - g.C.x, dz = tz - g.C.z;
       // lift, sweep round the new heart, drop into place from above
       const ang = rnA[i] * TAU + 2.4, h1 = 1 + 1.3 * rnB[i], p1x = sx[i] + Math.cos(ang) * .5, p1y = sy[i] + h1, p1z = sz[i] + Math.sin(ang) * .5, sw = 1.05 + rnA[i] * .8, p2x = tx - dz * sw + dx * .9, p2y = ty + .55 + rnB[i] * .7, p2z = tz + dx * sw + dz * .9;
       const b0 = f * f * f, b1 = 3 * f * f * e, b2 = 3 * f * e * e, b3 = e * e * e, wv = Math.sin(regT * 5 + rnA[i] * 20) * .05 * f * Math.min(1, u * 4);
       px[i] = sx[i] * b0 + p1x * b1 + p2x * b2 + tx * b3 + wv; py[i] = sy[i] * b0 + p1y * b1 + p2y * b2 + ty * b3 + wv; pz[i] = sz[i] * b0 + p1z * b1 + p2z * b2 + tz * b3 - wv;
       _q.set(s0x[i], s0y[i], s0z[i], s0w[i]).slerp(g.Q, smooth(.1, .96, u)); _e.set(rnA[i] - .5, .7, rnB[i] - .5).normalize(); _q2.setFromAxisAngle(_e, Math.sin(Math.PI * e) * (2 + 3 * rnB[i]) * f); _q.premultiply(_q2); qx[i] = _q.x; qy[i] = _q.y; qz[i] = _q.z; qw[i] = _q.w;
-      bend[i] = s0b[i] * f; if (u > 0) heat[i] = Math.max(heat[i], (.12 + .3 * u * u) * Math.min(1, u * 5)); if (kind[i] === SLIVER) scl[i] *= u > .5 ? Math.exp(-dt * 7) : 1;
-      if (u >= 1) { if (kind[i] === SLIVER) mode[i] = HIDE; else { mode[i] = INTACT; heat[i] = kind[i] === LEAD ? 1.25 : .85; crk[i] = 0; } } else busy = true;
+      bend[i] = s0b[i] * f; if (kind[i] !== SLIVER && s0k[i] !== 1) scl[i] = s0k[i] + (1 - s0k[i]) * smooth(.02, .55, u); if (s0m[i] > 0) mor[i] = s0m[i] * (1 - smooth(.06, .5, u)); if (u > 0) heat[i] = Math.max(heat[i], (.12 + .3 * u * u) * Math.min(1, u * 5)); if (kind[i] === SLIVER) scl[i] *= u > .5 ? Math.exp(-dt * 7) : 1;
+      if (u >= 1) { if (kind[i] === SLIVER) mode[i] = HIDE; else { mode[i] = INTACT; scl[i] = 1; mor[i] = 0; heat[i] = kind[i] === LEAD ? 1.25 : .85; crk[i] = 0; } } else busy = true;
     }
     const l = smooth(.6, 1, regT / regDur); for (const g of G) if (g.state === 'grow') { g.light = l; if (!busy && regT >= regDur) { g.state = 'up'; g.light = 1; } }
     if (!busy && regT >= regDur) regT = -2;
   }
 
+  /* worlds where glass does not simply fall. All return true when the piece is done for this step */
+  function hitBlock(i, r, e) { // any blocker kind, the piece as a small ball. Mirror angle: x to z, as Math.atan2(z, x)
+    if (py[i] >= BLOCK_H) return 0; let h = 0;
+    for (let b = 0; b < blocks.length; b++) {
+      const B = blocks[b], X = B.cx ?? B.x + B.w / 2, Z = B.cz ?? B.z + B.h / 2, q = r * .3, dx = px[i] - X, dz = pz[i] - Z; let nx = 0, nz = 0, out = 0;
+      if (B.kind === 'round') { const l = Math.hypot(dx, dz); out = B.r + q - l; if (out <= 0) continue; nx = l > 1e-4 ? dx / l : 1; nz = l > 1e-4 ? dz / l : 0; }
+      else { const a = B.kind === 'mirror' ? B.ang || 0 : 0, c = Math.cos(a), s = Math.sin(a), lx = dx * c + dz * s, lz = dz * c - dx * s, ax = B.w / 2 + q - Math.abs(lx), az = B.h / 2 + q - Math.abs(lz); if (ax <= 0 || az <= 0) continue; const sx1 = lx < 0 ? -1 : 1, sz1 = lz < 0 ? -1 : 1; if (ax < az) { out = ax; nx = c * sx1; nz = s * sx1; } else { out = az; nx = -s * sz1; nz = c * sz1; } }
+      if (BLOCK_H - py[i] < out) { h = Math.max(h, Math.abs(vy[i])); py[i] = BLOCK_H; vy[i] = Math.abs(vy[i]) * e; vx[i] += nx * .3; vz[i] += nz * .3; continue; }
+      px[i] += nx * out; pz[i] += nz * out; const vn = vx[i] * nx + vz[i] * nz; if (vn < 0) { h = Math.max(h, -vn); vx[i] -= nx * vn * (1 + e); vz[i] -= nz * vn * (1 + e); }
+    }
+    return h;
+  }
+  const oddBlock = (B) => B.kind && B.kind !== 'box', FLAKE = 1;
+  function drift(i, dt, grav) {
+    const t = ctx.time, a = rnA[i], b = rnB[i];
+    if (SNOW) { // glass goes soft, then sinks through the air as snow
+      const m = mor[i] = Math.max(mor[i], smooth(.10 + .2 * a, .55 + .3 * a, age[i])), k = Math.exp(-(.12 + 2 * m) * dt); vy[i] -= grav * (1 - m) * dt; vy[i] += (-(.5 + .55 * b) - vy[i]) * (1 - Math.exp(-5 * m * dt)); vx[i] *= k; vz[i] *= k;
+      vx[i] += Math.sin(t * 2.1 + a * 40) * 1.1 * m * dt; vz[i] += Math.cos(t * 1.7 + b * 40) * 1.1 * m * dt; scl[i] += (FLAKE - scl[i]) * (1 - Math.exp(-7 * m * dt));
+    } else { // moon: the burst loses its push, then every piece climbs slowly, turns, and goes out like a star
+      const k = Math.exp(-1.3 * dt), w = Math.exp(-.7 * dt); vx[i] *= k; vz[i] *= k; vy[i] += (.28 + .5 * a - vy[i]) * (1 - Math.exp(-1.7 * dt)); vx[i] += Math.sin(t * .5 + a * 9 + py[i]) * .15 * dt; vz[i] += Math.cos(t * .4 + b * 9 + py[i]) * .15 * dt; wx[i] *= w; wy[i] *= w; wz[i] *= w;
+      scl[i] *= Math.exp(-1.4 * smooth(1.6, 4.2, py[i]) * dt); if (Math.sin(t * 2.6 + a * 50) > .985) glint[i] = Math.max(glint[i], .7); if (scl[i] < .06) { mode[i] = HIDE; return; }
+    }
+    px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; spin(i, wx[i], wy[i], wz[i], dt);
+    if (py[i] < WALL_H && Math.abs(px[i]) < YARD.x1 + .4 && Math.abs(px[i]) > YARD.x1 - .1) { px[i] = Math.sign(px[i]) * (YARD.x1 - .1); vx[i] *= -.3; } if (py[i] < WALL_H && pz[i] < YARD.z0 + .1) { pz[i] = YARD.z0 + .1; vz[i] = Math.abs(vz[i]) * .3; }
+    const h = hitBlock(i, rad[i] * R, .3); if (h > 1.2 && mor[i] < .4) knock(i, h);
+    if (SNOW) { if (py[i] < .03) { if (mor[i] < .5) land(i, 1.2, rad[i] * R); py[i] = .012 + .02 * b; vx[i] = vy[i] = vz[i] = 0; mode[i] = SLEEP; } } else if (py[i] < .1) { py[i] = .1; vy[i] = Math.abs(vy[i]) * .5; }
+  }
+  function sink(i, dt) { // under water or into the cloud: slow, swaying, gone
+    age[i] += dt; const k = Math.exp(-2.4 * dt), w = Math.exp(-1.5 * dt), met = kind[i] === LEAD || kind[i] === RIM; vx[i] *= k; vz[i] *= k; vy[i] += (-(met ? .34 : .2) - vy[i]) * (1 - Math.exp(-5 * dt)); wx[i] *= w; wy[i] *= w; wz[i] *= w;
+    px[i] += (vx[i] + Math.sin(age[i] * 4 + rnA[i] * 9) * .06) * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; spin(i, wx[i], wy[i], wz[i], dt);
+    mor[i] = smooth(.05, 1.1 + .5 * rnB[i], age[i]); if (met && age[i] > .3) scl[i] *= Math.exp(-1.8 * dt); if (mor[i] >= .995) { mode[i] = HIDE; scl[i] = 0; mor[i] = 0; }
+  }
+  /* what goes on after landing: snow spreads, bare lead crumbles to frost */
+  function frost(dt) {
+    for (let i = 0; i < NP; i++) {
+      const m = mode[i], K = kind[i]; if (m !== FLY && m !== SLEEP && m !== SETTLE) continue;
+      if (K === LEAD || K === RIM) { mor[i] = Math.min(K === LEAD ? 1 : .8, mor[i] + dt * 1.4); if (K === LEAD && mor[i] > .5) { scl[i] *= Math.exp(-1.9 * dt); if (scl[i] < .04) { unGrid(i); mode[i] = HIDE; scl[i] = 0; } } }
+      else if (m === SLEEP && K !== STAND) { mor[i] = Math.min(1, mor[i] + dt * 2); scl[i] += (FLAKE * 1.6 - scl[i]) * (1 - Math.exp(-2.5 * dt)); }
+    }
+  }
+
   /* physics: one rigid plate per piece, 6 hull points, impulses at the deepest */
   function step(dt) {
-    const grav = tw('gravity', 9.8), kd = Math.exp(-.12 * dt), kw = Math.exp(-.35 * dt); let awake = 0;
+    const grav = tw('gravity', 9.8) * GRAV, kd = Math.exp(-.12 * dt), kw = Math.exp(-.35 * dt); let awake = 0;
     for (let i = 0; i < N; i++) {
       const m = mode[i];
       if (m === WAIT) { if ((timer[i] -= dt) <= 0) { if (parent[i] >= 0) { mode[i] = FOLLOW; crk[i] = .3; } else { mode[i] = FLY; crk[i] = 1; const t = -timer[i]; seat(i); px[i] += vx[i] * t; py[i] += vy[i] * t; pz[i] += vz[i] * t; } glint[i] = 1; } continue; }
@@ -502,7 +605,9 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
         spin(i, (ny * s0z[i] * s - nz * s) * k / dt, wy[i] + (nz * s0x[i] * s - nx * s0z[i] * s) * k / dt, (nx * s - ny * s0x[i] * s) * k / dt, dt);
         if (age[i] > .8) { mode[i] = SLEEP; } continue;
       }
+      if (m === SINK) { awake++; sink(i, dt); continue; }
       if (m !== FLY) continue;
+      if ((SNOW || FLOAT) && (kind[i] === GLASS || kind[i] === SLIVER)) { awake++; age[i] += dt; drift(i, dt, grav); continue; }
       awake++; age[i] += dt; const K = kind[i], r = rad[i] * R * scl[i];
       vy[i] -= grav * dt; vx[i] *= kd; vz[i] *= kd; wx[i] *= kw; wy[i] *= kw; wz[i] *= kw;
       let x = qx[i], y = qy[i], z = qz[i], w = qw[i]; const nx = 2 * (x * z + w * y), ny = 2 * (y * z - w * x), nz = 1 - 2 * (x * x + y * y);
@@ -512,8 +617,10 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
       // balustrade and blockers
       const pad = .1 + r * .35, e = REST[K];
       if (py[i] < WALL_H) { let hit = 0; if (Math.abs(opx) < YARD.x1 && Math.abs(px[i]) > YARD.x1 - pad) { hit = Math.abs(vx[i]); px[i] = Math.sign(px[i]) * (YARD.x1 - pad); if (vx[i] * px[i] > 0) vx[i] *= -e; } if (opz > YARD.z0 && pz[i] < YARD.z0 + pad) { hit = Math.max(hit, Math.abs(vz[i])); pz[i] = YARD.z0 + pad; if (vz[i] < 0) vz[i] *= -e; } if (hit > 1.2) { knock(i, hit); if (K === CELL && mode[i] === HIDE) continue; } }
-      if (py[i] < BLOCK_H) for (let b = 0; b < blocks.length; b++) { const B = blocks[b], q = r * .3, x0 = B.x - q, x1 = B.x + B.w + q, z0 = B.z - q, z1 = B.z + B.h + q; if (px[i] > x0 && px[i] < x1 && pz[i] > z0 && pz[i] < z1) { const a = px[i] - x0, c = x1 - px[i], f = pz[i] - z0, g = z1 - pz[i], t = BLOCK_H - py[i], mn = Math.min(a, c, f, g, t); let h; if (mn === t) { py[i] = BLOCK_H; h = Math.abs(vy[i]); vy[i] = Math.abs(vy[i]) * e; vx[i] += (rnA[i] - .5) * .6; vz[i] += .4; } else if (mn === a) { px[i] = x0; h = Math.abs(vx[i]); vx[i] = -Math.abs(vx[i]) * e; } else if (mn === c) { px[i] = x1; h = Math.abs(vx[i]); vx[i] = Math.abs(vx[i]) * e; } else if (mn === f) { pz[i] = z0; h = Math.abs(vz[i]); vz[i] = -Math.abs(vz[i]) * e; } else { pz[i] = z1; h = Math.abs(vz[i]); vz[i] = Math.abs(vz[i]) * e; } if (h > 1.2) knock(i, h); } }
+      if (py[i] < BLOCK_H) for (let b = 0; b < blocks.length; b++) { const B = blocks[b]; if (B.kind && B.kind !== 'box') continue; const q = r * .3, x0 = B.x - q, x1 = B.x + B.w + q, z0 = B.z - q, z1 = B.z + B.h + q; if (px[i] > x0 && px[i] < x1 && pz[i] > z0 && pz[i] < z1) { const a = px[i] - x0, c = x1 - px[i], f = pz[i] - z0, g = z1 - pz[i], t = BLOCK_H - py[i], mn = Math.min(a, c, f, g, t); let h; if (mn === t) { py[i] = BLOCK_H; h = Math.abs(vy[i]); vy[i] = Math.abs(vy[i]) * e; vx[i] += (rnA[i] - .5) * .6; vz[i] += .4; } else if (mn === a) { px[i] = x0; h = Math.abs(vx[i]); vx[i] = -Math.abs(vx[i]) * e; } else if (mn === c) { px[i] = x1; h = Math.abs(vx[i]); vx[i] = Math.abs(vx[i]) * e; } else if (mn === f) { pz[i] = z0; h = Math.abs(vz[i]); vz[i] = -Math.abs(vz[i]) * e; } else { pz[i] = z1; h = Math.abs(vz[i]); vz[i] = Math.abs(vz[i]) * e; } if (h > 1.2) knock(i, h); } }
+      if (NEW_WORLD && blocks.some(oddBlock)) { const h = hitBlock(i, r, e); if (h > 1.2) knock(i, h); }
       if (mode[i] !== FLY) continue;
+      if (UNDER) { if (py[i] < SURF) { land(i, Math.abs(vy[i]), r); mode[i] = SINK; age[i] = 0; vx[i] *= .3; vz[i] *= .3; vy[i] = Math.max(-.7, vy[i] * .25); wx[i] *= .25; wy[i] *= .25; wz[i] *= .25; } continue; }
       if (py[i] > r + .05) continue;
       // floor
       x = qx[i]; y = qy[i]; z = qz[i]; w = qw[i];
@@ -542,7 +649,7 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
   }
   function spin(i, ax, ay, az, dt) { const h = dt * .5, x = qx[i], y = qy[i], z = qz[i], w = qw[i], a = ax * h, b = ay * h, c = az * h; let X = x + a * w + b * z - c * y, Y = y + b * w + c * x - a * z, Z = z + c * w + a * y - b * x, W = w - a * x - b * y - c * z; const l = 1 / Math.sqrt(X * X + Y * Y + Z * Z + W * W); qx[i] = X * l; qy[i] = Y * l; qz[i] = Z * l; qw[i] = W * l; }
   function knock(i, v) { glint[i] = Math.min(1.2, glint[i] + v * .22); if (kind[i] === CELL && v > 1.6 && tier > 0) { followCell(i); split(i, Math.min(2.2, v * .42)); } }
-  function land(i, v, r) { if (lands >= 6 || age[i] < .04) return; lands++; ctx.api.floor?.ripple?.(px[i], pz[i], clamp(v * r * 1.1, .05, 1)); ctx.api.audio?.tinkle?.(clamp(r / .2, .05, 1), clamp(px[i] / 6, -1, 1)); }
+  function land(i, v, r) { if (lands >= 6 || age[i] < .04) return; lands++; (ctx.api.floor || ctx.api.world)?.ripple?.(px[i], pz[i], clamp(v * r * 1.1, .05, 1)); ctx.api.audio?.tinkle?.(clamp(r / .2, .05, 1), clamp(px[i] / 6, -1, 1)); }
   function followCell(c) { const g = P[c]; for (const f of g.fr) { const i = f.id; const a = (cx[i] - cx[c]) * R, b = (cy[i] - cy[c]) * R, x = qx[c], y = qy[c], z = qz[c], w = qw[c]; px[i] = px[c] + (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - w * z) * b; py[i] = py[c] + 2 * (x * y + w * z) * a + (1 - 2 * (x * x + z * z)) * b; pz[i] = pz[c] + 2 * (x * z - w * y) * a + 2 * (y * z + w * x) * b; qx[i] = x; qy[i] = y; qz[i] = z; qw[i] = w; } }
 
   function write() {
@@ -554,7 +661,7 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
       data[o] = px[i]; data[o + 1] = py[i]; data[o + 2] = pz[i]; data[o + 3] = m === HIDE || (sl && m === WAIT) ? 0 : R * scl[i];
       data[o + 4] = qx[i]; data[o + 5] = qy[i]; data[o + 6] = qz[i]; data[o + 7] = qw[i];
       data[o + 8] = heat[i]; data[o + 9] = met ? bend[i] : crk[i]; data[o + 10] = glint[i];
-      data[o + 11] = m === INTACT || m === WAIT ? .95 : m === SLEEP || m === SETTLE ? .3 : .55;
+      data[o + 11] = m === INTACT || m === WAIT ? .95 : m === SLEEP || m === SETTLE ? .3 : .55; if (LAND && mor[i] > 0) data[o + 11] += 2 * Math.floor(mor[i] * 100);
     }
     pose.needsUpdate = true;
   }
@@ -564,22 +671,29 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
     pullV += ((ctx.state === 'aim' ? pull : 0) - pullV) * (1 - Math.exp(-dt * 7));
     const ar = U.uArrow.value;
     for (let d = 0; d < 4; d++) {
-      const g = G[d]; frame(d); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / R); }
+      const g = G[d]; live(d, dt); if (g.dip) g.dip = g.dip < .001 ? 0 : g.dip * Math.exp(-dt * 9);
+      if (BEAM) { const v = g.state === 'down' ? 1 : ctx.api.world?.discLit?.(d); uLit.value[d] = g.lit = v == null || !(v >= 0) ? 1 : Math.min(1, v); }
+      if (regT < 0 && HAS_STAND) { px[stands[d].id] = g.x; pz[stands[d].id] = g.z; }
+      frame(d); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / R); }
       const n = ar.w > .1 && g.state === 'up' ? clamp(1.2 - Math.hypot(ar.x - g.C.x, ar.z - g.C.z) / 3.4, 0, 1) : 0; g.near += (n - g.near) * (1 - Math.exp(-dt * 14)); uWake.value.setComponent(d, pullV + g.near * 1.1);
     }
+    if (LIDS) syncLids(dt);
     if (regT >= 0) stepRegrow(dt);
     const n = Math.max(1, Math.ceil(dt / .0171 - .001)); if (dt > 0) for (let k = 0; k < n; k++) step(dt / n);
+    if (SNOW && dt > 0) frost(dt);
     const kh = Math.exp(-dt * 2.3), kg = Math.exp(-dt * 7), kb = 1 - Math.exp(-dt * 16); for (let i = 0; i < NP; i++) { heat[i] *= kh; glint[i] *= kg; if (mode[i] === FLY && bendT[i]) bend[i] += (bendT[i] - bend[i]) * kb; }
     write(); const ms = performance.now() - T0; stats.ms += (ms - stats.ms) * .1; stats.msMax = Math.max(stats.msMax * .995, ms);
   }
 
-  bus.on('break', shatter); bus.on('stage', regrow); bus.on('ready', () => { if (regT >= 0) regK = 5; });
+  bus.on('break', shatter); if (LIDS) bus.on('lid', lidBreak); bus.on('stage', regrow); bus.on('ready', () => { if (regT >= 0) regK = 5; });
   bus.on('draw', (e) => { pull = e?.pull || 0; }); bus.on('cancel', () => { pull = 0; }); bus.on('release', () => { pull = 0; });
   bus.on('arrowmove', (e) => { // slipstream: loose glass under the arrow stirs
     for (let i = 0; i < NP; i++) if (mode[i] === SLEEP) { const dx = px[i] - e.pos.x, dz = pz[i] - e.pos.z; if (dx * dx + dz * dz < .3 && rnA[i] < .55) wakeUp(i, e.dir.x * .7 * rnB[i] + dx, .25 + .5 * rnA[i], e.dir.z * .7 * rnB[i] + dz, .8); }
   });
   if (stage?.discs?.length) place(stage); else { for (let i = 0; i < NP; i++) if (kind[i] === 9) scl[i] = 0; else mode[i] = HIDE; for (const g of G) g.light = 0; }
+  if (!HAS_STAND) for (const p of stands) scl[p.id] = 0;
+  if (LIDS) syncLids(1);
   for (let d = 0; d < 4; d++) { frame(d); px[stands[d].id] = G[d].x; pz[stands[d].id] = G[d].z; }
   write();
-  return { update, setTier(t) { tier = t; caus.visible = t > 0; }, discPos(i, out) { return out.copy(G[i].C); }, impulse, stats, meshes: { glass, metal, caus } };
+  return { update, setTier(t) { tier = t; caus.visible = t > 0; }, discPos(i, out) { return out.copy(G[i].C); }, impulse, stats, meshes: { glass, metal, caus, lid } };
 }
