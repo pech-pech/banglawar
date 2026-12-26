@@ -1,8 +1,17 @@
 // Boot (owner E): renderer, then every module on its own. A broken module is logged and skipped, the rest runs.
-import * as THREE from 'three';
+import {
+  WebGLRenderer, WebGLRenderTarget, Scene, PerspectiveCamera, Vector3, Vector4, Color, DataTexture,
+  NoToneMapping, ACESFilmicToneMapping, PCFShadowMap, HalfFloatType,
+} from 'three';
 import { createEngine, showError } from './engine.js';
 import { FIELDS, NEW_WORLD, LEVEL, WORLD } from './layout.js';
 import { twistOf } from './config.js';
+
+// Only what engine.js uses, by name, so the pack leaves the rest of three out. tests/pack.test.mjs checks the list.
+const THREE = {
+  WebGLRenderer, WebGLRenderTarget, Scene, PerspectiveCamera, Vector3, Vector4, Color, DataTexture,
+  NoToneMapping, ACESFilmicToneMapping, PCFShadowMap, HalfFloatType,
+};
 
 const MODULES = NEW_WORLD ? [
   ['light', 'Lighting the sky', 1], ['world', 'Building the world', 11],
@@ -21,6 +30,19 @@ const MODULES = NEW_WORLD ? [
   ['fx', 'Lighting the runes', 2], ['vol', 'Letting the light in', 1], ['post', 'Letting the light in', 2],
   ['audio', 'Tuning the glass', 1], ['play', 'Setting the class', 1],
 ];
+// Every file is named here, so tools/bundle_game.mjs can pack them all into dist/main.js. A new module or world needs its line.
+const FILES = {
+  ui: () => import('./ui.js'), light: () => import('./light.js'), sky: () => import('./sky.js'), room: () => import('./room.js'),
+  floor: () => import('./floor.js'), plants: () => import('./plants.js'), props: () => import('./props.js'),
+  field: () => import('./field.js'), fieldset: () => import('./fieldset.js'), glass: () => import('./glass.js'), bow: () => import('./bow.js'),
+  cam: () => import('./cam.js'), fx: () => import('./fx.js'), vol: () => import('./vol.js'), post: () => import('./post.js'),
+  audio: () => import('./audio.js'), play: () => import('./play.js'),
+};
+const WORLD_FILES = {
+  lake: () => import('./world/lake.js'), clouds: () => import('./world/clouds.js'), desert: () => import('./world/desert.js'),
+  river: () => import('./world/river.js'), autumn: () => import('./world/autumn.js'), forge: () => import('./world/forge.js'),
+  moon: () => import('./world/moon.js'), storm: () => import('./world/storm.js'),
+};
 const TAIL = 8, TOTAL = MODULES.reduce((s, m) => s + m[2], 0) + TAIL;
 // rAF does not fire in a hidden tab, so a timer keeps the boot going there.
 const frame = () => new Promise((r) => { let t = 0; const go = () => { clearTimeout(t); r(performance.now()); }; t = setTimeout(go, 120); requestAnimationFrame(go); });
@@ -30,7 +52,7 @@ let eng = null;
 async function load(name) {
   const t0 = performance.now(); let t1 = t0;
   try {
-    const m = await import(name === 'world' ? `./world/${LEVEL}.js` : `./${name}.js`), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
+    const m = await (name === 'world' ? WORLD_FILES[LEVEL] : FILES[name])(), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
     t1 = performance.now();                                       // fetch and parse apart from the module's own work
     eng.addModule(name, await inTime(Promise.resolve(fn(eng.ctx)), 90000));
   } catch (e) { console.error(`[glass] ${name} failed`, e); }

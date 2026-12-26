@@ -796,7 +796,7 @@ async function offline(browser, srv) {
 
 (async () => {
   const want = (n) => !ONLY || ONLY === n;
-  const files = ['index.html', 'sw.js', 'manifest.webmanifest', 'css/ui.css', 'vendor/three.module.js', 'src/main.js', 'src/engine.js', 'src/config.js', 'src/layout.js', 'src/rules.js', 'src/save.js',
+  const files = ['index.html', 'sw.js', 'manifest.webmanifest', 'css/ui.css', 'dist/main.js', 'vendor/three.module.js', 'src/main.js', 'src/engine.js', 'src/config.js', 'src/layout.js', 'src/rules.js', 'src/save.js',
     'src/field-land.js', ...[...new Set([...MODULES, ...FIELD_MODULES])].map((m) => `src/${m}.js`)];
   const absent = files.filter((f) => !fs.existsSync(path.join(GAME, f)));
   if (want('files')) ok(!absent.length, 'files: all contract files exist', 'missing ' + absent.join(' '));
