@@ -1,0 +1,91 @@
+/* Kick controls. --fkc-bottom is the gap under the dial and strip; --fkc-chips (set by controls.js) is the hud shot row. */
+.fkc-pad { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.fkc {
+  --b: calc(var(--fkc-bottom, 8px) + env(safe-area-inset-bottom, 0px));
+  --l: calc(8px + env(safe-area-inset-left, 0px));
+  --r: calc(8px + env(safe-area-inset-right, 0px));
+  position: fixed; inset: 0; z-index: 3; pointer-events: none; overflow: hidden;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  font-family: "Barlow Condensed", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums; color: #f2ead8;
+}
+.fkc-over { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fkc-over * { vector-effect: non-scaling-stroke; }
+.fkc-over text { fill: #f2ead8; font-weight: 700; paint-order: stroke; stroke: #0a1220; stroke-width: 4px; stroke-linejoin: round; }
+.fkc-pct { font-size: 28px; }
+.fkc-sub { font-size: 17px; }
+.fkc-band { stroke: #f2ead8; stroke-width: 3; stroke-dasharray: 2 7; stroke-linecap: round; opacity: .8; }
+.fkc-thumb { fill: rgba(25, 195, 177, .22); stroke: #19c3b1; stroke-width: 3; }
+.fkc-arc path { fill: none; stroke-linecap: round; }
+.fkc-arc-bg { stroke: rgba(10, 18, 32, .72); stroke-width: 13; }
+.fkc-arc-good { stroke: rgba(242, 184, 75, .55); stroke-width: 13; }
+.fkc-arc-fill { stroke: #19c3b1; stroke-width: 7; }
+.fkc-good .fkc-arc-fill { stroke: #f2b84b; }
+.fkc-off { opacity: .65; }
+.fkc-caret path { fill: #f2b84b; stroke: #0a1220; stroke-width: 2; }
+.fkc-path { fill: none; stroke: #f2ead8; stroke-width: 1.5; stroke-dasharray: 3 6; opacity: .35; }
+.fkc-mark circle { fill: rgba(10, 18, 32, .18); stroke: #f2b84b; stroke-width: 3; }
+.fkc-mark path { stroke: #f2ead8; stroke-width: 2.5; }
+.fkc-mark.fkc-locked circle { fill: rgba(25, 195, 177, .3); stroke: #19c3b1; }
+.fkc-tick { position: fixed; z-index: 5; width: 72px; height: 72px; margin: -36px 0 0 -36px; overflow: visible; pointer-events: none; }
+.fkc-tick circle { fill: rgba(25, 195, 177, .85); }
+.fkc-tick path { fill: none; stroke: #0a1220; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.fkc-tick > g { animation: fkc-pop .45s ease-out forwards; }
+@keyframes fkc-pop { from { transform: scale(.6); opacity: 1; } 60% { opacity: 1; } to { transform: scale(1.35); opacity: 0; } }
+
+.fkc-hint {
+  position: absolute; left: 72px; right: 136px; margin: 0 auto; width: fit-content; max-width: 190px; text-align: center; line-height: 1.15;
+  bottom: calc(var(--b) + var(--fkc-chips, 60px)); padding: 5px 8px; border-radius: 4px; background: rgba(10, 18, 32, .72); font-size: 16px; font-weight: 600;
+}
+.fkc-lift, .fkc-dial, .fkc-back { pointer-events: auto; touch-action: none; }
+.fkc-lift {
+  position: absolute; left: var(--l); bottom: var(--b); width: 56px; height: 196px; box-sizing: border-box; padding: 6px 0;
+  display: flex; flex-direction: column; align-items: center; gap: 12px; cursor: ns-resize;
+  background: rgba(10, 18, 32, .68); border: 1px solid rgba(242, 184, 75, .45); border-radius: 8px;
+  font-size: 15px; font-weight: 700; line-height: 1;
+}
+.fkc-lift-track { position: relative; flex: 1; width: 6px; border-radius: 3px; background: rgba(242, 234, 216, .28); }
+.fkc-lift-track::after { content: ""; position: absolute; left: -7px; right: -7px; top: 50%; height: 2px; background: rgba(242, 234, 216, .55); }
+.fkc-lift-knob { position: absolute; z-index: 1; left: 50%; width: 30px; height: 18px; transform: translate(-50%, -50%); border-radius: 5px; background: #19c3b1; }
+.fkc-dialbox { position: absolute; right: var(--r); bottom: var(--b); display: flex; flex-direction: column; align-items: center; gap: 6px; width: 120px; }
+.fkc-dialtext {
+  display: flex; flex-direction: column; align-items: center; width: 100%; padding: 4px 0; border-radius: 4px;
+  background: rgba(10, 18, 32, .72); font-size: 15px; font-weight: 700; line-height: 1.2;
+}
+.fkc-dial { width: 120px; height: 120px; border-radius: 50%; cursor: crosshair; }
+.fkc-dial svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.fkc-ball { fill: rgba(242, 234, 216, .9); stroke: #f2b84b; stroke-width: 2; }
+.fkc-ball-mark { fill: rgba(25, 195, 177, .45); stroke: rgba(10, 18, 32, .28); stroke-width: 1.5; }
+.fkc-ball-axis { stroke: rgba(10, 18, 32, .3); stroke-dasharray: 3 4; }
+.fkc-dot { fill: #e0465a; stroke: #0a1220; stroke-width: 3; }
+
+.fkc-taps {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--b) + var(--fkc-chips, 60px) + 4px);
+  width: min(420px, calc(100% - 24px)); display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.fkc-step { padding: 5px 12px; border-radius: 4px; background: rgba(10, 18, 32, .78); font-size: 17px; font-weight: 700; }
+.fkc-meter {
+  position: relative; width: 100%; height: 44px; border-radius: 8px; overflow: hidden;
+  background: rgba(10, 18, 32, .75); border: 1px solid rgba(242, 184, 75, .45);
+}
+.fkc-sweet { position: absolute; top: 0; bottom: 0; background: rgba(242, 184, 75, .5); border-left: 2px solid #f2b84b; border-right: 2px solid #f2b84b; box-sizing: border-box; }
+.fkc-fill { position: absolute; left: 0; bottom: 0; height: 9px; background: #19c3b1; }
+.fkc-pin { position: absolute; top: 0; bottom: 0; width: 6px; margin-left: -3px; background: #f2ead8; box-shadow: 0 0 0 1px #0a1220; }
+.fkc-meter.fkc-in { border-color: #f2b84b; box-shadow: inset 0 0 0 2px #f2b84b; }
+.fkc-meter span { position: absolute; top: 50%; transform: translateY(-50%); font-size: 17px; font-weight: 700; text-shadow: 0 0 3px #0a1220, 0 0 3px #0a1220, 0 0 6px #0a1220; white-space: nowrap; }
+.fkc-ml { left: 10px; }
+.fkc-mr { right: 10px; }
+.fkc-mc { left: 50%; translate: -50% 0; z-index: 1; }
+.fkc-back {
+  position: absolute; left: var(--l); bottom: var(--b); width: 56px; padding: 0; height: 56px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(242, 184, 75, .55); background: rgba(10, 18, 32, .82); color: #f2ead8;
+  font-family: inherit; font-size: 19px; font-weight: 700;
+}
+.fkc-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.fkc-left .fkc-lift { left: auto; right: var(--r); }
+.fkc-left .fkc-dialbox { right: auto; left: var(--l); }
+.fkc-left .fkc-hint { left: 136px; right: 72px; }
+.fkc-left .fkc-back { left: auto; right: var(--r); }
+.fkc-tick.fkc-still > g { animation: none; }
+@media (prefers-reduced-motion: reduce) { .fkc-tick > g { animation: none; } }

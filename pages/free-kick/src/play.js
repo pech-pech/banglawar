@@ -1,0 +1,295 @@
+// play.js: the kick flow machine: intro > aim > runup > flight > settle > replay > done. INTEGRATOR.
+import { C } from './config.js';
+import { rng, hash32 } from './rng.js';
+import { predict } from './physics.js';
+import { createKeepers, createWall } from './keeper.js';
+import { createKickSim, autoInput } from './kicksim.js';
+
+const lerp = (a, b, k) => a + (b - a) * k;
+
+export function createPlay({ eng, world, T, audio, hud, controls, reduced = () => false, onResult, onDone }) {
+  const { ball, fx, cam, stadium } = world;
+  let state = 'idle', t = 0, setup = null, demo = false, run = 0;
+  let node, mods, r, keepers = [], wall = null, sim = null, input = null, result = null, shot = 'curl';
+  let acc = 0, aim = null, line = null;
+  const vis = { p: [0, 0, 0], v: [0, 0, 0], w: [0, 0, 0], t: 0, shot: 'curl', alive: true, inGoal: false };
+  const prev = [0, 0, 0], ctx = { ball: vis.p, vel: vis.v, aim: null, power: 0, state, node: null, result: null, progress: 0, focus: null, keeper: null };
+  const seen = { net: false };
+  const quietAudio = { sfx() {}, swell() {}, setRain() {}, setCrowd() {} };
+  const snd = () => (demo || !audio ? quietAudio : audio);
+  const to = (s) => { state = s; t = 0; ctx.state = s; };
+
+  // ---- start of a kick -------------------------------------------------------------------------------------------------
+  /** setup = career.kickSetup(); opts: {demo, intro} */
+  async function begin(next, opts = {}) {
+    const mine = ++run;
+    to('loading');
+    controls?.enable(false);
+    demo = !!opts.demo;
+    setup = next; ({ node, mods } = next);
+    await world.setKick(next);
+    if (mine !== run) return;
+    r = rng(hash32(node.seed >>> 0, next.tryNo || 1, demo ? run : 0));
+    keepers = createKeepers(node, T, r, mods);
+    wall = createWall(node, T, r, mods);
+    sim = null; result = null; input = null; aim = null;
+    shot = opts.shot && mods.shots.includes(opts.shot) ? opts.shot : mods.shots.includes(shot) ? shot : mods.shots[0];
+    place(node.ball.x, C.BALL_R, node.ball.z);
+    ctx.node = node; ctx.result = null; ctx.power = 0; ctx.aim = null;
+    ball.ghost.hide();
+    eng.post.setFocus?.(0, 0); eng.post.setGrade?.(demo ? 'menu' : 'match');
+    snd().setRain((node.rain || 0) * T.rainMul); snd().setCrowd(0.35 + node.danger * 0.09);
+    stadium.setCrowdMood?.(0.3 + node.danger * 0.1);
+    if (demo) { to('aim'); cam.to('menu', { node }); return; }
+    hud.setWind(node.wind || { x: 0, z: 0 });
+    if (opts.intro && !reduced()) { hud.setMode('hidden'); cam.to('intro', { node }); to('intro'); } else startAim();
+  }
+  function place(x, y, z) { vis.p[0] = prev[0] = x; vis.p[1] = prev[1] = y; vis.p[2] = prev[2] = z; vis.v.fill(0); vis.w.fill(0); }
+
+  function startAim() {
+    to('aim');
+    cam.to('aim', { node });
+    hud.setMode('aim');
+    snd().sfx('whistle');
+    controls.setShot(shot);
+    controls.enable(true);
+  }
+  function onAim(part) {
+    if (state !== 'aim' || demo) return;
+    aim = part; ctx.aim = part; ctx.power = part?.power || 0;
+    if (!part || part.yaw == null) { ball.ghost.hide(); return; }
+    const full = { yaw: 0, pitch: 0.24, power: 0.7, side: 0, top: 0, quality: 1, shot, ...part };
+    line = predict(full, node, mods, T, Math.min(1, T.aimPreview * (mods.aimPreview ?? 1)));
+    if (line && line.length > 5) ball.ghost.show(line, (line.length / 3) | 0); else ball.ghost.hide();
+  }
+  function setShot(id) { if (mods?.shots.includes(id)) { shot = id; controls?.setShot(id); } }
+
+  // ---- strike -------------------------------------------------------------------------------------------------------------
+  function kick(inp) {
+    if (state === 'intro') startAim();
+    if (state !== 'aim') return false;
+    input = { yaw: 0, pitch: 0.24, power: 0.75, side: 0, top: 0, quality: 0.8, shot, ...inp };
+    if (!mods.shots.includes(input.shot)) input.shot = shot;
+    mods = setup.modsFor?.(input.shot) || mods; // skills that only help the chosen shot
+    controls?.enable(false);
+    ball.ghost.hide();
+    if (!demo) { hud.setMode('flight'); cam.to('strike', { node, input }); }
+    tl = world.kickTimeline(input.shot);
+    struck = false; planted = false;
+    snd().swell('hush', { dur: tl.contactTime });
+    world.kicker.anim.play('runup', { fade: 0.22, shot: input.shot });
+    to('runup');
+    return true;
+  }
+  let tl = null, struck = false, planted = false;
+  world.onContact = () => { if (state === 'runup' && planted) strike(); };
+
+  function strike() {
+    if (struck) return;
+    struck = true;
+    sim = createKickSim({ node, input, mods, T, r, keepers, wall });
+    acc = 0; calm = 0; held = 0; seen.net = false;
+    const p = vis.p, pw = input.power;
+    fx.strikeFlash?.(p); fx.turfSpray?.(p, sim.ball.v);
+    ball.trail.start(input.shot); ball.spray?.((node.wet || 0) > 0.3);
+    snd().sfx('boot', { power: pw, wet: node.wet });
+    if (!reduced()) cam.shake?.(0.02 + pw * 0.04, 0.22);
+    if (!demo) cam.to('flight', { node, input });
+    to('flight');
+  }
+
+  // ---- events --------------------------------------------------------------------------------------------------------------
+  function onEvent(e, replay) {
+    const s = snd(), k = Math.min(1, (e.speed || 10) / 30);
+    switch (e.type) {
+      case 'wall': fx.turfSpray?.(e.p, vis.v); s.sfx('wall', { power: k, dist: 9 }); break;
+      case 'keeper': fx.gloveSlap?.(e.p); s.sfx('glove', { power: k }); if (!reduced()) cam.shake?.(0.05, 0.25); break;
+      case 'post': case 'bar': fx.postSpark?.(e.p); s.sfx('post', { power: k }); if (!reduced()) cam.shake?.(0.08, 0.35); break;
+      case 'ground': if ((node.wet || 0) > 0.3 && k > 0.12) world.weather.splash?.(e.p, k); break;
+      case 'goal': break;
+      case 'net':
+        stadium.netImpulse?.(e.p, e.v || vis.v); s.sfx('net', { power: k });
+        if (!seen.net) { seen.net = true; fx.goalBurst?.(e.p); if (!replay) { stadium.cheer?.(1); s.swell('goal'); if (!reduced()) eng.post.flash?.(0.25); } }
+        break;
+      default:
+    }
+  }
+  function stepSim(dt) {
+    acc += dt;
+    let guard = 0;
+    while (acc >= C.DT && !sim.done && guard++ < 60) {
+      acc -= C.DT;
+      prev[0] = sim.ball.p[0]; prev[1] = sim.ball.p[1]; prev[2] = sim.ball.p[2];
+      for (const e of sim.step() || []) { if (e.type === 'keeper') tryCatch(e); onEvent(e, false); }
+    }
+    if (guard >= 60 || sim.done) acc = Math.min(acc, C.DT);
+    const k = sim.done ? 1 : acc / C.DT, b = sim.ball;
+    for (let i = 0; i < 3; i++) { vis.p[i] = lerp(prev[i], b.p[i], k); vis.v[i] = b.v[i]; vis.w[i] = b.w[i]; }
+    vis.t = b.t; vis.shot = b.shot; vis.inGoal = b.inGoal; vis.alive = b.alive;
+  }
+  /** A slow ball that comes off the gloves is held: from here the picture follows the hands (the sim outcome is the same save). */
+  function tryCatch(e) {
+    const b = sim.ball, k = keepers.reduce((a, c) => (Math.abs(c.state.hands[0] - e.p[0]) < Math.abs(a.state.hands[0] - e.p[0]) ? c : a));
+    const h = k.state.hands, near = Math.hypot(h[0] - e.p[0], h[1] - e.p[1], h[2] - e.p[2]) < 0.45;
+    if (near && b.v[2] > -0.5 && Math.hypot(b.v[0], b.v[1], b.v[2]) < 7) k.state.caught = true;
+  }
+  /** Moves the drawn ball into the gloves of the keeper who holds it. */
+  function hold(states, dt) {
+    const k = states.find((q) => q.caught);
+    if (!k) { held = 0; return; }
+    held = Math.min(1, held + dt * 9);
+    const y = Math.max(C.BALL_R, k.hands[1]);
+    vis.p[0] = lerp(vis.p[0], k.hands[0], held); vis.p[1] = lerp(vis.p[1], y, held); vis.p[2] = lerp(vis.p[2], k.hands[2] + 0.06, held);
+    vis.v.fill(0); vis.w.fill(0);
+  }
+  let held = 0;
+  const kStates = () => keepers.map((k) => k.state);
+  let live = [];
+  const kp = [0, 1, 0.5];
+
+  function finish() {
+    result = sim.result();
+    ctx.result = result;
+    const goal = result.outcome === 'goal', near = result.outcome === 'post' || result.outcome === 'saved';
+    ball.trail.stop?.();
+    if (result.outcome === 'saved') for (const k of keepers) k.state.saved = true;
+    if (!goal) { snd().swell(near ? 'gasp' : 'groan'); stadium.setCrowdMood?.(0.25); }
+    if (!demo) { onResult?.(result, input, sim); }
+    react(goal);
+    if (!demo) cam.to(goal ? 'result_goal' : 'result_save', { node, result });
+    to('settle');
+  }
+  function react(goal) {
+    const a = world.kicker.anim, alt = r.chance(0.5);
+    a.play(goal ? (alt ? 'celebrate_a' : 'celebrate_b') : alt ? 'despair' : 'shrug', { fade: 0.3 });
+    if (goal) fx.confetti?.(true);
+  }
+
+  // ---- replay ---------------------------------------------------------------------------------------------------------------
+  let rp = null;
+  function startReplay() {
+    for (let g = 0; !sim.done && g < 900; g++) sim.step(); // finish what is off screen, so the frames are whole
+    const f = sim.frames;
+    if (!f || f.length < 8) return end();
+    held = 0; mixState.k.length = mixState.wall.length = 0;
+    const hit = sim.events.find((e) => ['net', 'keeper', 'post', 'bar', 'wall', 'out'].includes(e.type));
+    const stop = Math.min(f[f.length - 1].t, (hit ? hit.t : f[f.length - 1].t) + 0.7);
+    const lead = Math.min(0.45, tl.contactTime - tl.runupTime);
+    rp = { t: -lead, stop, i: 0, ev: 0, lead };
+    seen.net = false;
+    fx.confetti?.(false);
+    ball.trail.clear?.(); world.resetBall(); place(node.ball.x, C.BALL_R, node.ball.z);
+    world.kicker.anim.play('plant_strike', { fade: 0, at: tl.contactTime - tl.runupTime - lead, shot: input.shot });
+    hud.setMode('replay'); eng.post.setGrade?.('replay');
+    cam.to('replay', { node, result, frames: f, seed: node.seed, duration: (stop + lead) / T.replaySlow, contact: 0, end: stop });
+    to('replay');
+  }
+  const mixState = { k: [], wall: [] };
+  function stepReplay(dt) {
+    const f = sim.frames, was = rp.t, slow = dt * T.replaySlow;
+    rp.t += slow;
+    ctx.progress = Math.min(1, (rp.t + rp.lead) / (rp.stop + rp.lead));
+    if (was < 0 && rp.t >= 0) { ball.trail.start(input.shot); ball.spray?.((node.wet || 0) > 0.3); fx.turfSpray?.(vis.p, f[1].p); snd().sfx('boot', { power: input.power, slow: true }); }
+    if (rp.t > 0) {
+      while (rp.i < f.length - 2 && f[rp.i + 1].t <= rp.t) rp.i++;
+      const a = f[rp.i], b = f[rp.i + 1], span = b.t - a.t || 1, k = Math.min(1, Math.max(0, (rp.t - a.t) / span));
+      for (let i = 0; i < 3; i++) { vis.p[i] = lerp(a.p[i], b.p[i], k); vis.v[i] = (b.p[i] - a.p[i]) / span; vis.w[i] = a.w[i]; }
+      blend(a, b, k);
+      while (rp.ev < sim.events.length && sim.events[rp.ev].t <= rp.t) onEvent(sim.events[rp.ev++], true);
+      hold(mixState.k, slow);
+      ball.setState(vis, slow);
+    } else blend(f[0], f[0], 0);
+    world.poseKeepers(mixState.k, slow); world.poseWall(mixState.wall, slow);
+    if (rp.t >= rp.stop) end();
+    return slow;
+  }
+  function mixNum(out, a, b, k) {
+    for (const key in b) {
+      const x = a[key], y = b[key];
+      if (typeof y === 'number' && typeof x === 'number') out[key] = lerp(x, y, k);
+      else if (Array.isArray(y)) { const o = out[key] || (out[key] = []); for (let i = 0; i < y.length; i++) o[i] = typeof y[i] === 'number' ? lerp(x?.[i] ?? y[i], y[i], k) : y[i]; }
+      else out[key] = y;
+    }
+    return out;
+  }
+  function blend(a, b, k) {
+    for (const key of ['k', 'wall']) {
+      const list = mixState[key], src = b[key] || [];
+      list.length = src.length;
+      for (let i = 0; i < src.length; i++) list[i] = mixNum(list[i] || {}, a[key][i] || src[i], src[i], k);
+    }
+  }
+
+  function end() {
+    eng.post.setGrade?.('match'); eng.post.setFocus?.(0, 0);
+    if (demo) { to('idle'); begin(setup, { demo: true }); return; }
+    if (rp) { rp = null; cam.to(result.outcome === 'goal' ? 'result_goal' : 'result_save', { node, result, cut: true, celebrate: true }); react(result.outcome === 'goal'); }
+    fx.confetti?.(false);
+    hud.setMode('hidden');
+    to('done');
+    onDone?.(result);
+  }
+  function skip() {
+    if (state === 'intro') startAim();
+    else if (state === 'replay' || state === 'settle') end();
+  }
+  function stop() { run++; to('idle'); controls?.enable(false); ball.ghost.hide(); ball.trail.clear?.(); fx.confetti?.(false); hud?.setMode('hidden'); }
+
+  // ---- frame -----------------------------------------------------------------------------------------------------------------
+  function update(dt, time) {
+    t += dt;
+    let animDt = dt;
+    if (node && state !== 'loading') {
+      if (state === 'intro' && t > 2.25) startAim();
+      if (state === 'aim' || state === 'intro' || state === 'runup') {
+        for (const k of keepers) k.preKick(dt, input || aim);
+        const point = state === 'aim' && wall.players.length > 0 && t % 7.5 > 1 && t % 7.5 < 3.2;
+        for (const k of keepers) k.state.directing = point;
+        wall.update(dt, time);
+        live = kStates();
+        world.poseKeepers(live, dt); world.poseWall(wall.players, dt);
+        ball.setState(vis, 0);
+        if (demo && state === 'aim' && t > 2.4) kick(autoInput(node, mods, T, r, 0.95));
+      }
+      if (state === 'aim' && !demo) controls.update(dt);
+      if (state === 'runup') {
+        const turn = Math.min(1, t / (tl.runupTime * 0.85));
+        world.setKickYaw(input.yaw * turn * turn * (3 - 2 * turn)); // bends the run toward the aimed line, no jump
+        if (!planted && t >= tl.runupTime) { planted = true; world.kicker.anim.play('plant_strike', { fade: 0.12, shot: input.shot }); }
+        if (t > tl.contactTime + 0.35) strike(); // the clip lost its event: never hang
+      } else if (state === 'flight' || state === 'settle') {
+        if (!sim.done) stepSim(dt); else ball.trail.stop?.();
+        hold(kStates(), dt);
+        ball.setState(vis, dt);
+        world.poseKeepers(kStates(), dt); world.poseWall(wall.players, dt);
+        if (state === 'flight') {
+          if (decided(dt)) finish();
+        } else if (t > (result.outcome === 'goal' ? 2.6 : 1.7)) {
+          const show = T.replayOn > 0.5 && !demo && !reduced() && ['goal', 'saved', 'post'].includes(result.outcome);
+          if (show) startReplay(); else end();
+        }
+      } else if (state === 'replay') animDt = stepReplay(dt);
+      else if (state === 'done') { world.poseKeepers(kStates(), dt); world.poseWall(wall.players, dt); }
+    }
+    const lead = state === 'replay' ? mixState.k[0] : keepers[0]?.state;
+    ctx.keeper = lead ? ((kp[0] = lead.x), (kp[1] = 1.2 + lead.y), kp) : null;
+    ctx.focus = world.kickerPos(); ctx.panel = state === 'done';
+    world.update(animDt, time);
+    cam.update(dt, time, ctx);
+  }
+  /** True once the outcome cannot change any more (the sim itself goes on so the ball comes to rest on screen). */
+  let calm = 0;
+  function decided(dt) {
+    if (sim.done) return true;
+    const scored = sim.events.some((e) => e.type === 'goal');
+    if (scored) return (calm += dt) > 0.3;
+    if (sim.events.some((e) => e.type === 'out')) return (calm += dt) > 0.15;
+    const touched = sim.events.some((e) => e.type === 'keeper' || e.type === 'wall' || e.type === 'post' || e.type === 'bar');
+    if (touched && vis.v[2] > 0.3) return (calm += dt) > (keepers.some((k) => k.state.commit) ? 0.22 : 0.4);
+    calm = 0;
+    return false;
+  }
+
+  return { begin, kick, skip, stop, setShot, onAim, update, get state() { return state; }, get shot() { return shot; }, get node() { return node; }, get mods() { return mods; },
+    get result() { return result; }, get input() { return input; }, get demo() { return demo; }, get sim() { return sim; }, get wall() { return wall; }, get keepers() { return keepers; } };
+}
