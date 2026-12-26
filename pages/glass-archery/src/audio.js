@@ -169,7 +169,41 @@ function makeSamples(rnd) {
   for (let i = 0; i < h.length; i++) h[i] = rnd() * 2 - 1;
   if (NEW_WORLD) worldSamples(S, rnd, R);
   else if (OUTDOOR) fieldSamples(S, rnd, R);
+  coverSamples(S, mulberry32(0x1eaf));      // its own stream: the other samples stay as they were
   return S;
+}
+
+// the plants over the glass: they grow, and on the first hit they go one of four ways (S.cover[fx - 1])
+function coverSamples(S, rnd) {
+  const R = (a, b) => a + (b - a) * rnd();
+  const soft = (u) => Math.sin(Math.PI * u);
+  const leaves = (d, n, at, lo, hi, w0, w1, amp = () => 1) => {   // many small leaf or twig contacts
+    for (let k = 0; k < n; k++) { const t = at(), f = R(lo, hi); noise(d, rnd, t, R(w0, w1), () => f, 0.9, soft, 'band', amp(t) * R(0.2, 1)); }
+  };
+  S.grow = buffer(2.2, (d) => leaves(d, 110, () => R(0, 2.1), 1800, 5200, 0.008, 0.05, (t) => soft(t / 2.16)));
+  S.cover = [
+    buffer(1.1, (d) => {                                       // leaf burst: a rustle all at once over a soft thud
+      leaves(d, 90, () => 0.9 * Math.pow(rnd(), 2.2), 1500, 6500, 0.008, 0.045, (t) => (1 - t) * (1 - t) * 0.9);
+      noise(d, rnd, 0, 0.35, (u) => 3600 - 1800 * u, 0.7, (u) => Math.min(1, u * 30) * (1 - u) * (1 - u), 'band', 0.7);
+      glide(d, 0, 0.3, (u) => 130 - 70 * u, (u) => Math.min(1, u * 40) * (1 - u) * (1 - u), 0.9);
+    }),
+    buffer(1.9, (d) => {                                       // petal swirl: air that turns and climbs, with a shimmer
+      noise(d, rnd, 0, 1.9, (u) => 900 + 4600 * u * u, 2.4, (u) => Math.min(1, u * 8) * (1 - u) * (0.65 + 0.35 * Math.sin(TAU * (4 * u + 5 * u * u))), 'band', 0.5);
+      [0, 2, 4, 7, 9, 12, 14, 16].forEach((s, i) => {
+        partial(d, D4 * 4 * semi(s), 0.09, 0.16, 0.05 + i * 0.13, 0.03);
+        partial(d, D4 * 4 * semi(s) * 1.006, 0.06, 0.18, 0.07 + i * 0.13, 0.04);
+      });
+    }),
+    buffer(2.1, (d) => {                                       // burn: a breath of fire, then crackle that dies
+      noise(d, rnd, 0, 1.1, (u) => 280 + 1700 * Math.pow(Math.sin(Math.PI * Math.sqrt(u)), 2), 0.7, (u) => Math.pow(Math.sin(Math.PI * Math.pow(u, 0.4)), 1.5), 'band', 0.9);
+      noise(d, rnd, 0.05, 2, () => 420, 0.7, (u) => Math.min(1, u * 8) * (1 - u) * (1 - u), 'band', 0.35);
+      for (let k = 0; k < 70; k++) { const t = 0.08 + 1.9 * Math.pow(rnd(), 1.7), f = R(1400, 6000); noise(d, rnd, t, R(0.002, 0.008), () => f, 1.4, (u) => (1 - u) * (1 - u), 'band', (1 - t / 2.05) * R(0.3, 1.3)); }
+    }),
+    buffer(2.2, (d) => {                                       // wither: dry crumble, then the wind takes the dust
+      leaves(d, 150, () => 1.1 * Math.pow(rnd(), 1.4), 900, 4200, 0.002, 0.012, (t) => 1.2 - t);
+      noise(d, rnd, 0.35, 1.8, (u) => 420 + 380 * Math.sin(Math.PI * Math.pow(u, 0.7)) - 180 * u, 3.2, (u) => Math.pow(Math.sin(Math.PI * u), 2), 'band', 0.28);
+    }),
+  ];
 }
 
 // open green fields: dry grass, stone tick, three far birds, a bee
@@ -828,6 +862,25 @@ export function createAudio(ctx, opts = {}) {
     play(S.lid, { gain: 0.42, rate: R(0.94, 1.06), pan: clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7), prio: 8, rev: 0.6 });
   }
 
+  // ---- the plants go: one sound per effect, its small turns seeded by the event
+  const COVER_GAIN = [0.34, 0.22, 0.3, 0.28];
+  function cover(e = {}) {
+    const k = clamp(fin(e.fx, 1) | 0, 1, 4) - 1, pan = clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7);
+    const r = mulberry32(fin(e.seed, 1) >>> 0);
+    const v = play(S.cover[k], { gain: COVER_GAIN[k], rate: 0.93 + 0.14 * r(), pan, prio: 7, rev: k === 1 ? 1 : 0.5 });
+    if (v && k === 1) {                                         // the swirl goes round the place it started
+      const w = r() < 0.5 ? -0.35 : 0.35;
+      v.p.pan.setValueAtTime(pan, v.start);
+      [w, -w, w * 0.6, 0].forEach((o, i) => v.p.pan.linearRampToValueAtTime(clamp(pan + o, -1, 1), v.start + 0.35 * (i + 1)));
+    }
+  }
+  // they grow back with the glass: very soft, under the chord
+  function grow() {
+    if (!(ctx?.stage?.cover > 0)) return;
+    const dur = clamp(fin(ctx?.tw?.('regrow'), 2.2), 0.5, 4);
+    play(S.grow, { gain: 0.035, rate: S.grow.duration / dur, prio: 1, rev: 0.3 });
+  }
+
   // ---- regrow: tinkles played backwards, climbing into a chord
   function regrow() {
     if (!live()) return;
@@ -984,6 +1037,7 @@ export function createAudio(ctx, opts = {}) {
   on('hold', (e) => hold(e?.on));
   on('bounce', bounce);
   on('break', brk);
+  on('cover', cover);
   if (WORLD.twist.lanterns) on('lantern', lantern);
   if (WORLD.twist.fires) { on('fire', fire); on('lid', lid); }
   on('arrowend', (e) => {
@@ -992,7 +1046,7 @@ export function createAudio(ctx, opts = {}) {
     play(S.flutter, { gain: 0.07, rate: 1.4, pan, prio: 3, rev: 1 });
     play(S.tinkleRev[0], { gain: 0.04, rate: semi(7), pan, prio: 3, rev: 1.4 });
   });
-  on('stage', () => { swellDone = false; lamps = 0; land(); regrow(); });
+  on('stage', () => { swellDone = false; lamps = 0; land(); regrow(); grow(); });
   on('end', end);
   on('ui', () => play(S.tinkle[0], { gain: 0.05, rate: semi(12), prio: 6, rev: 0.4 }));
 

@@ -2,7 +2,7 @@
 // plays that plan back in path order, so frame rate, slow motion and skipping can never change a result.
 import { BOW, AH, LEVEL, WORLDS, clamp } from './layout.js';
 import { twistOf } from './config.js';
-import { makeStage, planShot, trace, at, standing, starsFor, dragAngle, tick, flyTo, applyEvent } from './rules.js';
+import { makeStage, planShot, trace, at, standing, starsFor, dragAngle, tick, flyTo, applyEvent, pickFx } from './rules.js';
 
 const LAG_MS = 60;                    // the shot uses the finger this long before lift, so lift jitter is ignored
 const PULL_PX = 130;                  // finger travel past the cancel zone for a full draw (look only, not speed)
@@ -21,9 +21,11 @@ export function createPlay(ctx) {
 
   const move = { pos: new V3(), dir: new V3(), s: 0, mult: 1 };
   const drawEv = { pull: 0 }, spot = {};
-  const session = { fired: 0, breaks: 0, bestMult: 1, bestArrow: 0, rounds: 0, wins: 0, shots: [], view: ctx.view || 'top' };
+  const session = { fired: 0, breaks: 0, bestMult: 1, bestArrow: 0, rounds: 0, wins: 0, shots: [], view: ctx.view || 'top', covers: 0,
+    fxSalt: Math.floor(Math.random() * 1e6) };    // looks only: a new order of plant effects on every load; in the Copy report, so it can be replayed
 
   let drag = null, pointer = null, dirty = false;
+  let lastFx = 0, stageC = 0, seenC = 0;
   let arrows = 0, score = 0, fired = 0;
   let plan = null, nextEv = 0;
   let growing = 0, growReal = 0, skipping = false;   // regrow time left
@@ -34,7 +36,10 @@ export function createPlay(ctx) {
   let stageR = 0, stageB = 0, stageT, seenT, seenR = 0, seenB = 0, restFor = 0, wasArrows = 0;
 
   const ruleOpts = () => ({ bounces: tw('bounces'), flightLen: tw('flightLen'), bounceMult: tw('bounceMult'), hitMult: tw('hitMult'), speed: tw('speed') });
-  const arrowsNow = () => Math.max(1, Math.round(tw('arrows')));
+  /* plant growth of this level after the slider; 0 = the game without plants */
+  const coverNow = () => (WORLDS[levelNow()]?.cover || 0) * (tw('plantCover') || 0);
+  /* extra arrows for every target that starts hidden */
+  const arrowsNow = () => Math.max(1, Math.round(tw('arrows'))) + (ctx.stage.cover > 0 ? Math.round(tw('plantArrows') || 0) * ctx.stage.discs.length : 0);
 
   function setState(s) {
     if (ctx.state === s) return;
@@ -76,9 +81,9 @@ export function createPlay(ctx) {
     dropDrag();
     endFlight();
     calm();
-    stageR = tw('discR'); stageB = tw('blockers'); stageT = twistNow();
+    stageR = tw('discR'); stageB = tw('blockers'); stageT = twistNow(); stageC = coverNow();
     ctx.seed = seed >>> 0;
-    ctx.stage = makeStage(ctx.seed, { discR: stageR, blockers: stageB, twist: stageT });
+    ctx.stage = makeStage(ctx.seed, { discR: stageR, blockers: stageB, twist: stageT, cover: stageC });
     arrows = wasArrows = arrowsNow();
     score = 0; fired = 0; win = false; sinceLast = -1; dip = 0;
     homing = ending = -1; skipping = false;
@@ -222,7 +227,7 @@ export function createPlay(ctx) {
     arrows--; fired++; session.fired++;
     heldS = 0; shotView = session.view = ctx.view || 'top';
     cruise = plan.speed; boost = 1;
-    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: cruise, mult: 1, lastAt: plan.lastAt, burn: false };
+    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: cruise, mult: 1, lastAt: plan.lastAt, burn: false, stop: plan.stop || null };
     pose(0);
     setState('flight');
     bus.emit('release', { angle, pull });
@@ -249,6 +254,14 @@ export function createPlay(ctx) {
     const g = plan.path.segs[e.seg], k = e.at - g.s0;
     const pos = new V3(g.x + g.dx * k, AH, g.z + g.dz * k);
     applyEvent(ctx.stage, e);
+    if (e.type === 'cover') {             // the last event of its flight: 'arrowend' follows
+      const fx = Math.round(tw('plantFx') || 0) || pickFx(ctx.seed + session.fxSalt, session.covers, lastFx);
+      const seed = (Math.imul(ctx.seed, 31) + session.covers) >>> 0;   // admin default: seed for the effect's own dice
+      lastFx = fx;
+      session.covers++;
+      bus.emit('cover', { disc: e.disc, pos, dir: new V3(g.dx, 0, g.dz), ring: e.ring, fx, seed });
+      return;
+    }
     if (e.type === 'fire') { f.burn = true; bus.emit('fire', { i: e.i, pos }); return; }
     if (e.type === 'lantern' || e.type === 'lid') {
       score += e.pts;
@@ -283,6 +296,7 @@ export function createPlay(ctx) {
     bus.emit('arrowmove', move);
     if (!end || ctx.flight !== f) return;
     const p = plan, log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: p.pts, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
+    if (p.stop) log.cover = 1;
     session.shots.push(log);
     if (session.shots.length > 40) session.shots.shift();
     session.bestArrow = Math.max(session.bestArrow, p.pts);
@@ -292,7 +306,7 @@ export function createPlay(ctx) {
     if (ctx.flight !== f) return;
     ctx.flight = null; plan = null;
     if (p.left === 0 || arrows <= 0) { win = p.left === 0; ending = 0; } else { homing = 0; skipping = false; }
-    bus.emit('shotdone', { pts: p.pts, bounces: p.path.bounces.length, hits: p.hits.length });
+    bus.emit('shotdone', { pts: p.pts, bounces: p.path.bounces.length, hits: p.hits.length, covers: p.stop ? 1 : 0 });
   }
   function endFlight() { ctx.flight = null; plan = null; nextEv = 0; skipping = false; sinceLast = -1; }
 
@@ -351,12 +365,12 @@ export function createPlay(ctx) {
     return dip > 0 ? DIP : 1;
   }
 
-  /* A changed disc size, blocker count or world twist rebuilds the same seed once the slider rests. */
+  /* A changed disc size, blocker count, plant thickness or world twist rebuilds the same seed once the slider rests. */
   function watchTweaks(real) {
     if (wasArrows !== arrowsNow() && fired === 0) { arrows = wasArrows = arrowsNow(); hud(); }
-    const r = tw('discR'), b = tw('blockers'), w = twistNow();
-    if (r === stageR && b === stageB && w === stageT) { restFor = 0; return; }
-    if (r !== seenR || b !== seenB || w !== seenT) { seenR = r; seenB = b; seenT = w; restFor = 0; }
+    const r = tw('discR'), b = tw('blockers'), w = twistNow(), c = coverNow();
+    if (r === stageR && b === stageB && w === stageT && c === stageC) { restFor = 0; return; }
+    if (r !== seenR || b !== seenB || w !== seenT || c !== seenC) { seenR = r; seenB = b; seenT = w; seenC = c; restFor = 0; }
     restFor += real;
     if (restFor > 0.4 && !drag) { restFor = 0; newStage(ctx.seed); }
   }

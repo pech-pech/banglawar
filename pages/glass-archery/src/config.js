@@ -37,6 +37,10 @@ export const TWEAKS = [
   t('wind', 'Wind in the grass', 'Fields', 0, 2.5, 0.05, 1),
   t('beams', 'Field light beams', 'Fields', 0, 2, 0.05, 1),
   t('watch', 'Plants watch', 'Light', 0, 2, 0.05, 1),
+  t('plantCover', 'Plant thickness (x)', 'Plants', 0, 1.5, 0.05, 1),
+  { ...t('plantFx', 'Break effect', 'Plants', 0, 4, 1, 0), names: ['Random', 'Leaf burst', 'Petal swirl', 'Burn to ash', 'Wither to dust'] },
+  t('plantArrows', 'Extra arrows per hidden target', 'Plants', 0, 2, 1, 1),
+  t('glint', 'Glass glint', 'Plants', 0, 2, 0.05, 1),
   // Slice 3. Two worlds drift with their own numbers, so those two are factors; the rest is one world's own value.
   t('driftAmp', 'Drift swing: clouds, river (x)', 'World twists', 0, 1.5, 0.05, 1),
   t('driftTime', 'Drift period: clouds, river (x)', 'World twists', 0.4, 3, 0.05, 1),

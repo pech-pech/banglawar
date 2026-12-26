@@ -120,7 +120,7 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'cover', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 
 const VIEWS = ['top', 'third'];
@@ -363,7 +363,7 @@ export function createEngine(THREE, canvas, query) {
       const o = { bounces: get('bounces'), flightLen: get('flightLen'), speed: get('speed') }; let best = -Math.PI / 2, n = -1;
       for (let i = 0; i <= 480; i++) {
         const a = -Math.PI * (0.03 + 0.94 * i / 480), p = plan(st, a, o), h = p.hits;   // the stage's own clock is the release time
-        let lids = 0; for (const e of p.events || []) if (e.type === 'lid') lids++;    // a black lid is no hit, but it must go first
+        let lids = 0; for (const e of p.events || []) if (e.type === 'lid' || e.type === 'cover') lids++;    // a black lid or plants are no hit, but they must go first
         const v = h.length + lids * 0.6 + (h.length ? h[0].ring * 0.01 - (h[0].at < far ? 10 : 0) : 0); if (v > n) { n = v; best = a; }
       }
       return best;
@@ -384,6 +384,22 @@ export function createEngine(THREE, canvas, query) {
   }
   const firstHit = () => ctx.flight?.hits?.[0]?.at ?? 12;
   const shoot = (far) => { run(240, () => ctx.state === 'aim'); play('shoot', bestAngle(shots++, far)); };
+  /** All plants off now: the glass is open, as in the old game. The plants' own picture gets .7 s to follow. */
+  function clearCovers() {
+    let n = 0; for (const d of ctx.stage.discs) if (d.cover) { d.cover = false; n++; }
+    if (n) run(42);
+    return n;
+  }
+  const toOpen = () => { toAim(); clearCovers(); };
+  /** The nearest straight shot into plants, or null. */
+  function coverAngle() {
+    const plan = api.rules?.planShot, o = { bounces: get('bounces'), flightLen: get('flightLen'), speed: get('speed') }; let best = null, n = Infinity;
+    if (plan) for (let i = 0; i <= 480; i++) {
+      const a = -Math.PI * (0.03 + 0.94 * i / 480), p = plan(ctx.stage, a, o), e = (p.events || []).find((v) => v.type === 'cover');
+      if (e && e.at + 40 * p.path.bounces.length - e.ring * 0.05 < n) { n = e.at + 40 * p.path.bounces.length - e.ring * 0.05; best = a; }
+    }
+    return best;
+  }
   const scenes = {
     menu() { play('newStage', ctx.seed); play('toMenu'); ui('show', 'menu'); run(Math.round(get('regrow') * 60) + 60); },
     how() { scenes.menu(); ui('show', 'how'); run(5); },
@@ -395,25 +411,30 @@ export function createEngine(THREE, canvas, query) {
       for (let i = 1; i <= 12; i++) { pointer('pointermove', x + 3 * i, y + ctx.h * 0.02 * i); run(2); }
       run(20);
     },
-    flight() { toAim(); shoot(); const s = Math.max(2, Math.min(6, firstHit() - 1.5)); run(600, () => !ctx.flight || ctx.flight.s >= s); },
+    flight() { toOpen(); shoot(); const s = Math.max(2, Math.min(6, firstHit() - 1.5)); run(600, () => !ctx.flight || ctx.flight.s >= s); },
     tail() {                                                       // held in flight, about 5 m before the first break
-      toAim(); shoot(12); const s = Math.max(2.5, firstHit() - 5);
+      toOpen(); shoot(12); const s = Math.max(2.5, firstHit() - 5);
       run(600, () => !ctx.flight || ctx.flight.s >= s - 6);        // 6 m at half speed: the camera has settled behind the arrow
       hold(true); run(900, () => !ctx.flight || ctx.flight.s >= s);
     },
     third() { viewBack = ctx.view; showView('third'); toAim(); run(40); },   // not saved; the next goto gives the old view back
     shatter() {                                                    // the slow last break when the yard gets cleared, else a plain break
-      toAim(); let broke = 0; const off = bus.on('break', (e) => { broke = e.last ? 2 : 1; });
-      for (let k = 0; k < 12 && broke < 2 && ctx.state !== 'end'; k++) {
+      toOpen(); let broke = 0; const off = bus.on('break', (e) => { broke = e.last ? 2 : 1; });
+      for (let k = 0; k < 14 && broke < 2 && ctx.state !== 'end'; k++) {
         broke = 0; shoot(); run(1500, () => broke === 2 || ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight));
       }
-      if (broke < 2) { toAim(); broke = 0; for (let k = 0; k < 6 && !broke; k++) { shoot(); run(1500, () => broke || (ctx.state === 'aim' && !ctx.flight)); } }
+      if (broke < 2) { toOpen(); broke = 0; for (let k = 0; k < 6 && !broke; k++) { shoot(); run(1500, () => broke || (ctx.state === 'aim' && !ctx.flight)); } }
       off(); run(24);
     },
     end() {
-      toAim();
+      toOpen();
       for (let k = 0; k < 14 && ctx.state !== 'end'; k++) { shoot(); run(1500, () => ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight)); }
       run(120);
+    },
+    cover() {                                                      // the plants of the first hit disc, .25 s after the arrow broke them
+      toAim(); const a = coverAngle(); if (a === null) return;
+      let gone = false; const off = bus.on('cover', () => { gone = true; });
+      play('shoot', a); run(1500, () => gone || (ctx.state === 'aim' && !ctx.flight)); off(); run(15);
     },
     regrow() { ui('hide'); play('toAim'); play('newStage', ctx.seed); ui('show', 'hud'); run(Math.round(get('regrow') * 0.45 * 60)); },
   };
@@ -422,7 +443,7 @@ export function createEngine(THREE, canvas, query) {
   const whenUp = (fn) => (test.booted ? fn() : boot.then(fn));     // answers at once when up, else a promise
   const test = {
     /** A promise until every module stands (then true). Shaders may still be warming: goto, step and seed wait for that. */
-    ready: built.then(() => true), booted: false, ctx, states: () => STATES.slice(),   // the nine of the layout gate; goto also knows 'tail' and 'third'
+    ready: built.then(() => true), booted: false, ctx, states: () => STATES.slice(),   // the nine of the layout gate; goto also knows 'tail', 'third' and 'cover'
     /** Fixed 1/60 s frames, only the last is drawn. Leaves the loop frozen. */
     step(n = 1) { return whenUp(() => { freeze(); run(n); draw(F); return ctx.state; }); },
     goto(name) {
@@ -439,7 +460,7 @@ export function createEngine(THREE, canvas, query) {
     },
     seed(n) { return whenUp(() => { ctx.seed = n >>> 0; play('newStage', ctx.seed); if (frozen) test.step(1); return ctx.stage.seed; }); },
     /** hold(true) in flight = finger held: tail camera. */
-    hold,
+    hold, clearCovers, bestAngle: (far = 0) => bestAngle(0, far),
     /** Let the live loop go on after step/goto. */
     run() { frozen = false; kick(); },
   };

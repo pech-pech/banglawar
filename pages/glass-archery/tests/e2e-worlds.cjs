@@ -1,6 +1,8 @@
 // Glass Archery, every level in a real browser (CONTRACT "SLICE 3"). Helpers and style from tests/e2e.cjs.
 // One PASS/FAIL line per check, exit 1 on any FAIL.
-//   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e-worlds.cjs [--only lake,storm] [--size 475x638] [--out dir] [--minutes 15]
+//   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e-worlds.cjs [--only lake,storm] [--size 475x638] [--out dir] [--minutes 15] [--src 1]
+// Glass rule checks run with the tweak plantCover = 0 (= the old game); budgets and their pictures run with plants on.
+// --src 1 serves the unpacked src/ instead of dist/.
 // --only takes level ids and/or "unlock" (locked cards + a hall win opens all). Without --only everything runs.
 // --minutes is the limit for one level. Software GL is slow: a level takes minutes, not seconds.
 // Game time is driven with __test.step(n) (60 Hz frames). Play checks run at tier 0, budgets and shots at tier 2.
@@ -20,9 +22,10 @@ function die(msg) { console.log('FAIL args :: ' + msg); process.exit(1); }
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) {
   const k = process.argv[i].replace(/^--/, '');
-  if (!['only', 'size', 'out', 'minutes'].includes(k) || process.argv[i + 1] === undefined) die('use --only id[,id] --size WxH --out dir --minutes n');
+  if (!['only', 'size', 'out', 'minutes', 'src'].includes(k) || process.argv[i + 1] === undefined) die('use --only id[,id] --size WxH --out dir --minutes n --src 1');
   args[k] = process.argv[i + 1];
 }
+const SRC = args.src === '1';
 const size = /^(\d+)x(\d+)$/.exec(args.size || '475x638') || die('--size is WxH');
 const VIEW = { width: +size[1], height: +size[2] };
 const OUT = path.resolve(args.out || path.join(os.tmpdir(), 'glass-e2e-worlds'));
@@ -58,6 +61,8 @@ function serve(root) {
     const f = path.join(root, p);
     fs.readFile(f.startsWith(root) ? f : '', (e, body) => {
       if (e) { if (!p.endsWith('favicon.ico')) missing.push(p); r.writeHead(404); return r.end(); }
+      if (SRC && p.endsWith('glass-archery/index.html')) body = Buffer.from(String(body).replace(/dist\/main\.js/g, 'src/main.js').replace(/<script src="\.\.\/_shared\/update\.js"[^>]*><\/script>/, '')
+        .replace('<head>', '<head><script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>'));
       r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
       r.end(body);
     });
@@ -197,9 +202,25 @@ async function part(name, fn) {
   console.log(`note: ${tag}${name} took ${((Date.now() - t) / 1000).toFixed(0)} s`);
 }
 
+/** The Plant thickness slider (ui.js builds every tweak row at boot, shown or not). 0 = the old glass game, 1 = default. */
+async function plants(v) {
+  await page.evaluate((v) => {
+    const el = document.getElementById('tw-plantCover');
+    if (!el) throw new Error('no #tw-plantCover input');
+    el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(v));
+  const got = await page.evaluate(() => window.__test.ctx.tw('plantCover'));
+  if (got !== v) throw new Error(`plantCover is ${got}, wanted ${v}`);
+}
+/** A budget means nothing without the plants in the picture. */
+async function plantsStand(label) {
+  const got = await page.evaluate(() => { const c = window.__test.ctx; return c.stage.discs.map((d, i) => [d.cover, c.api.cover?.amount(i)]); });
+  ok(got.length > 0 && got.every(([on, a]) => on === true && a > 0.99), `${label}: plants are on for the budget`, JSON.stringify(got));
+}
+
 // ---------- per level ----------
 function modulesFor(id) {
-  const tail = ['glass', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
+  const tail = ['glass', 'cover', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
   if (id === 'hall') return ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'plants', 'props', ...tail];
   if (id === 'fields') return ['atmos', 'ui', 'light', 'field', 'fieldset', ...tail];
   return ['atmos', 'ui', 'light', 'world', ...tail];
@@ -414,8 +435,13 @@ async function fieldsBase() {
 }
 
 async function budget(id) {
+  await plants(1);
+  await fresh();                       // a new stage, built with the plants
   await quality('high');
   try {
+    await goto('aim');
+    await step(1);
+    await plantsStand('budget');
     for (const view of ['aim', 'third']) {
       await goto(view);
       await step(1);
@@ -448,6 +474,7 @@ async function level(browser, srv, id) {
       ok(!errors.length, 'boot: zero console errors', errors.slice(0, 4).join(' ; '));
     });
     const n0 = errors.length;
+    await part('old rules', () => plants(0));
     await part('runes', () => runes(id));
     await part('shot', () => shot(id));
     await part('third', third);
@@ -506,6 +533,7 @@ async function unlock(browser, ids) {
       }
     });
     await part('win', async () => {
+      await plants(0);
       const plan = await winningPlan();
       if (!ok(plan, 'win: rules.planShot finds a hall yard that can be cleared')) return;
       await fresh(plan.seed);

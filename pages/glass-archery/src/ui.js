@@ -11,12 +11,13 @@ const ABOUT = { hall: 'The first class. Nothing moves here.', fields: 'Open air 
 const about = (id) => WORLDS[id].say || ABOUT[id] || '';
 const SAY_TIMES = 3, SAY_MS = 5200;   // the twist hint: the first 3 rounds of a level, then never again
 const RIDE_HINTS = 4;   // "Hold to ride the arrow" is shown at most this often
+const PLANT_HINT = 'Plants hide the glass. First hit clears them, next hit breaks it.';
 
 const svg = (body, box = '0 0 24 24', cls = '') => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${body}</svg>`;
 const ICON = {
   gear: svg('<g fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.2"/><path d="M12 1.8v3M12 19.2v3M1.8 12h3M19.2 12h3M4.8 4.8l2.1 2.1M17.1 17.1l2.1 2.1M19.2 4.8l-2.1 2.1M6.9 17.1l-2.1 2.1"/></g>'),
   arrow: svg('<path d="M6 1l4 7H7v20l3 6H7.5L6 31l-1.5 3H2l3-6V8H2z" fill="currentColor"/>', '0 0 12 36', 'arrowmark'),
-  pip: svg('<g class="glass"><circle cx="12" cy="12" r="10"/></g><g fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4.2 4.2M14.8 14.8L19 19M19 5l-4.2 4.2M9.2 14.8L5 19"/></g><path class="crack" d="M5 3l7 8-3 2 8 8" fill="none" stroke="currentColor" stroke-width="1.4"/>'),
+  pip: svg('<g class="glass"><circle cx="12" cy="12" r="10"/></g><g fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4.2 4.2M14.8 14.8L19 19M19 5l-4.2 4.2M9.2 14.8L5 19"/></g><path class="crack" d="M5 3l7 8-3 2 8 8" fill="none" stroke="currentColor" stroke-width="1.4"/><g class="leaf"><path d="M11 23q-1-10 12-11 0 12-12 11z"/><path class="vein" d="M11 23l8-7"/></g>'),
   star: svg('<path d="M20 2l4.6 12.2L38 15l-10.4 8.4L31 36l-11-7-11 7 3.400-12.600L2 15l13.400-.8z"/><path class="facet" d="M20 2v27M38 15L9 36M2 15l29 21M15.4 14.2L20 29l4.600-14.800" />', '0 0 40 38'),
 };
 // level card pictures, in the same engraved line as the crest
@@ -82,6 +83,7 @@ export function createUI(ctx) {
       <ol class="lines">
         <li>Drag back anywhere, then let go. The rune line shows your first bounce.</li>
         <li>Every bounce off a wall or screen raises the multiplier.</li>
+        <li>${PLANT_HINT}</li>
         <li>Break all the glass. Each spare arrow earns a bonus.</li>
         <li>Hold in flight to ride behind the arrow.</li>
         <li>Tap in flight to skip ahead.</li>
@@ -173,6 +175,8 @@ export function createUI(ctx) {
       $('.groupbody', groups.get(d.group)).append(row);
       rows.set(d.key, { row, input: $('input', row), out: $('output', row), group: groups.get(d.group), d });
     }
+    const plants = groups.get('Plants');
+    if (plants) (groups.get('Yard') || groups.get('Shot'))?.after(plants);
   }
   // World twists: this level's own numbers. Tweaks of that group in config.js are sliders like all others; the rest is a read-only list
   const TWISTS = 'World twists', twistRows = [];
@@ -208,7 +212,9 @@ export function createUI(ctx) {
     for (const [key, r] of rows) {
       const v = cfg.get(key);
       if (+r.input.value !== v) r.input.value = v;
-      r.out.textContent = String(v);
+      const name = r.d.names?.[v];   // a picker shows its word, the slider stays
+      r.out.textContent = name ?? String(v);
+      if (name) r.input.setAttribute('aria-valuetext', name);
       r.row.classList.toggle('changed', key in changed);
     }
     for (const f of twistRows) f();
@@ -387,7 +393,7 @@ export function createUI(ctx) {
   }
 
   // ---- HUD ----
-  const h = { discs: [], arrows: cfg.get('arrows'), score: 0, mult: 1 };
+  const h = { discs: [], cover: [], arrows: cfg.get('arrows'), score: 0, mult: 1 };
   let hudSig = '', shot = false;
   function setHud(v = {}) {
     if (v.discs !== undefined) h.discs = Array.isArray(v.discs) ? v.discs.map((d) => (typeof d === 'object' ? d.up !== false : !!d)) : Array.from({ length: 4 }, (_, i) => i < v.discs);
@@ -395,13 +401,14 @@ export function createUI(ctx) {
     paintHud();
   }
   function paintHud() {
-    const sig = h.discs.join() + '|' + h.arrows + '|' + h.score;
+    const sig = h.discs.join() + '|' + h.cover.join() + '|' + h.arrows + '|' + h.score;
     if (sig === hudSig) return;
     hudSig = sig;
     const pips = $('.pips', hud);
     if (pips.childElementCount !== h.discs.length) pips.innerHTML = ICON.pip.repeat(h.discs.length);
-    h.discs.forEach((up, i) => pips.children[i].classList.toggle('down', !up));
-    pips.setAttribute('aria-label', h.discs.filter(Boolean).length + ' glasses standing');
+    h.discs.forEach((up, i) => { pips.children[i].classList.toggle('down', !up); pips.children[i].classList.toggle('cover', up && !!h.cover[i]); });
+    const hidden = h.discs.filter((up, i) => up && h.cover[i]).length;
+    pips.setAttribute('aria-label', h.discs.filter(Boolean).length + ' glasses standing' + (hidden ? `, ${hidden} hidden by plants` : ''));
     $('#hScore', hud).textContent = h.score;
     $('#hArrows', hud).textContent = h.arrows;
     $('.quiver', hud).setAttribute('aria-label', h.arrows + ' arrows left');
@@ -412,12 +419,18 @@ export function createUI(ctx) {
   let sayDue = true, sayTimer = 0;
   function sayOff() { clearTimeout(sayTimer); say.hidden = true; }
   function sayOn() {
-    if (!sayDue || !WORLDS[level].say) return;
+    if (!sayDue) return;
+    // the first round with plants tells of them, once ever; the world's own line waits for the next round
+    const plants = !save.get('plantSaid') && h.cover.some(Boolean);
+    if (!plants && !WORLDS[level].say) return;
     sayDue = false;
-    const said = save.get('said', {}), n = Number(said[level]) || 0;
-    if (n >= SAY_TIMES) return;
-    save.set('said', { ...said, [level]: n + 1 });
-    say.textContent = WORLDS[level].say;
+    if (plants) save.set('plantSaid', true);
+    else {
+      const said = save.get('said', {}), n = Number(said[level]) || 0;
+      if (n >= SAY_TIMES) return;
+      save.set('said', { ...said, [level]: n + 1 });
+    }
+    say.textContent = plants ? PLANT_HINT : WORLDS[level].say;
     say.hidden = false;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(sayOff, SAY_MS);
@@ -593,10 +606,13 @@ export function createUI(ctx) {
 
   // ---- bus ----
   const bus = ctx.bus;
-  const fromStage = () => { h.discs = (ctx.stage?.discs || []).map((d) => d.up !== false); };
-  bus?.on('stage', () => { sayDue = true; burn(false); fromStage(); h.score = 0; h.mult = 1; h.arrows = cfg.get('arrows'); follow(null, 1); paintHud(); });
+  const fromStage = () => { const d = ctx.stage?.discs || []; h.discs = d.map((x) => x.up !== false); h.cover = d.map((x) => !!x.cover); };
+  // play counts the extra arrows for the hidden glass; before it exists (its first 'stage') the same sum is made here
+  const startArrows = () => play()?.arrows ?? cfg.get('arrows') + h.cover.filter(Boolean).length * (cfg.get('plantArrows') || 0);
+  bus?.on('stage', () => { sayDue = true; burn(false); fromStage(); h.score = 0; h.mult = 1; h.arrows = startArrows(); follow(null, 1); paintHud(); });
   bus?.on('release', () => { shot = true; sayOff(); h.arrows = Math.max(0, h.arrows - 1); drag(null); paintHud(); });
   bus?.on('break', (e) => { if (h.discs[e.disc] !== undefined) h.discs[e.disc] = false; h.score += e.pts || 0; paintHud(); buzz(e.last ? [30, 40, 70] : 18); });
+  bus?.on('cover', (e) => { h.cover[e?.disc] = false; paintHud(); buzz(12); });
   bus?.on('bounce', () => buzz(7));
   // extras of the worlds; play's own setHud follows and has the last word on the score
   bus?.on('lantern', (e) => { h.score += e?.pts || 0; paintHud(); pop('+' + (e?.pts ?? 0), e?.pos, false, 'small'); buzz(12); });
@@ -655,7 +671,10 @@ export function createUI(ctx) {
       const d = ctx.stage?.discs;
       if (d) {
         if (h.discs.length !== d.length) fromStage();
-        for (let i = 0; i < d.length; i++) if (d[i].up === false) h.discs[i] = false; // 'stage' raises them again
+        for (let i = 0; i < d.length; i++) {   // 'stage' raises them again
+          if (d[i].up === false) h.discs[i] = false;
+          if (d[i].cover === false) h.cover[i] = false;
+        }
       }
       if (current === 'hud') { paintHud(); placeHint(); }
     },

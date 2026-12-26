@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { WORLD, NEW_WORLD, LEVEL, BOW, AH, YARD, ARCANE, EMBER, MARKS, mulberry32, clamp, smooth } from './layout.js';
 
 const L = 1.06, PTS = 24, BRACE_Y = -0.055, DRAW = 0.36, SIZE = 1.2, ARROW = 1.04;   // limb length, centre line samples, bow drop, draw length, bow scale, arrow length
-const MAX_ARROWS = 10, MAX_DOTS = 96, GLYPHS = 8;
+const MAX_ARROWS = 18, MAX_DOTS = 96, GLYPHS = 8;
 const lerp = (a, b, t) => a + (b - a) * t;
 const damp = (a, b, k, dt) => lerp(a, b, 1 - Math.exp(-k * dt));
 
@@ -255,6 +255,10 @@ export function createBow(ctx) {
   ag.setAttribute('iFx', fx);
   const arrows = noCull(new THREE.InstancedMesh(ag, dress(ctx, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide }), uni, false), MAX_ARROWS));
   arrows.instanceMatrix.setUsage(THREE.DynamicDrawUsage); arrows.castShadow = true; ctx.scene.add(arrows);
+  /* a full quiver throws one shadow blob anyway: the nocked arrow and three spares are enough */
+  let drawn = 0;
+  arrows.onBeforeShadow = () => { drawn = arrows.count; arrows.count = Math.min(4, drawn); };
+  arrows.onAfterShadow = () => { arrows.count = drawn; };
   const hg = new THREE.BufferGeometry();
   hg.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 1, -1, 1, 1, 1, -1, 1, 1, 1, 1], 3));
   hg.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]); hg.setAttribute('iFx', fx);
@@ -357,19 +361,20 @@ export function createBow(ctx) {
     const g = path.segs; let i = 0; while (i < g.length - 1 && g[i + 1].s0 <= s) i++;
     const k = clamp(s - g[i].s0, 0, g[i].len); o.x = g[i].x + g[i].dx * k; o.z = g[i].z + g[i].dz * k; o.dx = g[i].dx; o.dz = g[i].dz; o.seg = i; return o;
   }
+  // a full hand keeps the width of seven arrows: more arrows only stand closer
   function fanPose(i, n, t, o, oq) {                                 // hand of arrows beside the bow, right side; in 3rd person they stand ahead, clear of the lens
-    const step = Math.min(0.24, 1.15 / Math.max(1, n)), a = (i - (n - 1) / 2) * step + 0.10, bob = Math.sin(t * 1.3 + i * 1.1) * 0.03 * (ctx.reduced ? 0.3 : 1);
-    o.set(BOW.x + 1.95 + Math.sin(a) * 1.15, AH - 0.05 + i * 0.035 + bob, BOW.z + 0.95 - Math.cos(a) * 1.15);
+    const gaps = Math.max(1, n - 1), step = Math.min(0.24, 0.92 / gaps), a = (i - (n - 1) / 2) * step + 0.10, bob = Math.sin(t * 1.3 + i * 1.1) * 0.03 * (ctx.reduced ? 0.3 : 1);
+    o.set(BOW.x + 1.95 + Math.sin(a) * 1.15, AH - 0.05 + i * Math.min(0.035, 0.21 / gaps) + bob, BOW.z + 0.95 - Math.cos(a) * 1.15);
     oq.setFromEuler(eu.set(0.10 + bob * 0.6, -a, Math.sin(t * 0.8 + i) * 0.3));
     if (S.third > 0.001) {                                            // tips up, vanes above the bow limb as the low lens sees it, splayed so each one counts
-      const thin = 1 - smooth(0.42, 0.7, (ctx.w || 1) / (ctx.h || 1)), j = i - (n - 1) / 2, lean = j * Math.min(0.17, 0.9 / Math.max(1, n)) + 0.06, len = 0.93;
-      p3.set(BOW.x + 1.75 - 0.3 * thin + j * Math.min(0.08, 0.4 / Math.max(1, n)) + Math.sin(lean) * len, 0.52 + 0.16 * thin + Math.cos(lean) * len + bob * 0.5, BOW.z - 2.05 - j * 0.02);
+      const thin = 1 - smooth(0.42, 0.7, (ctx.w || 1) / (ctx.h || 1)), j = i - (n - 1) / 2, lean = j * Math.min(0.17, 0.68 / gaps) + 0.06, len = 0.93;
+      p3.set(BOW.x + 1.75 - 0.3 * thin + j * Math.min(0.08, 0.31 / gaps) + Math.sin(lean) * len, 0.52 + 0.16 * thin + Math.cos(lean) * len + bob * 0.5, BOW.z - 2.05 - j * 0.02);
       q3.setFromAxisAngle(axZ, -lean).multiply(qUp);
       const k = smooth(0, 1, S.third); o.lerp(p3, k); o.y += Math.sin(k * Math.PI) * 0.25; oq.slerp(q3, k);
     }
   }
-  function put(i, pos, quat, s, glow, dis, flex, ph) {
-    m4.compose(pos, quat, sc.setScalar(Math.max(s, 1e-4))); arrows.setMatrixAt(i, m4); fx.setXYZW(i, glow, dis, flex, ph);
+  function put(i, pos, quat, s, glow, dis, flex, ph, slim = 1) {
+    s = Math.max(s, 1e-4); m4.compose(pos, quat, sc.set(s * slim, s * slim, s)); arrows.setMatrixAt(i, m4); fx.setXYZW(i, glow, dis, flex, ph);
   }
 
   function aimLine(aim, dt) {
@@ -457,7 +462,7 @@ export function createBow(ctx) {
     let c = 1;
     for (let i = 0; i < MAX_ARROWS - 1; i++) {
       const o = fan[i]; o.k = damp(o.k, i < inFan ? 1 : 0, i < inFan ? 7 : 40, dt); if (o.k < 0.02) continue;
-      fanPose(i, Math.max(inFan, 1), t, p, q); put(c++, p, q, 0.95 * o.k, 0.55 + 0.06 * Math.sin(t * 2 + i), 0, 0, 0);
+      fanPose(i, Math.max(inFan, 1), t, p, q); put(c++, p, q, 0.95 * o.k, 0.55 + 0.06 * Math.sin(t * 2 + i), 0, 0, 0, clamp(7 / Math.max(1, inFan), 0.5, 1));
     }
     arrows.count = halo.count = c; arrows.instanceMatrix.needsUpdate = true; fx.needsUpdate = true;
     ctx.glowHold?.(1, grip, ARCANE, (0.35 + 2.2 * uPull.value + 1.5 * S.wake) * S.dim, 2.6);
