@@ -46,7 +46,11 @@ Behaviour:
   - Navigations (`req.mode === 'navigate'`): `fetch(req.url, {cache:'no-cache', credentials:'same-origin'})`,
     cache key = scope + 'index.html' (if the navigation path is another .html file, key = that URL without search).
     Offline fallback: match key, then match scope + 'index.html'.
-  - Everything else: `fetch(req, {cache:'no-cache'})`. NETWORK FIRST ALWAYS.
+  - Everything else: `fetch(req, {cache:'no-cache'})`. NETWORK FIRST ALWAYS, unless the game opts in to `cacheFirst`.
+  - `cacheFirst: true` (2026-12-26, for games whose code is packed by `tools/bundle_game.mjs`; stamped builds only):
+    a file found in THIS build's cache is answered from it with no network. A url with `?v=` of another build always
+    goes to the network and is never stored, so builds never mix. index.html: network, but after 1.5 s the saved one
+    opens. Install fetches `x.js?v=<build>` with the normal http cache, so page and install share one download.
   - Store response copy in CACHE only if `res.ok && res.status === 200 && res.type === 'basic'` (inside
     `e.waitUntil`, errors swallowed).
   - Network error → `caches.open(CACHE)` match with `{ignoreSearch:true}`; then other caches whose names start with
@@ -94,6 +98,7 @@ Behaviour:
     → `reloadOnce()`.
   - else → `showToast()`.
 - Also: if version.json says newer build and the SW controller does not change within 8 s → `showToast()`.
+- On `controllerchange` first ask the new worker for its build (`GET_BUILD`, 1 s): same as the page → no reload, no toast.
 - `reloadOnce()`: sessionStorage key `'pgs-reloaded-' + (state.newBuild||'sw')`; if set → showToast instead
   (loop guard); else set it and `location.reload()`. Wrap storage in try/catch.
 - Toast: one element `#pgs-update-toast`, fixed bottom-centre, above safe-area

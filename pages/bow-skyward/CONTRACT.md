@@ -164,3 +164,9 @@ W: src/weapons.js. H: src/archer.js. F: src/fx.js. C: src/camera.js. U: src/ui.j
 - No store, no workers or an error: `make()` builds it on the spot, as before. `?nobake` turns it off. Without a graphics chip it is off too (7 pages at once in the layout gate would starve); `?bake` forces it on, for tests.
 - Do not import bare `'three'` in src: workers have no import map. Use `../vendor/three.module.js`.
 - Copy report has `stats.load`: ms, stored, workers, here, parts.
+
+## Load: packed code (dist/)
+- index.html loads `dist/main.js`; the workers load `dist/bake-worker.js`. Both are made from `src/` + `vendor/`: `node tools/bundle_game.mjs bow-skyward` (esbuild 0.28.2, settings in `bundle.json`). Run it after every change in `src/` and commit `dist/`; `tools/check_pwa.py` goes red when it is old.
+- Write dynamic imports out in full, `() => import('./sky.js')`. `import(variable)` cannot be packed; the packer stops on it.
+- `sw.js` has `cacheFirst: true`: files of this build open from the phone, a new build comes from the network (see `../_shared/CONTRACT-pwa-update.md`).
+- The saved world is keyed by `__WORLD_HASH__` (hash of the `world` files in `bundle.json` + vendor), so only a change there builds it again.

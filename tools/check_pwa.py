@@ -2,6 +2,7 @@
 """PWA update contract check (pgs-update-1, section 7).
 Usage: python3 tools/check_pwa.py <pages_dir>
 One line per problem, then "OK n games" or "FAIL n problems". Exit 1 on failure."""
+import hashlib
 import os
 import re
 import shutil
@@ -58,6 +59,61 @@ def check_game(pages, game):
     return probs
 
 
+def check_bundle(pages, game):
+    """dist/source.txt (tools/bundle_game.mjs) must match src/ + vendor/, so a packed game never ships old code."""
+    gdir = os.path.join(pages, game)
+    mark = os.path.join(gdir, 'dist', 'source.txt')
+    if not os.path.isfile(mark):
+        return []
+    rels = sorted(os.path.relpath(os.path.join(dp, f), gdir).replace(os.sep, '/') for d in ('src', 'vendor')
+                  for dp, _, fns in os.walk(os.path.join(gdir, d)) for f in fns if f.endswith('.js'))
+    h = hashlib.sha256()
+    for rel in rels:
+        with open(os.path.join(gdir, rel), 'rb') as f:
+            h.update(rel.encode() + b'\0' + f.read() + b'\0')
+    if h.hexdigest()[:16] != read(mark).strip():
+        return ['%s: dist/ is older than src/ (run: node tools/bundle_game.mjs %s)' % (game, game)]
+    return []
+
+
+MAX_CODE_FILES = 12
+# Games from before the rule (L-LOAD-1). Pack a game, then take it off this list. Never add to it.
+UNPACKED_OK = {'cricket-sixes', 'glass-archery', 'ridgeline', 'squad-duel', 'war-table', 'windward-line'}
+
+
+def code_files(gdir):
+    """Local .js files a page asks for: script tags of index.html, then every import with a written-out path."""
+    idx = os.path.join(gdir, 'index.html')
+    todo = [os.path.normpath(os.path.join(gdir, s.split('?')[0]))
+            for s in re.findall(r'''<script\b[^>]*\bsrc=["']([^"':]+)["']''', read(idx))] if os.path.isfile(idx) else []
+    seen = set()
+    while todo:
+        p = todo.pop()
+        if p in seen or not p.endswith('.js') or not os.path.isfile(p):
+            continue
+        seen.add(p)
+        text, here = read(p), os.path.dirname(p)
+        if re.search(r'''\bimport\(\s*[^"'\s)]''', text) and os.sep + 'dist' + os.sep not in p:  # import(variable): any neighbour can be meant
+            todo += [os.path.join(dp, f) for dp, dns, fns in os.walk(here) for f in fns]
+        for s in re.findall(r'''(?:\bfrom|\bimport\s*\(?)\s*["'](\.[^"']+)["']''', text):
+            todo.append(os.path.normpath(os.path.join(here, s.split('?')[0])))
+    return seen
+
+
+def check_load(pages, game):
+    """Many small code files = many seconds on a phone line at every open (M, 2026-12-26: 25 s in Skyward)."""
+    gdir = os.path.join(pages, game)
+    n = len(code_files(gdir))
+    probs = []
+    if n > MAX_CODE_FILES and game not in UNPACKED_OK:
+        probs.append('%s: opens with %d code files, max %d. Pack them: bundle.json + node tools/bundle_game.mjs %s, then cacheFirst: true in sw.js'
+                     % (game, n, MAX_CODE_FILES, game))
+    sw = os.path.join(gdir, 'sw.js')
+    if os.path.isfile(os.path.join(gdir, 'dist', 'source.txt')) and os.path.isfile(sw) and not re.search(r'cacheFirst\s*:\s*true', read(sw)):
+        probs.append('%s: packed game without cacheFirst: true in sw.js (files would be asked for at every open)' % game)
+    return probs
+
+
 def check_shared(pages):
     probs = []
     node = shutil.which('node')
@@ -107,6 +163,8 @@ def main(argv):
     probs = []
     for g in games:
         probs += check_game(pages, g)
+        probs += check_bundle(pages, g)
+        probs += check_load(pages, g)
     probs += check_shared(pages)
     probs += check_stamp(pages, games)
     for p in probs:

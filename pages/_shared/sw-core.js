@@ -1,5 +1,6 @@
 // PGS shared service worker core (pgs-update-1). See CONTRACT-pwa-update.md section 2.
-// Loaded by each game's sw.js via importScripts. Network first ALWAYS; cache is only an offline fallback.
+// Loaded by each game's sw.js via importScripts. Network first; cache is only an offline fallback.
+// Opt-in cfg.cacheFirst: files of THIS build open from the phone, files of another build (?v=) go to the network.
 (function (self) {
   'use strict';
 
@@ -11,7 +12,14 @@
     var legacy = Array.isArray(cfg.legacy) ? cfg.legacy : [];
     var PREFIX = 'pgs-' + game + '-';
     var CACHE = PREFIX + build;
+    var FAST = cfg.cacheFirst === true && build.indexOf('__PGS') !== 0 && build !== 'dev'; // never on an unstamped copy
+    var NAV_WAIT = 1500; // ms to wait for a fresh index.html before opening the saved one
     self.PGS_BUILD = build;
+
+    // The same url the page asks for, so the page and the install share one download.
+    function tagged(u) {
+      return FAST && /\.(js|css|webmanifest)$/.test(u) ? u + '?v=' + build : u;
+    }
 
     function scope() { return self.registration.scope; }
     function shared() { return new URL('../_shared/', scope()).href; }
@@ -27,9 +35,14 @@
     self.addEventListener('install', function (e) {
       e.waitUntil((function () {
         return caches.open(CACHE).then(function (c) {
-          return Promise.allSettled([scope() + 'index.html', shared() + 'update.js'].concat(precache).map(function (u) {
-            return c.add(new Request(u, { cache: 'reload' }));
-          }));
+          var urls = [scope() + 'index.html', shared() + 'update.js'].concat(precache);
+          function add(u) {
+            var t = tagged(u);
+            return c.add(new Request(t, { cache: t === u ? 'reload' : 'default' }));
+          }
+          // cacheFirst: one by one in list order, so icons do not slow down the code the page is waiting for.
+          if (FAST) return urls.reduce(function (p, u) { return p.then(function () { return add(u).catch(function () {}); }); }, Promise.resolve());
+          return Promise.allSettled(urls.map(add));
         }).catch(function () {}).then(function () { return self.skipWaiting(); });
       })());
     });
@@ -72,6 +85,34 @@
       }).then(function (m) { return m || Response.error(); }, function () { return Response.error(); });
     }
 
+    // cacheFirst games. Never mixes builds: a url tagged with another build is not answered from this cache.
+    function fast(e, req, url, nav) {
+      var key = nav ? navKey(req.url) : null;
+      var v = url.searchParams.get('v');
+      var other = !nav && v && v !== build;
+      var saved = other ? Promise.resolve(undefined) : caches.open(CACHE).then(function (c) {
+        return c.match(key || req, { ignoreSearch: true });
+      }).catch(function () {});
+      function net() {
+        var p = nav ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+          : v ? fetch(req) : fetch(req, { cache: 'no-cache' });
+        return p.then(function (res) {
+          // Fill holes only (a file the install missed). index.html of a newer build must not land here.
+          if (!nav && !other && res.ok && res.status === 200 && res.type === 'basic') {
+            var copy = res.clone();
+            e.waitUntil(caches.open(CACHE).then(function (c) { return c.put(req, copy); }).catch(function () {}));
+          }
+          return res;
+        });
+      }
+      return saved.then(function (m) {
+        if (m && !nav) return m;
+        var n = net().catch(function () { return m || fallback(req, key); });
+        if (!m) return n;
+        return Promise.race([n, new Promise(function (r) { setTimeout(function () { r(m); }, NAV_WAIT); })]);
+      });
+    }
+
     self.addEventListener('fetch', function (e) {
       try {
         var req = e.request;
@@ -89,6 +130,7 @@
         }
 
         var nav = req.mode === 'navigate';
+        if (FAST) { e.respondWith(fast(e, req, url, nav)); return; }
         var key = nav ? navKey(req.url) : null;
         var net = nav
           ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })

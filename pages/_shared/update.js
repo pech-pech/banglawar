@@ -104,6 +104,23 @@
       } catch (_) {}
     }
 
+    // The new worker may be the build this page already runs (page came fresh from the network): then no reload.
+    function unlessSame(go) {
+      var done = false;
+      function end(same) {
+        if (done) return;
+        done = true;
+        if (!same) { go(); return; }
+        if (swTimer) { clearTimeout(swTimer); swTimer = null; }
+      }
+      try {
+        var ch = new MessageChannel();
+        ch.port1.onmessage = function (e) { end(!!e.data && e.data.build === BUILD); };
+        navigator.serviceWorker.controller.postMessage({ type: 'GET_BUILD' }, [ch.port2]);
+        setTimeout(function () { end(false); }, 1000);
+      } catch (_) { end(false); }
+    }
+
     // ---- service worker ----
     var swOk = false;
     try { swOk = ('serviceWorker' in navigator) && window.isSecureContext; } catch (_) {}
@@ -111,7 +128,7 @@
       try { hadController = !!navigator.serviceWorker.controller; } catch (_) {}
       try {
         navigator.serviceWorker.addEventListener('controllerchange', function () {
-          if (hadController) decide();
+          if (hadController) unlessSame(decide);
           hadController = true; // after first install the controller is ours
         });
       } catch (_) {}
