@@ -9,6 +9,7 @@
 //   shatter  low, opposite the sun, slow arc round the disc
 //   tail     (finger held in flight) chase lens behind the arrow, laid over whatever mode runs below: weight w 0..1
 //   third    rest pose of ctx.view 'third': low behind the bow, turns with the aim
+//   linger   the arrow stopped in plants: the lens eases to a stop and watches them go, then home
 //   home     one curve that keeps the speed the lens already had, .6 s
 import { ROOM, YARD, BOW, AH, WALL_H, BLOCK_H, SUN, clamp, smooth } from './layout.js';
 
@@ -18,7 +19,8 @@ const AIR = { x: 4.75, z0: -5.9, z1: 22.6, y: 2.25 };
 const BOX = { x: 4.7, z0: -6.2, z1: 15.2, y: 1.2 };                          // tail camera stays in here
 const TURN = 345 * RAD, BEAT = 0.28, NEAR = 0.05;                           // admin default: fastest swing rad/s, still beat at the arrow's end s
 const HOME_T = 0.58, VMAX = 58;                                             // admin default: s, m/s
-const MODES = ['aim', 'home', 'regrow', 'flight', 'shatter', 'menu', 'end'];
+const LINGER = 0.78, BACK_MAX = 0.76, FAST = 58, APART = 3.6;               // admin default: s of watching the plants go, s home after it, m/s on that way, nearest lens m
+const MODES = ['aim', 'home', 'linger', 'regrow', 'flight', 'shatter', 'menu', 'end'];
 
 /** Ease 0..1: speeds up, cruises, slows down. Lower top speed than a smoothstep. */
 const cruise = (u) => { const a = 0.24, p = 1 / (1 - a); return u < a ? p * u * u / (2 * a) : u > 1 - a ? 1 - p * (1 - u) * (1 - u) / (2 * a) : p * (u - a / 2); };
@@ -120,9 +122,10 @@ export function createCam(ctx) {
   let rest = new Float64Array(N), W = 0, H = 0, tilt = 0, mode = 'aim', t = 0, dur = HOME_T, lastRt = NaN;
   let sway = 0, dragging = false, trauma = 0, shakeT = 0, shown = 0, clock = 0, bow = [0, 0, 0, 0];
   let plan = null, won = false, reach = 8, dive = 1, probe = null;
-  const base = new Float64Array(N), tail = new Float64Array(N);             // base = where the lens rests in this view
-  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0;
+  const base = new Float64Array(N), tail = new Float64Array(N), tailV = new Float64Array(3);             // base = where the lens rests in this view
+  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, quick = false, wTop = 1, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0;
   const near0 = cam.near || 0.1;
+  let lingerAt = -1;                                                       // disc whose plants stopped the arrow
   const shot = { disc: -1, x: 0, z: 0, az: 0, side: 1, r: 5, y: 2, t: 0 };
   const api = { update, setTier() {}, set, screenToYard, shake, isHome: () => mode === 'aim' && w === 0, restMatrix: null,
     get mode() { return mode; }, get tail() { return w; }, pose: cur, restPose: rest };
@@ -227,6 +230,12 @@ export function createCam(ctx) {
     tail[3] = ex + Math.sin(viewYaw) * far; tail[5] = ez - Math.cos(viewYaw) * far;
     tail[4] = tail[1] - (tail[1] - AH - 0.12) * fore / Math.max(ahead + 2 * k, 2.4); tail[FOV] = tw('tailFov', 68); tail[ROLL] = 0;
   }
+  /** The arrow stopped in plants: the chase lens rolls to a stop instead of halting, never into the bush. */
+  function tailCoast(dt) {
+    const e = Math.exp(-dt / 0.09), d = ctx.stage.discs[lingerAt]; let k = 1;
+    if (d) { const gap = Math.hypot(tail[0] - d.x, tail[2] - d.z), next = Math.hypot(tail[0] + tailV[0] * dt - d.x, tail[2] + tailV[2] * dt - d.z); if (next < gap && next < 2.3) k = 0; }
+    for (let i = 0; i < 3; i++) { const m = tailV[i] * dt * k; tail[i] += m; tail[i + 3] += m; tailV[i] *= e; }
+  }
   const yawOf = (p) => Math.atan2(p[3] - p[0], p[2] - p[5]);
   const pitchOf = (p) => Math.atan2(p[4] - p[1], Math.hypot(p[3] - p[0], p[5] - p[2]));
   /** Lays the tail camera over the running mode. Reads cur, writes out. */
@@ -237,17 +246,21 @@ export function createCam(ctx) {
       if (w > 0) { cur.set(old); vel.fill(0); out.set(cur); w = wRaw = 0; wUp = false; }
       chased = f;
     }
-    if (f) { if (want || w > 0) tailPose(f, dt); beat = BEAT; }
-    else if (w > 0 && beat > 0 && wUp) beat -= dt;
-    if (!want && w === 0) { wUp = false; return; }
+    if (f) {
+      const x = tail[0], y = tail[1], z = tail[2], had = w > 0;
+      if (want || w > 0) tailPose(f, dt);
+      if (had && dt > 1e-5) { tailV[0] = (tail[0] - x) / dt; tailV[1] = (tail[1] - y) / dt; tailV[2] = (tail[2] - z) / dt; } else tailV.fill(0);
+      beat = BEAT; quick = false;
+    } else if (w > 0 && beat > 0 && wUp) { beat -= dt; if (quick) tailCoast(dt); }
+    if (!want && w === 0) { wUp = false; quick = false; return; }
     const up = want || (!f && wUp && beat > 0), yb = yawOf(cur), dy = yawOf(tail) - yb;
     if (w === 0) twist = wrap(dy);
     twist = dy + 2 * Math.PI * Math.round((twist - dy) / (2 * Math.PI));   // no flip of the short way round
     if (w === 1) twist = wrap(twist);
     if (up !== wUp) {
-      wUp = up;
+      wUp = up; wTop = w;
       const run = Math.hypot(tail[0] - cur[0], tail[1] - cur[1], tail[2] - cur[2]);
-      wDur = Math.max(up ? 0.3 : 0.4, 1.316 * run / (f ? 26 : 34), 1.316 * Math.abs(twist) / (f ? 330 * RAD : 400 * RAD));
+      wDur = Math.max(up ? 0.3 : 0.4, 1.316 * run / (f ? 26 : quick ? FAST : 34), 1.316 * Math.abs(twist) / (f ? 330 * RAD : 400 * RAD));
     }
     // no faster than ~33 m/s and ~380 deg/s: a long way takes longer
     const r0 = wRaw, was = w; let step = (up ? dt : -dt) / wDur;
@@ -257,7 +270,7 @@ export function createCam(ctx) {
       if (was === 0 || was === 1 && w === 1) break;
       const yo = yawOf(old), po = pitchOf(old), ya = yawOf(out), pa = pitchOf(out);
       const turn = Math.acos(clamp(Math.sin(po) * Math.sin(pa) + Math.cos(po) * Math.cos(pa) * Math.cos(ya - yo), -1, 1));
-      if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < 33 * dt && turn < 380 * RAD * dt) break;
+      if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < (quick ? FAST * 1.02 : 33) * dt && turn < 380 * RAD * dt) break;
     }
     old.set(out);
   }
@@ -266,6 +279,7 @@ export function createCam(ctx) {
     const pb = pitchOf(cur), yaw = yb + twist * w, pit = pb + (pitchOf(tail) - pb) * w;
     const lb = Math.hypot(cur[3] - cur[0], cur[4] - cur[1], cur[5] - cur[2]), l = lb + (5 - lb) * w, c = Math.cos(pit) * l;
     for (let i = 0; i < 3; i++) out[i] = cur[i] + (tail[i] - cur[i]) * w;
+    if (quick && !wUp) out[1] += 1.4 * Math.sin(Math.PI * Math.min(1, w / wTop));   // over the disc and what is left of its plants
     out[1] = Math.max(out[1], overBlocks(out[0], out[2]));
     out[3] = out[0] + Math.sin(yaw) * c; out[4] = out[1] + Math.sin(pit) * l; out[5] = out[2] - Math.cos(yaw) * c;
     out[FOV] = cur[FOV] + (tail[FOV] - cur[FOV]) * w; out[ROLL] = cur[ROLL] * (1 - w);
@@ -281,9 +295,11 @@ export function createCam(ctx) {
     from.set(cur); fromV.set(vel);
     if (m === 'flight') { plan = null; won = false; reach = 8; dive = high(); shot.disc = -1; }
     if (m === 'shatter' && data && data.disc >= 0) stageShot(data.disc);
-    mode = m; t = 0;
+    const after = mode === 'linger'; mode = m; t = 0;
+    if (m === 'linger') lingerPose();
     const way = Math.hypot(cur[0] - base[0], cur[1] - base[1], cur[2] - base[2]);
     dur = m === 'home' ? Math.max(HOME_T, 1.316 * way / 32) : m === 'regrow' ? clamp(tw('regrow', 2.2) * 0.7, 0.5, 1.6) : 2.4;
+    if (after && m === 'home') dur = Math.min(dur, BACK_MAX);
     if (ctx.reduced && m !== 'home') dur = 0.01;   // calm motion: cut instead of a sweep
     // a flight that ends in the first menu or a reload has no speed worth keeping
     if (m === 'menu' || m === 'end') for (let i = 0; i < N; i++) fromV[i] *= 0.4;
@@ -300,6 +316,8 @@ export function createCam(ctx) {
       const d = ctx.stage.discs[hits[i].disc];
       if (hits[i].at > after + 1e-3 && hits[i].at < s && d) { s = hits[i].at; spot[0] = d.x; spot[1] = d.z; }
     }
+    const p = f.stop, d = p && ctx.stage.discs[p.disc];     // plants that will stop the arrow count like glass
+    if (d && p.at > after + 1e-3 && p.at < s) { s = p.at; spot[0] = d.x; spot[1] = d.z; }
     return s;
   }
   function flightPose(f, dt) {
@@ -330,6 +348,19 @@ export function createCam(ctx) {
     tgt[3] = eye[0] + fx * d; tgt[4] = AH; tgt[5] = eye[2] + fz * d;
     tgt[0] = clamp(eye[0], -AIR.x, AIR.x); tgt[1] = Math.max(AIR.y, eye[1]); tgt[2] = clamp(eye[2], AIR.z0, AIR.z1);
     tgt[FOV] = fov; tgt[ROLL] = -0.05 * dx;
+  }
+
+  /* ---------- stopped in plants ---------- */
+  /** Where the lens rolls out from the speed it has: free of the bush, blockers not in the way, disc in the middle. */
+  function lingerPose() {
+    const d = ctx.stage.discs[lingerAt]; tgt.set(cur);
+    for (let i = 0; i < LOOK; i++) tgt[i] += vel[i] * 0.12;        // the way a spring of T = .24 needs to stop from here
+    let x = tgt[0] - d.x, y = tgt[1] - AH, z = tgt[2] - d.z; const l = Math.hypot(x, y, z);
+    if (l < APART) { const k = APART / Math.max(l, 0.1); x *= k; y *= k; z *= k; }
+    tgt[0] = clamp(d.x + x, -AIR.x, AIR.x); tgt[2] = clamp(d.z + z, AIR.z0, AIR.z1);
+    tgt[1] = Math.max(AH + y, floorAt(tgt[0], tgt[2]), AH + Math.sqrt(Math.max(0, APART * APART - (tgt[0] - d.x) ** 2 - (tgt[2] - d.z) ** 2)));
+    for (let i = 0; i < 6 && hidden(tgt[0], tgt[1], tgt[2], d.x, d.z); i++) tgt[1] += 0.5;
+    tgt[3] = d.x; tgt[4] = AH + 0.1; tgt[5] = d.z; tgt[ROLL] = 0;
   }
 
   /* ---------- last break ---------- */
@@ -437,6 +468,12 @@ export function createCam(ctx) {
       if (dive < 1) for (let i = 0; i < N; i++) tgt[i] = base[i] + (tgt[i] - base[i]) * dive;
       spring(mode === 'shatter' ? 0.34 : 0.14, real);
       if (dive === 1 && cur[1] < 3) cur[1] = Math.max(cur[1], floorAt(cur[0], cur[2]));
+    } else if (mode === 'linger') {
+      const d = ctx.stage.discs[lingerAt]; if (d) { tgt[3] = d.x; tgt[5] = d.z; }   // a drifting disc stays in the middle
+      spring(0.24, real);
+      if (cur[1] < 3) cur[1] = Math.max(cur[1], floorAt(cur[0], cur[2]));
+      const pl = ctx.api && ctx.api.play;     // no arrow left: stay until the end card takes over
+      if (pl && pl.dragging || t >= (pl && pl.arrows <= 0 ? 1.2 : LINGER)) set('home');
     } else if (mode === 'aim') {
       cur.set(base); vel.fill(0);
     } else {
@@ -446,6 +483,7 @@ export function createCam(ctx) {
       if (done && (mode === 'home' || mode === 'regrow')) { mode = 'aim'; cur.set(base); vel.fill(0); }
     }
 
+    if (quick && beat > 0 && ctx.api && ctx.api.play && ctx.api.play.dragging) beat = 0;
     /* what the lens shows = pose, tail camera over it, breath, shake */
     overlay(real);
     if (mode === 'aim' && w === 0 && !ctx.reduced) {
@@ -481,18 +519,21 @@ export function createCam(ctx) {
   on('break', (e) => { if (e && e.last) won = true; shake(e && e.last ? 0.75 : 0.45); });
   on('arrowend', () => {
     if (won) return;
-    if (w === 1) { mode = 'aim'; cur.set(base); vel.fill(0); } else set('home');   // behind the tail camera nobody sees the cut: one clean way home
+    const f = ctx.flight, stop = f && f.stop, stay = stop && ctx.stage.discs[stop.disc] && !ctx.reduced;
+    if (stay) { lingerAt = stop.disc; if (w > 0) { quick = true; if (wUp) beat = LINGER; } }
+    if (stay && w < 1 && dive > 0) set('linger');
+    else if (w === 1) { mode = 'aim'; cur.set(base); vel.fill(0); } else set('home');   // behind the tail camera nobody sees the cut: one clean way home
   });
   on('view', () => {                          // .6 s glide between the two rest poses
     if (mode !== 'aim' && mode !== 'home' && mode !== 'regrow') return;
     from.set(cur); fromV.set(vel); mode = 'home'; t = 0; dur = 0.6;
   });
-  on('shotdone', () => { if (!won) set('home'); });
+  on('shotdone', () => { if (!won && mode !== 'linger') set('home'); });
   on('stage', () => { won = false; dragging = false; plan = null; shot.disc = -1; if (mode !== 'aim') set('regrow'); });
   on('state', (e) => {
     const s = e && e.s;
     if (s === 'menu' || s === 'end' || s === 'flight' || s === 'regrow' && mode !== 'aim') set(s);
-    else if (s === 'aim') { won = false; set('home'); }
+    else if (s === 'aim') { won = false; if (quick) beat = 0; set('home'); }
   });
 
   resize(); restPose(0); tgt.set(base); cut();

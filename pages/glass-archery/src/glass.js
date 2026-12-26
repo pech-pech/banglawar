@@ -391,13 +391,13 @@ void main(){
   // coloured light that loose shards throw on the wet floor: slides in to meet each shard as it lands
   const cq = { p: [], c: [], i: [] }; for (const p of P) if (p.kind === GLASS) { const b = cq.p.length / 3; for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { cq.p.push(x, y, rad[p.id]); cq.c.push(p.c[0], p.c[1], p.d, p.id); } cq.i.push(b, b + 2, b + 1, b, b + 3, b + 2); }
   const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cq.p, 3)); cg.setAttribute('aC', new THREE.Float32BufferAttribute(cq.c, 4)); cg.setIndex(cq.i);
-  const uCau = { value: 1 };                                      // rising shards still hang in a stack: their light must not pile up to a false target
-  const caus = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: { ...uni, uCau }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
-    vertexShader: /* glsl */`precision highp float; attribute vec4 aC; ${POSE} uniform vec3 uSunDir; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
+  const uCau = { value: 1 }, uVeil = { value: new THREE.Vector4(1, 1, 1, 1) };                                      // rising shards still hang in a stack: their light must not pile up to a false target
+  const caus = new THREE.Mesh(cg, new THREE.ShaderMaterial({ uniforms: { ...uni, uCau, uVeil }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: /* glsl */`precision highp float; attribute vec4 aC; ${POSE} uniform vec3 uSunDir; uniform vec4 uVeil; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
 void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1), d=poseTex(aC.w,2); vec3 n=qrot(q,vec3(0,0,1)); float y=max(a.y,0.);
  vec2 dir=-uSunDir.xz/uSunDir.y; vec2 c=a.xz+dir*(y+.035); float s=position.z*a.w*(1.15+y*.55); vec2 ax=normalize(dir), sd=vec2(-ax.y,ax.x);
  float face=abs(dot(n,uSunDir)); vW=vec3(c+sd*position.x*s+ax*position.y*s*(1.25+.9*face),.014).xzy; vQ=position.xy; 
- ${LAND ? 'float mo=poseMorph(d); ' : ''}float on=step(.5,d.y)*step(.01,a.w)${LAND ? '*max(0.,1.-mo*1.6)*step(0.,a.y)' : ''}; vC=vec4(0,0,0,on*(.25+face)/(1.+y*y*1.6)); vU=(vec2(mod(aC.z,2.),floor(aC.z*.5+.01))+.5+aC.xy*.48)*.5;
+ ${LAND ? 'float mo=poseMorph(d); ' : ''}float on=step(.5,d.y)*step(.01,a.w)${LAND ? '*max(0.,1.-mo*1.6)*step(0.,a.y)' : ''}; vC=vec4(0,0,0,on*uVeil[int(aC.z+.5)]*(.25+face)/(1.+y*y*1.6)); vU=(vec2(mod(aC.z,2.),floor(aC.z*.5+.01))+.5+aC.xy*.48)*.5;
  gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(on<.5) gl_Position=vec4(2,2,2,1); }`,
     fragmentShader: /* glsl */`precision highp float; ${have} ${decl('vec3', 'uSunCol')} uniform sampler2D uDesign; varying vec2 vQ; varying vec4 vC; varying vec3 vW; flat varying vec2 vU;
 uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r); f=f*f*(.75+.5*smoothstep(.75,.5,r)); vec3 T=textureLod(uDesign,vU,3.).rgb; vec3 L=sunAt(vW)*uSunCol*.17+vec3(.16,.13,.15); gl_FragColor=vec4(T*L*f*vC.a*uCau*1.7,1.); }` }));
@@ -422,13 +422,15 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
 
   /* poses */
   const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _e = new THREE.Vector3(), LP = { x: 0, y: 0, z: 0 };
+  // plants over a disc hold back most of the light it throws, so the floor does not show where it hides
+  const veil = (d) => { const v = ctx.api.cover?.amount?.(d); return v > 0 ? Math.min(1, v) : 0; };
   function frame(d) {
     const g = G[d], t = ctx.time, s = t * .7 + g.bob, tl = DISC_TILT + Math.sin(s * .9) * .022, rl = Math.sin(s * .63 + 1) * .026, yw = Math.sin(s * .31) * .07;
     const cy1 = Math.cos(yw), sy1 = Math.sin(yw), st = Math.sin(tl), ct = Math.cos(tl);
     g.Y.set(0, st, -ct); g.X.set(1, rl, 0).normalize(); g.X.addScaledVector(g.Y, -g.X.dot(g.Y)).normalize();
     _e.copy(g.X); g.X.multiplyScalar(cy1).addScaledVector(g.Y, sy1); g.Y.multiplyScalar(cy1).addScaledVector(_e, -sy1); g.N.crossVectors(g.X, g.Y);
     g.Q.setFromRotationMatrix(_m.makeBasis(g.X, g.Y, g.N)); g.C.set(g.x, AH + Math.sin(s) * .016 - g.dip, g.z);
-    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, R); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light * g.lit * (1 - .85 * g.lid));
+    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, R); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light * g.lit * (1 - .85 * g.lid) * (1 - .75 * veil(d)));
   }
   const seat = (i) => { const g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R; px[i] = g.C.x + g.X.x * a + g.Y.x * b; py[i] = g.C.y + g.X.y * a + g.Y.y * b; pz[i] = g.C.z + g.X.z * a + g.Y.z * b; qx[i] = g.Q.x; qy[i] = g.Q.y; qz[i] = g.Q.z; qw[i] = g.Q.w; if (kind[i] === LID) { px[i] += g.N.x * LID_UP; py[i] += g.N.y * LID_UP; pz[i] += g.N.z * LID_UP; } };
   // the stage is the truth: glass that floats or sails is read again every frame
@@ -674,7 +676,7 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
       const g = G[d]; live(d, dt); if (g.dip) g.dip = g.dip < .001 ? 0 : g.dip * Math.exp(-dt * 9);
       if (BEAM) { const v = g.state === 'down' ? 1 : ctx.api.world?.discLit?.(d); uLit.value[d] = g.lit = v == null || !(v >= 0) ? 1 : Math.min(1, v); }
       if (regT < 0 && HAS_STAND) { px[stands[d].id] = g.x; pz[stands[d].id] = g.z; }
-      frame(d); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / R); }
+      frame(d); uVeil.value.setComponent(d, 1 - .75 * veil(d)); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / R); }
       const n = ar.w > .1 && g.state === 'up' ? clamp(1.2 - Math.hypot(ar.x - g.C.x, ar.z - g.C.z) / 3.4, 0, 1) : 0; g.near += (n - g.near) * (1 - Math.exp(-dt * 14)); uWake.value.setComponent(d, pullV + g.near * 1.1);
     }
     if (LIDS) syncLids(dt);

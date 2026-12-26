@@ -3,6 +3,7 @@
 // 3 draws: one stateless GPU particle pool (all motion is a closed form of ctx.time, so slow-mo is exact), one trail ribbon, one ring pool.
 import * as THREE from 'three';
 import { OUTDOOR, NEW_WORLD, WORLD, LEVEL, YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
+import { LOOK } from './cover-looks.js';
 
 const POOL = NEW_WORLD ? 4200 : 3000, MOTES = 300, RINGS = NEW_WORLD ? 44 : 28, TIER_N = NEW_WORLD ? [1200, 2400, 4200, 4200] : [800, 1700, 3000, 3000], TIER_AMT = [0.34, 0.62, 1, 1.15];
 const NS = 320, SLOTS = 2, FADE = 3.2;                       // trail samples per shot, shots kept, seconds
@@ -17,6 +18,7 @@ const LEAVES = [0xc4261a, 0xe0461c, 0xa81d22, 0xd96a1e, 0xd2331f, 0xf0922a, 0xc9
 const TR_A = LEVEL === 'autumn' ? [0.95, 0.5, 0.16] : LEVEL === 'lake' ? [0.34, 0.86, 1] : TEAL, TR_B = LEVEL === 'autumn' ? [0.9, 0.2, 0.08] : LEVEL === 'lake' ? [0.75, 0.95, 1] : GOLD;
 const LONG = LEVEL === 'lake' ? 0.4 : 0;                       // ice: every bounce leaves a longer, brighter trail
 const WET = LEVEL === 'storm' || LEVEL === 'river';
+const CV = { leaf: LOOK.leaves.flatMap((l) => [lin(l.a), lin(l.b)]), petal: LOOK.petal.map(lin), dust: lin(LOOK.dust), ember: lin(LOOK.ember) };      // the plants over the glass
 
 // ---------- atlas: R = 16 glyphs of our own alphabet (halo + core), G = tiling smoke ----------
 function makeAtlas() {
@@ -460,6 +462,37 @@ export function createFx(ctx) {
       ring(R_SHOCK, p.x, y, p.z, 0, 1, 0, 0.7, LAMP, 2.2, 0.1, 1.3); ring(R_STAR, p.x, y, p.z, 0, 1, 0, 0.2, LAMP, ctx.reduced ? 1.5 : 3.5, 0.1, 0.5); splash(p.x, p.z, 16, 1.1, 0.1); ctx.glow?.(tmp.set(p.x, y, p.z), 0xffa040, 3, 3.6, 0.9);
     });
   }
+
+  // the plants over a target go: loose bits on top of the leaves, which cover.js moves itself (cover-fx.js)
+  const wx = 0.92, wz = 0.39;                              // the wind blows this way in every world
+  const COVER = [null,
+    (x, z, R, p, d) => {                                   // 1 leaf burst: torn bits, a puff of green dust
+      for (let i = count(90); i--;) { const u = ball(), s = 2.6 + rnd() * 4.5, c = pick(CV.leaf), b = 0.45 + 0.35 * rnd(), k = (i & 1 ? 1 : -1) * (0.55 + 0.5 * rnd()), f = 0.1 + 0.35 * rnd(); emit(NEEDLE, p.x + u[0] * 0.35, p.y + 0.1 + u[1] * 0.2, p.z + u[2] * 0.35, (d.x * f - d.z * k) * s, 0.8 + rnd() * 2.2, (d.z * f + d.x * k) * s, 0.55 + rnd() * 0.45, c[0] * b, c[1] * b, c[2] * b, 0.02 + 0.03 * rnd() * rnd(), 1.5, 3.2 * W_G, 1, rnd() * 0.14); }
+      for (let i = count(12); i--;) { const u = ball(), c = pick(CV.leaf); emit(PUFF, x + u[0] * R * 0.7, AH + 0.2, z + u[2] * R * 0.7, d.x * 0.4 + u[0] * 2, 0.5 + rnd() * 0.5, d.z * 0.4 + u[2] * 2, 0.6 + rnd() * 0.4, 0.35 + c[0] * 0.5, 0.4 + c[1] * 0.5, 0.3 + c[2] * 0.5, 0.26 + 0.14 * rnd(), 2.4, 0.04, 0, rnd() * 0.12); }
+      ring(R_SHOCK, p.x, p.y + 0.1, p.z, 0, 1, 0, 0.5, [0.75, 0.95, 0.55], 0.9, 0.1, R * 1.9);
+    },
+    (x, z, R) => {                                         // 2 petal swirl: three ribbons of glittering pollen climb round the disc
+      for (let n = count(210), i = n; i--;) { const u = 0.1 + 0.72 * i / n, a = (i % 3) * 2.094 + u * 6 + rs() * 0.16, r = R * (1.34 + rs() * 0.1), c = rnd() < 0.55 ? POLLEN : pick(CV.petal), y = 0.55 + u * 1.55 + rs() * 0.12, ca = Math.cos(a), sa = Math.sin(a); emit(GRAIN, x + ca * r, y, z + sa * r, -sa * 1.5 + ca * 0.25, 0.5, ca * 1.5 + sa * 0.25, 0.22 + rnd() * 0.16, c[0], c[1], c[2], 0.008 + 0.009 * rnd(), 1.4, -0.06, 0, u); }
+      ring(R_SHOCK, x, AH + 0.05, z, 0, 1, 0, 0.8, ROSE, 1.7, R * 0.4, R * 1.7);
+      ctx.glow?.(tmp.set(x, AH + 0.6, z), 0xffb0c8, 1.5, 3, 1.1);
+    },
+    (x, z, R, p) => {                                      // 3 burn: embers and smoke rise where the fire front is just passing
+      const at = (k) => { const a = rnd() * 6.2832, r = R * 1.05 * Math.sqrt(rnd()); bx = x + Math.cos(a) * r; bz = z + Math.sin(a) * r; bl = 0.05 + 0.25 * Math.hypot(bx - p.x, bz - p.z) / R + k * rnd(); };
+      let bx = 0, bz = 0, bl = 0;
+      for (let i = count(120); i--;) { at(0.2); emit(GRAIN, bx, AH - 0.1 + rnd() * 0.5, bz, (bx - x) * 1.3 + rs() * 0.4, 0.8 + rnd() * 1.5, (bz - z) * 1.3 + rs() * 0.4, 0.9 + rnd() * 1.6, CV.ember[0] * 1.5, CV.ember[1] * (0.9 + 0.7 * rnd()), CV.ember[2], 0.008 + 0.009 * rnd(), 1.1, -0.45, 0, bl); }
+      for (let i = count(46); i--;) { at(0.1); emit(SPARK, bx, AH + 0.2 + rnd() * 0.3, bz, rs() * 1.3, 1.3 + rnd() * 2.2, rs() * 1.3, 0.4 + rnd() * 0.7, HOT[0], HOT[1], HOT[2], 0.0045, 1.6, 0.6, 1, bl); }
+      if (NEW_WORLD) for (let i = count(34); i--;) { at(0.06); flame(bx, AH + rnd() * 0.35, bz, (bx - x) * 0.4, 0.5 + rnd() * 0.6, (bz - z) * 0.4, 0.28 + rnd() * 0.25, 0.15 + 0.12 * rnd(), bl); }
+      for (let i = count(11); i--;) { at(0.2); emit(PUFF, bx, AH + 0.5, bz, (bx - x) * 0.6 + wx * 0.5, 0.9 + rnd() * 0.6, (bz - z) * 0.6 + wz * 0.5 - 0.3, 1 + rnd() * 0.7, 0.16, 0.14, 0.13, 0.2 + 0.12 * rnd(), 1.2, -0.12, 0, bl + 0.15); }
+      ctx.glow?.(tmp.set(x, AH + 0.45, z), 0xff7a20, 2.8, 3.6, 0.95);
+    },
+    (x, z, R, p) => {                                      // 4 wither: pale dust trickles down, the wind takes it
+      for (let i = count(170); i--;) { const a = rnd() * 6.2832, r = R * 1.12 * Math.sqrt(0.25 + 0.75 * rnd()), qx = x + Math.cos(a) * r, qz = z + Math.sin(a) * r, dl = 0.22 + 0.2 * Math.hypot(qx - p.x, qz - p.z) / R + 0.3 * rnd(), s = 0.5 + 1.5 * rnd(), b = 0.8 + 0.4 * rnd(); emit(GRAIN, qx, AH - 0.3 + rnd() * 0.75, qz, wx * s + rs() * 0.25, 0.15 * rnd(), wz * s + rs() * 0.25, 0.9 + rnd() * 1.3, CV.dust[0] * b, CV.dust[1] * b, CV.dust[2] * b, 0.006 + 0.007 * rnd(), 0.7, 0.55, 1, dl); }
+      for (let i = count(12); i--;) { const a = rnd() * 6.2832, r = R * (0.6 + 0.5 * rnd()); emit(PUFF, x + Math.cos(a) * r, AH - 0.15 + rnd() * 0.4, z + Math.sin(a) * r, wx * (1.4 + rnd()), 0.1, wz * (1.4 + rnd()), 0.9 + rnd() * 0.8, CV.dust[0], CV.dust[1], CV.dust[2], 0.24 + 0.14 * rnd(), 0.9, 0.12, 0, 0.35 + 0.35 * rnd()); }
+    }];
+  on('cover', (e) => {
+    const D = ctx.stage?.discs?.[e?.disc | 0], p = e?.pos; if (!p) return;
+    COVER[e.fx | 0]?.(D?.x ?? p.x, D?.z ?? p.z, ctx.stage?.R || 0.93, p, e.dir || { x: 0, z: -1 });
+  });
 
   on('arrowend', (e) => {
     const p = e.pos, d = e.dir || { x: 0, z: 0 };

@@ -1,5 +1,6 @@
 // Glass Archery end-to-end checks (CONTRACT section T). One PASS/FAIL line per check, exit 1 on any FAIL.
-//   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--only name]
+//   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--only name] [--src 1]     (--src 1: the unpacked src/, not dist/)
+// Checks about the old glass rules run with the tweak plantCover = 0 (= the old game). Budgets and defaults run with plants on.
 // Software GL is slow and shared: take a GL slot around the whole run, e.g.
 //   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e.cjs
 // Names: files boot states drag cancel flight end determinism pause sound tweaks preset report reduced hold third unlock fields tier2 offline
@@ -14,11 +15,12 @@ const { execFileSync } = require('child_process');
 const GAME = path.resolve(__dirname, '..');
 const PAGES = path.resolve(GAME, '..');
 const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'pause', 'sound', 'tweaks', 'preset', 'report', 'reduced', 'hold', 'third', 'unlock', 'fields', 'tier2', 'offline'];
-const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];   // hall
-const FIELD_MODULES = ['atmos', 'ui', 'light', 'field', 'fieldset', 'glass', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
+const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'cover', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];   // hall
+const FIELD_MODULES = ['atmos', 'ui', 'light', 'field', 'fieldset', 'glass', 'cover', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
 const HALL_ONLY = ['sky', 'room', 'floor', 'plants', 'props'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 const VIEW = { width: 475, height: 638 };
+const SRC = process.argv[process.argv.indexOf('--src') + 1] === '1' && process.argv.includes('--src');
 const SEED = 7, BUDGET_MS = 1500000, T0 = Date.now();
 
 const oi = process.argv.indexOf('--only');
@@ -54,6 +56,8 @@ function serve(root) {
     const f = path.join(root, p);
     fs.readFile(f.startsWith(root) ? f : '', (e, body) => {
       if (e) { if (!p.endsWith('favicon.ico')) missing.push(p); r.writeHead(404); return r.end(); }
+      if (SRC && p.endsWith('glass-archery/index.html')) body = Buffer.from(String(body).replace(/dist\/main\.js/g, 'src/main.js').replace(/<script src="\.\.\/_shared\/update\.js"[^>]*><\/script>/, '')
+        .replace('<head>', '<head><script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>'));
       r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
       r.end(body);
     });
@@ -149,6 +153,22 @@ async function finishShot(onSample) {
     s = await S();
   }
   throw new Error('shot never finished, state=' + s.state + ' flight=' + s.flight);
+}
+
+/** The Plant thickness slider (ui.js builds every tweak row at boot, shown or not). 0 = the old glass game, 1 = default. */
+async function plants(v) {
+  await page.evaluate((v) => {
+    const el = document.getElementById('tw-plantCover');
+    if (!el) throw new Error('no #tw-plantCover input');
+    el.value = v; el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, String(v));
+  const got = await page.evaluate(() => window.__test.ctx.tw('plantCover'));
+  if (got !== v) throw new Error(`plantCover is ${got}, wanted ${v}`);
+}
+/** A budget means nothing without the plants in the picture. */
+async function plantsStand(label) {
+  const got = await page.evaluate(() => { const c = window.__test.ctx; return c.stage.discs.map((d, i) => [d.cover, c.api.cover?.amount(i)]); });
+  ok(got.length > 0 && got.every(([on, a]) => on === true && a > 0.99), `${label}: plants are on for the budget`, JSON.stringify(got));
 }
 
 // Rough node-side ray sim, only used to pick useful angles; assertions use the game's own events.
@@ -409,6 +429,7 @@ const checks = {
   },
 
   async flight() {
+    await plants(0);
     const s = await fresh();
     const angle = pick(s, (r) => (r.hits && r.bounces ? 100 : 0) + r.hits * 10);
     await step(2);
@@ -437,6 +458,7 @@ const checks = {
   },
 
   async end() {
+    await plants(0);
     const s0 = await fresh();
     let run = await playOut(bestAngle);
     const end = run.all.filter((e) => e.n === 'end').pop();
@@ -461,6 +483,7 @@ const checks = {
   },
 
   async determinism() {
+    await plants(0);
     const runs = [];
     let angle = null;
     for (let i = 0; i < 2; i++) {
@@ -573,6 +596,7 @@ const checks = {
         await goto('settings');
         await click(/reduced motion/i);
       }
+      await plants(0);
       await fresh();
       if (!ok((await S()).reduced, 'reduced: ctx.reduced is on')) return;
       // clear the yard if possible, so that the last break (the slow-mo moment) is covered
@@ -589,6 +613,7 @@ const checks = {
 
   async hold() {
     try {
+      await plants(0);
       let s = await fresh();
       const angle = await longAngle();
       // not held
@@ -674,6 +699,7 @@ const checks = {
 
   async unlock() {
     await wipe(); await load();
+    await plants(0);
     const n0 = errors.length;
     await goto('menu');
     await page.evaluate(() => { window.__old = 1; });
@@ -728,6 +754,7 @@ const checks = {
     try {
       await load(q, 120000);
       const have = await page.evaluate(() => ({ level: window.__test.ctx.level, api: Object.keys(window.__test.ctx.api).filter((k) => window.__test.ctx.api[k]) }));
+      await plants(0);                 // the round and its best score are old-rules checks, the end state below scores too
       ok(have.level === 'fields', 'fields: boots with ctx.level fields', have.level);
       const gone = FIELD_MODULES.filter((m) => !have.api.includes(m)), extra = HALL_ONLY.filter((m) => have.api.includes(m));
       ok(!gone.length && !extra.length, 'fields: its own modules, none of the hall ones', `missing ${gone.join(',')} extra ${extra.join(',')}`);
@@ -744,8 +771,10 @@ const checks = {
       ok(run.s.state === 'end' && end && end.level === 'fields', 'fields: a full round reaches the end card', `state ${run.s.state} ${JSON.stringify(end)}`);
       const best = (await stored()).best22 || {};
       ok(end && best.hall === 99999 && best.fields === end.score, 'fields: best score is its own', `${JSON.stringify(best)} score ${end && end.score}`);
+      await plants(1);
       await load('level=fields&tier=2&still&seed=' + SEED, 150000);
       await goto('aim'); await step(1);
+      await plantsStand('fields');
       await frameBudget('fields: aim');
       await budgetViews('fields', true);
       ok(errors.length === n0, 'fields: zero console errors', errors.slice(n0, n0 + 4).join(' ; '));
@@ -758,6 +787,8 @@ const checks = {
 
   async tier2() {
     await load('tier=2&still&seed=' + SEED, 90000);
+    await goto('aim'); await step(1);
+    await plantsStand('tier2');
     for (const name of ['aim', 'shatter']) {
       await goto(name);
       await step(1);
@@ -797,7 +828,7 @@ async function offline(browser, srv) {
 (async () => {
   const want = (n) => !ONLY || ONLY === n;
   const files = ['index.html', 'sw.js', 'manifest.webmanifest', 'css/ui.css', 'dist/main.js', 'vendor/three.module.js', 'src/main.js', 'src/engine.js', 'src/config.js', 'src/layout.js', 'src/rules.js', 'src/save.js',
-    'src/field-land.js', ...[...new Set([...MODULES, ...FIELD_MODULES])].map((m) => `src/${m}.js`)];
+    'src/field-land.js', 'src/cover-looks.js', 'src/cover-fx.js', ...[...new Set([...MODULES, ...FIELD_MODULES])].map((m) => `src/${m}.js`)];
   const absent = files.filter((f) => !fs.existsSync(path.join(GAME, f)));
   if (want('files')) ok(!absent.length, 'files: all contract files exist', 'missing ' + absent.join(' '));
   if (ONLY === 'files') done();
@@ -834,13 +865,15 @@ async function offline(browser, srv) {
           ok(false, `${name}: completed`, e.message.split('\n')[0]);
           try { await page.mouse.up(); await load(); } catch (_) { /* next check reports it */ }
         }
+        try { if ((await tw('plantCover')) === 0) await plants(1); } catch (_) { /* next check reports it */ }   // back to the real default
       }
       if (!ONLY) {
         ok(errors.length === 0, 'run: zero console errors overall', errors.slice(0, 4).join(' ; '));
         ok(srv.missing.length === 0, 'run: zero missing files', [...new Set(srv.missing)].join(' '));
       }
     }
-    if (want('offline')) {
+    if (want('offline') && SRC) console.log('note: offline skipped with --src 1 (the precache holds the packed build)');
+    else if (want('offline')) {
       try { await offline(browser, srv); } catch (e) { ok(false, 'offline: completed', e.message.split('\n')[0]); }
     }
   } catch (e) {

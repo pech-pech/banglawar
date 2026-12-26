@@ -45,6 +45,7 @@ export function flyTo(stage, plan, s) {
 /** One planned event becomes fact on the stage. play.js does it event by event, bots all at once with settle(). */
 export function applyEvent(stage, e) {
   if (e.type === 'break') stage.discs[e.disc].up = false;
+  else if (e.type === 'cover') stage.discs[e.disc].cover = false;
   else if (e.type === 'lid') stage.discs[e.disc].lid = false;
   else if (e.type === 'lantern') stage.lanterns[e.i].lit = true;
 }
@@ -153,7 +154,7 @@ export function at(path, s, out = {}) {
 }
 
 /** One pass per segment per disc within reach, in path order. ring = closest distance on that segment,
- *  at = path length of that closest point (glass breaks there), exit = where the arrow leaves the disc
+ *  at = path length of that closest point (glass breaks there), enter = where the arrow comes into the disc, exit = where the arrow leaves the disc
  *  (the 2D game knocked out there; discs never overlap, so order and score are the same). */
 export function passesFor(path, discs, R) {
   const out = [];
@@ -165,7 +166,7 @@ export function passesFor(path, discs, R) {
       if (ring <= 0) return;
       const perp = Math.abs((c.x - g.x) * g.dz - (c.z - g.z) * g.dx);
       const half = Math.sqrt(Math.max(0, R * R - perp * perp));
-      out.push({ disc, seg, ring, at: g.s0 + n, exit: g.s0 + Math.max(0, Math.min(g.len, along + half)) });
+      out.push({ disc, seg, ring, at: g.s0 + n, enter: g.s0 + clamp(along - half, 0, g.len), exit: g.s0 + Math.max(0, Math.min(g.len, along + half)) });
     });
   });
   return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
@@ -208,7 +209,15 @@ function movingPasses(path, stage, t0, speed) {
     while (b < g.len && away(b) <= R) { a = b; b = Math.min(g.len, b + STEP); }
     if (away(b) <= R) a = b;
     else for (let j = 0; j < 40; j++) { const p = (a + b) / 2; if (away(p) <= R) a = p; else b = p; }
-    out.push({ disc, seg, ring, at: g.s0 + k, exit: g.s0 + a });
+    /* plants stop the arrow at the rim: walk up from the near end of the segment to the first place within R */
+    let enter = k;
+    if (c.cover) {
+      let p = lo, q = lo;
+      while (q < k && away(q) > R) { p = q; q = Math.min(k, q + STEP); }
+      for (let j = 0; j < 40 && p < q; j++) { const e = (p + q) / 2; if (away(e) <= R) q = e; else p = e; }
+      enter = q;
+    }
+    out.push({ disc, seg, ring, at: g.s0 + k, enter: g.s0 + enter, exit: g.s0 + a });
   }));
   return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
 }
@@ -227,16 +236,33 @@ export function touch(path, c, r = c.r) {
 
 export function multAt(bounces, knocks, o = RULES) { return 1 + o.bounceMult * bounces + o.hitMult * knocks; }
 
-const RANK = { bounce: 0, fire: 1, lantern: 2, lid: 3, break: 4 };   // same place: this order
+const RANK = { bounce: 0, fire: 1, lantern: 2, lid: 3, break: 4, cover: 5 };   // same place: this order
+
+/* The path up to length s, which lies on segment `seg`. */
+function cutPath(path, seg, s) {
+  const segs = path.segs.slice(0, seg + 1), g = segs[seg];
+  segs[seg] = { ...g, len: s - g.s0 };
+  return { segs, len: s, bounces: path.bounces.slice(0, seg) };
+}
+
+/** Which of the four break effects plays: 1..4, seeded by (seed, n = plant breaks so far), never `last` again. */
+export function pickFx(seed, n, last) {
+  const r = mulberry32((Math.imul(seed | 0, 2654435761) + Math.imul(n + 1, 40503)) >>> 0)();
+  if (!(last >= 1 && last <= 4)) return 1 + Math.floor(r * 4);
+  const fx = 1 + Math.floor(r * 3);
+  return fx >= last ? fx + 1 : fx;
+}
 /** Everything one arrow will do, without changing the stage. The stage's own clock is the time of release.
  *  hits = only passes that break a standing disc; events = bounces, breaks, lids, fire and lanterns in path order.
- *  speed = release speed (no ice): it carries the clock. A bounce event has boost = ice speed after it. */
+ *  speed = release speed (no ice): it carries the clock. A bounce event has boost = ice speed after it.
+ *  Plants (disc.cover) end the flight where the arrow comes into the disc: path is cut there, the last event is
+ *  {type:'cover'} and plan.stop = {disc, at}. speed stays that of the uncut path. */
 export function planShot(stage, angle, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = stage.twist || {};
-  const path = trace(BOW.x, BOW.z, angle, o.bounces + (tw.bounces || 0), o.flightLen * (tw.flightLen || 1) * YARD.h, stage.blocks);
+  let path = trace(BOW.x, BOW.z, angle, o.bounces + (tw.bounces || 0), o.flightLen * (tw.flightLen || 1) * YARD.h, stage.blocks);
   const speed = Math.max(o.speed, path.len / MAX_FLIGHT_S), t0 = stage.t || 0;
   const up = stage.discs.map((d) => d.up), lid = stage.discs.map((d) => !!d.lid);
-  let left = up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1;
+  let left = up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1, stop = null;
   const hits = [], extra = [];
   let fire = null;
   (stage.fires || []).forEach((f, i) => {
@@ -251,6 +277,10 @@ export function planShot(stage, angle, opts) {
   const passes = stage.discs.some((d) => d.drift) ? movingPasses(path, stage, t0, speed) : passesFor(path, stage.discs, stage.R);
   for (const h of passes) {
     if (!up[h.disc]) continue;
+    if (stage.discs[h.disc].cover) {                  // plants only, fire or not; the glass (and its lid) waits
+      stop = { type: 'cover', disc: h.disc, ring: h.ring, at: h.enter, seg: h.seg, pts: 0 };
+      break;
+    }
     if (lid[h.disc]) {
       lid[h.disc] = false;
       pts += h.ring;                                   // a lid pays its ring once, no multiplier  // admin default
@@ -265,7 +295,16 @@ export function planShot(stage, angle, opts) {
     if (left === 0) lastAt = h.at;
     hits.push({ type: 'break', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, mult, pts: p, knocks, last: left === 0 });
   }
-  const events = hits.concat(extra);
+  let events = hits.concat(extra);
+  if (stop) {
+    path = cutPath(path, stop.seg, stop.at);
+    events = events.filter((e) => {
+      if (e.at <= stop.at) return true;
+      pts -= e.pts || 0;                              // nothing beyond the plants happened
+      return false;
+    });
+    events.push(stop);
+  }
   let ice = 1;
   for (const b of path.bounces) {
     const k = hits.filter((h) => h.seg < b.seg).length;
@@ -275,7 +314,9 @@ export function planShot(stage, angle, opts) {
   }
   /* a break belongs to its segment, so a break right at a wall still comes before (or after) that bounce */
   events.sort((a, b) => a.at - b.at || a.seg - b.seg || RANK[a.type] - RANK[b.type]);
-  return { angle, path, hits, events, pts, lastAt, left, mult: multAt(path.bounces.length, knocks, o), speed, t0, still: stage.still || 0 };
+  const plan = { angle, path, hits, events, pts, lastAt, left, mult: multAt(path.bounces.length, knocks, o), speed, t0, still: stage.still || 0 };
+  if (stop) plan.stop = { disc: stop.disc, at: stop.at };
+  return plan;
 }
 
 export const standing = (stage) => stage.discs.reduce((n, d) => n + (d.up ? 1 : 0), 0);
@@ -441,7 +482,7 @@ export function solvable(stage, n = RULES.arrows, rays = 240, wait = 1, opts) {
   for (let k = 0; k < n; k++) {
     let best = null, top = -1;
     for (let i = 0; i < rays; i++) {
-      const p = planShot(st, -Math.PI * (i + 0.5) / rays, opts), v = p.hits.length * 2 + p.events.filter((e) => e.type === 'lid').length;
+      const p = planShot(st, -Math.PI * (i + 0.5) / rays, opts), v = p.hits.length * 2 + p.events.filter((e) => e.type === 'lid' || e.type === 'cover').length;
       if (v > top) { top = v; best = p; }
     }
     settle(st, best);
@@ -451,7 +492,8 @@ export function solvable(stage, n = RULES.arrows, rays = 240, wait = 1, opts) {
   return false;
 }
 
-/** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level). */
+/** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level),
+ *  cover (plant growth, default 0 = none; the layout is the same with and without). */
 export function makeStage(seed, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = o.twist || WORLD.twist || {}, plain = !Object.keys(tw).length;
   const R = DISC_R * o.discR * (tw.lids ? FORGE_DISC : 1);
@@ -469,7 +511,12 @@ export function makeStage(seed, opts) {
     if (got && (!best || got.worst > best.worst)) best = got;
     if (best && best.worst >= 0) break;
   }
+  const cover = clamp(Number(o.cover) || 0, 0, 1.2);
   const st = { seed: seed >>> 0, R, discs: best.discs, blocks: best.blocks };
+  /* without plants the two fields read 0 / false but stay out of the stage's own data, so it is the old stage exactly */
+  const mark = (o, value) => Object.defineProperty(o, 'cover', { value, writable: true, configurable: true, enumerable: cover > 0 });
+  mark(st, cover);
+  for (const d of st.discs) mark(d, cover > 0);
   if (plain) return st;
   for (const d of st.discs) { d.x0 ??= d.x; d.z0 ??= d.z; }
   for (const b of st.blocks) if (!b.kind) { b.kind = 'box'; b.cx = b.x + b.w / 2; b.cz = b.z + b.h / 2; }

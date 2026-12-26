@@ -91,6 +91,9 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .pips .glass{fill:rgba(111,242,224,.42)}
 .pips .crack{opacity:0}
 .pips svg.down{opacity:.42;transform:scale(.84)}.pips svg.down .glass{fill:none}.pips svg.down .crack{opacity:1}
+.pips .leaf{display:none;fill:#8fd06a;stroke:#14220f;stroke-width:1.6;stroke-linejoin:round}
+.pips .leaf .vein{fill:none;stroke-width:1.1;stroke-linecap:round}
+.pips svg.cover .leaf{display:inline}
 .score{display:flex;flex-direction:column;align-items:center;line-height:1;min-width:64px}
 .score b{font-weight:400;font-size:28px;color:var(--brass-hi);font-variant-numeric:tabular-nums;text-shadow:0 1px 0 #2a1606,0 0 10px rgba(10,4,26,.9)}
 .score span{font-size:14px;letter-spacing:.2em;color:var(--dim);text-shadow:0 1px 4px #0c0620}
@@ -290,6 +293,9 @@ textarea{resize:vertical}
 .devbadge:not([hidden])~.say{top:calc(94px + var(--st))}
 @keyframes sayfade{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}
 .calm .say{animation:none!important}
+/* short screens: the far glass starts close under the bar, so the line is one small one, tight to it */
+@media (max-height:720px){.say,.devbadge:not([hidden])~.say{top:calc(62px + var(--st));max-width:calc(100% - 12px);padding:2px 10px;font-size:13px;line-height:1.25;letter-spacing:0;border-radius:11px}
+  .devbadge:not([hidden])~.say{top:calc(86px + var(--st))}}
 .flame{position:absolute;left:0;top:0;margin:-20px 0 0 -14px;width:28px;height:34px;will-change:transform}
 .flame svg{width:28px;height:34px;filter:drop-shadow(0 0 8px #ff7a1c);transform-origin:50% 90%;animation:flicker .5s ease-in-out infinite alternate}
 @keyframes flicker{from{transform:scale(.94,1.04)}to{transform:scale(1.05,.94)}}
@@ -303,3 +309,6 @@ textarea{resize:vertical}
 @media (min-width:620px) and (max-width:700px){.level b{font-size:14px;letter-spacing:0}.level>span{gap:4px}.level em{gap:0}.level em svg{width:12px}}
 @media (max-width:420px){.endbtns .btn:not(.primary){font-size:15px;letter-spacing:0}}
 @media (max-aspect-ratio:1/1){#s-hud.topview .hint{bottom:calc(var(--hb,14px) + var(--sb))}#s-hud.topview .hint.wait{visibility:hidden}}
+/* the lesson has one line about plants: short screens give it room from the picture, not by scrolling */
+@media (max-height:660px){.howart{max-height:25vh}#s-how .lines{gap:7px}}
+@media (max-height:600px){.howart{max-height:20vh}}

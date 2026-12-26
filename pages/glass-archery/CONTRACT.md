@@ -223,3 +223,59 @@ follow: grassPatch(ctx, {near, mid, colorA, colorB, height, density, inYard:true
 and Kit, M4, V, stoneGeo, noiseTex, hAt from field-land.js. Lit materials through ctx.api.atmos.atmos(material).
 Budget per world, main pass tier 2: world <= 30 draws, <= 170k triangles, tier 0/1 half of it. castShadow only on walls, blockers, carriers.
 Look bar: as good as the green fields and the hall; strong own silhouette and own palette, everything alive; must differ at first glance. READABILITY LAW: discs brightest and clearest from the aim lens (y ~25). The yard floor |x|<5, z -6.5..15.5 is flat at y 0 (cloud floor may puff up to .25). Nothing in x +-5.5 above y 1.8; nothing tall near the aim lens ray (z 14..30, |x| < 12: max y 6).
+
+---
+# SLICE 4 (2026-12-26): plants hide the targets. Adds to slices 2 and 3; outranks them where they differ.
+M's words: "The targets should be obscured by some plant growth. In first hit, vegetation disintegrated. Random visual effect each time."
+M's picks (do not re-ask): 1 growth by level: early levels the target peeks through, later fully hidden. 2 first hit breaks the plants ONLY, the arrow stops; the next shot hits the glass. 3 each first hit plays one random effect of four: leaf burst, petal swirl, burn to ash, wither to dust. 4 all 10 levels, plants fit each world's look. Extras: +1 arrow per covered target; faint glass glint through the leaves. Tweak menu: plant thickness, effect picker.
+
+## Data (exact names)
+- worlds.js: every world gets `cover` 0..1 = growth: hall .50, fields .56, lake .62, clouds .68, desert .74, river .80, autumn .86, forge .92, moon .96, storm 1.0 (level order of the menu). Below .8 glass peeks through the gaps; from .9 on no glass seen from the aim lens but the glint.
+- config.js TWEAKS, new group 'Plants': `plantCover` 'Plant thickness (x)' 0..1.5 step .05 def 1 (0 = no plants, no extra arrows: the old game). `plantFx` 'Break effect' 0..4 step 1 def 0 with `names: ['Random','Leaf burst','Petal swirl','Burn to ash','Wither to dust']` (UI shows the name, not the number). `plantArrows` 'Extra arrows per hidden target' 0..2 step 1 def 1. `glint` 'Glass glint' 0..2 step .05 def 1.
+- makeStage(seed, {..., cover}) : cover = growth amount after the tweak (default 0 = no plants, so old callers and tests keep the old game). Result: `stage.cover` number (0 when none, clamp 0..1.2) and `discs[i].cover` bool (true = plants stand). Layout for a seed is identical with and without cover.
+- planShot: the first pass over an `up` disc with cover ends the flight there: event `{type:'cover', disc, ring, at, seg, pts:0}`, at = path length where the arrow ENTERS the disc circle (never behind the segment start). plan.path is CUT at that place ({segs, len, bounces} all cut), later events dropped, earlier ones kept (glass already bare on the way still breaks, scores and flies on). A lid stays under its plants. Fire does not change it: plants stop a burning arrow too. applyEvent sets discs[i].cover=false.
+- ctx.flight gains `stop` = null | {disc, at}.
+- Bus event **'cover'** {disc, pos V3, dir V3, ring, fx 1..4, seed} from play.js, right before that flight's 'arrowend'. fx = tweak plantFx when > 0, else random: seeded from stage seed + session.fxSalt (new per page load, in the Copy report) + count of plant breaks this session, never the same as the last one. fx: 1 leaf burst, 2 petal swirl, 3 burn, 4 wither.
+- Arrows of a round = tw arrows + plantArrows x covered discs. api.play.arrows is the truth. plantCover change rebuilds the same seed like discR does.
+- 'shotdone' gains `covers` 0|1. Session log entry gains `cover:1` when a shot ended in plants, plus session.covers.
+- ctx.api.cover (module `cover`, loaded after `glass` in ALL three module lists, label 'Growing the hiding plants'): `{ update(dt), setTier(t), amount(i) -> 0..1 how covered disc i is right now (1 standing, eases to 0 in .5 s after the break, 0 when none), poseless }`.
+
+## Look
+A lush clump of real plants wrapped round each disc: dome of leaves over the glass (y AH-.1 .. AH+.55, never above 1.75), a skirt hanging round the rim, and stems/tendrils down to the floor round the stand (worlds with stand:false: the skirt only, a little longer). Radius about R x 1.12, so what you see is what you hit. It follows the live disc (ctx.stage.discs[i].x,z; drift worlds). Reads as a clear bright-rimmed bush from the aim lens 25 m away AND as a plant from the 3rd person lens at 2 m. Sway in the wind. Rustle and lean when an arrow passes close (uArrow). Regrow: grows out from the stem, leaf by leaf, during tw regrow s on 'stage'. Quality bar of this game: "nobody believes it is a web page". Each world: own leaf shapes, colours, flowers; different at first glance; stands out from the ground of that world; never looks like the blockers.
+Glint: now and then a small soft star of the disc's own ring colours twinkles through the leaves (one every ~1.2 s per disc, seeded times), tw glint; storm: x world.discLit(i).
+Budget: +3 draws in the main pass, <= 14k triangles for all four; NO CPU work per leaf: all motion in the vertex shader from per-instance attributes + per-disc uniforms (uCov[4] xyz centre + grown amount; uCovHit[4] hit point + seconds since break; uCovDir[4] arrow dir + fx id). Slow motion safe: clocks run on dt.
+
+## Interfaces between the three cover files
+src/cover-looks.js (pure data + canvas painter, no THREE):
+```
+export const LOOK   // = LOOKS[LEVEL]; export LOOKS too
+// one look: { leaves:[{tile:0|1|2, share (sum 1), size:[min,max] m, a:hex, b:hex (tint range), tip:hex, gloss 0..1, thru 0..1 (light through leaf), curl 0..1}] (1..3 kinds),
+//   flower: {n per disc, size, col:hex, col2:hex, glow 0..3}, stem:hex, sway 0..1, petal:[hex,hex,hex] (swirl colours), ash:hex, ember:hex, dust:hex, glowEdge 0..1 }
+export function paintLeaves(level, size=512) -> canvas   // 2x2 atlas, tile i at (i%2, floor(i/2)) from top left; 0..2 leaves, 3 flower. Leaf grows from the BOTTOM middle of its tile to the top. rgb = light grey-ish shading with veins and rim (multiplied by the tint; flower tile in its real shades of white/grey too), a = cut-out, colour bled past the edge, 2% margin.
+```
+src/cover-fx.js (GLSL string, no THREE):
+```
+export const FX_LEN = [0, s1, s2, s3, s4]    // seconds until everything is gone (1.4 .. 2.4)
+export const COVER_FX   // GLSL ES 3 defining:
+struct Leaf { vec3 p; vec3 axis; float turn; float scale; float burn; float gone; vec3 glow; float petal; };
+// p = world place of the leaf root, starts at its rest place. axis/turn = extra spin (unit axis, radians). scale 0..1. burn 0..1 (0 fresh, .5 glowing edge, 1 ash) used by the fragment shader to erode and char. gone 0..1 erode without fire (dust). glow = added light (linear HDR). petal 0..1 = mix leaf into the petal colours.
+void coverFx(int fx, float t, vec4 rnd, vec3 centre, float R, vec3 hit, vec3 dir, inout Leaf L);   // vertex shader. t = seconds since the break, rnd = 4 seeded 0..1 per leaf
+```
+Leaves must clear the glass fast (disc fully readable after 0.9 s), nothing lies on the disc afterwards; bits may rest on the floor until FX_LEN, then vanish. A wave starts at the hit point and runs through the bush.
+fx.js adds loose particles on top for 'cover' (its existing pools): 1 leaf bits + dust, 2 glittering pollen + soft light swirl, 3 embers up, smoke wisps, orange ctx.glow, 4 pale dust fall drifting off with the wind.
+
+## Slices, one owner per file
+| Maker | Files |
+|---|---|
+| A cover | src/cover.js |
+| B looks | src/cover-looks.js |
+| C fx | src/cover-fx.js, src/fx.js |
+| D rules | src/rules.js src/play.js src/config.js src/worlds.js tests/rules.test.mjs tests/worlds.test.mjs tests/bots.mjs (new tests/cover.test.mjs) |
+| E view = integrator | src/main.js src/engine.js src/cam.js src/glass.js src/bow.js, then joins, dist/ |
+| F ui, audio | src/ui.js css/ui.css src/audio.js src/save.js |
+| G tests | tests/e2e.cjs tests/e2e-worlds.cjs tests/e2e-cover.cjs |
+
+## Rules for all
+Zero waits: a neighbour's file may be absent; code against this contract, stub in your scratch, label a guess `// admin default`. Edit only your files, never commit, never touch dist/ (E only). No Math.random/Date for shapes. Smallest change that does the job in existing files; no rewrites. Look for the module shape in src/plants.js and src/fieldset.js, light functions in src/atmos.js.
+Shots: `node /tmp/ga/shot.cjs --level <id> --goto aim|third --out /tmp/ga/<letter>/a.png` = the real game from src/ (10-15 s; read its header; --js, --more, --clip, --tw). 2 slots shared by all.
+Return: paths + max 3 lines.
