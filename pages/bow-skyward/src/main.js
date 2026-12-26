@@ -1,5 +1,6 @@
 // Boot and test hooks (owner: E engine).
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
+import * as bake from './bake.js';
 import { createEngine, fatal, STATES } from './engine.js';
 
 // [api name, file, create function, load bar label]. Order = build order.
@@ -47,6 +48,8 @@ async function boot() {
     return fatal(null, 'This browser cannot show 3D. Try the newest Chrome or Samsung Internet.');
   }
   ctx = E.ctx; T.ctx = ctx;
+  // Finds the saved world or sends the workers, while the rest downloads. No graphics chip: the processor already draws everything, more threads only slow it down (?bake forces it, for tests)
+  if (!ctx.stats.software || query.has('bake')) bake.start();
 
   // Fetch everything at once, build one by one.
   const want = MODULES.filter((m) => !only || only.split(',').includes(m[0]));
@@ -64,7 +67,7 @@ async function boot() {
   };
   const progress = (k, label) => { try { ctx.api.ui?.progress?.(k, label); } catch (e) { console.error('[skyward] ui.progress failed', e); } };
 
-  const refresh = refreshMs();
+  const refresh = ctx.stats.software ? 0 : refreshMs(); // not used without a graphics chip
   await make('ui', uiFile, 'createUI');
   progress(0.02, 'Waking up');
   const ms = await refresh;
@@ -86,6 +89,7 @@ async function boot() {
   progress(1, 'Ready');
   if (query.has('play')) toPlay(); // dev help: ?play skips the menu
   if (!document.hidden) E.start();
+  ctx.stats.load = { ms: Math.round(performance.now()), ...bake.stats, parts: timing };
   readyOk(true);
 }
 

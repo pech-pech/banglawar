@@ -1,7 +1,7 @@
 // Maker F: every particle and ribbon in Skyward.
 // All motion is solved in the vertex shader from birth time, so the CPU only writes a particle once, when it is born.
 // Draw calls: burst pool 1, arrow trail 1, ambient (pollen, leaves, fireflies) 1. No allocation per frame.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y } from './layout.js';
 
 const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6, SWIRL = 7, SWIRLP = 9; // SWIRL, SWIRLP = glow and petal that climb a spiral: vel = (radius, start angle, climb speed), phy = (radius growth, spin, wind, extra)

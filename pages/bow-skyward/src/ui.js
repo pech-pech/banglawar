@@ -471,7 +471,7 @@ export function createUI(ctx) {
     return JSON.stringify({
       game: 'bow-skyward', build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
       weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
-      stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
+      stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
       session: { ...session, ...(played || {}) }, shots, tweaksChanged: changed(),
     });

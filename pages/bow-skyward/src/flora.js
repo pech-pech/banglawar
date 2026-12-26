@@ -1,5 +1,6 @@
 // Skyward plants (maker I): endless wrapped grass + flowers, trees, vines, ferns, mushrooms, bell plants.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
+import { take } from './bake.js';
 import { TAU, clamp, lerp, smooth, mulberry32, noise2, ISLANDS, ISLETS, LAKE, HERD_STAGE, TARGET_SPOTS, rimR, edgeT, groundY } from './layout.js';
 import { isleMaterial, treeSpots, isletY, RUINS, pathDist, riverQ, lakeD, blocksSight } from './terrain.js';
 
@@ -8,7 +9,8 @@ const inst = (a, n) => new THREE.InstancedBufferAttribute(new Float32Array(a), n
 
 /* ---------- ground map per island: height, grass density, slope x, slope z ---------- */
 const MAPN = 256;
-function groundMap(I) {
+export function groundData(id) { // plain data: half floats for the picture, heights and reach masks for the culling
+  const I = ISLANDS[id];
   const N = MAPN, half = I.R * 1.2, d = new Uint16Array(N * N * 4), h = new Float32Array(N * N), H = THREE.DataUtils.toHalfFloat, cs = 2 * half / N, base = I.c[1];
   for (let j = 0, k = 0; j < N; j++) for (let i = 0; i < N; i++, k++) h[k] = groundY(I.c[0] - half + (i + 0.5) * cs, I.c[2] - half + (j + 0.5) * cs) ?? NaN;
   const trees = treeSpots().filter(t => t.isl === I.id && t.islet < 0);
@@ -26,8 +28,9 @@ function groundMap(I) {
     } else y = base - 3;
     d[k * 4] = H(y - base); d[k * 4 + 1] = H(den); d[k * 4 + 2] = H(sx); d[k * 4 + 3] = H(sz);
   }
-  return withCpu(mapTex(d, N, I.c[0], I.c[2], half, base), d, N);
+  return { d, half, base, ...cpuData(d, N, 1 / (2 * half)) };
 }
+const groundMap = (I, D) => Object.assign(mapTex(D.d, MAPN, I.c[0], I.c[2], D.half, D.base), { N: D.N, h: D.h, grow: D.grow });
 function mapTex(d, N, cx, cz, half, base) {
   const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.HalfFloatType); t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true;
   return { tex: t, vec: new THREE.Vector4(cx, cz, 1 / (2 * half), base) };
@@ -38,15 +41,15 @@ function isletMap(S, k) { // so close-ups of ring targets on floating rocks have
     const x = S.x - half + (i + 0.5) * cs, z = S.z - half + (j + 0.5) * cs, y = isletY(k, x, z), r = Math.hypot(x - S.x, z - S.z), t = r / rimR(J, Math.atan2(z - S.z, x - S.x));
     d[q] = H(y - S.y); d[q + 1] = H((1 - smooth(0.93, 1, t)) * smooth(0.9, 1.7, r) * 0.9); d[q + 2] = H((isletY(k, x + 0.2, z) - isletY(k, x - 0.2, z)) / 0.4); d[q + 3] = H((isletY(k, x, z + 0.2) - isletY(k, x, z - 0.2)) / 0.4);
   }
-  return withCpu(mapTex(d, N, S.x, S.z, half, S.y), d, N);
+  return Object.assign(mapTex(d, N, S.x, S.z, half, S.y), cpuData(d, N, 1 / (2 * half)));
 }
 const REACH = [0.8, 1.9, 4.0, 0.3]; // metres a clump of each wrapped layer (3 grass, flowers) spreads from its root point
-function withCpu(M, d, N) { // height + "anything grows within reach" for the culling below
+function cpuData(d, N, z) { // height + "anything grows within reach" for the culling below
   const F = THREE.DataUtils.fromHalfFloat, h = new Float32Array(N * N), on = new Uint8Array(N * N); for (let k = 0; k < N * N; k++) { h[k] = F(d[k * 4]); on[k] = d[k * 4 + 1] > 0 ? 1 : 0; }
-  M.N = N; M.h = h; M.grow = REACH.map(R => { const r = Math.ceil(R * M.vec.z * N) + 1, a = new Uint8Array(N * N), b = new Uint8Array(N * N);
+  const grow = REACH.map(R => { const r = Math.ceil(R * z * N) + 1, a = new Uint8Array(N * N), b = new Uint8Array(N * N);
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (on[j * N + i]) a.fill(1, j * N + Math.max(0, i - r), j * N + Math.min(N, i + r + 1));
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (a[j * N + i]) for (let q = Math.max(0, j - r); q <= Math.min(N - 1, j + r); q++) b[q * N + i] = 1; return b; });
-  return M;
+  return { N, h, grow };
 }
 
 /* ---------- grass ---------- */
@@ -145,7 +148,7 @@ function flowerGeo() {
 }
 
 /* ---------- trees ---------- */
-function leafAtlas() { // left: soft round leaves, right: needle spray. R = shade, A = coverage. Mips keep coverage.
+export function leafData() { // left: soft round leaves, right: needle spray. R = shade, A = coverage. Mips keep coverage.
   const W = 256, H = 128, f = new Float32Array(W * H * 2), R = mulberry32(8123), leaves = [];
   for (let i = 0; i < 34; i++) { const a = R() * TAU, r = Math.sqrt(R()) * 0.72; leaves.push([Math.cos(a) * r, Math.sin(a) * r, a + (R() - 0.5) * 1.6, 0.17 + R() * 0.12, 0.55 + R() * 0.45]); }
   const nd = []; for (let i = 0; i < 46; i++) { const a = R() * TAU; nd.push([Math.cos(a), Math.sin(a), 0.55 + R() * 0.42, 0.5 + R() * 0.5, (R() - 0.5) * 0.3, (R() - 0.5) * 0.3]); }
@@ -161,7 +164,10 @@ function leafAtlas() { // left: soft round leaves, right: needle spray. R = shad
   let cov = 0; for (let j = 0; j < W * H; j++) if (f[j * 2 + 1] > 0.42) cov++; cov /= W * H;
   mips.push({ data: pack(src, w, h, 0), width: w, height: h });
   while (w > 1 || h > 1) { const nw = Math.max(1, w >> 1), nh = Math.max(1, h >> 1), d = new Float32Array(nw * nh * 2); for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) for (let c = 0; c < 2; c++) { let s = 0; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) s += src[(Math.min(h - 1, y * 2 + j) * w + Math.min(w - 1, x * 2 + i)) * 2 + c]; d[(y * nw + x) * 2 + c] = s / 4; } src = d; w = nw; h = nh; mips.push({ data: pack(src, w, h, Math.min(1, cov * 1.05)), width: w, height: h }); }
-  const t = new THREE.DataTexture(mips[0].data, W, H, THREE.RGBAFormat); t.mipmaps = mips; t.generateMipmaps = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 2; t.needsUpdate = true; return t;
+  return mips;
+}
+function leafAtlas(mips) {
+  const t = new THREE.DataTexture(mips[0].data, mips[0].width, mips[0].height, THREE.RGBAFormat); t.mipmaps = mips; t.generateMipmaps = false; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 2; t.needsUpdate = true; return t;
 }
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 class TreeGeo {
@@ -194,7 +200,7 @@ class TreeGeo {
     let card = 0; const far = []; for (let k = 0; k < this.i.length;) { if (this.c[this.i[k] * 4 + 3] > 0.75) { if (card++ & 1) far.push(...this.i.slice(k, k + 6)); k += 6; } else { far.push(this.i[k], this.i[k + 1], this.i[k + 2]); k += 3; } }
     const g = new THREE.InstancedBufferGeometry(); g.userData.far = new THREE.Uint16BufferAttribute(far, 1); g.setAttribute('position', F32(this.p, 3)); g.setAttribute('normal', F32(this.n, 3)); g.setAttribute('aL', F32(this.l, 4)); g.setAttribute('aC', F32(this.c, 4)); g.setIndex(this.i); return g; }
 }
-function treeGeos() { const a = growTrees(0), b = growTrees(1); return a.map((t, i) => t.geo(b[i])); }
+export function treeGeos() { const a = growTrees(0), b = growTrees(1); return a.map((t, i) => t.geo(b[i])); }
 function growTrees(lite) {
   const bark = [0.13, 0.085, 0.06], pine = new TreeGeo(11, lite), blo = new TreeGeo(23, lite), pop = new TreeGeo(37, lite);
   { // umbrella pine: leaning bare trunk, flat stacked pads
@@ -328,7 +334,8 @@ export async function createFlora(ctx) {
   const tw = k => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : 1; };
   const mesh = (g, m, o = {}) => { const s = new THREE.Mesh(g, m); s.frustumCulled = false; s.matrixAutoUpdate = false; s.receiveShadow = o.recv !== false; s.castShadow = !!o.cast; group.add(s); return s; };
   // grass: three nested wrapped tiles that slide with the camera; blades keep their world place
-  const maps = [...ISLANDS.map(groundMap), ...ISLETS.map(isletMap)], fade = { value: 1 }; let cur = 0; await pause();
+  const grounds = []; for (const I of ISLANDS) grounds.push(groundMap(I, await take('map' + I.id, () => groundData(I.id))));
+  const maps = [...grounds, ...ISLETS.map(isletMap)], fade = { value: 1 }; let cur = 0; await pause();
   const hm = { value: maps[0].tex }, mv = { value: maps[0].vec }, focus = { value: new THREE.Vector3(0, -999, 0) };
   const R = mulberry32(6021), wraps = [];
   //           tile  h    w     hole clump segs blades per tier                   lead (share of tile pushed ahead)
@@ -343,8 +350,8 @@ export async function createFlora(ctx) {
   { const g = flowerGeo(), tile = 64; wrapInstances(g, 6000, tile, R); const cen = { value: new THREE.Vector2() }, a = g.attributes.aI.setUsage(THREE.DynamicDrawUsage); wraps.push({ h: 0.62, a, src: a.array.slice(), n: 0, m: mesh(g, flowerMaterial(ctx, { iHMap: hm, iMap: mv, iFocus: focus, iFade: fade, iCen: cen, iL: { value: new THREE.Vector4(tile, 0.62, 0.085, 0) } })), counts: [500, 1000, 1600, 3600], cen, tile, lead: 0.36 }); }
   await pause();
   // trees
-  const leaf = leafAtlas(), trees = treeSpots(), tMat = treeMaterial(ctx, leaf), tDepth = depthOf(ctx, tMat, leaf), treeMeshes = [];
-  treeGeos().forEach((base, k) => { for (const I of ISLANDS) {
+  const leaf = leafAtlas(await take('leaf', leafData)), treeBase = await take('trees', treeGeos), trees = treeSpots(), tMat = treeMaterial(ctx, leaf), tDepth = depthOf(ctx, tMat, leaf), treeMeshes = [];
+  treeBase.forEach((base, k) => { for (const I of ISLANDS) {
     const L = trees.filter(t => t.kind === k && t.isl === I.id), g = new THREE.InstancedBufferGeometry(); for (const n in base.attributes) g.setAttribute(n, base.attributes[n]); g.setIndex(base.index);
     g.setAttribute('aP', inst(L.flatMap(t => [t.x, t.y, t.z, t.s]), 4)); g.setAttribute('aQ', inst(L.flatMap(t => [t.rot, t.tint, t.tint * 40, 0]), 4)); g.instanceCount = L.length;
     const m = mesh(g, tMat, { cast: true }); m.customDepthMaterial = tDepth; m.userData = { isl: I.id, hi: base.index, lo: base.userData.far, lite: base.userData.lite };

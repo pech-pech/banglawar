@@ -1,7 +1,8 @@
 // Skyward terrain (maker I): island tops, hanging rock undersides, islets, distant isles, ruins, glyphs.
 // Exports shared helpers (noise textures, GLSL, tree spots) that flora.js uses too.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { atmos } from './atmos.js';
+import { take } from './bake.js';
 import {
   TAU, clamp, lerp, smooth, mulberry32, noise2, fbm2, ISLANDS, LAKE, RIVER, FALLS, HERD_HOME, ISLETS, TARGET_SPOTS,
   rimR, rimZ, edgeT, groundY,
@@ -36,8 +37,7 @@ function worley(x, y, per, s) { // F1, F2 tileable
   return [f1, f2];
 }
 let texCache = null;
-export function isleTextures() {
-  if (texCache) return texCache;
+export function isleTexData() {
   const N = TN, a = new Uint8Array(N * N * 4), hgt = new Float32Array(N * N), crk = new Float32Array(N * N);
   const st = (v, l, h) => Math.round(255 * clamp((v - l) / (h - l), 0, 1));
   for (let y = 0, i = 0; y < N; y++) for (let x = 0; x < N; x++, i++) {
@@ -55,6 +55,11 @@ export function isleTextures() {
     const dx = (at(x - 1, y) - at(x + 1, y)) * 2.2, dy = (at(x, y - 1) - at(x, y + 1)) * 2.2, l = 1 / Math.hypot(dx, dy, 1);
     b[i * 4] = 128 + 127 * dx * l; b[i * 4 + 1] = 128 + 127 * dy * l; b[i * 4 + 2] = st(hgt[i], 0.35, 1.75); b[i * 4 + 3] = 255 * crk[i];
   }
+  return { a, b };
+}
+export function isleTextures(data) {
+  if (texCache) return texCache;
+  const N = TN, { a, b } = data || isleTexData();
   const mk = d => { const t = new THREE.DataTexture(d, N, N, THREE.RGBAFormat, THREE.UnsignedByteType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true; return t; };
   return (texCache = { noise: mk(a), rock: mk(b) });
 }
@@ -299,7 +304,8 @@ function buildIsland(I, q, side) { // side 'top' or 'under'
   }
   return G.build();
 }
-function buildSmall() { // islets + drifting pebbles, one mesh
+export const islandGeo = (id, k) => buildIsland(ISLANDS[id], { hi: 1, uHi: 1.15, lo: 2.3, uLo: 2.3 }[k], k[0] === 'u' ? 'under' : 'top');
+export function buildSmall() { // islets + drifting pebbles, one mesh
   const G = new Geo(), R = mulberry32(733);
   ISLETS.forEach((L, i) => {
     const I = { id: i + 3, c: [L.x, L.y, L.z], R: L.r * 1.08, depth: L.r * (1.7 + R() * 0.7) }, rim = a => rimR(I, a), M = 40;
@@ -319,7 +325,7 @@ function buildSmall() { // islets + drifting pebbles, one mesh
 const FAR_ISLES = [ // scenery only, silhouettes near the horizon // admin default
   [-205, 34, -430, 52, 78], [236, 52, -500, 66, 96], [-75, 92, -680, 58, 90], [330, 6, -300, 54, 70], [-330, 10, -250, 60, 84], [70, 34, -760, 70, 110],
   [-170, 26, 210, 46, 70], [190, 44, 300, 62, 92], [20, 78, 470, 56, 88], [-60, 14, 640, 74, 110]];
-function buildFar() {
+export function buildFar() {
   const G = new Geo(), R = mulberry32(2207), ico = new THREE.IcosahedronGeometry(1, 1), ip = ico.attributes.position;
   FAR_ISLES.forEach(([x, y, z, r, d], i) => {
     const I = { id: i + 11, c: [x, y, z], R: r, depth: d }, rim = a => rimR(I, a);
@@ -346,7 +352,7 @@ function block(G, mat, sx, sy, sz, seed, seg = 3, rough = 0.05) { // softened, c
   }
   for (let i = 0; i < x.count; i += 3) G.t(ids[x.getX(i)], ids[x.getX(i + 1)], ids[x.getX(i + 2)]); g.dispose(); return b;
 }
-function buildRuins() {
+export function buildRuins() {
   const G = new Geo(), R = mulberry32(4411), gl = [], M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler(), B = new THREE.Matrix4(), one = new THREE.Vector3(1, 1, 1);
   const put = (base, x, y, z, rx, ry, rz, sx, sy, sz, seg) => { M.compose(V.set(x, y, z), Q.setFromEuler(E.set(rx, ry, rz)), one).premultiply(base); block(G, M, sx, sy, sz, R() * 90, seg); };
   const glyph = (base, x, y, z, s, id) => { const v = V.set(x, y, z).applyMatrix4(base).clone(), n = V.set(0, 0, 1).transformDirection(base).clone(); gl.push({ v, n, s, id }); };
@@ -457,12 +463,12 @@ function glyphMaterial(ctx) {
 /* ---------- module ---------- */
 export async function createTerrain(ctx) {
   const pause = () => new Promise(r => setTimeout(r, 0));
-  treeSpots(); const mat = terrainMaterial(ctx), group = new THREE.Group(); group.name = 'terrain';
+  isleTextures(await take('isleTex', isleTexData)); treeSpots(); const mat = terrainMaterial(ctx), group = new THREE.Group(); group.name = 'terrain';
   const add = (g, cast) => { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.castShadow = !!cast; m.matrixAutoUpdate = false; m.renderOrder = 3; group.add(m); return m; }; // after grass, trees, dinos and archer: the ground shader skips every pixel they hide
   const isles = [];
-  for (const I of ISLANDS) { const hi = add(buildIsland(I, 1, 'top')); await pause(); const uHi = add(buildIsland(I, 1.15, 'under')); await pause(); const lo = add(buildIsland(I, 2.3, 'top')), uLo = add(buildIsland(I, 2.3, 'under')); lo.visible = uLo.visible = false; isles.push({ I, hi, lo, uHi, uLo, near: true }); await pause(); }
-  add(buildSmall()); await pause(); const far = add(buildFar()); far.receiveShadow = false; await pause();
-  const { ruins, glyphs } = buildRuins(); add(ruins, true);
+  for (const I of ISLANDS) { const part = async k => add(await take(`isle${I.id}${k}`, () => islandGeo(I.id, k))), hi = await part('hi'); await pause(); const uHi = await part('uHi'); await pause(); const lo = await part('lo'), uLo = await part('uLo'); lo.visible = uLo.visible = false; isles.push({ I, hi, lo, uHi, uLo, near: true }); await pause(); }
+  add(await take('small', buildSmall)); await pause(); const far = add(await take('far', buildFar)); far.receiveShadow = false; await pause();
+  const { ruins, glyphs } = await take('ruins', buildRuins); add(ruins, true);
   const gm = new THREE.Mesh(glyphs, glyphMaterial(ctx)); gm.renderOrder = 6; gm.matrixAutoUpdate = false; group.add(gm);
   ctx.scene.add(group);
   let tier = 2;

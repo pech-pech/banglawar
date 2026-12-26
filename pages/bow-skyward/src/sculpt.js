@@ -2,8 +2,9 @@
 // sculpt(spec)               -> { geometry, bones }
 // makeCreature(shape, ctx, o) -> { root, mesh, bones, mat, height, blink(0..1), eyes, setGhost(0..1), ghostK, dispose() }
 // Bone rest rotations are all identity, spec bone.pos is in model space. +X = the animal's LEFT, +Z = forward.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { mulberry32, clamp, smooth, LAKE } from './layout.js';
+import { take } from './bake.js';
 
 let atmos = (m) => m;
 let AT = null;
@@ -231,8 +232,7 @@ export function sculpt(spec) {
 
 // ---------------------------------------------------------------- skin material
 let pebble = null;
-function pebbleTex() { // tileable pebbled hide: RG = slope, B = height, A = broad mottling
-  if (pebble) return pebble;
+export function pebbleData() { // tileable pebbled hide: RG = slope, B = height, A = broad mottling
   const N = 256, G = 20, rnd = mulberry32(90125), px = [], H = new Float32Array(N * N), data = new Uint8Array(N * N * 4);
   for (let i = 0; i < G * G; i++) px.push(rnd() * 0.8 + 0.1, rnd() * 0.8 + 0.1, 0.75 + rnd() * 0.5);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
@@ -244,7 +244,11 @@ function pebbleTex() { // tileable pebbled hide: RG = slope, B = height, A = bro
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4, w = (a) => (a + N) % N;
     data[o] = clamp(128 + (H[y * N + w(x + 1)] - H[y * N + w(x - 1)]) * 260, 0, 255); data[o + 1] = clamp(128 + (H[w(y + 1) * N + x] - H[w(y - 1) * N + x]) * 260, 0, 255);
     data[o + 2] = H[y * N + x] * 255; data[o + 3] = (nz(x / N, y / N, 4) * 0.6 + nz(x / N, y / N, 8) * 0.4) * 255; }
-  pebble = new THREE.DataTexture(data, N, N); pebble.wrapS = pebble.wrapT = THREE.RepeatWrapping; pebble.minFilter = THREE.LinearMipmapLinearFilter; pebble.magFilter = THREE.LinearFilter; pebble.generateMipmaps = true; pebble.anisotropy = 4; pebble.needsUpdate = true;
+  return data;
+}
+function pebbleTex(data) {
+  if (pebble) return pebble;
+  pebble = new THREE.DataTexture(data || pebbleData(), 256, 256); pebble.wrapS = pebble.wrapT = THREE.RepeatWrapping; pebble.minFilter = THREE.LinearMipmapLinearFilter; pebble.magFilter = THREE.LinearFilter; pebble.generateMipmaps = true; pebble.anisotropy = 4; pebble.needsUpdate = true;
   return pebble;
 }
 const dummyU = { uSunDir: { value: new THREE.Vector3(0.3, 0.5, 0.8).normalize() }, uSunCol: { value: new THREE.Color(3, 2.6, 2) }, uSkyHor: { value: new THREE.Color(0.5, 0.6, 0.8) }, uDusk: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 } };
@@ -477,15 +481,21 @@ function buildEyes(e, ctx) {
 // ---------------------------------------------------------------- creature
 const cache = new WeakMap(), warmed = new WeakMap(); let ghosts = 0;
 const speck = () => { const g = new THREE.BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3], ['color', 3], ['mark', 1], ['body', 1], ['skAux', 4], ['skinWeight', 4]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n)); g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(12), 4)); return g; };
-export function makeCreature(shape, ctx, opts = {}) {
-  let sc = cache.get(shape); // herd shares one geometry
-  if (!sc) { // full and light mesh live in the same buffers, so a mesh can switch (and cast its shadow) by index alone
-    sc = sculpt(shape); const lo = sculpt({ ...shape, res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
+export function creatureGeo(shape) { // full and light mesh live in the same buffers, so a mesh can switch (and cast its shadow) by index alone
+    const sc = sculpt(shape), lo = sculpt({ ...shape, res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
     const g = sc.geometry, n = g.attributes.position.count, full = new THREE.BufferGeometry(), light = new THREE.BufferGeometry();
     for (const k in g.attributes) { const a = g.attributes[k], b = lo.attributes[k], d = new a.array.constructor(a.array.length + b.array.length); d.set(a.array); d.set(b.array, a.array.length); const at2 = new THREE.BufferAttribute(d, a.itemSize); full.setAttribute(k, at2); light.setAttribute(k, at2); }
     full.setIndex(g.index); light.setIndex(Array.from(lo.index.array, (i) => i + n)); full.boundingSphere = light.boundingSphere = g.boundingSphere; full.boundingBox = light.boundingBox = g.boundingBox;
-    sc = { geometry: full, light, bones: sc.bones }; cache.set(shape, sc);
-  }
+    return { geometry: full, light };
+}
+/** Fetches ready-made bodies (bake.js) before makeCreature asks for them. */
+export async function prepareCreatures(shapes) {
+  pebbleTex(await take('pebble', pebbleData));
+  for (const s of shapes) if (!cache.has(s)) cache.set(s, { ...await take(s.name, () => creatureGeo(s)), bones: s.bones });
+}
+export function makeCreature(shape, ctx, opts = {}) {
+  let sc = cache.get(shape); // herd shares one geometry
+  if (!sc) cache.set(shape, sc = { ...creatureGeo(shape), bones: shape.bones });
   const root = new THREE.Group(), bones = {}, list = [], at = {};
   for (const b of sc.bones) {
     const o = new THREE.Bone(); o.name = b.name; at[b.name] = b.pos; bones[b.name] = o; list.push(o);

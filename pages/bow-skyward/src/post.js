@@ -1,7 +1,7 @@
 // Maker F: the picture chain. Linear HDR in, sRGB out exactly once (last lines of COMPOSITE).
 // Budget at tier 2: 1 full-screen pass (about 3 texture reads) + small passes at 1/4 size and below (about 2.4 reads
 // per screen pixel all together). Tier 1 adds edge smoothing in the same pass. Tier 0 is one pass, one read.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { clamp } from './layout.js';
 
 // div = size of the first bloom level (4 = quarter), mips = bloom levels

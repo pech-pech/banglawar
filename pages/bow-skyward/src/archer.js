@@ -1,7 +1,7 @@
 // Skyward: hooded archer, bending recurve bow, verlet cape + scarf, arrows. Owner: maker A.
 // Conventions: yaw / pitch in radians, world yaw (0 faces -Z, PI faces +Z), forward = (-sin yaw cos p, sin p, -cos yaw cos p).
 // Shared craft helpers (Geo, loft, sweep, craftMaterial) are exported for targets.js.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { atmos } from './atmos.js';
 import { ISLANDS, groundY, clamp, lerp, smooth, mulberry32, TAU } from './layout.js';
 import { weaponGeometry, weaponMaterial, makeWeapon, makeCrossbow } from './weapons.js'; // used only inside createArcher (the two files import each other)

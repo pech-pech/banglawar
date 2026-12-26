@@ -52,7 +52,7 @@ async function check(name, fn) {
   /* ---------- helpers ---------- */
   const ev = (fn, arg) => page.evaluate(fn, arg);
   async function open(query) {
-    await page.goto(base + query, { waitUntil: 'load', timeout: 90000 });
+    await page.goto(base + query + '&bake', { waitUntil: 'load', timeout: 90000 });
     await page.waitForFunction(() => window.__test, null, { timeout: 30000 });
     await ev(() => window.__test.ready);
     await ev(() => {
@@ -114,6 +114,65 @@ async function check(name, fn) {
     booted = true;
   });
   if (!booted) await open('?tier=0&seed=1').catch(() => {});
+
+  await check('world: workers build all 20 parts, the store gives them back equal to a build here, and no Worker still loads', async () => {
+    const errs = [];
+    const fresh = async (init) => {
+      const cx = await browser.newContext({ viewport: { width: 475, height: 638 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+      if (init) await cx.addInitScript(init);
+      const pg = await cx.newPage(); pg.on('pageerror', (e) => errs.push(e.message));
+      return [cx, pg];
+    };
+    const load = async (pg) => {
+      await pg.goto(base + '?tier=0&seed=1&bake', { waitUntil: 'load', timeout: 60000 });
+      await pg.waitForFunction(() => window.__test, null, { timeout: 30000 });
+      return pg.evaluate(async () => { await window.__test.ready; const { stored, workers, here } = window.__test.ctx.stats.load; return { stored, workers, here }; });
+    };
+    // all entries of the store (opened by the game's own openStore, so the check never creates it), optionally deleting one first
+    const store = (pg, drop) => pg.evaluate(async (drop) => {
+      const db = await (await import('./src/bake.js')).openStore(), s = db.transaction('parts', 'readwrite').objectStore('parts');
+      const ask = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
+      let keys = await ask(s.getAllKeys());
+      if (drop) for (const k of keys) if (k.endsWith('/' + drop)) await ask(s.delete(k));
+      keys = await ask(s.getAllKeys()); db.close();
+      return keys.map((k) => k.split('/')[1]);
+    }, drop);
+    const filled = async (pg) => { for (let t = Date.now(); (await store(pg)).length !== 20; await pg.waitForTimeout(200)) assert.ok(Date.now() - t < 10000, 'store not filled: ' + (await store(pg)).length); };
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' }); // the main page's game would fight for the 4 cores
+    let [cx, pg] = await fresh();
+    try {
+      assert.deepStrictEqual(await load(pg), { stored: 0, workers: 20, here: 0 }, 'first open');
+      await filled(pg);
+      assert.deepStrictEqual(await load(pg), { stored: 20, workers: 0, here: 0 }, 'second open');
+      const diff = await pg.evaluate(async () => {
+        const { pack, openStore, KEYS } = await import('./src/bake.js'), { JOBS } = await import('./src/bake-jobs.js');
+        const db = await openStore(), s = db.transaction('parts').objectStore('parts');
+        const ask = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
+        const [names, values] = await Promise.all([ask(s.getAllKeys()), ask(s.getAll())]); db.close();
+        const saved = new Map(names.map((n, i) => [n.split('/')[1], values[i]]));
+        const same = (a, b, at) => {
+          if (a === null || typeof a !== 'object') return Object.is(a, b) ? null : `${at}: ${a} / ${b}`;
+          if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return at + ': class';
+          if (ArrayBuffer.isView(a)) { if (a.length !== b.length) return at + ': length'; const i = a.findIndex((v, i) => !Object.is(v, b[i])); return i < 0 ? null : `${at}[${i}]: ${a[i]} / ${b[i]}`; }
+          const k = Object.keys(a);
+          if (k.sort().join() !== Object.keys(b).sort().join()) return at + ': fields';
+          for (const n of k) { const d = same(a[n], b[n], at + '.' + n); if (d) return d; }
+          return null;
+        };
+        const bad = KEYS.map((k) => (JOBS[k] && saved.has(k) ? same(pack(JOBS[k]()), saved.get(k), k) : k + ': missing')).filter(Boolean);
+        if ([...KEYS].sort().join() !== Object.keys(JOBS).sort().join()) bad.push('KEYS and JOBS differ');
+        return bad;
+      });
+      assert.deepStrictEqual(diff, [], 'stored parts differ from a build here');
+      assert.strictEqual((await store(pg, 'ruins')).length, 19);
+      assert.deepStrictEqual(await load(pg), { stored: 19, workers: 1, here: 0 }, 'one part deleted');
+      await filled(pg);
+      await cx.close();
+      [cx, pg] = await fresh(() => { delete window.Worker; });
+      assert.deepStrictEqual(await load(pg), { stored: 0, workers: 0, here: 20 }, 'no Worker');
+      assert.deepStrictEqual(errs, []);
+    } finally { await cx.close(); await cdp.send('Page.setWebLifecycleState', { state: 'active' }); }
+  });
 
   await check('states: every __test state is reachable at 475x638, HUD hidden behind menu/how/settings', async () => {
     const want = { menu: 'menu', how: 'menu', settings: 'menu', aim: 'aim', draw: 'aim', flight: 'flight', impact: 'impact', 'aim-falls': 'aim', night: 'aim' };
