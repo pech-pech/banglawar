@@ -3,23 +3,23 @@ import * as THREE from '../vendor/three.module.js';
 import * as bake from './bake.js';
 import { createEngine, fatal, STATES } from './engine.js';
 
-// [api name, file, create function, load bar label]. Order = build order.
+// [api name, file (written out in full: the packer must see it), create function, load bar label]. Order = build order.
 const MODULES = [
-  ['sky', './sky.js', 'createSky', 'Painting the sky'],
-  ['clouds', './clouds.js', 'createClouds', 'Rolling in the clouds'],
-  ['terrain', './terrain.js', 'createTerrain', 'Lifting the islands'],
-  ['flora', './flora.js', 'createFlora', 'Growing the meadow'],
-  ['water', './water.js', 'createWater', 'Filling the lake'],
-  ['targets', './targets.js', 'createTargets', 'Raising the beacons'],
-  ['armory', './armory.js', 'createArmory', 'Sharpening the axes'],
-  ['archer', './archer.js', 'createArcher', 'Stringing the bow'],
-  ['dinos', './dinos.js', 'createDinos', 'Waking the dinosaurs'],
-  ['hunt', './hunt.js', 'createHunt', 'Finding the herd'],
-  ['fx', './fx.js', 'createFx', 'Lighting fireflies'],
-  ['post', './post.js', 'createPost', 'Catching the light'],
-  ['audio', './audio.js', 'createAudio', 'Tuning the sounds'],
-  ['cam', './camera.js', 'createCamera', 'Finding the view'],
-  ['play', './play.js', 'createPlay', 'Ready'],
+  ['sky', () => import('./sky.js'), 'createSky', 'Painting the sky'],
+  ['clouds', () => import('./clouds.js'), 'createClouds', 'Rolling in the clouds'],
+  ['terrain', () => import('./terrain.js'), 'createTerrain', 'Lifting the islands'],
+  ['flora', () => import('./flora.js'), 'createFlora', 'Growing the meadow'],
+  ['water', () => import('./water.js'), 'createWater', 'Filling the lake'],
+  ['targets', () => import('./targets.js'), 'createTargets', 'Raising the beacons'],
+  ['armory', () => import('./armory.js'), 'createArmory', 'Sharpening the axes'],
+  ['archer', () => import('./archer.js'), 'createArcher', 'Stringing the bow'],
+  ['dinos', () => import('./dinos.js'), 'createDinos', 'Waking the dinosaurs'],
+  ['hunt', () => import('./hunt.js'), 'createHunt', 'Finding the herd'],
+  ['fx', () => import('./fx.js'), 'createFx', 'Lighting fireflies'],
+  ['post', () => import('./post.js'), 'createPost', 'Catching the light'],
+  ['audio', () => import('./audio.js'), 'createAudio', 'Tuning the sounds'],
+  ['cam', () => import('./camera.js'), 'createCamera', 'Finding the view'],
+  ['play', () => import('./play.js'), 'createPlay', 'Ready'],
 ];
 const query = new URLSearchParams(location.search);
 const only = query.get('only'); // admin default, dev help: ?only=sky,terrain builds just those (ui always loads)
@@ -53,7 +53,7 @@ async function boot() {
 
   // Fetch everything at once, build one by one.
   const want = MODULES.filter((m) => !only || only.split(',').includes(m[0]));
-  const uiFile = import('./ui.js'), atmosFile = import('./atmos.js'), files = want.map((m) => import(m[1]));
+  const uiFile = import('./ui.js'), atmosFile = import('./atmos.js'), files = want.map((m) => m[1]());
   for (const p of [uiFile, atmosFile, ...files]) p.catch(() => {}); // reported below, at its turn
   const make = async (name, file, fn) => {
     const t0 = performance.now();

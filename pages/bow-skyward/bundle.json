@@ -1,0 +1,1 @@
+{ "entries": ["main", "bake-worker"], "world": ["layout", "atmos", "terrain", "flora", "sculpt", "dinoshapes", "bake", "bake-jobs"] }

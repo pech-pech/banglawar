@@ -61,6 +61,7 @@ async function dropOld(ver) { // shapes of earlier game versions
   try { const s = db.transaction(STORE, 'readwrite').objectStore(STORE); for (const k of await ask(s.getAllKeys())) if (!String(k).startsWith(ver + '/')) s.delete(k); } finally { db.close(); }
 }
 async function fingerprint() {
+  if (typeof __WORLD_HASH__ === 'string') return __WORLD_HASH__; // packed build (tools/bundle_game.mjs): worked out there, no files to fetch
   const parts = await Promise.all(FILES.map(async (f) => { const r = await fetch(new URL(`./${f}.js`, import.meta.url)); if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); }));
   let a = 2166136261, b = 5381; const s = THREE.REVISION + parts.join('\n');
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; }
@@ -86,7 +87,8 @@ async function run() {
   const n = Math.min(3, Math.max(1, (navigator.hardwareConcurrency || 3) - 1), todo.length);
   let live = n;
   for (let i = 0; i < n; i++) {
-    const w = new Worker(new URL('./bake-worker.js', import.meta.url), { type: 'module' }); let job = null, guard = 0;
+    const at = new URL('./bake-worker.js', import.meta.url); at.search = new URL(import.meta.url).search; // same ?v= as the game file
+    const w = new Worker(at, { type: 'module' }); let job = null, guard = 0;
     const end = () => { clearTimeout(guard); w.terminate(); };
     const next = () => { clearTimeout(guard); job = todo.shift(); if (!job) return w.postMessage({ done: true }); guard = setTimeout(bad, 12000); w.postMessage({ key: job, ver }); };
     const bad = (e) => { console.warn('[skyward] worker stopped', job, e?.message || e || 'too slow'); end(); if (job) slot(job).r(undefined); job = null; if (!--live) todo.splice(0).forEach((k) => slot(k).r(undefined)); };
