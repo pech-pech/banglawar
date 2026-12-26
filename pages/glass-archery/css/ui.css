@@ -312,3 +312,13 @@ textarea{resize:vertical}
 /* the lesson has one line about plants: short screens give it room from the picture, not by scrolling */
 @media (max-height:660px){.howart{max-height:25vh}#s-how .lines{gap:7px}}
 @media (max-height:600px){.howart{max-height:20vh}}
+
+/* score mode inside the shell (#ui.realm): the shell's bar has the score and timer; only the two round buttons stay, at the right under it */
+.realm .hudbar{top:calc(72px + var(--st));left:auto;right:var(--sr);height:auto;display:block;padding:0 8px;background:none}
+#ui.realm .hudbar>.pips,.realm .hudbar>.score,.realm .hudbar>.quiver,.realm #s-hud .devbadge{display:none}
+.realm .hudbtns{flex-direction:column;gap:8px}
+.realm .hudbtns .gear{border-radius:50%;background:rgba(18,10,40,.55);border:1px solid rgba(217,180,106,.45)}
+.realm .say,.realm .devbadge:not([hidden])~.say{top:calc(70px + var(--st));max-width:calc(100% - 144px)}
+.pop.bull{font-size:38px;color:#ffd45a;text-shadow:0 0 3px #1c0a26,0 0 3px #1c0a26,0 0 14px #ff9d1a,0 1px 2px #2a1006}
+.pop.miss{font-size:19px;color:#ff6a5e}
+.reloadline{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0 8px 12px;font-size:14px;color:var(--teal)}

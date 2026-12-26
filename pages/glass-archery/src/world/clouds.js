@@ -276,11 +276,11 @@ void main(){ vec4 t = texture2D(uHeap,vU); if (t.a < .01) discard; vec2 n = t.xy
   buildBlocks(); bus.on('stage', () => { pend = true; riseV = -1; }); bus.on('bounce', (e) => { if (e.kind !== 'wall') kick = 1; });
   function setTier(t) { const lo = t < 2; sea.geometry = seaGeo[lo ? 1 : 0]; banks.instanceCount = bankMax; birds.instanceCount = lo ? 12 : 26; rays.instanceCount = lo ? 6 : 10; fleet.count = lo ? 6 : FLEET.length; motes?.setCount?.(lo ? .5 : 1); }
   function place(dt) {
-    const list = ctx.stage?.discs || [], t = ctx.time, sunk = 1 - (rise < 1 && riseV > 0 ? 1 - Math.pow(1 - rise, 3) * Math.cos(rise * 7) : rise), amp = WORLD.twist.drift?.amp || 1;
+    const list = ctx.stage?.discs || [], t = ctx.time, sunk = 1 - (rise < 1 && riseV > 0 ? 1 - Math.pow(1 - rise, 3) * Math.cos(rise * 7) : rise);
     for (let i = 0; i < 4; i++) { const b = boat[i], d = list[i];
       if (d && riseV > 0) { if (!b.on || Math.abs(d.x - b.px) > 2) { b.px = d.x; b.v = 0; } const dx = d.x - b.px; if (Math.abs(dx) > 1e-5) b.dir = Math.sign(dx); b.px = d.x; b.x = d.x; b.z = d.z; b.on = true;
         // speed from the place on the swing, not from dt: slow motion and pauses never shake the ship
-        const u = d.x0 == null ? 1 : clamp((d.x - d.x0) / (Math.abs(d.drift?.ax ?? amp) || 1), -1, 1), v = b.dir * Math.sqrt(1 - u * u); b.v += (v - b.v) * Math.min(1, dt * 5); } else if (!d) b.on = false;
+        const ax = Math.abs(d.drift?.ax ?? 0), u = d.x0 == null || !ax || d.drift.from === null ? 1 : clamp((d.x - d.x0) / ax, -1, 1), v = b.dir * Math.sqrt(1 - u * u);   /* no drift, or not yet: the ship lies still */ b.v += (v - b.v) * Math.min(1, dt * 5); } else if (!d) b.on = false;
       const up = d ? d.up !== false : false; b.dim += ((up ? 0 : 1) - b.dim) * Math.min(1, dt * 2.5);
       const flip = i & 1, yaw = (flip ? PI : 0) + (flip ? 1 : -1) * b.v * 1.15 + .10 * Math.sin(t * .37 + b.ph), k = b.on ? 1 : 0, dip = .03 * Math.sin(t * 1.25 + b.ph) - b.dim * .05;
       eu.set(.030 * Math.sin(t * .93 + b.ph * 2), yaw, .035 * Math.sin(t * 1.07 + b.ph) - Math.abs(b.v) * .07 * (flip ? -b.dir : b.dir)); pv.set(b.x, Math.min(.015, dip) - sunk * 1.3, b.z); sv.setScalar(k || 1e-4); boats.setMatrixAt(i, m4.compose(pv, q4.setFromEuler(eu), sv));

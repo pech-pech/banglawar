@@ -279,3 +279,87 @@ fx.js adds loose particles on top for 'cover' (its existing pools): 1 leaf bits 
 Zero waits: a neighbour's file may be absent; code against this contract, stub in your scratch, label a guess `// admin default`. Edit only your files, never commit, never touch dist/ (E only). No Math.random/Date for shapes. Smallest change that does the job in existing files; no rewrites. Look for the module shape in src/plants.js and src/fieldset.js, light functions in src/atmos.js.
 Shots: `node /tmp/ga/shot.cjs --level <id> --goto aim|third --out /tmp/ga/<letter>/a.png` = the real game from src/ (10-15 s; read its header; --js, --more, --clip, --tw). 2 slots shared by all.
 Return: paths + max 3 lines.
+
+# SLICE 5 (2026-12-26): 3-minute score attack. Adds to slices 2 to 4; outranks them where they differ.
+M's must-haves (verbatim, never cut or rename): "Glass archery. Change game objective. Highest score in 3 mins. random stage start. Upon 4 successful targets hits, the next stage loads. Timer continues only when stage is loaded. scoring system also needs to be redone. Simplify. after uncovering vegetation, the targets should be varied. Static big, medium and small. As well as moving yes/no. Points should be gained appropriately." + "Show timer on screen. Time running out impact moments for the last 5 secs" + points: "Size+bullseye+moving mult".
+M's picks (do not re-ask): endless arrows, an arrow that hits nothing costs 2 s. Only target hits count: a plant break = 0 points, not one of the 4, no 2 s loss. Big 10, medium 20, small 30; bullseye x2; moving x2; stage clear +20; nothing else pays. Next stage = a new random world with a new layout, timer stopped during the load. Last 5 s: timer red, big, pulsing; heartbeat each second; screen edge glow; slight slow-mo on hits; TIME UP bursts like glass at zero; an arrow already flying at 0:00 still counts and scores double.
+Admin defaults (all in the Tweak menu): the numbers in config below. Score attack is the main mode; tweak "Classic levels" brings back the old game unchanged.
+
+## How a world switch works (no page reload)
+Every module bakes its world at load (layout.js LEVEL). That stays. The top page is a small SHELL; each world is one same-origin iframe (REALM) running the old game page for one level. The next realm is built hidden during the stage, in small steps while the player does nothing, then swapped in behind a short curtain; the old iframe is removed with all its memory.
+- index.html (top) loads dist/shell.js. realm.html (no update.js, no manifest) loads dist/main.js. Classic mode (`?classic=1` or saved tweak classic=1): shell.js only adds a module script for main.js to the top page = today's game, `ctx.host` null, everything as before.
+- Realm url: `realm.html?level=<id>&seed=<n>` + the top page's own tier/still/view params.
+```
+window.__gaHost (top page, made by src/shell.js) = host {
+  run            the live run (src/run.js) or null (menu before the first Play)
+  gate()         Promise: when a hidden realm may do its next heavy step (at once when nothing is being played)
+  progress(realm, p 0..1, label) ; ready(realm) ; failed(realm, msg)          called by main.js
+  play()         Play / Play again ; menu() leave the run, show the menu
+  cleared()      play.js: 4 hits done and the last break has been seen -> curtain, swap, next stage
+  over()         play.js: time is up and the last arrow has landed -> TIME UP, end card
+  overlay(on)    ui.js: settings open / closed (shell hides its own layer, timer pauses)
+  tweaks()       ui.js: a slider moved and is saved -> the shell reads the saved tweaks again
+  report()       string for Copy report (run + realm)
+}
+realm = the iframe window's __gaRealm (made by main.js) = { level, ctx, wake(), sleep(), start({n, seed}), toMenu(), settings(), end() }
+ctx.host = parent.__gaHost in a realm, else null.   ctx.run -> getter for host.run (null in classic).
+```
+A realm that fails or needs > 15 s: the shell stays in the current realm and starts the next stage there with the new seed.
+
+## Tweaks (config.js, new FIRST group 'Score attack')
+key, label, min, max, step, default: classic 'Classic levels' 0 1 1 0 names Off/On | runLen 'Run length (s)' 60 300 10 180 | missCost 'Miss costs (s)' 0 5 .5 2 | ptsBig 'Points: big' 0 100 5 10 | ptsMed 'Points: medium' 20 | ptsSmall 'Points: small' 30 | bullMult 'Bullseye (x)' 1 5 .5 2 | moveMult 'Moving target (x)' 1 5 .5 2 | lateMult 'Last arrow (x)' 1 5 .5 2 | clearBonus 'Stage clear bonus' 0 100 5 20 | sizeBig 'Size: big (x)' 1 1.8 .05 1.4 | sizeMed .6 1.4 .05 1 | sizeSmall .35 1 .05 .65 | bullZone 'Bullseye zone (share of radius)' .1 .6 .05 .25 | movers 'Moving targets (x)' 0 2 .25 1 | moveSpeed 'Moving speed (x)' .3 2 .05 1 | moveSpan 'Moving distance (m each way)' .3 2 .1 1.2 | endSlow 'Last 5 s slow-mo on hits' .3 1 .05 .6
+
+## Rules (rules.js, pure)
+makeStage(seed, {discR, blockers, twist, cover, score}) with `score = {n, big, med, small, movers, speed, span}` (n = stage number from 1; big.. = size factors; movers/speed = tweak factors). Without `score`: byte for byte the old stage. With it:
+- `stage.score = n`; stage.t = 0 and still = 0 always. Each disc: `r` = stage.R x its factor, `size` 'big'|'medium'|'small', `moving` bool. Sizes seeded: at least 1 big and 1 small. Layout room, hiding, walls and passes all use the disc's own r (+ its slide range).
+- Moving discs: 1 in stages 1-2, 2 in 3-5, 3 from 6 on, x movers, rounded, 0..4. Slide on a short straight line, x or z (river z, clouds x, else seeded): `drift {ax, az, w, ph: 0, from}`; x0, z0 = middle. period 8 s / (min(2, 1.1^(n-1)) x speed). `from` = null while plants stand (it stays put); set to stage time when the plants break (or 0 when there are none); offset = sin(w (t-from)) with a 1 s soft start. ONE function gives the offset, used by the clock, movingPasses and layout.
+- World twists in score mode: no world drift, no lids (forge glass is normal size), lanterns pay 0. Trunks, mirrors, ice speed, moon bounce, fires, storm beam stay.
+- planShot on such a stage: break event = {type, disc, ring, at, seg, size, bull, moving, knocks, last, mult: 1, pts: 0}; bull = closest distance <= opts.bullZone (default .25) x r. Points are run.js's job. settle() moves the clock to each event before it applies it.
+- `discR(stage, d)` exported = d.r ?? stage.R. Everybody outside rules.js reads `d.r ?? stage.R`.
+
+## Run (src/run.js, pure, no DOM, no THREE)
+```
+createRun({ seed, cfg:(key)=>number }) -> run {
+  seed, score 0, time (s left), stage 0, hits 0 (this stage), phase 'load'|'play'|'late'|'over', running bool
+  world(n) id for stage n>=1 ; stageSeed(n) uint32          both only from seed; all 10 worlds, shuffled bag, never the same twice in a row
+  begin(n)  stage n is on screen: phase 'play', hits 0, running false      resume() / pause()     timer on / off
+  tick(dt)  real seconds. Crossing to n = 5,4,3,2,1 left emits 'sec' {n}; at 0 emits 'zero' {} once: time 0, phase 'late', running false
+  shot()    one arrow left the bow
+  hit({size, bull, moving, disc}) -> {pts, clear}   pts = size points x bull x moving x lateMult when phase 'late'. 4th hit: clear true, + clearBonus, timer stops
+  miss()    - missCost (never under 0; reaching 0 this way also emits 'sec' for no skipped seconds and then 'zero')
+  plants()  counted, nothing else       log(entry) last 40 shots
+  finish()  phase 'over', emits 'over' {summary}      summary() {score, stages (cleared), hits {big, medium, small}, bulls, movers, plants, shots, misses, late, accuracy 0..1, seed, length}
+  on(name, fn) -> off      events: 'time' (each tick, {t}), 'sec', 'zero', 'hit' {pts, total, size, bull, moving, late, clear, bonus}, 'miss' {cost}, 'begin' {n}, 'over'
+}
+```
+play.js calls tick/shot/hit/miss/plants/resume/finish; shell.js makes the run and calls begin; score-ui only listens.
+
+## Play in score mode (play.js, `ctx.host` set)
+startStage({n, seed}): stage from rules with score opts, regrow (timer stands), at 'ready' run.resume(). Timer ticks once per update with REAL seconds (as ctx.rt gives them, so slow-mo, tail camera and a build hitch cost nothing) in aim, flight and homing; it stands while ui overlay is open. Arrows never run out (api arrows = Infinity; bow.setSpare(3)). arrowend with no break and no cover event = miss -> run.miss(), ui.pop('Miss'). Break -> run.hit, bus 'break' keeps its fields + {size, bull, moving, pts}; ui.pop '+N' ('Bullseye +N' big when bull). `last` = the 4th.
+4th hit: old slow last break plays, then about 1.1 s real after it host.cleared() (do not wait for the rest of the flight; tap skips). zero with no arrow in the air: drop the drag, run.finish(), host.over(). zero in flight: bus 'late' {}, the arrow flies on, hits count double, at arrowend finish + over (also when it clears the stage). bus 'lastsec' {n} for each 'sec', bus 'timeup' {} at finish. In the last 5 s and late every hit dips time to tw endSlow for .5 s.
+state after over = 'end'. newStage(seed) in score mode = startStage with the current n (tests). toMenu as before. No best/stars/unlock writes.
+## UI split
+src/score-ui.js + css/score.css (top page, layer #score, over the iframe, pointer-events only on its own buttons): `createScoreUI(host) -> { progress(p,label), menu({best, dev}), how(), hud(run, {dev}), stage(n, worldName), miss(cost), sec(n), late(), timeUp()->Promise, curtain(on, {n, name})->Promise when fully shut/open, over(summary, {best, isBest}), error(msg), hidden(bool), screen() }`.
+HUD: one 64 px row (+ safe area): score left; timer top CENTRE, big, m:ss, tenths in the last 10 s; right: "Stage n" + 4 hit pips. The realm keeps only its two round buttons (view, settings), 56 px, in a column at the right edge starting 72 px + safe area under the top. '-2 s' pops red at the timer. Sizes: 344x882 first.
+End card: score, best (new), stages cleared, hits by size, accuracy, Play again, Menu, Copy report. Saved: save.setBestRun / save.bestRun (key 'bestRun').
+ui.js in a realm (`ctx.host`): class `realm` on #ui; no load screen, no menu, no how, no end card, no pips/score/quiver, no level list; settings, tweak menu, presets, pops, drag line, hints and view button stay. DEV badge shows in the shell HUD.
+save.js: two pages now write one key: every get/set reads localStorage fresh (keep the in-memory copy only when storage is blocked).
+audio.js: 'lastsec' = deep heartbeat (lub-dub), stronger each second; 'late' = held breath swell; 'timeup' = big glass burst + low bell; 'break' with bull = a brighter extra chime. Muted/volume rules as now.
+
+## Slices, one owner per file
+| Maker | Files |
+|---|---|
+| A rules | src/rules.js, tests/score.test.mjs |
+| B run + bots | src/run.js, tests/run.test.mjs, tests/bots-score.mjs |
+| C play | src/play.js, src/config.js, tests/play-score.test.mjs |
+| D shell = integrator | src/shell.js, src/main.js, src/engine.js, src/layout.js, index.html, realm.html, sw.js, bundle.json, dist/ |
+| E score ui | src/score-ui.js, css/score.css |
+| F glass | src/glass.js |
+| G plants + effects | src/cover.js, src/fx.js, src/plants.js, src/props.js, src/cam.js, src/world/clouds.js |
+| H realm ui, save, sound | src/ui.js, css/ui.css, src/save.js, src/audio.js |
+| I tests | tests/e2e-score.cjs, edits in tests/e2e*.cjs, tests/worlds.test.mjs, tests/pack.test.mjs, layout-gate.json |
+
+## Rules for all
+Zero waits: a neighbour's file may be old or absent; code against this contract, stub in your scratch /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/ (D only), no installs, no network. No Math.random/Date for anything that shapes a stage. Smallest change that does the job; no rewrites. Classic mode must stay exactly as it is. No new triangles (hall 3rd person is at 395k of 400k). No per-frame allocation.
+Pictures: `node /tmp/ga/shot.cjs` (read its header; 2 slots shared by all). `export NODE_PATH=$(npm root -g)`.
+Self-test, then return: paths + max 3 lines.

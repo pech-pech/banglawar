@@ -457,7 +457,7 @@ export async function createProps(ctx) {
   }
 
   // ---- slate: diagrams, and the last shot in chalk ------------------------------------------------------------------------------
-  const chalk = { segs: Array.from({ length: 8 }, () => new THREE.Vector4()), discs: Array.from({ length: 4 }, () => new THREE.Vector4()), blocks: Array.from({ length: 3 }, () => new THREE.Vector4()), n: { value: 0 }, s: { value: 0 }, live: { value: 0 }, seen: null, len: 0 };
+  const chalk = { segs: Array.from({ length: 8 }, () => new THREE.Vector4()), discs: Array.from({ length: 4 }, () => new THREE.Vector4()), blocks: Array.from({ length: 3 }, () => new THREE.Vector4()), slides: Array.from({ length: 4 }, () => new THREE.Vector4()), n: { value: 0 }, s: { value: 0 }, live: { value: 0 }, seen: null, len: 0 };
   {
     const base = canvas(512, 608, (g, w, h) => {
       const r = mulberry32(8); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); for (let k = 0; k < 60; k++) { g.strokeStyle = `rgba(255,255,255,${0.012 + r() * 0.03})`; g.lineWidth = 14 + r() * 40; const x = r() * w, y = r() * h; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 80, y - 40, x + 190 * r(), y + 60 * r()); g.stroke(); }
@@ -465,12 +465,13 @@ export async function createProps(ctx) {
       g.lineWidth = 5; g.strokeRect(111, 104, 210, 463); for (let l = 0; l < 12; l++) runes(g, r, 40, 140 + l * 34, 50, 17); g.lineWidth = 3; for (let l = 0; l < 6; l++) runes(g, r, 412, 300 + l * 30, 70, 17);
       g.beginPath(); g.moveTo(410, 200); g.lineTo(496, 200); g.stroke(); g.beginPath(); g.moveTo(414, 130); g.lineTo(453, 200); g.lineTo(492, 130); g.stroke(); g.setLineDash([7, 7]); g.beginPath(); g.moveTo(453, 200); g.lineTo(453, 122); g.stroke(); g.setLineDash([]); g.beginPath(); g.arc(453, 200, 30, -2.08, -1.06); g.stroke(); crest(g, 453, 520, 32, 'rgba(255,255,255,.85)');
     }, false);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), raw({ uniforms: { pBase: { value: base }, pSeg: { value: chalk.segs }, pDiscs: { value: chalk.discs }, pBlk: { value: chalk.blocks }, pNum: chalk.n, pS: chalk.s, pLive: chalk.live },
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), raw({ uniforms: { pBase: { value: base }, pSeg: { value: chalk.segs }, pDiscs: { value: chalk.discs }, pBlk: { value: chalk.blocks }, pSlide: { value: chalk.slides }, pNum: chalk.n, pS: chalk.s, pLive: chalk.live },
       vertexShader: 'varying vec2 vQ; varying vec3 vW,vN; void main(){vQ=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}',
-      fragmentShader: `uniform sampler2D pBase; uniform vec4 pSeg[8],pDiscs[4],pBlk[3]; uniform float pNum,pS,pLive; varying vec2 vQ; varying vec3 vW,vN;
+      fragmentShader: `uniform sampler2D pBase; uniform vec4 pSeg[8],pDiscs[4],pBlk[3],pSlide[4]; uniform float pNum,pS,pLive; varying vec2 vQ; varying vec3 vW,vN;
         void main(){ vec2 px=vec2(vQ.x*512.,(1.-vQ.y)*608.); float k=texture2D(pBase,vQ).r,aw=max(fwidth(px.x)*.0475,.06);
           vec2 q=vec2((px.x-216.)/21.05,(px.y-335.5)/21.05+4.5); float grit=.55+.75*pN(vec3(px*.42,1.)); // yard metres
-          for(int i=0;i<4;i++){vec4 d=pDiscs[i];float r=length(q-d.xy);k=max(k,d.w*smoothstep(aw+.08,.04,abs(r-d.z))); k=max(k,d.w*.7*smoothstep(aw+.05,.03,abs(r-d.z*.4)));}
+          for(int i=0;i<4;i++){vec4 d=pDiscs[i];float r=length(q-d.xy);k=max(k,d.w*smoothstep(aw+.08,.04,abs(r-d.z))); k=max(k,d.w*.7*smoothstep(aw+.05,.03,abs(r-d.z*.4)));
+            vec4 m=pSlide[i];float ml=length(m.zw);if(ml>0.){vec2 u=m.zw/ml,o=q-m.xy;float t=dot(o,u),e=abs(t)>ml?length(vec2(abs(t)-ml,o.x*u.y-o.y*u.x)):abs(o.x*u.y-o.y*u.x); k=max(k,.55*smoothstep(aw+.06,.02,e)*step(.35,fract(t*1.6)));}}
           for(int i=0;i<3;i++){vec4 b=pBlk[i];vec2 e=abs(q-b.xy)-b.zw;float d=max(e.x,e.y);if(b.z>0.)k=max(k,max(smoothstep(aw+.06,.03,abs(d)),d<0.?.5*step(.6,fract((q.x+q.y)*2.2)):0.));}
           float tr=0.,hd=0.,s=0.; for(int i=0;i<8;i++){ if(float(i)>=pNum)break; vec4 g=pSeg[i];vec2 v=g.zw-g.xy;float l=max(length(v),.001),t=clamp(dot(q-g.xy,v)/(l*l),0.,1.),m=s+t*l;float d=length(q-g.xy-v*t);
             if(m<=pS){tr=max(tr,smoothstep(aw+.11,.05,d)); } if(pS>=s&&pS<=s+l)hd=smoothstep(.55,0.,length(q-g.xy-v*(pS-s)/l)); s+=l; }
@@ -481,7 +482,8 @@ export async function createProps(ctx) {
   }
   function drawYard() {
     const st = ctx.stage; if (!st) return;
-    for (let j = 0; j < 4; j++) { const d = st.discs?.[j]; chalk.discs[j].set(d ? d.x : 0, d ? d.z : 0, st.R || 0.93, d ? 1 : 0); }
+    for (let j = 0; j < 4; j++) { const d = st.discs?.[j]; chalk.discs[j].set(d ? d.x : 0, d ? d.z : 0, d?.r ?? (st.R || 0.93), d ? 1 : 0);
+      chalk.slides[j].set(d?.x0 ?? 0, d?.z0 ?? 0, d?.moving ? d.drift?.ax ?? 0 : 0, d?.moving ? d.drift?.az ?? 0 : 0); }
     for (let j = 0; j < 3; j++) { const b = st.blocks?.[j]; b ? chalk.blocks[j].set(b.x + b.w / 2, b.z + b.h / 2, b.w / 2, b.h / 2) : chalk.blocks[j].set(0, 0, 0, 0); }
     // until the first shot: the lesson of the day, one bounce drawn over and over
     chalk.segs[0].set(BOW.x, BOW.z, -5, 6); chalk.segs[1].set(-5, 6, 1.5, -6.4); chalk.n.value = 2; chalk.len = 23.7; chalk.seen = null; chalk.live.value = 0; chalk.s.value = 0;
@@ -612,6 +614,7 @@ export async function createProps(ctx) {
     for (let j = 0; j < NS; j++) { const k = NC + NR + j; wick(k, fl[k], dt, 0.9, null); cupA.setXYZ(k, 0, 0, fl[k].life); }
     tomes.instanceMatrix.needsUpdate = tomeA.needsUpdate = cups.instanceMatrix.needsUpdate = cupA.needsUpdate = flP.needsUpdate = flL.needsUpdate = true;
     if (leafMesh.visible && ctx.time > leafEnd) leafMesh.visible = false;
+    for (let j = 0; j < 4; j++) { const d = ctx.stage?.discs?.[j]; if (d?.moving) { chalk.discs[j].x = d.x; chalk.discs[j].y = d.z; } }   // a sliding disc takes its ring along
     // chalk follows the shot while it flies, then keeps it
     const F0 = ctx.flight;
     if (F0 && F0.path?.segs) {

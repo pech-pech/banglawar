@@ -24,7 +24,16 @@ export function ringScore(d, r) {
    stage.t runs while no arrow flies (tick) and follows the arrow's path length in flight (flyTo), so slow motion, holding
    and skipping slow the glass with the arrow. stage.still = clock time spent in flights: mirrors do not turn in it.
    Hall and fields stages have no clock and none of these fields. */
-const sway = (d, t) => Math.sin(d.w * t + d.ph);
+/** Where a sliding disc is in its range, -1..1: the one offset the clock, movingPasses and the layout ranges go by.
+ *  World drift has no `from`. Score discs stand still while from = null (plants up) and start softly, over 1 s, at from. */
+export function sway(m, t) {
+  if (m.from === undefined) return Math.sin(m.w * t + m.ph);
+  const u = m.from === null ? 0 : t - m.from;
+  if (!(u > 0)) return 0;
+  return Math.sin(m.w * u + m.ph) * (u < 1 ? u * u * (3 - 2 * u) : 1);
+}
+/** A disc's own radius: only score stages give one. */
+export const discR = (stage, d) => d.r ?? stage.R;
 function setClock(stage, t) {
   stage.t = t;
   for (const d of stage.discs) if (d.drift) { const k = sway(d.drift, t); d.x = d.x0 + d.drift.ax * k; d.z = d.z0 + d.drift.az * k; }
@@ -45,11 +54,15 @@ export function flyTo(stage, plan, s) {
 /** One planned event becomes fact on the stage. play.js does it event by event, bots all at once with settle(). */
 export function applyEvent(stage, e) {
   if (e.type === 'break') stage.discs[e.disc].up = false;
-  else if (e.type === 'cover') stage.discs[e.disc].cover = false;
+  else if (e.type === 'cover') {
+    const d = stage.discs[e.disc];
+    d.cover = false;
+    if (d.drift && d.drift.from === null) d.drift = { ...d.drift, from: stage.t };   // a copy: shallow copies of a stage share it
+  }
   else if (e.type === 'lid') stage.discs[e.disc].lid = false;
   else if (e.type === 'lantern') stage.lanterns[e.i].lit = true;
 }
-export function settle(stage, plan) { for (const e of plan.events) applyEvent(stage, e); flyTo(stage, plan, plan.path.len); }
+export function settle(stage, plan) { for (const e of plan.events) { flyTo(stage, plan, e.at); applyEvent(stage, e); } flyTo(stage, plan, plan.path.len); }
 
 /* Ray against a round trunk: the true normal goes into h. */
 function castRound(b, x, z, dx, dz, h) {
@@ -156,17 +169,20 @@ export function at(path, s, out = {}) {
 /** One pass per segment per disc within reach, in path order. ring = closest distance on that segment,
  *  at = path length of that closest point (glass breaks there), enter = where the arrow comes into the disc, exit = where the arrow leaves the disc
  *  (the 2D game knocked out there; discs never overlap, so order and score are the same). */
-export function passesFor(path, discs, R) {
+export function passesFor(path, discs, stageR) {
   const out = [];
   path.segs.forEach((g, seg) => {
     discs.forEach((c, disc) => {
+      const R = c.r ?? stageR;
       const along = (c.x - g.x) * g.dx + (c.z - g.z) * g.dz;
       const n = Math.max(0, Math.min(g.len, along));
-      const ring = ringScore(Math.hypot(g.x + g.dx * n - c.x, g.z + g.dz * n - c.z), R);
+      const off = Math.hypot(g.x + g.dx * n - c.x, g.z + g.dz * n - c.z), ring = ringScore(off, R);
       if (ring <= 0) return;
       const perp = Math.abs((c.x - g.x) * g.dz - (c.z - g.z) * g.dx);
       const half = Math.sqrt(Math.max(0, R * R - perp * perp));
-      out.push({ disc, seg, ring, at: g.s0 + n, enter: g.s0 + clamp(along - half, 0, g.len), exit: g.s0 + Math.max(0, Math.min(g.len, along + half)) });
+      const pass = { disc, seg, ring, at: g.s0 + n, enter: g.s0 + clamp(along - half, 0, g.len), exit: g.s0 + Math.max(0, Math.min(g.len, along + half)) };
+      if (c.r !== undefined) pass.off = off;       // closest distance, for the bullseye of a score stage
+      out.push(pass);
     });
   });
   return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
@@ -176,12 +192,16 @@ export function passesFor(path, discs, R) {
    The distance along a segment is walked in small steps and the lowest dip is refined, so no fast or slow frame,
    and no step size a player could notice, takes part in it. */
 const STEP = 0.12;
+const slides = (d) => !!d.drift && d.drift.from !== null;
 function movingPasses(path, stage, t0, speed) {
-  const out = [], R = stage.R;
+  const out = [];
+  /* discs that stand for the whole flight get the exact pass */
+  for (const h of passesFor(path, stage.discs, stage.R)) if (!slides(stage.discs[h.disc])) out.push(h);
   path.segs.forEach((g, seg) => stage.discs.forEach((c, disc) => {
-    const m = c.drift || { ax: 0, az: 0, w: 0, ph: 0 };
+    if (!slides(c)) return;
+    const m = c.drift, R = c.r ?? stage.R;
     const away = (k) => {
-      const q = Math.sin(m.w * (t0 + (g.s0 + k) / speed) + m.ph);
+      const q = sway(m, t0 + (g.s0 + k) / speed);
       return Math.hypot(g.x + g.dx * k - c.x0 - m.ax * q, g.z + g.dz * k - c.z0 - m.az * q);
     };
     /* only the part of the segment that can touch the whole range of the disc */
@@ -217,7 +237,9 @@ function movingPasses(path, stage, t0, speed) {
       for (let j = 0; j < 40 && p < q; j++) { const e = (p + q) / 2; if (away(e) <= R) q = e; else p = e; }
       enter = q;
     }
-    out.push({ disc, seg, ring, at: g.s0 + k, enter: g.s0 + enter, exit: g.s0 + a });
+    const pass = { disc, seg, ring, at: g.s0 + k, enter: g.s0 + enter, exit: g.s0 + a };
+    if (c.r !== undefined) pass.off = best;
+    out.push(pass);
   }));
   return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
 }
@@ -289,6 +311,13 @@ export function planShot(stage, angle, opts) {
     }
     up[h.disc] = false;
     left--;
+    if (stage.score !== undefined) {                  // score attack: points are run.js's job, the rules only say what was hit
+      const d = stage.discs[h.disc];
+      if (left === 0) lastAt = h.at;
+      hits.push({ type: 'break', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, size: d.size, bull: h.off <= (o.bullZone ?? 0.25) * d.r,
+        moving: d.moving, knocks: ++knocks, last: left === 0, mult: 1, pts: 0 });
+      continue;
+    }
     const mult = multAt(h.seg, knocks, o), p = h.ring * mult;
     knocks++;
     pts += p;
@@ -356,7 +385,7 @@ export function rangeGap(x, z, ax, az, d) {
 /* Free room round a disc centre: < 0 means too close to a disc or blocker, or hidden behind a blocker. */
 function roomAt(x, z, R, discs, blocks, ax = 0, az = 0) {
   let gap = Infinity;
-  for (const d of discs) gap = Math.min(gap, rangeGap(x, z, ax, az, d) - 2 * R - DISC_GAP);
+  for (const d of discs) gap = Math.min(gap, rangeGap(x, z, ax, az, d) - R - (d.r ?? R) - DISC_GAP);
   for (const b of blocks) {
     gap = Math.min(gap, clearOf(x, z, b, ax, az) - R - BLOCK_GAP);
     const m = b.kind === 'mirror' ? reachOf(b) : 0;
@@ -403,11 +432,15 @@ function placeBlocks(rng, max) {
   return blocks;
 }
 
+function makeBlocks(rng, max, tw) {
+  const many = (n) => Math.round(n * max / RULES.blockers);     // the blockers tweak scales trunks and mirrors too
+  return tw.trunks ? placeRounds(rng, many(tw.trunks.n), trunk(tw.trunks.r), 0.6)
+    : tw.mirrors ? placeRounds(rng, many(tw.mirrors.n), mirror(tw.mirrors.rate), 0.25) : placeBlocks(rng, max);
+}
+
 /* Disc 1 stands in plain sight of the bow, disc 2 on the bounced line behind it, the rest anywhere clear. */
 function tryLayout(rng, R, maxBlocks, tw = {}, ex = null, amp = 1) {
-  const many = (n) => Math.round(n * maxBlocks / RULES.blockers);     // the blockers tweak scales trunks and mirrors too
-  const blocks = tw.trunks ? placeRounds(rng, many(tw.trunks.n), trunk(tw.trunks.r), 0.6)
-    : tw.mirrors ? placeRounds(rng, many(tw.mirrors.n), mirror(tw.mirrors.rate), 0.25) : placeBlocks(rng, maxBlocks), discs = [];
+  const blocks = makeBlocks(rng, maxBlocks, tw), discs = [];
   const ax = tw.drift && tw.drift.axis === 'x' ? tw.drift.amp * amp : 0, az = tw.drift && tw.drift.axis === 'z' ? tw.drift.amp * amp : 0;
   const m = R + WALL_GAP, x0 = YARD.x0 + m + ax, x1 = YARD.x1 - m - ax, z0 = YARD.z0 + m + az, z1 = ZONE_Z - m - az;
   let worst = Infinity, line = null, from = 0;
@@ -457,7 +490,7 @@ function placeSpots(rng, n, r, R, st, on = []) {
     const x = line ? line.x + line.dx * k : YARD.x0 + r + 0.3 + rng() * (YARD.w - 2 * r - 0.6);
     const z = line ? line.z + line.dz * k : YARD.z0 + r + 0.3 + rng() * (ZONE_Z - YARD.z0 - 2 * r - 0.6);
     if (Math.abs(x) > -YARD.x0 - r || z > ZONE_Z - r || z < YARD.z0 + r) continue;
-    if (st.discs.some((d) => rangeGap(x, z, 0, 0, { x0: d.x, z0: d.z, ...d }) < R + r + 0.2)) continue;
+    if (st.discs.some((d) => rangeGap(x, z, 0, 0, { x0: d.x, z0: d.z, ...d }) < (d.r ?? R) + r + 0.2)) continue;
     if (st.blocks.some((b) => clearOf(x, z, b) < r + 0.15) || spots.some((q) => Math.hypot(q.x - x, q.z - z) < 2 * r + 0.8)) continue;
     spots.push({ x, z, r });
     break;
@@ -471,7 +504,7 @@ function dressForge(rng, st, R, tw) {
   const on = [];
   for (const i of order) {
     const d = st.discs[i], l = Math.hypot(d.x - BOW.x, d.z - BOW.z), dx = (d.x - BOW.x) / l, dz = (d.z - BOW.z) / l;
-    if (cast(BOW.x, BOW.z, dx, dz, st.blocks).t > l) on.push({ x: BOW.x, z: BOW.z, dx, dz, a: 2.5, b: l - R - tw.fires.r - 0.25 });
+    if (cast(BOW.x, BOW.z, dx, dz, st.blocks).t > l) on.push({ x: BOW.x, z: BOW.z, dx, dz, a: 2.5, b: l - (d.r ?? R) - tw.fires.r - 0.25 });
   }
   st.fires = placeSpots(rng, tw.fires.n, tw.fires.r, R, st, on);
 }
@@ -492,10 +525,96 @@ export function solvable(stage, n = RULES.arrows, rays = 240, wait = 1, opts) {
   return false;
 }
 
+/* ---- score attack (slice 5): four glasses of three sizes, some sliding ---- */
+/* One try: the widest glass is placed first. worst < 0: something is too close somewhere. */
+function tryScore(rng, want, maxBlocks, tw) {
+  const blocks = makeBlocks(rng, maxBlocks, tw), discs = [], placed = [];
+  let worst = Infinity;
+  const order = want.map((_, i) => i).sort((a, b) => want[b].r + want[b].ax + want[b].az - (want[a].r + want[a].ax + want[a].az) || a - b);
+  for (const i of order) {
+    const { r, ax, az } = want[i], m = r + WALL_GAP;
+    const x0 = YARD.x0 + m + ax, x1 = YARD.x1 - m - ax, z0 = YARD.z0 + m + az, z1 = ZONE_Z - m - az;
+    let best = null, bestGap = -Infinity;
+    for (let t = 0; t < 120 && bestGap < 0; t++) {
+      const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+      const gap = Math.min(roomAt(x, z, r, placed, blocks, ax, az), x1 - x0, z1 - z0);
+      if (gap > bestGap) { bestGap = gap; best = { x, z }; }
+    }
+    worst = Math.min(worst, bestGap);
+    if (worst < 0 && !best) return null;
+    discs[i] = { x: best.x, z: best.z, up: true, x0: best.x, z0: best.z, r };
+    placed.push({ ...discs[i], drift: want[i].moving ? { ax, az } : null });
+  }
+  return { discs, blocks, worst };
+}
+/* cfg = {n stage from 1, big, med, small size factors, movers, speed factors, span m each way} */
+function makeScoreStage(seed, o, tw, cfg) {
+  const R = DISC_R * o.discR, n = Math.max(1, Math.round(cfg.n || 1));
+  const pick = mulberry32((seed ^ 0x51ce5eed) >>> 0);
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(pick() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const SIZES = ['big', 'medium', 'small'];
+  const sizes = shuffle(['big', 'small', SIZES[Math.floor(pick() * 3)], SIZES[Math.floor(pick() * 3)]]);
+  const factor = { big: cfg.big ?? 1.4, medium: cfg.med ?? 1, small: cfg.small ?? 0.65 };            // admin default
+  const count = clamp(Math.round((n <= 2 ? 1 : n <= 5 ? 2 : 3) * (cfg.movers ?? 1)), 0, DISC_COUNT);
+  const movers = shuffle([0, 1, 2, 3]).slice(0, count), span = cfg.span ?? 1.2;
+  const axis = [0, 1, 2, 3].map(() => (pick() < 0.5 ? 'x' : 'z')).map((a) => tw.drift?.axis || a);    // river z, clouds x
+  const w = 2 * Math.PI * Math.min(2, 1.1 ** (n - 1)) * (cfg.speed || 1) / 8;
+
+  /* score mode drops world drift and lids, and lanterns pay nothing */
+  const twist = { ...tw };
+  delete twist.drift; delete twist.lids;
+  if (twist.lanterns) twist.lanterns = { ...twist.lanterns, pts: 0 };
+
+  let best = null, spare = null;
+  for (let k = 0; k < 120; k++) {
+    /* crowded tweaks: first shorter slides, then fewer blockers, at last smaller glass */
+    const level = Math.floor(k / 6), slide = span * Math.max(0.25, 1 - level * 0.25);
+    const shrink = Math.max(0.4, 1 - Math.max(0, level - 3) * 0.08);
+    const want = sizes.map((size, i) => {
+      const moving = movers.includes(i);
+      return { r: R * factor[size] * shrink, moving, ax: moving && axis[i] === 'x' ? slide : 0, az: moving && axis[i] === 'z' ? slide : 0 };
+    });
+    const s = (seed + k * 104729) >>> 0, got = tryScore(mulberry32(s), want, Math.max(0, o.blockers - Math.max(0, level - 1)), tw);
+    if (!got) continue;
+    got.discs.forEach((d, i) => {
+      const { moving, ax, az } = want[i];
+      d.size = sizes[i]; d.moving = moving;
+      if (moving) d.drift = { ax, az, w, ph: 0, from: 0 };
+    });
+    let full = got.worst >= 0;
+    if (full) {
+      const ex = mulberry32((s ^ 0x5eedf00d) >>> 0);
+      if (tw.fires) dressForge(ex, got, R, tw);
+      if (tw.lanterns) got.lanterns = placeSpots(ex, tw.lanterns.n, tw.lanterns.r, R, got).map((l) => ({ ...l, lit: false }));
+      full = !(tw.fires && got.fires.length < tw.fires.n) && !(tw.lanterns && got.lanterns.length < tw.lanterns.n);
+    }
+    if (full) { best = got; break; }
+    if (got.worst >= 0) { spare ??= got; if (k >= 5) break; }          // good glass, poor dressing
+    else if (!spare && (!best || got.worst > best.worst)) best = got;
+  }
+  best = spare && !(best && best.worst >= 0) ? spare : best;
+
+  const cover = clamp(Number(o.cover) || 0, 0, 1.2);
+  const st = { seed: seed >>> 0, R, discs: best.discs, blocks: best.blocks };
+  const mark = (o, value) => Object.defineProperty(o, 'cover', { value, writable: true, configurable: true, enumerable: cover > 0 });
+  mark(st, cover);
+  for (const d of st.discs) {
+    mark(d, cover > 0);
+    if (d.drift && cover > 0) d.drift.from = null;       // stays put until its plants break
+    if (tw.fires) d.lid = false;
+  }
+  if (Object.keys(tw).length) for (const b of st.blocks) if (!b.kind) { b.kind = 'box'; b.cx = b.x + b.w / 2; b.cz = b.z + b.h / 2; }
+  if (tw.lanterns) st.lanterns = best.lanterns || [];
+  if (tw.fires) st.fires = best.fires || [];
+  Object.assign(st, { twist, score: n, t: 0, still: 0 });
+  return st;
+}
+
 /** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level),
- *  cover (plant growth, default 0 = none; the layout is the same with and without). */
+ *  cover (plant growth, default 0 = none; the layout is the same with and without), score (a score attack stage). */
 export function makeStage(seed, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = o.twist || WORLD.twist || {}, plain = !Object.keys(tw).length;
+  if (o.score) return makeScoreStage(seed, o, tw, o.score);
   const R = DISC_R * o.discR * (tw.lids ? FORGE_DISC : 1);
   let best = null;
   for (let k = 0; k < 160; k++) {

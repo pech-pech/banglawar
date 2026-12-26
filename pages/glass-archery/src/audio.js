@@ -535,6 +535,27 @@ function ceilingCurve(knee = 0.68, room = 0.19) {
   return c;
 }
 
+// score attack (made when first needed). The heartbeat's weight sits at 120..250 Hz so a phone speaker carries it.
+function heartSample() {
+  return buffer(0.5, (d) => {
+    for (const [at, amp, f] of [[0, 1, 1], [0.17, 0.7, 1.18]]) {
+      let ph = 0;
+      for (let i = (at * SR) | 0, t = 0; i < d.length; i++, t += 1 / SR) {
+        ph += TAU * f * (70 + 90 * Math.exp(-t / 0.03)) / SR;
+        const env = amp * Math.min(1, t / 0.004) * Math.exp(-t / 0.065);
+        d[i] += (0.6 * Math.sin(ph) + 0.8 * Math.sin(2 * ph) + 0.25 * Math.sin(3 * ph)) * env;
+      }
+    }
+  });
+}
+// a breath drawn and held: air that swells and stops short
+function breathSample(rnd) {
+  return buffer(1.8, (d) => {
+    noise(d, rnd, 0, 1.8, (u) => 350 + 1500 * u * u, 1.6, (u) => u * u * Math.min(1, (1 - u) * 12), 'band', 1);
+    partial(d, D4 / 2, 0.12, 0.6, 0.5, 0.9);
+  });
+}
+
 // ---------------------------------------------------------------- module
 // opts.context: render into a given (Offline)AudioContext instead of unlocking a live one (tests).
 export function createAudio(ctx, opts = {}) {
@@ -1050,10 +1071,53 @@ export function createAudio(ctx, opts = {}) {
   on('end', end);
   on('ui', () => play(S.tinkle[0], { gain: 0.05, rate: semi(12), prio: 6, rev: 0.4 }));
 
+  // ---- score attack: the last five seconds, the last arrow, time up
+  on('lastsec', (e) => {
+    if (!live()) return;
+    const k = 5 - clamp(fin(e?.n, 5) | 0, 1, 5);               // 0 at five seconds .. 4 at one
+    S.heart ??= heartSample();
+    play(S.heart, { gain: 0.34 + 0.11 * k, rate: 1 + 0.015 * k, prio: 9, rev: 0.12 });
+  });
+  on('late', () => {
+    if (!live()) return;
+    S.breath ??= breathSample(mulberry32(0xB4EA7));
+    play(S.breath, { gain: 0.3, prio: 9, rev: 0.7 });
+  });
+  on('timeup', () => {
+    if (!live()) return;
+    play(S.crack, { gain: 0.5, rate: 0.8, prio: 9, rev: 0.8 });
+    play(S.burst, { gain: 0.45, rate: 0.75, prio: 9, rev: 1.2 });
+    play(S.burst, { gain: 0.2, rate: 1.35, when: 0.05, prio: 8, rev: 1 });
+    [0, 7, 12, 16].forEach((s, i) => play(S.tinkle[i], { gain: 0.16, rate: semi(s - 5), pan: (i - 1.5) * 0.4, when: 0.07 + i * 0.06, prio: 8, rev: 1.3 }));
+    play(S.bell, { gain: 0.3, rate: 0.25, when: 0.12, prio: 9, rev: 1.4 });      // the low bell, D3
+    play(S.bell, { gain: 0.14, rate: 0.5, when: 0.12, prio: 9, rev: 1.4 });
+  });
+  on('break', (e) => {
+    if (!e?.bull) return;
+    play(S.bell, { gain: 0.16, rate: semi(12), when: 0.05, prio: 8, rev: 1.1 });
+    play(S.tinkle[1], { gain: 0.14, rate: semi(19), when: 0.12, prio: 7, rev: 1.2 });
+  });
+
   // ---- unlock / hide (L-HB-2). pointerup too: touch only grants activation there.
+  // A realm (ctx.host) is an iframe: a gesture on either page counts, and a realm still hidden stays silent.
+  const realm = !!ctx?.host;
+  let stopped = false;
+  const gestures = ['pointerdown', 'pointerup', 'keydown'], wake = () => { resume(); };
+  const shown = () => {
+    const f = win?.frameElement;
+    try { return !f?.checkVisibility || f.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }); } catch { return true; }
+  };
+  let top = null;                                   // the shell's document, while listened to
+  /** A realm about to be removed: silence, and let go of the parent page. */
+  function stop() {
+    stopped = true;
+    for (const n of gestures) { try { top?.removeEventListener(n, wake, { capture: true }); } catch { /* gone */ } }
+    top = null;
+    if (ac && !offline) ac.close?.().catch(() => {});
+  }
   function resume() {
     if (offline) return Promise.resolve(true);
-    if (!Ctor || document.hidden) return Promise.resolve(false);
+    if (!Ctor || stopped || document.hidden || (realm && !shown())) return Promise.resolve(false);
     try {
       if (!ac || ac.state === 'closed') { voices.length = layers.length = 0; build(new Ctor({ latencyHint: 'interactive' })); }
       if (ac.state === 'running') return Promise.resolve(true);
@@ -1066,7 +1130,14 @@ export function createAudio(ctx, opts = {}) {
   }
   if (offline) build(opts.context);
   else if (Ctor) {
-    for (const n of ['pointerdown', 'pointerup', 'keydown']) win.addEventListener(n, () => { resume(); }, { capture: true, passive: true });
+    for (const n of gestures) win.addEventListener(n, wake, { capture: true, passive: true });
+    if (realm) {
+      try {
+        if (win.parent !== win) { top = win.parent.document; for (const n of gestures) top.addEventListener(n, wake, { capture: true, passive: true }); }
+      } catch { top = null; /* not the same origin */ }
+      win.addEventListener('pagehide', (e) => { if (!e.persisted) stop(); });
+      on('state', wake);
+    }
     document.addEventListener('visibilitychange', () => {
       if (!ac) return;
       if (document.hidden) ac.suspend().catch(() => {});
@@ -1083,6 +1154,7 @@ export function createAudio(ctx, opts = {}) {
     setVolume(v) { volume = clamp(fin(v, volume), 0, 1); level(); },
     setMuted(m) { muted = !!m; level(); },
     resume,
+    stop,
     tinkle,
     debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, burning, lamps, ac, nodes, samples: S }),
   };

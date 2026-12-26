@@ -291,16 +291,17 @@ export async function createGlass(ctx) {
   const sx = F(), sy = F(), sz = F(), s0x = F(), s0y = F(), s0z = F(), s0w = F(), t0 = F(), t1 = F(), rnA = F(), rnB = F(), s0b = F(), crk = F(), mor = F(), s0k = F(), s0m = F();
   for (const p of P) { const i = p.id; kind[i] = p.kind; dsc[i] = p.d; cx[i] = p.c[0]; cy[i] = p.c[1]; hh[i] = p.h; rad[i] = Math.max(.012, radOf(p.hull)); for (let k = 0; k < 12; k++) HV[i * 12 + k] = p.hull[k % p.hull.length]; rnA[i] = rnd(); rnB[i] = rnd(); if (p.kind === SLIVER || p.kind === CELL || p.kind === LID) mode[i] = HIDE; }
   const rows = Math.ceil(NP / 128), data = new Float32Array(128 * 3 * rows * 4), pose = new THREE.DataTexture(data, 384, rows, THREE.RGBAFormat, THREE.FloatType);
-  const uPose = { value: pose }, uWake = { value: new THREE.Vector4() }, uHitL = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -1, 0)) }, uDesign = { value: tex.own }, uDetail = { value: detail }, uR = { value: DISC_R }, uLit = { value: [1, 1, 1, 1] };
+  const uPose = { value: pose }, uWake = { value: new THREE.Vector4() }, uHitL = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -1, 0)) }, uDesign = { value: tex.own }, uDetail = { value: detail }, uR = { value: DISC_R }, uBull = { value: 0 }, uLit = { value: [1, 1, 1, 1] };
   const G = [0, 1, 2, 3].map((i) => ({ x: 0, z: 0, state: 'up', t: 9, light: 1, bob: i * 1.7, Q: new THREE.Quaternion(), X: new THREE.Vector3(), Y: new THREE.Vector3(), N: new THREE.Vector3(), C: new THREE.Vector3(), near: 0, heatT: 0, vx: 0, vz: 0, lit: 1, lid: 0, dip: 0 }));
   let R = DISC_R, tier = ctx.tier ?? 2, regT = -1, regDur = 2.2, regK = 1, pull = 0, pullV = 0, breaks = 0, lands = 0, blocks = stage?.blocks || [];
+  const DR = [DISC_R, DISC_R, DISC_R, DISC_R];   // each disc's own radius: d.r, else the stage's R
   const NG = 96, NZ = 176, GZ = YARD.z0 - 1.5, GL = YARD.h + 4, grid = new Uint8Array(NG * NZ), cellAt = (x, z) => { const a = Math.floor((x + 7) / 14 * NG), b = Math.floor((z - GZ) / GL * NZ); return a < 0 || b < 0 || a >= NG || b >= NZ ? -1 : b * NG + a; };
   const unGrid = (i) => { if (gcell[i] >= 0) { if (grid[gcell[i]]) grid[gcell[i]]--; gcell[i] = -1; } };
   const stats = { ms: 0, msMax: 0, awake: 0, pieces: NP, bodies: N };
 
   /* materials */
   const have = A?.ATMOS_GLSL || FALLBACK, decl = (type, n, arr = '') => (new RegExp('uniform[^;]*\\b' + n + '\\b').test(have) ? '' : `uniform ${type} ${n}${arr};\n`);
-  const uni = { ...(A?.atmosUniforms ? A.atmosUniforms(ctx) : {}), uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyCol: U.uSkyCol, uGndCol: U.uGndCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uPose, uWake, uHitL, uDesign, uDetail, uR, uLit };
+  const uni = { ...(A?.atmosUniforms ? A.atmosUniforms(ctx) : {}), uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyCol: U.uSkyCol, uGndCol: U.uGndCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uPose, uWake, uHitL, uDesign, uDetail, uR, uBull, uLit };
   const gmat = new THREE.ShaderMaterial({
     uniforms: uni, transparent: true, depthWrite: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`precision highp float; attribute vec4 aC; attribute vec2 aE; ${POSE}
@@ -315,7 +316,7 @@ void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2);${LAN
   vec3 nn=normalize(mix(vec3(0.,1.,0.),normalize(cameraPosition-a.xyz),smoothstep(.03,.5,a.y))), X=normalize(cr-nn*dot(cr,nn)), Y=cross(nn,X); vec2 u2=(vK==0.||vK==10.)&&vE<.5?normalize(p.xy+1e-5)*2.:vec2(0.); vP=u2; vec2 r2=u2*(.05+.035*fract(aC.w*.618));
   vW=mix(vW,a.xyz+(X*r2.x+Y*r2.y)*a.w,s); vN=normalize(mix(vN,nn,s)+vec3(0.,1e-3,0.)); }` : ''} gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); if(a.w<1e-4) gl_Position=vec4(2,2,2,1); }`,
     fragmentShader: /* glsl */`precision highp float; ${have}
-${decl('float', 'uTime')}${decl('vec3', 'uSunDir')}${decl('vec3', 'uSunCol')}${decl('vec3', 'uGndCol')}${decl('sampler2D', 'uWinTex')}${decl('vec3', 'uSkyCol')}uniform sampler2D uDesign,uDetail; uniform vec4 uWake,uHitL[4];${BEAM ? ' uniform float uLit[4];' : ''}${LAND ? ' flat varying float vM; varying vec2 vP;' : ''}
+${decl('float', 'uTime')}${decl('vec3', 'uSunDir')}${decl('vec3', 'uSunCol')}${decl('vec3', 'uGndCol')}${decl('sampler2D', 'uWinTex')}${decl('vec3', 'uSkyCol')}uniform sampler2D uDesign,uDetail; uniform vec4 uWake,uHitL[4]; uniform float uBull;${BEAM ? ' uniform float uLit[4];' : ''}${LAND ? ' flat varying float vM; varying vec2 vP;' : ''}
 varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying vec4 vD; flat varying float vK,vT;
 float h11(float p){ return fract(sin(p*127.1)*43758.5453); }
 // what a ray sees: the lit far wall, the dim hall, or the wet floor mirroring both
@@ -362,7 +363,10 @@ void main(){
  // seams: fresh fracture edge, and the knitting glow of a regrown one
  float ed=1.-smoothstep(0.,.16,vE); if(vK==0.||vK==10.){ if(vK==10.) c+=mix(T,vec3(1.),.25)*ed*loose*(.18+.25*light); c+=vec3(1.5,.75,.28)*vD.x*(ed*2.6+.22)+T*vD.x*.9; } else if(vK<3.5) c+=vec3(1.6,.8,.3)*vD.x*1.3;
  c+=mix(T,vec3(1.),.1)*vD.z*loose*.3;
- c+=spec; float al=mix(.92,.8,loose); if(wall) al=.9; al=min(1.,al+F*.4);
+ // score stages: the bullseye zone is a gold centre with a bright edge, readable on the smallest disc
+ float bz=0.; if(uBull>0.&&!wall){ float rr=length(l), aw=fwidth(rr)*.7+.004; bz=1.-smoothstep(uBull-aw,uBull+aw,rr); float lit=.35+.65*clamp(vD.w,0.,1.);
+  c=mix(c,vec3(1.55,.8,.05)*(.8+.4*dt.b)*lit,bz*.66); c+=vec3(.9,.66,.18)*lit*(1.-smoothstep(.012,.012+2.*aw,abs(rr-uBull-.012)))*(1.-loose); }
+ c+=spec*(1.-bz*.6); float al=mix(.92,.8,loose); if(wall) al=.9; al=min(1.,al+F*.4);
  c=applyFog(c,vW,cameraPosition); c=min(c,vec3(24.)); if(!(c.r+c.g+c.b<1e4)) c=vec3(0.);
  ${SNOW ? `if(vM>.01){ float s=smoothstep(.15,.7,vM); vec3 w=vec3(.93,.98,1.04)*(dot(uSkyCol*.75+uSunCol*.24,vec3(.3,.5,.2))+.12); w=applyFog(w,vW,cameraPosition); float sa=(vK==0.||vK==10.)?smoothstep(1.,.25,length(vP))*.88:0.; al=mix(al,sa,s); c=mix(c*mix(al,1.,.35),w*al,s); if(al<.03) discard; gl_FragColor=vec4(c,al); return; }` : ''}${UNDER ? `float up=1.-vM; if(up<.02) discard; c=mix(${LAND === 'cloud' ? 'uSkyCol*.6+uSunCol*.14' : v3(WORLD.refl)},c,up); c*=up; al*=up;` : ''}${BEAM ? 'float lit=vD.w>.9?uLit[ti]:1.; if(lit<.015) discard; c*=lit; al*=lit;' : ''}
  gl_FragColor=vec4(c*mix(al,1.,.35),al); }`,
@@ -375,7 +379,7 @@ void main(){
       old?.call(m, s, r); s.uniforms.uPose = uPose; if (BEAM) s.uniforms.uLit = uLit;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aC; attribute vec2 aE; varying vec4 vGl; varying vec3 vGp; varying vec2 vMo; ${POSE}`)
         .replace('#include <beginnormal_vertex>', 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2); vec3 objectNormal=qrot(gq,normalize(normal-vec3(2.*gd.y*position.xy,0.)*step(aE.y,1.5)));')
-        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} vMo=vec2(0.,1.); ${LAND ? 'vMo.x=poseMorph(gd); ' : ''}${BEAM ? 'if(gd.w>.9||aE.y>1.5) vMo.y=uLit[int(aC.z+.5)]; ' : ''}${lit ? 'nearLens(ga,gd.w); ' : BEAM ? 'if(vMo.y<.5) ga.w=0.; ' : ''}vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
+        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} vMo=vec2(0.,1.); ${LAND ? 'vMo.x=poseMorph(gd); ' : ''}${BEAM ? 'if(gd.w>.9||aE.y>1.5) vMo.y=uLit[int(aC.z+.5)]; ' : ''}${lit ? 'nearLens(ga,gd.w); ' : BEAM ? 'if(vMo.y<.5) ga.w=0.; ' : ''}vec3 gp=position; if(aE.y>1.5) gp.xz*=1.+gd.y*smoothstep(${(.82 * (AH - .13)).toFixed(3)},${(.93 * (AH - .13)).toFixed(3)},gp.y); if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
       if (lit) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGl; varying vec3 vGp; varying vec2 vMo;')
         .replace('#include <color_fragment>', `#include <color_fragment>
  float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.018,.02,.032),vec3(.03,.033,.05),gn); else diffuseColor.rgb=mix(vec3(.44,.23,.07),vec3(.62,.35,.115),gn);${SNOW ? ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.72,.86,.95),vMo.x*(.55+.45*gn));' : ''}${LAND === 'cloud' ? ' diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.9),vMo.x);' : ''}${BEAM ? ' if(vMo.y<.98&&fract(52.9829189*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))))>=(vMo.y-.07)/.91) discard;' : ''}`)
@@ -430,9 +434,9 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
     g.Y.set(0, st, -ct); g.X.set(1, rl, 0).normalize(); g.X.addScaledVector(g.Y, -g.X.dot(g.Y)).normalize();
     _e.copy(g.X); g.X.multiplyScalar(cy1).addScaledVector(g.Y, sy1); g.Y.multiplyScalar(cy1).addScaledVector(_e, -sy1); g.N.crossVectors(g.X, g.Y);
     g.Q.setFromRotationMatrix(_m.makeBasis(g.X, g.Y, g.N)); g.C.set(g.x, AH + Math.sin(s) * .016 - g.dip, g.z);
-    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, R); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light * g.lit * (1 - .85 * g.lid) * (1 - .75 * veil(d)));
+    U.uDisc.value[d].set(g.C.x, g.C.y, g.C.z, DR[d]); U.uDiscX.value[d].set(g.X.x, g.X.y, g.X.z, d); U.uDiscY.value[d].set(g.Y.x, g.Y.y, g.Y.z, g.light * g.lit * (1 - .85 * g.lid) * (1 - .75 * veil(d)));
   }
-  const seat = (i) => { const g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R; px[i] = g.C.x + g.X.x * a + g.Y.x * b; py[i] = g.C.y + g.X.y * a + g.Y.y * b; pz[i] = g.C.z + g.X.z * a + g.Y.z * b; qx[i] = g.Q.x; qy[i] = g.Q.y; qz[i] = g.Q.z; qw[i] = g.Q.w; if (kind[i] === LID) { px[i] += g.N.x * LID_UP; py[i] += g.N.y * LID_UP; pz[i] += g.N.z * LID_UP; } };
+  const seat = (i) => { const g = G[dsc[i]], k = DR[dsc[i]], a = cx[i] * k, b = cy[i] * k; px[i] = g.C.x + g.X.x * a + g.Y.x * b; py[i] = g.C.y + g.X.y * a + g.Y.y * b; pz[i] = g.C.z + g.X.z * a + g.Y.z * b; qx[i] = g.Q.x; qy[i] = g.Q.y; qz[i] = g.Q.z; qw[i] = g.Q.w; if (kind[i] === LID) { px[i] += g.N.x * LID_UP; py[i] += g.N.y * LID_UP; pz[i] += g.N.z * LID_UP; } };
   // the stage is the truth: glass that floats or sails is read again every frame
   function live(d, dt) { const g = G[d], q = ctx.stage?.discs?.[d]; if (!q) return; const dx = q.x - g.x, dz = q.z - g.z; if (dt > 0) { const j = Math.abs(dx) + Math.abs(dz) > .5 ? 0 : 1 / dt; g.vx = clamp(dx * j, -3, 3); g.vz = clamp(dz * j, -3, 3); } g.x = q.x; g.z = q.z; }
   function setLid(k, d, m) { const l = lids[k]; l.d = d; l.on = d >= 0; for (const i of l.ids) { unGrid(i); dsc[i] = Math.max(0, d); mode[i] = l.on ? m : HIDE; if (m === INTACT) { scl[i] = 1; crk[i] = 0; heat[i] = 0; } } }
@@ -444,7 +448,7 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
     }
   }
   function restore(d) { const g = G[d]; g.state = 'up'; g.light = 1; uHitL.value[d].z = -1; for (let i = 0; i < N; i++) if (dsc[i] === d && kind[i] === LID) { if (mode[i] === REGROW) { mode[i] = INTACT; scl[i] = 1; crk[i] = 0; } } else if (dsc[i] === d && kind[i] !== STAND) { unGrid(i); mode[i] = kind[i] === SLIVER || kind[i] === CELL ? HIDE : INTACT; scl[i] = 1; bend[i] = bendT[i] = 0; parent[i] = -1; crk[i] = mor[i] = 0; } }
-  function place(st) { R = st.R || DISC_R; uR.value = R; blocks = st.blocks || []; st.discs.forEach((q, d) => { if (G[d]) { G[d].x = q.x; G[d].z = q.z; } }); }
+  function place(st) { R = st.R || DISC_R; uR.value = R; uBull.value = st.score ? tw('bullZone', .25) : 0; blocks = st.blocks || []; st.discs.forEach((q, d) => { if (G[d]) { G[d].x = q.x; G[d].z = q.z; DR[d] = q.r ?? R; } }); }
 
   /* break */
   function lidBreak(ev) { // the black glass bursts, hot at every edge; the coloured glass under it only takes the knock
@@ -467,16 +471,17 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
     if (g.state === 'grow') { restore(d); for (let i = 0; i < N; i++) if (dsc[i] === d) heat[i] *= .3; }
     live(d, 0); frame(d); if (LIDS && lids.some((l) => l.on && l.d === d)) lidBreak(ev); breaks++;
     const rn = mulberry32(((ctx.stage?.seed ?? ctx.seed ?? 1) * 31 + breaks * 977 + d * 131) | 0), dir = ev.dir || { x: 0, y: 0, z: -1 }, amt = tw('shards', 1);
-    const ox = ev.pos.x - g.C.x, oy = ev.pos.y - g.C.y, oz = ev.pos.z - g.C.z; let hx = (ox * g.X.x + oy * g.X.y + oz * g.X.z) / R, hy = (ox * g.Y.x + oy * g.Y.y + oz * g.Y.z) / R; const hl = Math.hypot(hx, hy); if (hl > .94) { hx *= .94 / hl; hy *= .94 / hl; }
+    const ox = ev.pos.x - g.C.x, oy = ev.pos.y - g.C.y, oz = ev.pos.z - g.C.z; let hx = (ox * g.X.x + oy * g.X.y + oz * g.X.z) / DR[d], hy = (ox * g.Y.x + oy * g.Y.y + oz * g.Y.z) / DR[d]; const hl = Math.hypot(hx, hy); if (hl > .94) { hx *= .94 / hl; hy *= .94 / hl; }
     let ax = dir.x * g.X.x + dir.y * g.X.y + dir.z * g.X.z, ay = dir.x * g.Y.x + dir.y * g.Y.y + dir.z * g.Y.z; const al = Math.hypot(ax, ay) || 1; ax /= al; ay /= al;
     uHitL.value[d].set(hx, hy, .001, 1 + rn() * 40); g.state = 'down'; g.t = 0;
-    const last = ev.last ? 1 : 0;
+    const last = ev.last ? 1 : 0, size = DR[d] / R, bull = !!ev.bull, throwK = Math.sqrt(size) * (bull ? 1.1 : 1);   // flight length goes with speed squared: a big disc spreads wider; a bullseye bursts a bit harder
     const launch = (i, k) => {
       const lx = cx[i] - hx, ly = cy[i] - hy, r = Math.hypot(lx, ly) + .001, along = lx * ax + ly * ay, side = lx * -ay + ly * ax, nl = Math.exp(-side * side * 14), nh = Math.exp(-r * r * 4.5);
       const K = kind[i], m = K === LEAD ? .62 : K === RIM ? .5 : K === SLIVER ? 1.5 : 1, sz = clamp(.16 / rad[i], .7, 1.7) ** .5, j = () => rn() - .5;
       let out = (.7 + 2.5 * nh + 1.1 * rn()) * m * sz, fwd = (.5 + 3.6 * nl * (.4 + rn() * .9) + 1.6 * nh * rn()) * m, up = (.5 + rn() * 1.7 + 2.7 * nh * rn() + 1.5 * nl * rn() + last * .8) * m * sz;
       if (K !== RIM && rn() < .16 + last * .14) { fwd *= -.7; up *= 1.25; }                       // spall thrown back at the archer
       if (K === GLASS && r > .7 && rn() < .3) { up *= .25; out *= .4; fwd *= .35; }                  // far cells just lose their hold and drop
+      out *= throwK; fwd *= throwK; up *= throwK; if (bull) heat[i] = Math.max(heat[i], .35 + .55 * nh);
       const ux = lx / r, uy = ly / r, sd = Math.sign(side) * nl * 1.1 * m, U0 = ux * out + ax * fwd - ay * sd + j() * .9 * m, V0 = uy * out + ay * fwd + ax * sd + j() * .9 * m;
       vx[i] = g.vx + g.X.x * U0 + g.Y.x * V0 + g.N.x * up; vy[i] = g.X.y * U0 + g.Y.y * V0 + g.N.y * up; vz[i] = g.vz + g.X.z * U0 + g.Y.z * V0 + g.N.z * up;
       const sp = (K === SLIVER ? 26 : K === LEAD ? 7 : K === RIM ? 3 : 4 + 11 * nh + 6 * rn()) * sz, tw2 = 1.5 + rn() * sp * .5;   // tumble about the axis across its flight
@@ -489,10 +494,10 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
       if (split || (tier === 0 && c.band === 4)) for (const f of c.fr) launch(f.id);
       else { launch(c.id); for (const f of c.fr) { mode[f.id] = WAIT; timer[f.id] = timer[c.id]; parent[f.id] = c.id; } }
     }
-    const ns = Math.round((tier === 0 ? 14 : tier === 1 ? 34 : 60) * Math.min(1, amt * (last ? 1.2 : .85)));
+    const ns = Math.round((tier === 0 ? 14 : tier === 1 ? 34 : 60) * Math.min(1, amt * (last || bull ? 1.2 : .85)));
     for (let i = 0; i < NP; i++) if (dsc[i] === d) { if (kind[i] === LEAD || kind[i] === RIM) launch(i); else if (kind[i] === SLIVER) { if (P[i].n < ns) { launch(i); scl[i] = .7 + rn() * .7; vy[i] *= 1.15; } } }
     // older debris on the floor feels the blast
-    impulse(ev.pos, 2.1, .9);
+    impulse(ev.pos, 2.1 * size, bull ? 1.05 : .9);
   }
   function split(c, k) { // a cell that stayed whole bursts where it lands
     for (const f of P[c].fr) {
@@ -516,7 +521,8 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
   function regrow() {
     const st = ctx.stage; if (!st) return; const first = regT === -1 && !breaks && !regrow.done; regrow.done = true;
     for (let i = 0; i < NP; i++) if (kind[i] !== STAND && mode[i] === HIDE && kind[i] !== SLIVER && kind[i] !== LID) mode[i] = INTACT;
-    place(st); regDur = clamp(tw('regrow', 2.2), .3, 6); regT = 0; regK = 1; if (LIDS) { lids.forEach((l, k) => setLid(k, -1, HIDE)); let k = 0; st.discs.forEach((q, d) => { if (q.lid && G[d] && k < LIDS) setLid(k++, d, REGROW); }); }
+    const was = DR.slice(); place(st); for (let i = 0; i < NP; i++) if (kind[i] !== STAND && kind[i] !== LID) scl[i] *= was[dsc[i]] / DR[dsc[i]];
+    regDur = clamp(tw('regrow', 2.2), .3, 6); regT = 0; regK = 1; if (LIDS) { lids.forEach((l, k) => setLid(k, -1, HIDE)); let k = 0; st.discs.forEach((q, d) => { if (q.lid && G[d] && k < LIDS) setLid(k++, d, REGROW); }); }
     for (let d = 0; d < 4; d++) { G[d].state = 'grow'; G[d].light = G[d].vx = G[d].vz = 0; uHitL.value[d].z = -1; frame(d); }
     for (let i = NP; i < N; i++) mode[i] = HIDE;
     for (let i = 0; i < NP; i++) {
@@ -538,7 +544,7 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
       if (kind[i] === 9 && !HAS_STAND) { scl[i] = 0; continue; }
       if (kind[i] === 9) { const u = regT / regDur, g = G[dsc[i]]; if (u < .28) { scl[i] = s0x[i] * (1 - smooth(0, .26, u)); px[i] = sx[i]; pz[i] = sz[i]; } else { px[i] = g.x; pz[i] = g.z; const v = clamp((u - .3) / .42, 0, 1); scl[i] = v <= 0 ? 0 : 1 + Math.exp(-5 * v) * Math.cos(v * 9) * -1 * (1 - v); heat[i] = Math.max(heat[i], v > 0 && v < 1 ? .5 * (1 - v) : 0); } continue; }
       if (mode[i] !== REGROW) continue;
-      const u = clamp((regT - t0[i]) / (t1[i] - t0[i]), 0, 1), g = G[dsc[i]], a = cx[i] * R, b = cy[i] * R;
+      const u = clamp((regT - t0[i]) / (t1[i] - t0[i]), 0, 1), g = G[dsc[i]], a = cx[i] * DR[dsc[i]], b = cy[i] * DR[dsc[i]];
       const tx = g.C.x + g.X.x * a + g.Y.x * b, ty = g.C.y + g.X.y * a + g.Y.y * b + (kind[i] === LID ? g.N.y * LID_UP : 0), tz = g.C.z + g.X.z * a + g.Y.z * b + (kind[i] === LID ? g.N.z * LID_UP : 0);
       const e = u * u * (3 - 2 * u) * .75 + (1 - (1 - u) ** 3) * .25 * u, f = 1 - e, dx = tx - g.C.x, dz = tz - g.C.z;
       // lift, sweep round the new heart, drop into place from above
@@ -577,8 +583,8 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
     }
     px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; spin(i, wx[i], wy[i], wz[i], dt);
     if (py[i] < WALL_H && Math.abs(px[i]) < YARD.x1 + .4 && Math.abs(px[i]) > YARD.x1 - .1) { px[i] = Math.sign(px[i]) * (YARD.x1 - .1); vx[i] *= -.3; } if (py[i] < WALL_H && pz[i] < YARD.z0 + .1) { pz[i] = YARD.z0 + .1; vz[i] = Math.abs(vz[i]) * .3; }
-    const h = hitBlock(i, rad[i] * R, .3); if (h > 1.2 && mor[i] < .4) knock(i, h);
-    if (SNOW) { if (py[i] < .03) { if (mor[i] < .5) land(i, 1.2, rad[i] * R); py[i] = .012 + .02 * b; vx[i] = vy[i] = vz[i] = 0; mode[i] = SLEEP; } } else if (py[i] < .1) { py[i] = .1; vy[i] = Math.abs(vy[i]) * .5; }
+    const h = hitBlock(i, rad[i] * DR[dsc[i]], .3); if (h > 1.2 && mor[i] < .4) knock(i, h);
+    if (SNOW) { if (py[i] < .03) { if (mor[i] < .5) land(i, 1.2, rad[i] * DR[dsc[i]]); py[i] = .012 + .02 * b; vx[i] = vy[i] = vz[i] = 0; mode[i] = SLEEP; } } else if (py[i] < .1) { py[i] = .1; vy[i] = Math.abs(vy[i]) * .5; }
   }
   function sink(i, dt) { // under water or into the cloud: slow, swaying, gone
     age[i] += dt; const k = Math.exp(-2.4 * dt), w = Math.exp(-1.5 * dt), met = kind[i] === LEAD || kind[i] === RIM; vx[i] *= k; vz[i] *= k; vy[i] += (-(met ? .34 : .2) - vy[i]) * (1 - Math.exp(-5 * dt)); wx[i] *= w; wy[i] *= w; wz[i] *= w;
@@ -610,7 +616,7 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
       if (m === SINK) { awake++; sink(i, dt); continue; }
       if (m !== FLY) continue;
       if ((SNOW || FLOAT) && (kind[i] === GLASS || kind[i] === SLIVER)) { awake++; age[i] += dt; drift(i, dt, grav); continue; }
-      awake++; age[i] += dt; const K = kind[i], r = rad[i] * R * scl[i];
+      awake++; age[i] += dt; const K = kind[i], R = DR[dsc[i]], r = rad[i] * R * scl[i];
       vy[i] -= grav * dt; vx[i] *= kd; vz[i] *= kd; wx[i] *= kw; wy[i] *= kw; wz[i] *= kw;
       let x = qx[i], y = qy[i], z = qz[i], w = qw[i]; const nx = 2 * (x * z + w * y), ny = 2 * (y * z - w * x), nz = 1 - 2 * (x * x + y * y);
       if (K !== LEAD && K !== RIM) { const vn = vx[i] * nx + vy[i] * ny + vz[i] * nz, dr = -vn * Math.min(.5, .1 * Math.abs(vn) * dt * 2); vx[i] += nx * dr; vy[i] += ny * dr; vz[i] += nz * dr; }   // plates plane on the air
@@ -652,15 +658,15 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
   function spin(i, ax, ay, az, dt) { const h = dt * .5, x = qx[i], y = qy[i], z = qz[i], w = qw[i], a = ax * h, b = ay * h, c = az * h; let X = x + a * w + b * z - c * y, Y = y + b * w + c * x - a * z, Z = z + c * w + a * y - b * x, W = w - a * x - b * y - c * z; const l = 1 / Math.sqrt(X * X + Y * Y + Z * Z + W * W); qx[i] = X * l; qy[i] = Y * l; qz[i] = Z * l; qw[i] = W * l; }
   function knock(i, v) { glint[i] = Math.min(1.2, glint[i] + v * .22); if (kind[i] === CELL && v > 1.6 && tier > 0) { followCell(i); split(i, Math.min(2.2, v * .42)); } }
   function land(i, v, r) { if (lands >= 6 || age[i] < .04) return; lands++; (ctx.api.floor || ctx.api.world)?.ripple?.(px[i], pz[i], clamp(v * r * 1.1, .05, 1)); ctx.api.audio?.tinkle?.(clamp(r / .2, .05, 1), clamp(px[i] / 6, -1, 1)); }
-  function followCell(c) { const g = P[c]; for (const f of g.fr) { const i = f.id; const a = (cx[i] - cx[c]) * R, b = (cy[i] - cy[c]) * R, x = qx[c], y = qy[c], z = qz[c], w = qw[c]; px[i] = px[c] + (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - w * z) * b; py[i] = py[c] + 2 * (x * y + w * z) * a + (1 - 2 * (x * x + z * z)) * b; pz[i] = pz[c] + 2 * (x * z - w * y) * a + 2 * (y * z + w * x) * b; qx[i] = x; qy[i] = y; qz[i] = z; qw[i] = w; } }
+  function followCell(c) { const g = P[c], R = DR[dsc[c]]; for (const f of g.fr) { const i = f.id; const a = (cx[i] - cx[c]) * R, b = (cy[i] - cy[c]) * R, x = qx[c], y = qy[c], z = qz[c], w = qw[c]; px[i] = px[c] + (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - w * z) * b; py[i] = py[c] + 2 * (x * y + w * z) * a + (1 - 2 * (x * x + z * z)) * b; pz[i] = pz[c] + 2 * (x * z - w * y) * a + 2 * (y * z + w * x) * b; qx[i] = x; qy[i] = y; qz[i] = z; qw[i] = w; } }
 
   function write() {
     for (const cs of cellsOf) for (const c of cs) if (mode[c.id] === FLY || mode[c.id] === SETTLE) followCell(c.id);
     for (let i = 0; i < NP; i++) {
-      const m = mode[i], o = i * 12; if (kind[i] === 9) { data[o] = px[i]; data[o + 1] = 0; data[o + 2] = pz[i]; data[o + 3] = scl[i]; data[o + 7] = 1; data[o + 4] = data[o + 5] = data[o + 6] = 0; data[o + 8] = heat[i]; data[o + 9] = 0; data[o + 10] = 0; data[o + 11] = .2; continue; }
+      const m = mode[i], o = i * 12; if (kind[i] === 9) { data[o] = px[i]; data[o + 1] = 0; data[o + 2] = pz[i]; data[o + 3] = scl[i]; data[o + 7] = 1; data[o + 4] = data[o + 5] = data[o + 6] = 0; data[o + 8] = heat[i]; data[o + 9] = Math.sqrt(DR[dsc[i]] / R) - 1; data[o + 10] = 0; data[o + 11] = .2; continue; }
       if (m === INTACT || m === WAIT) seat(i);
       const g = G[dsc[i]], sl = kind[i] === SLIVER, met = kind[i] === LEAD || kind[i] === RIM;
-      data[o] = px[i]; data[o + 1] = py[i]; data[o + 2] = pz[i]; data[o + 3] = m === HIDE || (sl && m === WAIT) ? 0 : R * scl[i];
+      data[o] = px[i]; data[o + 1] = py[i]; data[o + 2] = pz[i]; data[o + 3] = m === HIDE || (sl && m === WAIT) ? 0 : DR[dsc[i]] * scl[i];
       data[o + 4] = qx[i]; data[o + 5] = qy[i]; data[o + 6] = qz[i]; data[o + 7] = qw[i];
       data[o + 8] = heat[i]; data[o + 9] = met ? bend[i] : crk[i]; data[o + 10] = glint[i];
       data[o + 11] = m === INTACT || m === WAIT ? .95 : m === SLEEP || m === SETTLE ? .3 : .55; if (LAND && mor[i] > 0) data[o + 11] += 2 * Math.floor(mor[i] * 100);
@@ -675,9 +681,9 @@ void main(){ vec3 V=normalize(cameraPosition-vW), n=normalize(vN); vec4 dt=textu
     for (let d = 0; d < 4; d++) {
       const g = G[d]; live(d, dt); if (g.dip) g.dip = g.dip < .001 ? 0 : g.dip * Math.exp(-dt * 9);
       if (BEAM) { const v = g.state === 'down' ? 1 : ctx.api.world?.discLit?.(d); uLit.value[d] = g.lit = v == null || !(v >= 0) ? 1 : Math.min(1, v); }
-      if (regT < 0 && HAS_STAND) { px[stands[d].id] = g.x; pz[stands[d].id] = g.z; }
-      frame(d); uVeil.value.setComponent(d, 1 - .75 * veil(d)); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / R); }
-      const n = ar.w > .1 && g.state === 'up' ? clamp(1.2 - Math.hypot(ar.x - g.C.x, ar.z - g.C.z) / 3.4, 0, 1) : 0; g.near += (n - g.near) * (1 - Math.exp(-dt * 14)); uWake.value.setComponent(d, pullV + g.near * 1.1);
+      if (regT < 0 && HAS_STAND && g.state !== 'down') { px[stands[d].id] = g.x; pz[stands[d].id] = g.z; }
+      frame(d); uVeil.value.setComponent(d, 1 - .75 * veil(d)); if (g.state === 'down') { g.t += dt; g.light = Math.max(0, 1 - g.t / .1); uHitL.value[d].z = Math.max(.001, g.t * 38 / DR[d]); }
+      const n = ar.w > .1 && g.state === 'up' ? clamp(1.2 - (Math.hypot(ar.x - g.C.x, ar.z - g.C.z) - (DR[d] - R)) / 3.4, 0, 1) : 0; g.near += (n - g.near) * (1 - Math.exp(-dt * 14)); uWake.value.setComponent(d, pullV + g.near * 1.1);
     }
     if (LIDS) syncLids(dt);
     if (regT >= 0) stepRegrow(dt);

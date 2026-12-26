@@ -57,6 +57,10 @@ export function createUI(ctx) {
   const root = document.getElementById('ui');
   const api = () => ctx.api || {};
   const play = () => api().play;
+  // score mode: this page is a world inside the shell, which draws the menu, the score and the end card itself
+  const host = ctx.host || null;
+  root.classList.toggle('realm', !!host);
+  const NOT_HERE = new Set(['menu', 'end', 'how', 'load']);
   const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
   const $ = (sel, from = root) => from.querySelector(sel);
   const loadScreen = $('#s-load') || root.appendChild(el('<section id="s-load" class="screen"><div class="loadbox"><h1>Glass Archery</h1><div class="bar"><i></i></div><p id="loadLabel"></p></div></section>'));
@@ -177,6 +181,8 @@ export function createUI(ctx) {
     }
     const plants = groups.get('Plants');
     if (plants) (groups.get('Yard') || groups.get('Shot'))?.after(plants);
+    const attack = groups.get('Score attack');
+    if (attack) box.prepend(attack);
   }
   // World twists: this level's own numbers. Tweaks of that group in config.js are sliders like all others; the rest is a read-only list
   const TWISTS = 'World twists', twistRows = [];
@@ -202,6 +208,14 @@ export function createUI(ctx) {
       });
     }
   }
+  // score mode has no multipliers, quiver, lantern points or world drift: those sliders do nothing there  // admin default
+  if (host) {
+    for (const [key, r] of rows) if (r.d.group === 'Score' || ['arrows', 'plantArrows', 'pts', 'driftAmp', 'driftTime'].includes(key)) r.row.hidden = true;
+    for (const g of new Set([...rows.values()].map((r) => r.group))) if (!g.querySelector('.tw:not([hidden]), .twist')) g.hidden = true;
+  }
+  const reloadLine = el('<p class="reloadline" hidden><span>Reload to switch</span><button type="button" class="btn" data-act="reload">Reload</button></p>');
+  rows.get('classic')?.row.after(reloadLine);
+  let running = 0, syncing = false;   // the mode this page runs: 1 = classic levels
   const clean = (obj) => {
     const o = {};
     for (const d of cfg.TWEAKS) if (obj && Object.hasOwn(obj, d.key) && Number.isFinite(+obj[d.key])) o[d.key] = +obj[d.key];
@@ -223,13 +237,15 @@ export function createUI(ctx) {
       $('em', g).textContent = n ? n + ' changed' : '';
     }
     for (const b of root.querySelectorAll('.devbadge')) b.hidden = !Object.keys(changed).length;
+    reloadLine.hidden = !rows.has('classic') || cfg.get('classic') === running;
   }
   function applyTweaks(obj) {
     const o = clean(obj);
     for (const d of cfg.TWEAKS) d.key in o ? cfg.set(d.key, o[d.key]) : cfg.reset(d.key);
   }
   applyTweaks(save.get('tweaks', {}));
-  cfg.onChange(() => { save.set('tweaks', cfg.diff()); paintTweaks(); });
+  running = host ? 0 : cfg.get('classic');
+  cfg.onChange(() => { if (syncing) return; save.set('tweaks', cfg.diff()); paintTweaks(); host?.tweaks?.(); });
 
   // ---- presets ----
   function paintPresets() {
@@ -302,6 +318,20 @@ export function createUI(ctx) {
   document.documentElement.classList.toggle('calm', !!(ctx.reduced ?? pref.reduced));
   const buzz = (p) => { if (pref.haptics && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(p); } catch (_) {} };
 
+  // a realm is built ahead of time: what was changed since then is read again when it comes on
+  function syncSaved() {
+    if (save.isBlocked()) return;
+    syncing = true;
+    try { applyTweaks(save.get('tweaks', {})); } finally { syncing = false; }
+    for (const k of Object.keys(pref)) {
+      const v = save.get(k, pref[k]);
+      if (v !== pref[k]) { pref[k] = v; applyPref(k); }
+    }
+    applyAudio();
+    const view = save.get('view');
+    if ((view === 'top' || view === 'third') && view !== ctx.view && !new URLSearchParams(location.search).has('view')) ctx.setView?.(view);
+  }
+
   // ---- levels and view ----
   const level = LEVEL_IDS.includes(ctx.level) ? ctx.level : 'hall';
   const nextOf = (id) => LEVEL_IDS[(LEVEL_IDS.indexOf(id) + 1) % LEVEL_IDS.length];
@@ -336,14 +366,20 @@ export function createUI(ctx) {
   const setView = (v) => { ctx.setView?.(v); paintView(); };
 
   // ---- screens ----
-  let current = 'load', back = 'menu', endData = null, endAt = 0, pendingEnd = null;
+  let current = 'load', back = 'menu', endData = null, endAt = 0, pendingEnd = null, over = false;
+  function overlay(on) {   // the shell hides its own layer and stops the timer while the settings are open
+    if (!host || on === over) return;
+    over = on;
+    host.overlay?.(on);
+  }
   function show(name, data) {
     if (name === 'draw' || name === 'shatter' || IN_GAME.has(name)) name = 'hud';
     if (!screens[name]) return;
     if (name === 'how' || name === 'settings') {
       if (current !== 'how' && current !== 'settings') back = current === 'load' ? 'menu' : current;
     }
-    if (name === 'end') {
+    if (host && current !== name && (name === 'hud' || name === 'settings')) syncSaved();
+    if (name === 'end' && !host) {
       if (data) endData = data;
       paintEnd();
       if (current !== 'end') endAt = performance.now();
@@ -353,8 +389,9 @@ export function createUI(ctx) {
     if (name === 'menu') { back = 'menu'; pendingEnd = null; }
     const changed = current !== name;
     current = name;
+    overlay(name === 'settings');
     for (const [k, s] of Object.entries(screens)) {
-      const on = k === name;
+      const on = k === name && !(host && NOT_HERE.has(k));
       s.classList.toggle('on', on);
       s.inert = !on;
     }
@@ -365,6 +402,7 @@ export function createUI(ctx) {
   }
   function hide() {
     current = 'none';
+    overlay(false);
     for (const s of Object.values(screens)) { s.classList.remove('on'); s.inert = true; }
     drag(null);
   }
@@ -420,9 +458,11 @@ export function createUI(ctx) {
   function sayOff() { clearTimeout(sayTimer); say.hidden = true; }
   function sayOn() {
     if (!sayDue) return;
+    // score mode: what these lines tell of (drifting glass, lantern points, lids) is not so there
+    const line = host && ['clouds', 'river', 'forge'].includes(level) ? '' : WORLDS[level].say;
     // the first round with plants tells of them, once ever; the world's own line waits for the next round
     const plants = !save.get('plantSaid') && h.cover.some(Boolean);
-    if (!plants && !WORLDS[level].say) return;
+    if (!plants && !line) return;
     sayDue = false;
     if (plants) save.set('plantSaid', true);
     else {
@@ -430,7 +470,7 @@ export function createUI(ctx) {
       if (n >= SAY_TIMES) return;
       save.set('said', { ...said, [level]: n + 1 });
     }
-    say.textContent = plants ? PLANT_HINT : WORLDS[level].say;
+    say.textContent = plants ? PLANT_HINT : line;
     say.hidden = false;
     clearTimeout(sayTimer);
     sayTimer = setTimeout(sayOff, SAY_MS);
@@ -469,7 +509,7 @@ export function createUI(ctx) {
     p.textContent = text;
     if (big) p.classList.add('big');
     if (kind) p.classList.add(kind);
-    p.style.left = inX(q.x, big ? 120 : 50) + 'px';
+    p.style.left = inX(q.x, big || kind === 'bull' ? 120 : 50) + 'px';
     p.style.top = inY(q.y) + 'px';
     pops.append(p);
     while (pops.childElementCount > 6) pops.firstChild.remove();
@@ -478,7 +518,7 @@ export function createUI(ctx) {
   const chip = $('.multchip', hud);
   let chipMult = 1;
   function follow(pos, mult) {
-    const q = mult > 1 ? project(pos) : null;
+    const q = !host && mult > 1 ? project(pos) : null;
     if (!q) { if (!chip.hidden) chip.hidden = true; chipMult = 1; return; }
     if (mult !== chipMult) {
       chipMult = mult;
@@ -566,7 +606,8 @@ export function createUI(ctx) {
     how: () => show('how'),
     settings: () => show('settings'),
     back: goBack,
-    menu: () => { show('menu'); play()?.toMenu?.(); },
+    menu: () => { show('menu'); if (host) host.menu(); else play()?.toMenu?.(); },
+    reload: () => (window.parent || window).location.reload(),
     newglass: () => newRound(false),
     sameglass: () => newRound(true),
     quality: (b) => setPref('quality', b.dataset.v),
@@ -592,7 +633,7 @@ export function createUI(ctx) {
     presetdel: (b) => { const p = save.get('presets', {}); delete p[b.dataset.name]; save.set('presets', p); paintPresets(); note('Deleted ' + b.dataset.name + '.'); },
     copycode: () => copy(JSON.stringify(cfg.diff()), 'Preset code copied.'),
     applycode: () => { const o = parseCode($('#pasteCode', settings).value); if (!o) { note('That code is not valid.'); return; } applyTweaks(o); note('Code applied.'); },
-    report: () => copy(report(), 'Report copied.'),
+    report: () => copy(host ? host.report() : report(), 'Report copied.'),
   };
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
@@ -611,12 +652,13 @@ export function createUI(ctx) {
   const startArrows = () => play()?.arrows ?? cfg.get('arrows') + h.cover.filter(Boolean).length * (cfg.get('plantArrows') || 0);
   bus?.on('stage', () => { sayDue = true; burn(false); fromStage(); h.score = 0; h.mult = 1; h.arrows = startArrows(); follow(null, 1); paintHud(); });
   bus?.on('release', () => { shot = true; sayOff(); h.arrows = Math.max(0, h.arrows - 1); drag(null); paintHud(); });
+  for (const n of ['lastsec', 'timeup']) bus?.on(n, sayOff);   // score mode: the world hint leaves the big timer and the end card alone
   bus?.on('break', (e) => { if (h.discs[e.disc] !== undefined) h.discs[e.disc] = false; h.score += e.pts || 0; paintHud(); buzz(e.last ? [30, 40, 70] : 18); });
   bus?.on('cover', (e) => { h.cover[e?.disc] = false; paintHud(); buzz(12); });
   bus?.on('bounce', () => buzz(7));
   // extras of the worlds; play's own setHud follows and has the last word on the score
-  bus?.on('lantern', (e) => { h.score += e?.pts || 0; paintHud(); pop('+' + (e?.pts ?? 0), e?.pos, false, 'small'); buzz(12); });
-  bus?.on('lid', (e) => { h.score += e?.pts || 0; paintHud(); pop(e?.pts ? 'Lid +' + e.pts : 'Lid off', e?.pos, false, 'lid'); buzz([12, 30, 12]); });
+  bus?.on('lantern', (e) => { if (host) return; h.score += e?.pts || 0; paintHud(); pop('+' + (e?.pts ?? 0), e?.pos, false, 'small'); buzz(12); });
+  bus?.on('lid', (e) => { if (host) return; h.score += e?.pts || 0; paintHud(); pop(e?.pts ? 'Lid +' + e.pts : 'Lid off', e?.pos, false, 'lid'); buzz([12, 30, 12]); });
   bus?.on('fire', (e) => { burn(true, e?.pos); buzz([8, 20, 25]); });
   bus?.on('arrowmove', (e) => { follow(e.pos, e.mult); if (burning) burn(true, e.pos); });
   bus?.on('arrowend', () => { follow(null, 1); burn(false); });
@@ -639,6 +681,7 @@ export function createUI(ctx) {
   bus?.on('state', ({ s }) => { if (s === 'aim' || s === 'menu' || s === 'end' || s === 'regrow') holdOff(); });
   bus?.on('view', paintView);
   bus?.on('end', (d) => {
+    if (host) return;   // score mode writes no best, stars or unlock
     if (d?.unlocked) save.unlock('fields');
     if (d?.win) save.setStars(d.level || level, d.stars);
     endData = { ...d };
@@ -653,6 +696,7 @@ export function createUI(ctx) {
     else if (s === 'end') { if (!overlay) show('end'); }
   });
 
+  if (host) for (const n of [$('#seed', settings).parentElement.previousElementSibling, $('#seed', settings).parentElement]) n.hidden = true;   // the run picks its own seeds
   fromStage();
   paintTweaks();
   paintPrefs();

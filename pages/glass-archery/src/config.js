@@ -2,6 +2,25 @@
 import { WORLDS } from './worlds.js';
 const t = (key, label, group, min, max, step, def) => ({ key, label, group, min, max, step, def });
 export const TWEAKS = [
+  // Slice 5: score attack. Read by play.js, run.js and (through play.js) rules.js.
+  { ...t('classic', 'Classic levels', 'Score attack', 0, 1, 1, 0), names: ['Off', 'On'] },
+  t('runLen', 'Run length (s)', 'Score attack', 60, 300, 10, 180),
+  t('missCost', 'Miss costs (s)', 'Score attack', 0, 5, 0.5, 2),
+  t('ptsBig', 'Points: big', 'Score attack', 0, 100, 5, 10),
+  t('ptsMed', 'Points: medium', 'Score attack', 0, 100, 5, 20),
+  t('ptsSmall', 'Points: small', 'Score attack', 0, 100, 5, 30),
+  t('bullMult', 'Bullseye (x)', 'Score attack', 1, 5, 0.5, 2),
+  t('moveMult', 'Moving target (x)', 'Score attack', 1, 5, 0.5, 2),
+  t('lateMult', 'Last arrow (x)', 'Score attack', 1, 5, 0.5, 2),
+  t('clearBonus', 'Stage clear bonus', 'Score attack', 0, 100, 5, 20),
+  t('sizeBig', 'Size: big (x)', 'Score attack', 1, 1.8, 0.05, 1.4),
+  t('sizeMed', 'Size: medium (x)', 'Score attack', 0.6, 1.4, 0.05, 1),
+  t('sizeSmall', 'Size: small (x)', 'Score attack', 0.35, 1, 0.05, 0.65),
+  t('bullZone', 'Bullseye zone (share of radius)', 'Score attack', 0.1, 0.6, 0.05, 0.25),
+  t('movers', 'Moving targets (x)', 'Score attack', 0, 2, 0.25, 1),
+  t('moveSpeed', 'Moving speed (x)', 'Score attack', 0.3, 2, 0.05, 1),
+  t('moveSpan', 'Moving distance (m each way)', 'Score attack', 0.3, 2, 0.1, 1.2),
+  t('endSlow', 'Last 5 s slow-mo on hits', 'Score attack', 0.3, 1, 0.05, 0.6),
   t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 12),
   t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.5),
   t('bounces', 'Bounces', 'Shot', 0, 5, 1, 2),
