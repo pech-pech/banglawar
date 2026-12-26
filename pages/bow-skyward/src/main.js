@@ -41,7 +41,6 @@ function refreshMs(count = 14) {
 }
 
 async function boot() {
-  bake.start(); // finds the saved world or sends the workers, while the rest downloads
   let canvas = document.getElementById('gl');
   if (!canvas) { canvas = document.createElement('canvas'); canvas.id = 'gl'; canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;touch-action:none'; document.body.prepend(canvas); }
   try { E = createEngine(THREE, canvas, query); } catch (e) {
@@ -49,6 +48,8 @@ async function boot() {
     return fatal(null, 'This browser cannot show 3D. Try the newest Chrome or Samsung Internet.');
   }
   ctx = E.ctx; T.ctx = ctx;
+  // Finds the saved world or sends the workers, while the rest downloads. No graphics chip: the processor already draws everything, more threads only slow it down (?bake forces it, for tests)
+  if (!ctx.stats.software || query.has('bake')) bake.start();
 
   // Fetch everything at once, build one by one.
   const want = MODULES.filter((m) => !only || only.split(',').includes(m[0]));
@@ -66,7 +67,7 @@ async function boot() {
   };
   const progress = (k, label) => { try { ctx.api.ui?.progress?.(k, label); } catch (e) { console.error('[skyward] ui.progress failed', e); } };
 
-  const refresh = refreshMs();
+  const refresh = ctx.stats.software ? 0 : refreshMs(); // not used without a graphics chip
   await make('ui', uiFile, 'createUI');
   progress(0.02, 'Waking up');
   const ms = await refresh;

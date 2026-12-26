@@ -161,6 +161,6 @@ W: src/weapons.js. H: src/archer.js. F: src/fx.js. C: src/camera.js. U: src/ui.j
 # Load: saved world (bake.js)
 - Heavy shapes and textures that never change are built in up to 3 workers and kept in IndexedDB `skyward-world`. Later opens read them back.
 - A new heavy part: a function without inputs in `bake-jobs.js`, its key in `KEYS` (bake.js), and `await take(key, make)` where it is used. If it lives in a new file, add that file to `FILES`: the store name is a fingerprint of those files, so any change rebuilds by itself.
-- No store, no workers or an error: `make()` builds it on the spot, as before. `?nobake` turns it off.
+- No store, no workers or an error: `make()` builds it on the spot, as before. `?nobake` turns it off. Without a graphics chip it is off too (7 pages at once in the layout gate would starve); `?bake` forces it on, for tests.
 - Do not import bare `'three'` in src: workers have no import map. Use `../vendor/three.module.js`.
 - Copy report has `stats.load`: ms, stored, workers, here, parts.

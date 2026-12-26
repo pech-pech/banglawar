@@ -52,7 +52,7 @@ async function check(name, fn) {
   /* ---------- helpers ---------- */
   const ev = (fn, arg) => page.evaluate(fn, arg);
   async function open(query) {
-    await page.goto(base + query, { waitUntil: 'load', timeout: 90000 });
+    await page.goto(base + query + '&bake', { waitUntil: 'load', timeout: 90000 });
     await page.waitForFunction(() => window.__test, null, { timeout: 30000 });
     await ev(() => window.__test.ready);
     await ev(() => {
@@ -124,7 +124,7 @@ async function check(name, fn) {
       return [cx, pg];
     };
     const load = async (pg) => {
-      await pg.goto(base + '?tier=0&seed=1', { waitUntil: 'load', timeout: 60000 });
+      await pg.goto(base + '?tier=0&seed=1&bake', { waitUntil: 'load', timeout: 60000 });
       await pg.waitForFunction(() => window.__test, null, { timeout: 30000 });
       return pg.evaluate(async () => { await window.__test.ready; const { stored, workers, here } = window.__test.ctx.stats.load; return { stored, workers, here }; });
     };
