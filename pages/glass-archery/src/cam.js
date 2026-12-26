@@ -375,7 +375,7 @@ export function createCam(ctx) {
   function stageShot(i) {
     const d = ctx.stage.discs[i], as = W / H, base = Math.atan2(-SUN[0], -SUN[2]);   // azimuth facing the sun, from +z
     const k = Math.tan(27 * RAD) * Math.min(1, as * 1.05);
-    shot.disc = i; shot.x = d.x; shot.z = d.z; shot.t = 0; shot.r = clamp(1.75 * (ctx.stage.R || 0.93) / 0.93 / k, 3.6, 7.5);
+    shot.disc = i; shot.x = d.x; shot.z = d.z; shot.t = 0; shot.r = clamp(1.75 * (d.r ?? (ctx.stage.R || 0.93)) / 0.93 / k, 3.6, 7.5);
     let best = Infinity;
     for (let j = -5; j <= 5; j++) for (let up = 0; up < 2; up++) for (let side = -1; side <= 1; side += 2) {
       const az = base + j * 0.17, y = up ? 3.3 : 2.0; let c = Math.abs(Math.abs(j) - 3) * 0.35 + up * 1.6;

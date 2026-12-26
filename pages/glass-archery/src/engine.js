@@ -125,7 +125,8 @@ const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', '
 
 const VIEWS = ['top', 'third'];
 
-export function createEngine(THREE, canvas, query) {
+/** host = the shell's __gaHost when this page is a realm (one world in an iframe), else null: then nothing here changes. */
+export function createEngine(THREE, canvas, query, host = null) {
   const forced = query.get('tier') != null && query.get('tier') !== '' && Number.isFinite(+query.get('tier'))
     ? L.clamp(Math.round(+query.get('tier')), 0, 3) : null;
   const still = query.has('still');
@@ -159,6 +160,7 @@ export function createEngine(THREE, canvas, query) {
     reduced: !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     tw: get, focus: V3(0, L.AH, 0), state: 'menu', timeScale: 1, scale: 1, flight: null, aim: null,
     level: L.LEVEL, view: VIEWS.includes(query.get('view')) ? query.get('view') : save.get('view') === 'third' ? 'third' : 'top',
+    host, get run() { return host ? host.run : null; },           // score attack: the shell and its live run (null in classic)
     hold: false,                                                  // play.js owns it: finger held in flight, tail camera wanted
     // placeholder yard so that modules built before play.js have something valid to read
     stage: { seed, R: L.DISC_R, discs, blocks: [{ x: 0.2, z: -2.6, w: 0.5, h: 2.2 }, { x: -3.4, z: 1.2, w: 1.9, h: 0.5 }] },
@@ -182,6 +184,7 @@ export function createEngine(THREE, canvas, query) {
   ctx.setView = (v) => { if (!VIEWS.includes(v)) return ctx.view; save.set('view', v); showView(v); return v; };
   /** Save the pick and load the page again: layout.js bakes the level for the life of the page. False when locked. */
   ctx.goLevel = (id, enter = 'aim') => {
+    if (host) return false;                                       // the shell picks the worlds
     if (!L.LEVEL_IDS.includes(id)) return false;
     const open = id === 'hall' || (save.isOpen ? save.isOpen(id) : !!save.get('unlocked', {}).fields);
     if (!open) return false;
@@ -240,10 +243,12 @@ export function createEngine(THREE, canvas, query) {
   function setQuality(q) {
     if (!QUALITY.includes(q)) return; quality = q;
     const ladder = buildLadder(q, dpr(), forced);
-    const index = soft && q === 'auto' ? 0
+    const was = host?.quality?.();                                // the realm before this one already found its step: go on from there
+    const index = was && was.q === q ? nearestStep(ladder, was.tier, was.pr) : soft && q === 'auto' ? 0
       : q === 'auto' ? nearestStep(ladder, forced ?? 2, 1.25)
         : q === 'high' ? nearestStep(ladder, forced ?? 2, 1.5) : ladder.length - 1;
     gov = new Governor({ ladder, index, cadence, enabled: !still && q !== 'max', now: performance.now() });
+    if (was && was.q === q && was.fails.length === ladder.length) gov.fails = Array.from(was.fails);   // a copy made here: an object of the old realm would keep all of it in memory
     applyStep(gov.step);
   }
   ctx.setQuality = setQuality;
@@ -301,7 +306,7 @@ export function createEngine(THREE, canvas, query) {
   }
 
   /* ---- loop ---- */
-  let raf = 0, last = 0, frozen = false, lost = false, running = false;
+  let raf = 0, last = 0, frozen = false, lost = false, running = false, dropped = false;
   const times = new Float64Array(180), sorted = new Float64Array(180); let tn = 0, tp = 0;
   function measure(ms) {
     times[tp] = ms; tp = (tp + 1) % times.length; if (tn < times.length) tn++;
@@ -323,13 +328,27 @@ export function createEngine(THREE, canvas, query) {
   function kick() { if (raf || !running || frozen || lost || document.hidden) return; last = 0; gov.settle(performance.now()); raf = requestAnimationFrame(loop); }
   document.addEventListener('visibilitychange', () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; } else kick(); });
   canvas.addEventListener('webglcontextlost', (e) => {
+    if (dropped) return;                                          // the shell is done with this realm
     e.preventDefault(); lost = true; cancelAnimationFrame(raf); raf = 0;
+    if (host) { host.failed(globalThis.__gaRealm, 'The graphics chip dropped the picture.'); return; }
     showError(ctx, 'The graphics chip dropped the picture. Reload to go on.');
   });
 
   function start(displayMs) {
     if (displayMs > 0) { cadence = displayMs; gov.setCadence(cadence); }
-    running = true; test.booted = test.ready = true; bootDone(); kick();
+    running = !host;                                              // a realm sleeps until the shell wakes it
+    test.booted = test.ready = true; bootDone(); kick();
+  }
+  /* realm only */
+  function wake() { running = true; sizeAll(); kick(); api.audio?.resume?.(); }
+  function sleep() { running = false; cancelAnimationFrame(raf); raf = 0; }
+  /** The step this realm runs at, as plain numbers: the next realm starts there. */
+  const qualityNow = () => ({ q: quality, tier: ctx.tier, pr: ctx.pr, cadence, fails: Array.from(gov.fails) });
+  function drop() {
+    dropped = true; sleep();
+    try { api.audio?.stop?.(); } catch (_) { /* no sound was ever made */ }
+    try { gl.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_) { /* already gone */ }
+    canvas.width = canvas.height = 1;
   }
 
   /** Compile every program for the kind of target post.js draws into, so nothing hitches on first sight. */
@@ -342,6 +361,22 @@ export function createEngine(THREE, canvas, query) {
       await Promise.race([p, new Promise((r) => setTimeout(r, 30000))]);
     } catch (e) { logOnce('precompile', e); }
     renderer.setRenderTarget(null); rt?.dispose();
+  }
+
+  /** The first draw makes the driver build every pipeline at once: seconds on a weak chip. While another realm is being
+   *  played the scene is drawn a few materials at a time, with a gate() before each. more() false = nobody waits: stop. */
+  async function warmParts(gate, more, per = 4) {
+    const byMat = new Map();
+    scene.traverse((o) => { if (!o.material || !o.layers.mask) return; const m = Array.isArray(o.material) ? o.material[0] : o.material; if (!byMat.has(m)) byMat.set(m, []); byMat.get(m).push(o); });
+    const groups = [...byMat.values()], all = groups.flat(), masks = all.map((o) => o.layers.mask);
+    for (let i = 0; i < groups.length && more() && !dropped; ) {
+      await gate(); if (dropped) return;
+      const t = performance.now();
+      const on = new Set(groups.slice(i, i + per).flat());
+      all.forEach((o, k) => { o.layers.mask = on.has(o) ? masks[k] : 0; });
+      try { draw(F); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); }
+      i += per; if (performance.now() - t < 40) per *= 2;           // a quick chip gets through in a few steps
+    }
   }
 
   /* ---- window.__test ---- */
@@ -468,7 +503,7 @@ export function createEngine(THREE, canvas, query) {
 
   setQuality('auto'); sizeAll();
   Object.assign(api, { engine: { setQuality, get quality() { return quality; }, soft } });
-  return { ctx, addModule, modulesUp: () => { test.ready = true; builtDone(); }, advance, draw, start, precompile, still };
+  return { ctx, addModule, modulesUp: () => { test.ready = true; builtDone(); }, advance, draw, start, precompile, warmParts, still, wake, sleep, drop, quality: qualityNow };
 }
 
 /** ui.js draws the message; if that is missing too, a plain one. */

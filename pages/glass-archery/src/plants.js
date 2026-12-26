@@ -386,10 +386,12 @@ export async function createPlants(ctx) {
   function layCurves() {
     const st = ctx.stage; if (!st) return; const r2 = mulberry32((st.seed | 0) ^ 0x7e2d), R = st.R || .93, ct = Math.cos(DISC_TILT), sT = Math.sin(DISC_TILT);
     const put = (row, i, x, y, z) => { const o = (row * PTS + i) * 4; cdata[o] = x; cdata[o + 1] = y; cdata[o + 2] = z; };
+    // a sliding disc would leave its stand vine behind in the air: that one is laid under the floor
     for (let d = 0; d < 4; d++) {
       const D = st.discs[d] || st.discs[0]; if (!D) continue;
+      const dr = D.r ?? R, sunk = D.moving ? -20 : 0;
       for (let k = 0; k < STAND; k++) { const a0 = r2() * TAU, tr = 2.3 + r2(); // vine that stays, coiled round the stand
-        for (let i = 0; i < PTS; i++) { const u = i / (PTS - 1), a = a0 + k * Math.PI + u * tr * TAU, r = .085 + .035 * Math.sin(u * 5 + a0) + .05 * (1 - u) * (1 - u); put(d * 2 + k, i, D.x + Math.cos(a) * r, .03 + u * (AH - .22), D.z + Math.sin(a) * r); } }
+        for (let i = 0; i < PTS; i++) { const u = i / (PTS - 1), a = a0 + k * Math.PI + u * tr * TAU, r = .085 + .035 * Math.sin(u * 5 + a0) + .05 * (1 - u) * (1 - u); put(d * 2 + k, i, D.x + Math.cos(a) * r, sunk + .03 + u * (AH - .22), D.z + Math.sin(a) * r); } }
       const base = 8 + d * PER, sx = D.x < 0 ? -1 : 1;
       for (let k = 0; k < 3; k++) { // runners race over the floor from the beds, then climb the stand
         let x0, z0; if (k === 0) { x0 = sx * (YARD.x1 - .05); z0 = D.z + (r2() - .5) * 3; } else if (k === 1) { x0 = D.x + (r2() - .5) * 3.4; z0 = YARD.z0 + .1; } else { x0 = sx * (YARD.x1 - .05); z0 = D.z + (r2() < .5 ? -1 : 1) * (2 + r2() * 1.5); }
@@ -405,7 +407,7 @@ export async function createPlants(ctx) {
           if (u < .3) { const s = u / .3; r = mix(.06, 1.06, Math.pow(s, .8)); a = a1 + spin * s * .25; h = -.2 + .12 * s; }
           else if (u < .42) { const s = (u - .3) / .12; r = 1.06 + Math.sin(s * Math.PI) * .07; a = a1 + spin * (.25 + s * .12); h = -.08 + .17 * s; }
           else { const s = (u - .42) / .58; r = mix(1.06, inner, s * (1.25 - .25 * s)); a = a1 + spin * (.37 + s * s * 1.7); h = .09 + .05 * Math.sin(s * Math.PI); }
-          const X = Math.cos(a) * r * R, Y = Math.sin(a) * r * R; put(base + 3 + k, i, D.x + X, AH + Y * sT + h * ct, D.z - Y * ct + h * sT); }
+          const X = Math.cos(a) * r * dr, Y = Math.sin(a) * r * dr; put(base + 3 + k, i, D.x + X, AH + Y * sT + h * ct, D.z - Y * ct + h * sT); }
       }
     }
     ctex.needsUpdate = true;

@@ -424,7 +424,7 @@ export function createFx(ctx) {
   });
 
   on('break', (e) => {
-    const i = e.disc | 0, dd = ctx.stage?.discs?.[i], R = ctx.stage?.R || 0.93, p = e.pos, d = e.dir, last = !!e.last, cx = dd ? dd.x : p.x, cz = dd ? dd.z : p.z, tile = U.uDiscX.value[i]?.w ?? i, G = ctx.tw('gravity') * W_G;
+    const i = e.disc | 0, dd = ctx.stage?.discs?.[i], R = dd?.r ?? (ctx.stage?.R || 0.93), q = R / (ctx.stage?.R || R), p = e.pos, d = e.dir, last = !!e.last, cx = dd ? dd.x : p.x, cz = dd ? dd.z : p.z, tile = U.uDiscX.value[i]?.w ?? i, G = ctx.tw('gravity') * W_G;
     const cs = Math.cos(DISC_TILT), sn = Math.sin(DISC_TILT), big = last ? 1.35 : 1, late = 0.07 / 2; // Y axis = (0, sn, -cs), like uDiscY
     const at = (r0) => { const r = Math.sqrt(r0 + (1 - r0) * rnd()) * 0.97, a = rnd() * 6.2832; lx = Math.cos(a) * r; ly = Math.sin(a) * r; wx = cx + lx * R; wy = AH + ly * R * sn; wz = cz - ly * R * cs; const hx = wx - p.x, hz = wz - p.z, l = Math.hypot(hx, hz) + 0.05; hd = l; ox = hx / l; oz = hz / l; };
     let lx = 0, ly = 0, wx = 0, wy = 0, wz = 0, ox = 0, oz = 0, hd = 0;
@@ -433,12 +433,17 @@ export function createFx(ctx) {
     for (let k = count(80 * big); k--;) { at(0); const s = 1 + rnd() * 4.2, f = 0.6 + rnd() * 4; emit(NEEDLE + OWN, wx, wy, wz, ox * s + d.x * f, 0.8 + rnd() * 3.4, oz * s + d.z * f, 1.6 + rnd() * 2.4, lx, ly, tile, 0.022 + 0.04 * rnd() * rnd(), 0.35, G, 1, hd * late); }
     SMASH?.(cx, cz, d);
     const g = lin(RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))]), w = [g[0] * 0.6 + 0.4, g[1] * 0.6 + 0.35, g[2] * 0.6 + 0.35];
-    ring(R_SHOCK, p.x, p.y, p.z, 0, cs, sn, 0.5 * big, w, 2.6, 0.1, 2.1 * big); ring(R_STAR, p.x, p.y, p.z, 0, 1, 0, 0.13, w, ctx.reduced ? 2 : last ? 1 : 4, 0.1, last ? 0.42 : 0.6);
+    ring(R_SHOCK, p.x, p.y, p.z, 0, cs, sn, 0.5 * big, w, 2.6, 0.1, 2.1 * big * q); ring(R_STAR, p.x, p.y, p.z, 0, 1, 0, 0.13, w, ctx.reduced ? 2 : last ? 1 : 4, 0.1, last ? 0.42 : 0.6);
     ctx.glow?.(tmp.set(p.x, p.y + 0.2, p.z), RING_COLORS[Math.min(4, Math.max(0, Math.ceil((e.ring || 1) / 2) - 1))], last ? 1.7 : 2, last ? 3.8 : 3.4, last ? 0.32 : 0.4);
+    if (e.bull) {                                           // bullseye: a small golden crown from the hit
+      for (let k = count(45); k--;) { const u = ball(), s = 0.8 + 2.4 * rnd(); emit(GRAIN, p.x, p.y, p.z, u[0] * s + d.x * 0.8, u[1] * s * 0.6 + 1.6, u[2] * s + d.z * 0.8, 1 + rnd() * 1.4, 1, 0.66, 0.2, 0.008 + 0.008 * rnd(), 2, 0.5, 1); }
+      for (let k = count(22); k--;) { const a = rnd() * 6.2832, s = 2.5 + 2 * rnd(); emit(SPARK, p.x, p.y, p.z, Math.cos(a) * s, 1.2 + rnd() * 2.2, Math.sin(a) * s, 0.4 + rnd() * 0.5, 1, 0.7, 0.28, 0.006, 1.4, G * 0.7, 1); }
+      ring(R_RUNES, p.x, p.y + 0.05, p.z, 0, cs, sn, 0.8, GOLD, 2.4, 0.12, 0.85 * q, 0.1, 0.04);
+    }
     if (last) {                                             // the last one: gold in everything
       for (let k = count(110); k--;) { const u = ball(), s = 1.2 + 5 * rnd() * rnd(); emit(GRAIN, p.x, p.y, p.z, u[0] * s + d.x * 1.8, u[1] * s * 0.7 + 1.5, u[2] * s + d.z * 1.8, 1.8 + rnd() * 3, 1, 0.58, 0.16, 0.005 + 0.007 * rnd(), 1.8, 0.7, 1); }
       for (let k = count(50); k--;) { const u = ball(), s = 2 + 6 * rnd(); emit(SPARK, p.x, p.y, p.z, u[0] * s + d.x * 2.5, Math.abs(u[1]) * s * 0.6 + 1, u[2] * s + d.z * 2.5, 0.5 + rnd() * 0.9, 1, 0.68, 0.28, 0.006, 1.3, G * 0.7, 1); }
-      ring(R_RUNES, cx, AH + 0.06, cz, 0, cs, sn, 1.5, GOLD, 1.9, 0.4, 1.9, 0.25, 0.05); ring(R_SHOCK, cx, AH, cz, 0, 1, 0, 0.9, GOLD, 1.5, 0.2, 3.2, 0, 0.09);
+      ring(R_RUNES, cx, AH + 0.06, cz, 0, cs, sn, 1.5, GOLD, 1.9, 0.4 * q, 1.9 * q, 0.25, 0.05); ring(R_SHOCK, cx, AH, cz, 0, 1, 0, 0.9, GOLD, 1.5, 0.2, 3.2 * q, 0, 0.09);
     }
   });
 
@@ -449,11 +454,11 @@ export function createFx(ctx) {
       embers(p.x, AH, p.z, 70); ring(R_SHOCK, p.x, AH, p.z, vx, 0, vz, 0.5, FIRE, 4, 0.1, 1.2, 1.5); ctx.glow?.(tmp.set(p.x, AH, p.z), 0xff7a20, 3.4, 4, 0.55);
     });
     on('lid', (e) => {                                      // a black lid goes to pieces, its edges still hot
-      const p = e?.pos, d = e?.dir || { x: 0, z: -1 }; if (!p) return; const D = ctx.stage?.discs?.[e.disc | 0], x = D?.x ?? p.x, z = D?.z ?? p.z, R = (ctx.stage?.R || 0.93) * 0.9;
+      const p = e?.pos, d = e?.dir || { x: 0, z: -1 }; if (!p) return; const D = ctx.stage?.discs?.[e.disc | 0], x = D?.x ?? p.x, z = D?.z ?? p.z, R = (D?.r ?? (ctx.stage?.R || 0.93)) * 0.9;
       for (let i = count(95); i--;) { const a = rnd() * 6.28, q = Math.sqrt(rnd()) * R, lx = Math.cos(a) * q, ly = Math.sin(a) * q, s = 0.5 + rnd() * 2.2; emit(HOTCHIP, x + lx, AH + 0.08 + ly * Math.sin(DISC_TILT), z - ly * Math.cos(DISC_TILT), lx * s + d.x * (0.8 + rnd() * 2.4), 1 + rnd() * 2.6, -ly * s + d.z * (0.8 + rnd() * 2.4), 2.4 + rnd() * 2.4, W_CHIP[0], W_CHIP[1], W_CHIP[2], 0.03 + 0.075 * rnd() * rnd(), 0.3, ctx.tw('gravity') * W_G, 1); }
       for (let i = count(40); i--;) { const u = ball(), s = 1 + rnd() * 4; emit(SPARK, p.x, AH, p.z, u[0] * s + d.x * 1.5, Math.abs(u[1]) * s * 0.7 + 0.8, u[2] * s + d.z * 1.5, 0.4 + rnd() * 0.8, HOT[0], HOT[1], HOT[2], 0.006, 1.2, ctx.tw('gravity') * W_G, 1); }
       for (let i = count(12); i--;) { const u = ball(); puff(ASH, x + u[0] * 0.5, AH, z + u[2] * 0.5, u[0] * 0.9 + d.x, 0.5 + rnd() * 0.5, u[2] * 0.9 + d.z, 1.8 + rnd() * 1.4, 0.34); }
-      embers(x, AH, z, 36); ring(R_SHOCK, p.x, AH, p.z, 0, Math.cos(DISC_TILT), Math.sin(DISC_TILT), 0.45, FIRE, 3, 0.1, 1.7); ctx.glow?.(tmp.set(p.x, AH + 0.2, p.z), 0xff6a1a, 2.2, 3, 0.4);
+      embers(x, AH, z, 36); ring(R_SHOCK, p.x, AH, p.z, 0, Math.cos(DISC_TILT), Math.sin(DISC_TILT), 0.45, FIRE, 3, 0.1, 1.7 * (D?.r ? D.r / ctx.stage.R : 1)); ctx.glow?.(tmp.set(p.x, AH + 0.2, p.z), 0xff6a1a, 2.2, 3, 0.4);
     });
     on('lantern', (e) => {                                  // paper lantern: warm motes climb out of it
       const p = e?.pos; if (!p) return; const y = p.y || AH;
@@ -491,7 +496,7 @@ export function createFx(ctx) {
     }];
   on('cover', (e) => {
     const D = ctx.stage?.discs?.[e?.disc | 0], p = e?.pos; if (!p) return;
-    COVER[e.fx | 0]?.(D?.x ?? p.x, D?.z ?? p.z, ctx.stage?.R || 0.93, p, e.dir || { x: 0, z: -1 });
+    COVER[e.fx | 0]?.(D?.x ?? p.x, D?.z ?? p.z, D?.r ?? (ctx.stage?.R || 0.93), p, e.dir || { x: 0, z: -1 });
   });
 
   on('arrowend', (e) => {
@@ -507,7 +512,7 @@ export function createFx(ctx) {
     for (let k = count(230); k--;) { const c = [GOLD, ROSE, GOLD, TEAL, ROSE][(rnd() * 5) | 0]; emit(PETAL, rs() * 6.6, 4.2 + rnd() * 3.6, YARD.z0 - 0.5 + rnd() * 18, 0.15, -0.5, 0.12, 7.5 + rnd() * 3.5, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, 0.95, 1, rnd() * 6); }
   });
   on('stage', () => {                                       // dust gathers where the new glass will knit
-    const T = ctx.tw('regrow'); (ctx.stage?.discs || []).forEach((d, i) => { for (let k = count(46); k--;) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.95; emit(SPIRAL + OWN, d.x, AH, d.z, 0.5 + rnd() * 1.5, rnd() * 6.28, 0.7 * rs(), T * 0.55, Math.cos(a) * r, Math.sin(a) * r, i, 0.009 + 0.006 * rnd(), 0.8 + rnd(), 0, 0, rnd() * T * 0.45); } });
+    const T = ctx.tw('regrow'); (ctx.stage?.discs || []).forEach((d, i) => { const q = d.r ? d.r / ctx.stage.R : 1; for (let k = count(46); k--;) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.95; emit(SPIRAL + OWN, d.x, AH, d.z, (0.5 + rnd() * 1.5) * q, rnd() * 6.28, 0.7 * rs(), T * 0.55, Math.cos(a) * r, Math.sin(a) * r, i, 0.009 + 0.006 * rnd(), 0.8 + rnd(), 0, 0, rnd() * T * 0.45); } });
   });
 
   function update(dt) {

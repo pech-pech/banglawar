@@ -1,16 +1,20 @@
 // Saved settings, best score and tweak presets (owner U). One localStorage key; every access is guarded.
 import { SAVE_KEY } from './layout.js';
 export const KEY = SAVE_KEY;
-let data = null;
+// In score mode two pages (shell and its iframe) write this key, so storage is read fresh each time.
+let data = {}, blocked = false;   // the in-memory copy counts only while storage is blocked
 function load() {
-  if (data) return data;
+  if (blocked) return data;
+  let raw;
+  try { raw = localStorage.getItem(KEY); } catch (_) { blocked = true; return data; }
   data = {};
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) || 'null');
+    const s = JSON.parse(raw || 'null');
     if (s && typeof s === 'object' && !Array.isArray(s)) data = s;
-  } catch (_) { /* private mode or broken JSON: start empty */ }
+  } catch (_) { /* broken JSON: start empty */ }
   return data;
 }
+export const isBlocked = () => { load(); return blocked; };
 /** get('best', 0); get() with no key returns a shallow copy of everything. */
 export function get(key, def) {
   const d = load();
@@ -20,7 +24,7 @@ export function get(key, def) {
 export function set(key, value) {
   const d = load();
   Object.defineProperty(d, key, { value, enumerable: true, writable: true, configurable: true });
-  try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (_) { /* full or blocked: keep in memory */ }
+  try { localStorage.setItem(KEY, JSON.stringify(d)); blocked = false; } catch (_) { blocked = true; /* full or blocked: keep in memory */ }
   return value;
 }
 /** Preset code: plain JSON of the changed tweaks. Returns null when the text is not such an object. */
@@ -47,5 +51,11 @@ export function setStars(level, n) {
 }
 export const isOpen = (level) => level === 'hall' || !!obj('unlocked').fields;
 export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), fields: true }); }
-export const save = { get, set, parseCode, best, setBest, stars, setStars, isOpen, unlock };
+// best score of the 3-minute run
+export const bestRun = () => Math.max(0, Number(get('bestRun')) || 0);
+export function setBestRun(n) {
+  if (Number(n) > bestRun()) set('bestRun', Number(n));
+  return bestRun();
+}
+export const save = { get, set, parseCode, best, setBest, stars, setStars, isOpen, unlock, bestRun, setBestRun, isBlocked };
 export default save;

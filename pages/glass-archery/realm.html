@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- One world of a score run, in an iframe made by src/shell.js. No update.js, no manifest: the top page has them. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Glass Archery</title>
+<script>
+// v = the shell's build. Without it the offline worker of the build before could answer with its own old files.
+const v = new URLSearchParams(location.search).get('v'), tag = v ? '?v=' + encodeURIComponent(v) : '';
+document.write('<link rel="stylesheet" href="css/ui.css' + tag + '">');
+</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="ui" class="realm"></div>
+<script type="module">
+import('./dist/main.js' + tag);
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
 // PGS shared service worker (pgs-update-1). No fetch logic here: see ../_shared/CONTRACT-pwa-update.md
 const BUILD = '__PGS_BUILD__';
 importScripts('../_shared/sw-core.js?b=' + BUILD);
-pgsServiceWorker({ game: 'glass-archery', build: BUILD, cacheFirst: true, precache: ['./', './index.html', './manifest.webmanifest', './css/ui.css', './dist/main.js', './icon-192.png', './icon-512.png', './icon-maskable-512.png'], legacy: [] });
+pgsServiceWorker({ game: 'glass-archery', build: BUILD, cacheFirst: true, precache: ['./', './index.html', './manifest.webmanifest', './realm.html', './css/ui.css', './css/score.css', './dist/shell.js', './dist/main.js', './icon-192.png', './icon-512.png', './icon-maskable-512.png'], legacy: [] });

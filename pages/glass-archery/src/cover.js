@@ -131,7 +131,7 @@ function stemGeo() {     // 5 tendrils a disc, 7 rings of 3
 
 /* ================================ shaders ================================ */
 const LIB = /* glsl */`
-uniform vec4 uCov[4], uCovHit[4], uCovDir[4]; uniform float uCovR, uCovSway, uCovBig, uCovSeed[4]; uniform vec4 uArrow;
+uniform vec4 uCov[4], uCovHit[4], uCovDir[4]; uniform float uCovR[4], uCovR0, uCovSway, uCovBig, uCovSeed[4]; uniform vec4 uArrow;
 // wind in slow gusts, then the push of an arrow that flies close by. k = how free this part hangs
 vec3 covWind(vec3 p, float k, float ph){
   float g = .55 + .45*sin(uTime*.55 + p.x*.35 + p.z*.22), t = uTime;
@@ -153,27 +153,29 @@ ${depth ? '' : `uniform vec3 uCA[4], uCB[4], uCT[4], uPet[3]; uniform vec4 uCK[4
 varying vec3 vN, vW, vCol, vTip, vSun, vAmb, vGl, vDome; flat varying vec4 vK, vR; varying vec4 vFog; varying float vAo;`}
 void main(){
   int d = int(mod(aT.x + .5, 4.)); float tile = floor(aT.x/4. + .01); vec4 C = uCov[d], H = uCovHit[d];
-  float g = smoothstep(aT.w*.78, aT.w*.78 + .22, C.w), k = uCovR/${f3(DISC_R)};
+  float R = uCovR[d], g = smoothstep(aT.w*.78, aT.w*.78 + .22, C.w), k = R/${f3(DISC_R)}, rel = R/uCovR0;   // rel: this disc against the stage's usual one
   if (g <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
-  vec3 rest = C.xyz + aP.xyz*vec3(k, 1., k);
+  float lift = aP.z*${f3(SLOPE)};   // height above the tilted disc is aP.y + lift: a small glass gets a lower bush
+  vec3 rest = C.xyz + vec3(aP.x*k, (aP.y + lift)*min(1., sqrt(rel)) - lift*rel, aP.z*k);
   Leaf L; L.p = mix(C.xyz + vec3(0., ${STAND ? '-.35' : '-.08'}, 0.), rest, 1. - pow(1. - g, 3.));
   L.axis = vec3(0., 1., 0.); L.turn = 0.; L.scale = 1.; L.burn = 0.; L.gone = 0.; L.glow = vec3(0.); L.petal = 0.;
   float loose = 0.;
-  if (H.w >= 0.) { loose = smoothstep(0., .35, H.w); coverFx(int(uCovDir[d].w + .5), H.w, fract(aR + uCovSeed[d]*vec4(1., 1.7, 2.3, 3.1)), C.xyz, uCovR, H.xyz, uCovDir[d].xyz, L); }
+  if (H.w >= 0.) { loose = smoothstep(0., .35, H.w); coverFx(int(uCovDir[d].w + .5), H.w, fract(aR + uCovSeed[d]*vec4(1., 1.7, 2.3, 3.1)), C.xyz, R, H.xyz, uCovDir[d].xyz, L); }
 ${depth ? '  if (H.w >= 0.) L.scale *= 1. - smoothstep(.18, .42, H.w);   // leaves in flight throw no shadow litter\n' : ''}  L.p += covWind(rest, 1. - loose, aR.x*6.28);
-  float s = aD.w*uCovBig*mix(1., k, .7)*g*(1. + .35*sin(g*3.1416)*(1. - g))*L.scale, v = position.y, c = aN.w;
+  float s = aD.w*uCovBig*mix(1., uCovR0/${f3(DISC_R)}, .7)*pow(rel, rel > 1. ? .75 : .5)*g*(1. + .35*sin(g*3.1416)*(1. - g))*L.scale, v = position.y, c = aN.w;
   if (s < .002) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float fl = sin(uTime*(2.1 + 2.*aR.y) + aR.z*40. + rest.x*2.)*.10*uCovSway*(1. - loose);   // each leaf trembles on its own stalk
   vec3 D = aD.xyz, Nn = aN.xyz, S = cross(D, Nn);
   D = normalize(D + S*fl + Nn*fl*.6); S = normalize(cross(D, Nn)); Nn = cross(S, D);
   if (abs(L.turn) > .0001) { vec3 ax = normalize(L.axis + vec3(0., 1e-5, 0.)); D = covRot(D, ax, L.turn); S = covRot(S, ax, L.turn); Nn = covRot(Nn, ax, L.turn); }
   c += L.burn*1.6 + L.gone*1.2 + .001; float a = c*(v - .5*aT.z), sn = sin(a), cs = cos(a);
-  vec3 p = L.p + S*(position.x*s) + D*(sn/c*s) - Nn*((1. - cs)/c*s), N = Nn*cs + D*sn;
+  float wide = 1. + (sqrt(max(rel, 1.)) - 1.)*(1. - aT.z);   // a big disc: broader leaves, so no holes without giant ones
+  vec3 p = L.p + S*(position.x*s*wide) + D*(sn/c*s) - Nn*((1. - cs)/c*s), N = Nn*cs + D*sn;
   vU = vec2(position.x + .5, v); vTile = tile; vFx = vec4(L.burn, L.gone, L.petal, aR.w);
 ${depth ? '' : /* glsl */`
   int ti = int(tile + .5); vec3 V = normalize(cameraPosition - p);
   // the bush as an egg: how much leaf the sun must cross to get here, and which way is out
-  vec3 ab = vec3(uCovR*1.2, .62, uCovR*1.2), q = (p - C.xyz + vec3(0., .08, 0.))/ab, sd = uSunDir/ab; float dd = dot(sd, sd), qd = dot(q, sd), qq = dot(q, q), disc = qd*qd - dd*(qq - 1.);
+  vec3 ab = vec3(R*1.2, .62, R*1.2), q = (p - C.xyz + vec3(0., .08, 0.))/ab, sd = uSunDir/ab; float dd = dot(sd, sd), qd = dot(q, sd), qq = dot(q, q), disc = qd*qd - dd*(qq - 1.);
   float deep = disc > 0. ? max(0., (-qd + sqrt(disc))/dd) : 0., open = mix(exp(-deep*1.55), 1., loose);
   vDome = normalize(mix(normalize(q/ab*vec3(1., .8, 1.) + vec3(0., .12, 0.)), N, loose));
   vN = N; vW = p; vAo = mix(aP.w*mix(.40, 1., smoothstep(-.75, .55, q.y)), 1., loose);
@@ -229,10 +231,10 @@ void main(){
 }`;
 const STEM_VS = /* glsl */`attribute vec3 aN; attribute vec4 aS; ${LIB}
 varying vec3 vN, vW, vSun; varying float vHot, vS;
-void main(){ int d = int(aS.z + .5); vec4 C = uCov[d]; float t = uCovHit[d].w, k = uCovR/${f3(DISC_R)}, s = aS.x, fx = uCovDir[d].w;
+void main(){ int d = int(aS.z + .5); vec4 C = uCov[d]; float t = uCovHit[d].w, k = uCovR[d]/${f3(DISC_R)}, s = aS.x, fx = uCovDir[d].w;
   float len = smoothstep(0., .6, C.w)*1.1, die = t >= 0. ? 1.15 - t*1.35 : 2.; vHot = t >= 0. && fx > 2.5 && fx < 3.5 ? smoothstep(.28, .0, abs(die - s - .1)) : 0.; vS = s;
   float r = aS.y*smoothstep(0., .12, min(len, die) - s);
-  vec3 c = C.xyz + position*vec3(k, 1., k); ${STAND ? 'c.y = max(c.y, .01);' : ''} c += covWind(c, s*s*.8, aS.w*6.28)*step(t, 0.);
+  vec3 c = C.xyz + position*vec3(k, 1., k); ${STAND ? `c.y += position.z*${f3(SLOPE)}*s*(1. - uCovR[d]/uCovR0); c.y = max(c.y, .01);` : ''} c += covWind(c, s*s*.8, aS.w*6.28)*step(t, 0.);
   vN = aN; vW = c + aN*r; vSun = uSunCol*sunAt(vW)*mix(.35, .8, abs(s - .5)); gl_Position = r < .0004 ? vec4(2., 2., 2., 1.) : projectionMatrix*viewMatrix*vec4(vW, 1.); }`;
 const STEM_FS = /* glsl */`uniform vec3 uStem, uEmber; varying vec3 vN, vW, vSun; varying float vHot, vS;
 void main(){ vec3 N = normalize(vN), V = normalize(cameraPosition - vW); float fr = pow(1. - max(dot(N, V), 0.), 2.5);
@@ -241,14 +243,14 @@ void main(){ vec3 N = normalize(vN), V = normalize(cameraPosition - vW); float f
 // Worlds whose ground works out its light by formula read no shadow map: there the bush lays one soft spot down itself, in the glint's draw.
 const SPOT = { fields: [0.12, 0.42], lake: [0.02, 0.50], desert: [0.02, 0.50], autumn: [0.03, 0.40] }[LEVEL];
 // The glint shows where a ring is: its place on the disc is true, so a patient eye learns where the middle lies.
-const GL_VS = /* glsl */`uniform vec4 uCov[4], uCovHit[4]; uniform float uCovR, uGk[4], uClock; uniform vec3 uRing[5]; attribute float aI; varying vec2 vU; varying vec3 vC; varying float vSh; uniform vec3 uSunDir;
+const GL_VS = /* glsl */`uniform vec4 uCov[4], uCovHit[4]; uniform float uCovR[4], uGk[4], uClock; uniform vec3 uRing[5]; attribute float aI; varying vec2 vU; varying vec3 vC; varying float vSh; uniform vec3 uSunDir;
 float gH(float n){ return fract(sin(n*127.1 + 3.7)*43758.55); }
 void main(){ int d = int(mod(aI, 4.) + .5); vU = position.xy; vSh = 0.;${SPOT ? `
   if (aI > 7.5) { vec4 C = uCov[d]; float h = uCovHit[d].w; vSh = ${f3(SPOT[1])}*smoothstep(.3, .9, C.w)*(h < 0. ? 1. : 1. - smoothstep(.05, .6, h)); vC = vec3(0.); vec2 s = uSunDir.xz/uSunDir.y, f = normalize(uSunDir.xz);
-    vec2 q = C.xz - s*(C.y + .1) + (vec2(f.y, -f.x)*vU.x*1.45 + f*vU.y*(1.35 + .28*length(s)))*uCovR; gl_Position = vSh < .003 ? vec4(2., 2., 2., 1.) : projectionMatrix*viewMatrix*vec4(q.x, ${f3(SPOT[0])}, q.y, 1.); return; }` : ''}
+    vec2 q = C.xz - s*(C.y + .1) + (vec2(f.y, -f.x)*vU.x*1.45 + f*vU.y*(1.35 + .28*length(s)))*uCovR[d]; gl_Position = vSh < .003 ? vec4(2., 2., 2., 1.) : projectionMatrix*viewMatrix*vec4(q.x, ${f3(SPOT[0])}, q.y, 1.); return; }` : ''}
   float lane = floor(aI/4. + .01), t = uClock/2.4 + float(d)*.37 + lane*.5, sl = floor(t), f = fract(t), id = sl*7.13 + aI*31.7 + 5.;
   float r = sqrt(gH(id))*.92, a = gH(id + 1.3)*6.2832, on = smoothstep(.0, .10, f)*smoothstep(.42, .14, f), amt = on*uGk[d];
-  vec3 p = uCov[d].xyz + vec3(cos(a)*r*uCovR, .06, sin(a)*r*uCovR); p.y -= sin(a)*r*uCovR*${f3(SLOPE)}; vec3 to = cameraPosition - p; float l = length(to); p += to/l*min(.75, l*.4);   // in front of the leaves, on the same line of sight
+  float R = uCovR[d]; vec3 p = uCov[d].xyz + vec3(cos(a)*r*R, .06, sin(a)*r*R); p.y -= sin(a)*r*R*${f3(SLOPE)}; vec3 to = cameraPosition - p; float l = length(to); p += to/l*min(.75, l*.4);   // in front of the leaves, on the same line of sight
   vec3 X = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), Y = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); float w = max(.17, l*.0115)*(.7 + .5*on);
   vC = uRing[int(min((1. - r)*5., 4.))]*amt; gl_Position = amt < .003 ? vec4(2., 2., 2., 1.) : projectionMatrix*viewMatrix*vec4(p + (X*vU.x + Y*vU.y)*w, 1.); }`;
 const GL_FS = /* glsl */`varying vec2 vU; varying vec3 vC; varying float vSh;
@@ -261,7 +263,7 @@ export function createCover(ctx) {
   const { tex, fill, res } = leafLayers(512), v4 = (y) => Array.from({ length: ND }, () => new THREE.Vector4(0, y, 0, 0));
   const uCov = { value: v4(AH) }, uCovHit = { value: v4(-1) }, uCovDir = { value: v4(0) }, seeds = { value: [0, 0, 0, 0] }, gk = { value: [0, 0, 0, 0] }, clock = { value: 0 };
   for (const h of uCovHit.value) h.w = -1;
-  const own = { uCov, uCovHit, uCovDir, uCovSeed: seeds, uCovR: { value: DISC_R }, uCovSway: { value: 1 }, uCovBig: { value: 1 }, uArrow: U.uArrow, uTime: U.uTime };
+  const own = { uCov, uCovHit, uCovDir, uCovSeed: seeds, uCovR: { value: Array(ND).fill(DISC_R) }, uCovR0: { value: DISC_R }, uCovSway: { value: 1 }, uCovBig: { value: 1 }, uArrow: U.uArrow, uTime: U.uTime };
   const K = [0, 1, 2].map((t) => LOOK.leaves.find((l) => l.tile === t) || LOOK.leaves[0]), F = LOOK.flower;
   const cut = { uLeaf: { value: tex }, uRes: { value: res }, uSoft: { value: 0 } };
   const uni = { ...A.atmosUniforms(ctx), ...own, ...cut, uAsh: { value: lin(LOOK.ash) }, uEmber: { value: lin(LOOK.ember) }, uDust: { value: lin(LOOK.dust) }, uEdge: { value: LOOK.glowEdge || 0 },
@@ -292,12 +294,12 @@ export function createCover(ctx) {
   let fast = 1, dur = 2.2;
   const has = (i) => !!(ctx.stage?.discs?.[i]?.cover && (ctx.stage.cover ?? 1) > 0.01);
   const follow = (i) => { const q = ctx.stage?.discs?.[i]; if (!q) return; const c = uCov.value[i]; ctx.api.glass?.discPos?.(i, P); const y = Math.abs(P.y - AH) < 0.3 ? P.y : AH; c.x = q.x; c.y = y; c.z = q.z; };
-  function begin(i) { const s = S[i]; uCovHit.value[i].w = -1; uCov.value[i].w = 0; s.t = 0; s.amt = 0; s.phase = has(i) ? 'grow' : 'none'; if (has(i)) follow(i); }
+  function begin(i) { const s = S[i]; own.uCovR.value[i] = ctx.stage?.discs?.[i]?.r ?? (ctx.stage?.R || DISC_R); uCovHit.value[i].w = -1; uCov.value[i].w = 0; s.t = 0; s.amt = 0; s.phase = has(i) ? 'grow' : 'none'; if (has(i)) follow(i); }
   function density() {
     const c = clamp(ctx.stage?.cover ?? 0, 0, 1.2), n = Math.ceil(NL * clamp(c < 0.5 ? 1.04 * c : 0.52 + 0.625 * (c - 0.5) + 2.4 * Math.max(0, c - 0.82), 0, 1));
     leaves.geometry.instanceCount = n * ND; own.uCovBig.value = 1 + Math.min(0.26, 3.2 * Math.max(0, c - 0.84));
   }
-  bus.on('stage', () => { dur = clamp(ctx.tw('regrow') ?? 2.2, 0.3, 6); fast = 1; own.uCovR.value = ctx.stage?.R || DISC_R;
+  bus.on('stage', () => { dur = clamp(ctx.tw('regrow') ?? 2.2, 0.3, 6); fast = 1; own.uCovR0.value = ctx.stage?.R || DISC_R;
     S.forEach((s, i) => { if (s.phase === 'stand' || s.phase === 'grow') { s.phase = 'leave'; s.from = uCov.value[i].w; s.t = 0; } else begin(i); }); if (!S.some((s) => s.phase === 'leave')) density(); });
   bus.on('ready', () => { fast = 5; });
   bus.on('cover', (e) => { const i = e.disc, s = S[i]; if (!s || s.phase === 'none' || s.phase === 'break') return;

@@ -56,7 +56,7 @@ function serve(root) {
     const f = path.join(root, p);
     fs.readFile(f.startsWith(root) ? f : '', (e, body) => {
       if (e) { if (!p.endsWith('favicon.ico')) missing.push(p); r.writeHead(404); return r.end(); }
-      if (SRC && p.endsWith('glass-archery/index.html')) body = Buffer.from(String(body).replace(/dist\/main\.js/g, 'src/main.js').replace(/<script src="\.\.\/_shared\/update\.js"[^>]*><\/script>/, '')
+      if (SRC && /glass-archery\/(index|realm)\.html$/.test(p)) body = Buffer.from(String(body).replace(/dist\/(main|shell)\.js/g, 'src/$1.js').replace(/<script src="\.\.\/_shared\/update\.js"[^>]*><\/script>/, '')
         .replace('<head>', '<head><script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>'));
       r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
       r.end(body);
@@ -95,8 +95,9 @@ async function hook() {
     }
   });
 }
+// classic=1: these checks are about the classic game (the score attack is the default since slice 5)
 async function load(query = 'tier=0&seed=' + SEED, ms = 60000) {
-  await page.goto(base + '?' + query, { timeout: ms });
+  await page.goto(base + '?classic=1&' + query, { timeout: ms });
   await page.waitForFunction(() => window.__test && window.__test.booted, null, { timeout: ms, polling: 100 });
   await hook();
 }
