@@ -76,6 +76,7 @@
 #score .digits i.dot{width:.28em}
 #score .urgent .timer{transform:translateY(58px) scale(1.8)}
 #score .urgent .digits{border-radius:50%;background:radial-gradient(closest-side,rgba(14,4,20,.82),rgba(14,4,20,.55) 62%,transparent);padding:0 8px;color:#ff4b3e;text-shadow:0 0 2px #2a0004,0 0 2px #2a0004,0 2px 0 #4a0408,0 0 14px rgba(255,40,30,.75)}
+#score .urgent .digits{opacity:.75}   /* a far target may sit behind the big timer: it stays visible */
 #score .urgent.beat .digits{animation:sc-beat .8s ease-out}
 @keyframes sc-beat{0%{transform:scale(1)}12%{transform:scale(1.2);color:#fff1e8}45%{transform:scale(1)}}
 #score .clock.shake .timer .digits{animation:sc-shake .45s ease-in-out}

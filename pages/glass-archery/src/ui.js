@@ -652,6 +652,7 @@ export function createUI(ctx) {
   const startArrows = () => play()?.arrows ?? cfg.get('arrows') + h.cover.filter(Boolean).length * (cfg.get('plantArrows') || 0);
   bus?.on('stage', () => { sayDue = true; burn(false); fromStage(); h.score = 0; h.mult = 1; h.arrows = startArrows(); follow(null, 1); paintHud(); });
   bus?.on('release', () => { shot = true; sayOff(); h.arrows = Math.max(0, h.arrows - 1); drag(null); paintHud(); });
+  for (const n of ['lastsec', 'timeup']) bus?.on(n, sayOff);   // score mode: the world hint leaves the big timer and the end card alone
   bus?.on('break', (e) => { if (h.discs[e.disc] !== undefined) h.discs[e.disc] = false; h.score += e.pts || 0; paintHud(); buzz(e.last ? [30, 40, 70] : 18); });
   bus?.on('cover', (e) => { h.cover[e?.disc] = false; paintHud(); buzz(12); });
   bus?.on('bounce', () => buzz(7));
