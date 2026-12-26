@@ -1,6 +1,6 @@
 // Skyward sky: dome, day cycle, sun and moon, the two lights, and every shared colour in ctx.U. Owner: S.
 // ctx.day 0 late golden day, 0.35 sunset, 0.6 dusk, 1 deep night. All colours are LINEAR.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { mulberry32, clamp, lerp, smooth } from './layout.js';
 import { ATMOS_GLSL, atmosUniforms, atmosInternal } from './atmos.js';
 

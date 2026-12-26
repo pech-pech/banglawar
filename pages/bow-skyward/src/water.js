@@ -1,6 +1,6 @@
 // WATER (owner: W). Lake, river, great waterfall, side falls, spray, mist, rainbow.
 // 5 draw calls: surface, falls, drops, mist, bow. Tier 2 adds a dino-only mirror pass, tier 3 a full mirror pass.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
 import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, RIVER, FALLS, ISLETS, rimZ, CLOUD_Y } from './layout.js';
 

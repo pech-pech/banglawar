@@ -1,5 +1,6 @@
 // Boot and test hooks (owner: E engine).
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
+import * as bake from './bake.js';
 import { createEngine, fatal, STATES } from './engine.js';
 
 // [api name, file, create function, load bar label]. Order = build order.
@@ -40,6 +41,7 @@ function refreshMs(count = 14) {
 }
 
 async function boot() {
+  bake.start(); // finds the saved world or sends the workers, while the rest downloads
   let canvas = document.getElementById('gl');
   if (!canvas) { canvas = document.createElement('canvas'); canvas.id = 'gl'; canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;touch-action:none'; document.body.prepend(canvas); }
   try { E = createEngine(THREE, canvas, query); } catch (e) {
@@ -86,6 +88,7 @@ async function boot() {
   progress(1, 'Ready');
   if (query.has('play')) toPlay(); // dev help: ?play skips the menu
   if (!document.hidden) E.start();
+  ctx.stats.load = { ms: Math.round(performance.now()), ...bake.stats, parts: timing };
   readyOk(true);
 }
 

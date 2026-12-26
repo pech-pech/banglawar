@@ -10,7 +10,7 @@
 //   ATMOS_GLSL declares only names starting with "at"/"atmos". It does NOT declare uTime, uSunDir and so on:
 //   declare the ones you use yourself (`uniform vec3 uSunDir;`). atmosUniforms() already carries all of ctx.U.
 //   Do not pass atmosUniforms() through UniformsUtils.merge/clone: that would cut the live link.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { CLOUD_Y } from './layout.js';
 
 const V3 = THREE.Vector3, C = THREE.Color;

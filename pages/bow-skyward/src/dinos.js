@@ -3,9 +3,9 @@
 // Behaviour is a small state machine per animal; `force(name, seconds)` on each one starts any state by hand (tests).
 // A shot dinosaur becomes a ghost: `gh.on` switches its step to a floating pose (legs dangle by plain rotation, no IK, no steps).
 // Model space: facing +Z, up +Y, left = +X. Rotation signs: +x nose down, +y turn left, +z left side up.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, LONGNECK_HOME, FLYER_PATH, ISLETS, TARGET_SPOTS } from './layout.js';
-import { makeCreature } from './sculpt.js';
+import { makeCreature, prepareCreatures } from './sculpt.js';
 import { LONGNECK, FLYER, RUNNER } from './dinoshapes.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -202,7 +202,8 @@ function dangle(rig, legs, t, dt, up, lo, ft, amp) {
 const makeGhost = () => ({ on: false, back: false, k: 0, t: 0, x: 0, z: 0, y: 0, lift: sp(), sq: sp(), lean: sp(), ph: 0, dir: 1, flip: -1, nextFlip: 9, nextCall: 9, cry: 0, gig: 0 });
 const HIT = 0.7; // seconds of the hit reaction, skin fades to ghost meanwhile
 
-export function createDinos(ctx) {
+export async function createDinos(ctx) {
+  await prepareCreatures([LONGNECK, RUNNER, FLYER]);
   const streams = [], stream = (f) => { let r; const go = () => { r = mulberry32(f(ctx.seed | 0)); }; go(); streams.push(go); return () => r(); }; // every random stream can start over: see reseed
   const tw = (k, d) => { const v = ctx.tw ? ctx.tw(k) : undefined; return v === undefined ? d : v; };
   const group = new THREE.Group(); group.name = 'dinos'; ctx.scene.add(group);

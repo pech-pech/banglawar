@@ -1,6 +1,6 @@
 // Skyward weapons (owner W): 9 throwing weapons with 3 looks each, a crossbow, small pictures. Look only: nothing here changes flight.
 // Models: head +Y, flat face +Z, metres, grip point at the origin. One mesh, vertex colours, shared archer material.
-import * as T from 'three';
+import * as T from '../vendor/three.module.js';
 import { craftMaterial } from './archer.js';
 const mt=(c,m=0,r=.7,x={})=>new T.MeshStandardMaterial({color:c,metalness:m,roughness:r,side:T.DoubleSide,...x});
 const M={ash:()=>mt('#b98a55',0,.75),dark:()=>mt('#5a3820',0,.8),wood:()=>mt('#94602f',0,.72),pale:()=>mt('#d8b27a',0,.7),steel:()=>mt('#c9d2dc',1,.24),iron:()=>mt('#6b727c',1,.45),black:()=>mt('#3b404e',.72,.3),bronze:()=>mt('#c98a45',1,.3),brass:()=>mt('#e8b94e',1,.22),sea:()=>mt('#4f9d8c',.85,.38),silver:()=>mt('#eef3f8',1,.12),stone:()=>mt('#a9a59b',0,.92,{flatShading:true}),leather:()=>mt('#7a3b22',0,.85),red:()=>mt('#b3262a',0,.7),blue:()=>mt('#2c5f9e',.1,.6),teal:()=>mt('#1f8f8a',0,.6),bone:()=>mt('#eee3c8',0,.6),glass:()=>mt('#453a68',.6,.1),cord:()=>mt('#e2d4b4',0,.9),orange:()=>mt('#e2762a',0,.55)};

@@ -3,7 +3,7 @@
 // horizon. It is marched into a small target right before the main scene renders, then laid into the scene by a
 // full-screen quad that writes true depth, so isles, rocks and dinosaurs cut into it correctly.
 // Tiers only change target size and step count, so the cheap version looks the same, just softer.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { CLOUD_Y, ISLANDS, mulberry32, smooth } from './layout.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
 import { skyNoise, skyState } from './sky.js';

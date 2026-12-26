@@ -1,5 +1,5 @@
 // Skyward: still ring targets that shatter into light and rebuild, beacons, aim arc dots. Owner: maker A.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
 import { ISLANDS, ISLETS, TARGET_SPOTS, groundY, clamp, lerp, smooth, mulberry32, noise2, TAU } from './layout.js';
 import { Geo, loft, sweep, ball, runeStrip, craftMaterial, lin, mixc } from './archer.js';
