@@ -381,7 +381,7 @@ export function createPlay(ctx) {
     p.hist.push({ t, x, y, draw: p.draw, yaw: want.yaw, pitch: want.pitch, power: want.power }); if (p.hist.length > 40) p.hist.shift();
   }
   function down(e) {
-    if (ptr || (e.button != null && e.button > 0) || state === 'menu' || state == null) return;
+    if (ptr || (e.button != null && e.button > 0) || state === 'menu' || state == null || api().armory?.picking) return;
     e.preventDefault?.();
     try { el.setPointerCapture?.(e.pointerId); } catch { /* synthetic pointer */ }
     ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, t0: evT(e) }; rebase(ptr);

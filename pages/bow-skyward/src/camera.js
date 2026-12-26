@@ -52,6 +52,31 @@ export function aimPose(station, yaw, pitch, power, aspect, out = { pos: {} }) {
   return out;
 }
 
+// ---------- weapon picker view: front three-quarter shot of the archer in the part of the screen the drawer leaves free.
+// W,H are CSS px. Drawer: bottom PICK_DRAWER_H px, or a right side panel PICK_PANEL_W px wide when W > H * 1.15.
+export const PICK_DRAWER_H = 280, PICK_PANEL_W = 380, PICK_FOV = 52;
+export function pickPose(station, yaw, W, H, out = { pos: {} }) {
+  const st = ISLANDS[station].station, t = Math.tan(PICK_FOV * D2R / 2), aspect = W / H;
+  const land = W > H * 1.15;
+  const freeW = land ? Math.max(0.35, (W - PICK_PANEL_W) / W) : 1;                 // share of the width left of the panel
+  const top = land ? 0.05 : 0.025, bot = land ? 0.95 : clamp((H - PICK_DRAWER_H) / H + 0.02, 0.4, 0.75);
+  const y0 = land ? 0.1 : 0.45, y1 = 2.38, eye = 1.5, HALF = 0.8;                  // box to show: legs up to the tip of an upright spear
+  const ang = y => Math.atan((1 - 2 * y) * t), span = ang(top) - ang(bot);
+  let lo = 1.2, hi = 14;                                                          // distance at which the box just fills the free height
+  for (let i = 0; i < 30; i++) { const d = (lo + hi) / 2; if (Math.atan((y1 - eye) / d) + Math.atan((eye - y0) / d) > span) lo = d; else hi = d; }
+  const d = Math.max(hi, HALF / (t * aspect * freeW));                            // and never narrower than archer + weapon
+  const pitch = (Math.atan((y1 - eye) / d) - Math.atan((eye - y0) / d)) / 2 - (ang(top) + ang(bot)) / 2;
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = -fz, rz = fx;
+  const l = Math.hypot(2.75, 1.37), dx = (fx * 2.75 - rx * 1.37) / l, dz = (fz * 2.75 - rz * 1.37) / l;   // centre -> camera
+  const side = (1 - freeW) * t * aspect * d;                                       // slide right so the archer sits left of the panel
+  out.pos.x = st.x + rx * 0.32 + dx * d + dz * side;
+  out.pos.z = st.z + rz * 0.32 + dz * d - dx * side;
+  out.pos.y = st.y + eye;
+  out.yaw = Math.atan2(dx, dz); out.pitch = pitch; out.fov = PICK_FOV; out.roll = 0;
+  return out;
+}
+export const PICK_TIME = 0.5;
+
 // ---------- ride path: centripetal-ish Catmull-Rom with an arc length table, plus a directed camera.
 // The lens hangs on the arrow and looks where the show is, not where the arrow points: it follows, slides alongside, and at the
 // end lets the arrow chase it home, so it lands already facing the aim view and no bend ever whips the picture round.
@@ -140,6 +165,7 @@ export function createCamera(ctx) {
   const D = { pos: { x: 0, y: 0, z: 0 }, look: { x: 0, y: 0, z: 0 }, useLook: false, yaw: 0, pitch: 0, roll: 0, fov: 55 };
   const A = { pos: {} }, v1 = {}, v2 = {}, v3 = {}, v3a = {};
   let trauma = 0, swing = 0, bank = 0, cPitch = 0, side = 1, shPhase = 0;
+  let move = null;                                                                 // timed orbit between aim and pick
 
   const aspect = () => (cam.aspect > 0.05 ? cam.aspect : 1);
   const play = () => ctx.api?.play;
@@ -211,6 +237,11 @@ export function createCamera(ctx) {
       }
       if (ctx.reduced) { MODES.aim(); D.fov -= 6; }
     },
+    pick() {
+      const asp = aspect(), H = globalThis.innerHeight || 638, W = globalThis.innerHeight ? globalThis.innerWidth : asp * H;
+      pickPose(ctx.station || 0, aimNow().yaw, W, H, A);
+      Object.assign(D.pos, A.pos); D.useLook = false; D.yaw = A.yaw; D.pitch = A.pitch; D.roll = 0; D.fov = A.fov;
+    },
     ride(rdt) {
       const r = play()?.ride; if (!r?.path) return MODES.aim();
       const F = framing(aspect()), s = r.s, u = r.u;
@@ -233,7 +264,7 @@ export function createCamera(ctx) {
     },
   };
   // return from impact is a pull-back, long trips ease slower
-  const OMEGA = { menu: 2.2, aim: 6.5, flight: 8.5, impact: 6, ride: 3.2 };
+  const OMEGA = { menu: 2.2, aim: 6.5, flight: 8.5, impact: 6, ride: 3.2, pick: 6.5 };
 
   // Soft bodies the lens must not enter: tree crowns (flora.trees {x,y,z,s,kind}) and dinosaurs. The push is low-passed,
   // so racing past a crown is a nudge, never a pop, while a resting camera always ends up outside.
@@ -259,6 +290,28 @@ export function createCamera(ctx) {
     for (const c of ['x', 'y', 'z']) { push[c] += (o[c] - push[c]) * k; p[c] += push[c]; }
   }
 
+  // Orbit round the archer (never a straight line through them): angle, radius and height about the station are blended,
+  // and the yaw is blended relative to "facing the archer", so they stay in the picture all the way.
+  function orbit(rdt) {
+    move.t += rdt;
+    const k = smooth(0, 1, move.t / PICK_TIME), st = ISLANDS[ctx.station || 0].station, yaw = aimNow().yaw;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const cyl = q => {
+      const x = q.x - st.x, z = q.z - st.z, a = Math.atan2(z * fx - x * fz, x * fx + z * fz);
+      return { a: a < 0 ? a + Math.PI * 2 : a, r: Math.hypot(x, z), rel: wrap(q.yaw - Math.atan2(x, z)) };
+    };
+    const a = cyl(move.from), b = cyl({ x: D.pos.x, z: D.pos.z, yaw: D.yaw });
+    const th = lerp(a.a, b.a, k), r = lerp(a.r, b.r, k), c = Math.cos(th) * r, s = Math.sin(th) * r;
+    const x = st.x + fx * c - fz * s, z = st.z + fz * c + fx * s;
+    cur.yaw = wrap(Math.atan2(x - st.x, z - st.z) + lerp(a.rel, b.rel, k));
+    cur.x = x; cur.z = z; cur.y = clearY(x, lerp(move.from.y, D.pos.y, k), z);
+    cur.pitch = lerp(move.from.pitch, D.pitch, k); cur.roll = lerp(move.from.roll, D.roll, k); cur.fov = lerp(move.from.fov, D.fov, k);
+    for (const c2 in vel) vel[c2] = 0;
+    for (const c2 of KEYS) off[c2] = offV[c2] = 0;
+    push.x = push.y = push.z = 0; fresh = false; first = false;
+    if (move.t >= PICK_TIME) move = null;
+  }
+
   function update(dt) {
     const rt = ctx.rt;
     let rdt = lastRt != null && Number.isFinite(rt) ? rt - lastRt : NaN;
@@ -267,6 +320,10 @@ export function createCamera(ctx) {
     rdt = clamp(rdt, 1e-4, 0.05); t += rdt;
 
     (MODES[mode] || MODES.aim)(rdt);
+    if (move) orbit(rdt); else rig(rdt);
+    present(rt, rdt);
+  }
+  function rig(rdt) {
     const p = v3, dec = Math.exp(-w * rdt);
     const cut = fresh && (first || data.cut);
     if (fresh) {                                                               // capture old pose as a decaying offset
@@ -277,7 +334,7 @@ export function createCamera(ctx) {
       }
     } else for (const c of ['x', 'y', 'z']) decay(c, rdt, dec);
     for (const c of ['x', 'y', 'z']) p[c] = D.pos[c] + off[c];
-    if (mode !== 'aim' && mode !== 'menu') avoid(p, rdt, cut);
+    if (mode !== 'aim' && mode !== 'menu' && mode !== 'pick') avoid(p, rdt, cut);
     else for (const c of ['x', 'y', 'z']) { push[c] *= cut ? 0 : Math.exp(-rdt * 7); p[c] += push[c]; }
     p.y = clearY(p.x, p.y, p.z);
 
@@ -295,7 +352,8 @@ export function createCamera(ctx) {
     cur.x = p.x; cur.y = p.y; cur.z = p.z; cur.yaw = wrap(yaw); cur.pitch = pitch; cur.roll = D.roll + off.roll;
     cur.fov = cut ? D.fov : lerp(cur.fov, D.fov, 1 - Math.exp(-rdt * (mode === 'aim' ? 14 : 5)));
     first = false;
-
+  }
+  function present(rt, rdt) {
     // handheld life + impact shake: rotation only, so the near plane never moves into anything
     let sy = 0, sp = 0, sr = 0;
     if (!ctx.reduced) {
@@ -327,10 +385,16 @@ export function createCamera(ctx) {
   return {
     get mode() { return mode; },
     pose: cur,
-    // modes: menu | aim | flight {baseVel} | impact {pos, normal, r, kind} | ride. data.cut = hard cut
+    // modes: menu | aim | pick | flight {baseVel} | impact {pos, normal, r, kind} | ride. data.cut = hard cut
     set(m, d = {}) {
       if (!MODES[m]) m = 'aim';
       const from = mode; mode = m; data = d; fresh = true; t = 0; w = d.omega || OMEGA[m];
+      move = null;
+      if ((m === 'pick' && from === 'aim') || (m === 'aim' && from === 'pick')) {
+        const st = ISLANDS[ctx.station || 0].station;
+        if (ctx.reduced) data = { ...d, cut: true };                             // reduced motion: straight cut
+        else if (!d.cut && !first && Math.hypot(cur.x - st.x, cur.z - st.z) < 15) move = { t: 0, from: { ...cur } };
+      }
       if (m === 'aim' && from === 'menu') w = 2.8;                            // slow swoop down to the archer
       if (m === 'aim' && from === 'ride') w = 9;
       if (m === 'flight') {

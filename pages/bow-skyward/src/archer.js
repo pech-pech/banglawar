@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { atmos } from './atmos.js';
 import { ISLANDS, groundY, clamp, lerp, smooth, mulberry32, TAU } from './layout.js';
+import { weaponGeometry, weaponMaterial, makeWeapon, makeCrossbow } from './weapons.js'; // used only inside createArcher (the two files import each other)
 
 /* ------------------------------------------------------------------ geometry kit */
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -194,8 +195,10 @@ bone('hips', 0, HIPY, 0); bone('chest', 0, 1.12, 0); bone('head', 0, 1.50, 0);
 for (const [n, s] of [['L', -1], ['R', 1]]) { bone('ua' + n, s * SHX, SHY, 0); bone('fa' + n, s * SHX, SHY - UA, 0); bone('ha' + n, s * SHX, SHY - UA - FA, 0); bone('th' + n, s * 0.09, HIPY - 0.03, 0); bone('sh' + n, s * 0.09, HIPY - 0.03 - TH, 0); bone('ft' + n, s * 0.09, HIPY - 0.03 - TH - SH + 0.03, 0); }
 bone('bow', 0, 0, 0);
 for (const sg of ['U', 'D']) for (let k = 1; k <= KJ; k++) { const i = Math.round((0.1 + 0.8 * (k - 1) / (KJ - 1)) * N_S); bone(sg + k, 0, REST[i * 2 + 1] * (sg === 'U' ? 1 : -1), REST[i * 2]); }
+bone('gL', -SHX, SHY - UA - FA, 0); bone('gR', SHX, SHY - UA - FA, 0); bone('qv', 0, HIPY, 0); // free left hand, right fist, quiver: gL and gR show only with a thrown weapon
 const jointS = k => 0.1 + 0.8 * (k - 1) / (KJ - 1);
 
+const GRIP = V(0, -0.072, -0.050); // middle of the fist, in hand space
 function buildBody() {
   const g = new Geo(), B = RB, gold = C.gold;
   const spine = y => { const t = smooth(0.98, 1.2, y); return [B.hips, 1 - t, B.chest, t]; };
@@ -266,7 +269,7 @@ function buildBody() {
     loft(g, [[-0.075, 0, 0.035, 0.0, 0.0], [-0.07, 0, 0.04, 0.03, 0.034], [-0.03, 0, 0.05, 0.044, 0.05], [0.04, 0, 0.044, 0.043, 0.044], [0.12, 0, 0.030, 0.049, 0.030], [0.175, 0, 0.028, 0.034, 0.024], [0.2, 0, 0.03, 0.0, 0.0]], { seg: 12, sub: 2, mx, col: (y, a) => (Math.sin(a) < -0.55 ? C.leatherD : mixc(C.leather, C.leatherD, 0.35)), mat: M.leather, w: [ft, 1] });
   }
   // hip quiver, right side, tilted back, with spare arrows
-  { const mx = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.42, 0, -0.16)).setPosition(0.215, 0.70, -0.015), w = [B.hips, 1];
+  { const mx = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0.42, 0, -0.16)).setPosition(0.215, 0.70, -0.015), w = [B.qv, 1];
     loft(g, [[0, 0, 0, 0.0, 0.0], [0.005, 0, 0, 0.032, 0.026], [0.03, 0, 0, 0.044, 0.034], [0.2, 0, 0, 0.050, 0.038], [0.40, 0, 0, 0.057, 0.043], [0.425, 0, 0, 0.064, 0.050], [0.44, 0, 0, 0.060, 0.046], [0.40, 0, 0, 0.045, 0.03]], { seg: 16, sub: 2, mx, w, col: (y, a, u) => (u > 0.93 ? C.dark : u > 0.62 || u < 0.25 || Math.abs(y - 0.16) < 0.008 ? gold : mixc(C.leather, C.leatherD, 0.2 + 0.3 * Math.sin(a * 2 + y * 30))), mat: (y, a, u) => (u > 0.62 && u < 0.93 || u < 0.25 ? M.gold : M.leather) });
     const r = mulberry32(5), e = new THREE.Euler();
     for (let k = 0; k < 6; k++) { const a = k * 2.4, q = Math.sqrt(k / 6) * 0.034, L = 0.56 + r() * 0.07; const ax = V(Math.cos(a) * q, 0.3, Math.sin(a) * q * 0.7), top = V(Math.cos(a) * q * 1.7, L, Math.sin(a) * q * 1.3);
@@ -299,6 +302,15 @@ function buildBody() {
   for (let f = 0; f < 4; f++) { const y = hy + 0.032 - f * 0.0215, p = []; for (let i = 0; i <= 7; i++) { const a = lerp(1.9, 6.1, i / 7); p.push(V(0.008 - Math.cos(a - Math.PI / 2) * 0.031 * -1, y - 0.004 * i / 7, Math.sin(a - Math.PI / 2) * -0.036 * -1)); } sweep(g, p, u => [0.0115 - 0.0025 * u, 0.0115 - 0.0025 * u], { seg: 7, side: V(0, 1, 0), col: C.leatherD, mat: M.leather, w: bw }); }
   sweep(g, [V(-0.02, hy + 0.03, 0.03), V(-0.032, hy + 0.045, 0.004), V(-0.024, hy + 0.05, -0.024)], u => [0.0115, 0.011], { seg: 7, col: C.leatherD, mat: M.leather, w: bw });
   loft(g, [[RESTP[B.haL].y + 0.02, -SHX, 0, 0.028, 0.028], [RESTP[B.haL].y - 0.03, -SHX, 0, 0.032, 0.026], [RESTP[B.haL].y - 0.05, -SHX, 0, 0.0, 0.0]], { seg: 10, sub: 2, col: C.leatherD, mat: M.leather, w: [B.haL, 1] });
+  // right fist round a shaft along x (thumb at -x), and a loose left hand. Both follow their own bones
+  { const x = SHX, wr = RESTP[B.gR].y, w = [B.gR, 1], cy = wr + GRIP.y, cz = GRIP.z, R = 0.044;
+    loft(g, [[wr + 0.03, x, 0, 0.0, 0.0], [wr + 0.026, x, 0, 0.030, 0.031], [wr - 0.012, x, 0, 0.033, 0.025], [wr - 0.055, x, 0.002, 0.043, 0.021], [wr - 0.085, x, 0.0, 0.041, 0.020], [wr - 0.098, x, 0, 0.0, 0.0]], { seg: 12, sub: 2, exp: 2.6, col: C.leatherD, mat: M.leather, w });
+    for (let f = 0; f < 4; f++) { const fx = x + (f - 1.5) * 0.0205, p = [], rr = R - (f === 3 ? 0.003 : 0); for (let i = 0; i <= 8; i++) { const a = lerp(-1.0, 2.75, i / 8); p.push(V(fx, cy - Math.cos(a) * rr, cz - Math.sin(a) * rr)); } sweep(g, p, u => [0.0112 - 0.0022 * u, 0.0112 - 0.0022 * u], { seg: 7, col: u => (u > 0.72 ? mixc(C.ivory, C.leather, 0.4) : C.leatherD), mat: M.leather, w }); }
+    sweep(g, [V(x - 0.03, wr - 0.02, -0.004), V(x - 0.047, wr - 0.042, -0.026), V(x - 0.046, wr - 0.060, -0.072), V(x - 0.028, wr - 0.082, -0.102)], u => [0.0125 - 0.003 * u, 0.0125 - 0.003 * u], { seg: 7, col: C.leatherD, mat: M.leather, w });
+    const lx = -SHX, l = [B.gL, 1];
+    loft(g, [[wr + 0.03, lx, 0, 0.0, 0.0], [wr + 0.026, lx, 0, 0.029, 0.030], [wr - 0.012, lx, 0, 0.031, 0.024], [wr - 0.055, lx, 0, 0.041, 0.019], [wr - 0.088, lx, 0, 0.039, 0.016], [wr - 0.098, lx, 0, 0.0, 0.0]], { seg: 12, sub: 2, exp: 2.6, col: C.leatherD, mat: M.leather, w: l });
+    for (let f = 0; f < 4; f++) { const fx = lx - (f - 1.5) * 0.0205, L = 0.078 - Math.abs(f - 1.3) * 0.008, sp = -(f - 1.5) * 0.05, bend = 0.55 + 0.12 * f; let y = wr - 0.086, z = 0, a = 0.1; const p = [V(fx, y, z)]; for (let i = 0; i < 5; i++) { a += bend / 3; y -= Math.cos(a) * L / 5; z -= Math.sin(a) * L / 5; p.push(V(fx + sp * L * (i + 1) / 5, y, z)); } sweep(g, p, u => [0.0106 - 0.003 * u, 0.0106 - 0.003 * u], { seg: 7, col: u => (u > 0.6 ? mixc(C.ivory, C.leather, 0.4) : C.leatherD), mat: M.leather, w: l }); }
+    sweep(g, [V(lx + 0.028, wr - 0.018, -0.004), V(lx + 0.05, wr - 0.045, -0.018), V(lx + 0.057, wr - 0.075, -0.030)], u => [0.0125 - 0.003 * u, 0.0125 - 0.003 * u], { seg: 7, col: C.leatherD, mat: M.leather, w: l }); }
   const out = g.build(true); out.userData = { hi: out.index, mid: new THREE.Uint16BufferAttribute(g.mid, 1), lo: new THREE.Uint16BufferAttribute(g.lo, 1) }; return out;
 }
 
@@ -369,6 +381,99 @@ const CLOTH_FC = /* glsl */`
  float wv=sin(mt.x*2200.)*sin(mt.y*2200.); c*=.93+.07*wv*smoothstep(.004,.0005,aa); c*=.86+.26*skN(vec3(mt*26.,vKind));
  diffuseColor.rgb=c; }`;
 
+/* ------------------------------------------------------------------ throwing by hand: key poses
+   All in archer space (x right, y up, -z = aim, metres, radians). A pose is one flat row of numbers, so everything blends.
+   hip offset | hy cy hips, chest turn (- = wound to the right) | cp cr chest lean, roll | hp hd hr head | wr right wrist, w shaft axis (weapon head), pr elbow side,
+   f finger direction (used by weight ff, else the forearm), roll 0 thumb to the head, 1 thumb to the butt | wl left wrist, pl elbow, bl back of the hand, lock = left hand on the weapon |
+   fol how much it follows the aim pitch, lift right heel, sl fist moved along the shaft */
+const CH = { hip: [0, 3], hy: [3, 1], cy: [4, 1], cp: [5, 1], cr: [6, 1], hp: [7, 1], hd: [8, 1], hr: [9, 1], wr: [10, 3], w: [13, 3], pr: [16, 3], f: [19, 3], ff: [22, 1], roll: [23, 1], wl: [24, 3], pl: [27, 3], bl: [30, 3], lock: [33, 1], fol: [34, 1], lift: [35, 1], sl: [36, 1] }, NC = 37;
+const row = (...parts) => { const a = new Float32Array(NC); for (const p of parts) for (const k in p) { const [i, n] = CH[k]; if (n === 1) a[i] = p[k]; else for (let j = 0; j < n; j++) a[i + j] = p[k][j]; } return a; };
+const STAND = { hip: [0, 0, 0], hy: -0.22, cy: -0.30, cp: -0.03, hd: -0.05, wr: [0.33, 0.95, -0.1], w: [0, 0.3, -1], pr: [0.8, -0.3, 0.6], f: [0, -1, 0], wl: [-0.30, 0.90, -0.07], pl: [-0.8, -0.2, 0.6], bl: [-1, 0.1, 0.1], fol: 0.15 };
+const PROUD = { hip: [0.02, 0.004, 0], hy: 0.10, cy: 0.20, cp: 0.05, cr: 0.02, hp: 0.05, hd: 0.32, wl: [-0.265, 1.02, 0.02], pl: [-1, 0.05, 0.35], bl: [-0.9, 0.3, -0.5], fol: 0, pr: [0.8, -0.8, 0.35] };
+const AIML = { wl: [-0.17, 1.50, -0.44], pl: [-0.6, -0.8, 0.1], bl: [-0.25, 1, 0.1] }; // left arm points at the mark
+// t: throw keys (seconds, pose). rel: leaves the hand. back: a fresh one is taken. ease: how fast the wind up follows the finger. spring: how fast old motion fades. bob: size of the idle sway
+const FAM = {
+  long: { ease: 13, rel: 0.10, back: 0.70, spring: 26, bob: 1,
+    idle: { ...STAND, wr: [0.33, 1.27, -0.10], w: [0.07, 0.80, -0.60], pr: [0.5, -1, 0.35], roll: 1, f: [0.4, -0.4, -0.8], ff: 0.7 },
+    mid: { ...STAND, hy: -0.38, cy: -0.62, wr: [0.36, 1.46, 0.10], w: [0.02, 0.42, -0.9], pr: [0.8, -0.8, 0.3], roll: 1, f: [1, 0.35, 0], ff: 3.5, wl: [-0.30, 1.22, -0.30], pl: [-0.8, -0.6, 0.2], bl: [-0.6, 0.8, 0], fol: 0.6 },
+    wind: { ...STAND, ...AIML, hip: [0.02, -0.035, 0.085], hy: -0.60, cy: -1.02, cp: 0.13, cr: -0.05, hr: -0.05, wr: [0.33, 1.60, 0.27], w: [-0.07, 0.0, -1], pr: [0.9, -0.45, 0.35], roll: 1, f: [0, 1, 0.1], ff: 0.8, fol: 0.95 },
+    t: [[0.10, { ...STAND, hip: [-0.02, -0.03, -0.11], hy: 0.12, cy: 0.42, cp: -0.16, cr: 0.10, hr: 0.05, wr: [0.17, 1.72, -0.44], w: [-0.02, -0.02, -1], pr: [0.8, 0.0, 0.2], roll: 1, wl: [-0.33, 1.20, -0.16], pl: [-0.9, -0.3, 0.6], bl: [-0.7, 0.7, 0], fol: 0.95, lift: 0.55 }],
+      [0.24, { ...STAND, hip: [-0.03, -0.075, -0.17], hy: 0.30, cy: 0.74, cp: -0.40, cr: 0.10, hp: -0.05, wr: [-0.12, 1.16, -0.60], w: [-0.2, -0.6, -0.7], pr: [0.8, 0.4, 0.1], roll: 1, wl: [-0.44, 1.08, 0.18], pl: [-0.6, 0.1, 1], bl: [-0.6, 0.6, 0.4], fol: 0.5, lift: 0.85 }],
+      [0.44, { ...STAND, hip: [-0.02, -0.055, -0.13], hy: 0.18, cy: 0.50, cp: -0.28, wr: [-0.10, 1.00, -0.42], w: [-0.2, -0.6, -0.7], pr: [0.8, 0.0, 0.3], roll: 1, wl: [-0.42, 1.0, 0.08], pl: [-0.8, 0, 0.8], bl: [-0.8, 0.6, 0.2], fol: 0.2, lift: 0.5 }],
+      [0.58, { ...STAND, hy: -0.10, cy: -0.05, cp: -0.08, wr: [0.40, 1.28, -0.24], w: [0.1, 0.5, -0.8], pr: [0.9, -0.5, 0.1], roll: 1, f: [0, 1, 0.2], ff: 0.5, lift: 0.1 }],
+      [0.74, { ...STAND, hy: -0.28, cy: -0.42, cp: 0.02, wr: [0.31, 1.56, 0.12], w: [0.1, 0.9, -0.3], pr: [0.9, -0.5, 0.3], f: [0.9, 0.5, 0.3], ff: 1.8, roll: 1 }]], end: 1.12 },
+  heavy: { ease: 9, rel: 0.12, back: 0.84, spring: 19, bob: 0.5,
+    idle: { ...STAND, hip: [0.02, -0.01, 0.01], wr: [0.38, 0.93, -0.13], w: [0.52, 0.42, -0.80], cr: -0.03 },
+    mid: { ...STAND, hip: [0.03, -0.05, 0.03], hy: -0.45, cy: -0.72, cr: -0.06, wr: [0.46, 1.34, -0.02], w: [0.12, 1.0, -0.1], pr: [0.8, -0.5, 0.4], wl: [-0.30, 1.20, -0.26], pl: [-0.8, -0.6, 0.2], bl: [-0.6, 0.8, 0], fol: 0.5 },
+    wind: { ...STAND, ...AIML, wl: [-0.20, 1.44, -0.42], hip: [0.03, -0.055, 0.10], hy: -0.62, cy: -1.0, cp: 0.17, cr: -0.06, hr: -0.05, wr: [0.27, 1.68, 0.17], w: [0.14, 0.12, 1], pr: [0.9, 0.05, -0.1], fol: 0.8 },
+    t: [[0.12, { ...STAND, hip: [-0.02, -0.05, -0.12], hy: 0.12, cy: 0.40, cp: -0.22, cr: 0.10, wr: [0.17, 1.66, -0.46], w: [-0.05, 0.9, -0.42], pr: [0.8, 0.0, 0.2], wl: [-0.34, 1.16, -0.12], pl: [-0.9, -0.3, 0.6], bl: [-0.7, 0.7, 0], fol: 0.9, lift: 0.6 }],
+      [0.30, { ...STAND, hip: [-0.04, -0.14, -0.19], hy: 0.34, cy: 0.80, cp: -0.62, cr: 0.10, hp: -0.12, wr: [-0.10, 0.90, -0.62], w: [-0.1, -0.5, -0.9], pr: [0.8, 0.4, 0.1], wl: [-0.46, 1.10, 0.22], pl: [-0.6, 0.2, 1], bl: [-0.6, 0.6, 0.4], fol: 0.35, lift: 0.95 }],
+      [0.56, { ...STAND, hip: [-0.03, -0.12, -0.15], hy: 0.22, cy: 0.58, cp: -0.48, wr: [-0.12, 0.80, -0.44], w: [-0.1, -0.5, -0.9], pr: [0.8, 0.1, 0.3], wl: [-0.44, 0.98, 0.10], pl: [-0.8, 0, 0.8], bl: [-0.8, 0.6, 0.2], fol: 0.15, lift: 0.6 }],
+      [0.86, { ...STAND, hip: [0.01, -0.03, 0.02], hy: -0.32, cy: -0.55, cp: -0.05, wr: [0.33, 0.98, 0.20], w: [0.85, 0.35, 0.25], pr: [0.7, 0.2, 0.9] }]], end: 1.36 },
+  flick: { ease: 20, rel: 0.07, back: 0.56, spring: 32, bob: 1,
+    idle: { ...STAND, wr: [0.40, 1.15, -0.24], w: [0.05, 0.66, -0.75], pr: [0.9, -0.8, 0.4] },
+    mid: null,
+    wind: { ...STAND, ...AIML, wl: [-0.22, 1.36, -0.40], hip: [0.01, -0.03, 0.05], hy: -0.42, cy: -0.72, cp: 0.05, hr: -0.04, wr: [0.285, 1.565, 0.06], w: [0.08, 0.35, 0.93], pr: [0.9, -0.75, -0.05], fol: 0.9 },
+    t: [[0.07, { ...STAND, hip: [0, -0.03, -0.05], hy: -0.05, cy: 0.12, cp: -0.08, wr: [0.17, 1.52, -0.47], w: [-0.05, 0.9, -0.4], pr: [0.8, -0.6, 0.1], wl: [-0.32, 1.12, -0.16], pl: [-0.9, -0.3, 0.6], bl: [-0.7, 0.7, 0], fol: 1, lift: 0.2 }],
+      [0.17, { ...STAND, hip: [-0.01, -0.04, -0.07], hy: 0.05, cy: 0.30, cp: -0.17, wr: [0.05, 1.30, -0.55], w: [-0.2, -0.2, -1], pr: [0.8, -0.4, 0.1], wl: [-0.36, 1.02, 0.0], pl: [-0.8, 0, 0.8], bl: [-0.8, 0.6, 0.2], fol: 0.7, lift: 0.35 }],
+      [0.32, { ...STAND, hip: [0, -0.02, -0.04], hy: -0.06, cy: 0.08, cp: -0.08, wr: [0.14, 1.12, -0.42], w: [-0.2, 0, -1], pr: [0.8, -0.6, 0.3], fol: 0.3, lift: 0.1 }],
+      [0.56, { ...STAND, hy: -0.28, cy: -0.40, wr: [0.31, 0.97, 0.10], w: [-0.1, 0.5, -0.6], pr: [0.8, 0.1, 0.8] }]], end: 0.86 },
+  side: { ease: 14, rel: 0.10, back: 0.66, spring: 26, bob: 1,
+    idle: { ...STAND, wr: [0.39, 1.03, -0.17], w: [0.42, 0.25, -0.95], pr: [0.7, -0.3, 0.8], cr: -0.02 },
+    mid: { ...STAND, hy: 0.05, cy: 0.22, wr: [0.10, 1.12, -0.44], w: [-0.8, 0.1, 0.1], pr: [0.9, 0.0, 0.1], wl: [-0.40, 1.0, 0.05], fol: 0.4 },
+    wind: { ...STAND, hip: [-0.02, -0.055, 0.05], hy: 0.42, cy: 0.88, cp: -0.05, cr: 0.05, hr: 0.04, hd: 0.0, wr: [-0.30, 1.30, -0.22], w: [0.15, 0.05, 1], pr: [0.6, 0.3, -1], f: [-1, 0.05, 0.1], ff: 0.6, wl: [-0.42, 1.10, 0.27], pl: [-0.7, 0.1, 0.9], bl: [-0.6, 0.6, 0.4], fol: 0.6, lift: 0.35 },
+    t: [[0.10, { ...STAND, hip: [0.02, -0.05, -0.09], hy: -0.12, cy: -0.12, cp: -0.12, wr: [0.17, 1.40, -0.56], w: [-1, 0.0, 0.12], pr: [0.9, -0.4, 0.1], f: [0, 0, -1], ff: 0.4, wl: [-0.40, 1.16, -0.10], pl: [-0.9, 0, 0.6], bl: [-0.5, 0.9, 0], fol: 0.9 }],
+      [0.24, { ...STAND, hip: [0.05, -0.045, -0.09], hy: -0.48, cy: -0.80, cp: -0.08, cr: -0.07, wr: [0.66, 1.46, -0.02], w: [-0.2, 0.0, -1], pr: [0.4, -1, 0.3], f: [1, 0, 0], ff: 0.4, wl: [-0.36, 1.14, -0.24], pl: [-0.9, -0.2, 0.5], bl: [-0.6, 0.8, 0], fol: 0.6 }],
+      [0.42, { ...STAND, hip: [0.03, -0.03, -0.04], hy: -0.42, cy: -0.72, cp: -0.05, cr: -0.04, wr: [0.60, 1.26, 0.10], w: [-0.2, 0.0, -1], pr: [0.4, -1, 0.5], fol: 0.3 }],
+      [0.68, { ...STAND, hy: -0.30, cy: -0.46, wr: [0.32, 0.98, 0.17], w: [0.1, 0.3, -1], pr: [0.8, 0.2, 0.8] }]], end: 1.02 },
+  crossbow: { ease: 13, rel: 0.0, back: 0.70, spring: 24, bob: 0.7, // w = up side of the bow, f = where the bolt goes
+    idle: { ...STAND, hy: -0.30, cy: -0.44, wr: [0.23, 1.10, -0.20], w: [0.10, 0.92, -0.36], f: [-0.36, -0.36, -0.86], ff: 9, pr: [0.8, -0.7, 0.6], pl: [-0.7, -0.9, 0.1], bl: [-0.6, -0.8, 0], lock: 1 },
+    mid: null,
+    wind: { ...STAND, hip: [0, -0.03, 0.02], hy: -0.42, cy: -0.58, cp: -0.05, hr: -0.20, hd: -0.02, wr: [0.135, 1.36, -0.24], w: [0, 1, 0], f: [0, 0, -1], ff: 9, pr: [0.9, -0.55, 0.3], pl: [-0.5, -1, 0.1], bl: [-0.6, -0.8, 0], lock: 1, fol: 1 },
+    t: [[0.045, { ...STAND, hip: [0, -0.03, 0.05], hy: -0.48, cy: -0.66, cp: 0.05, hr: -0.16, wr: [0.14, 1.39, -0.185], w: [0, 1, 0.13], f: [0, 0.13, -1], ff: 9, pr: [0.9, -0.55, 0.3], pl: [-0.5, -1, 0.1], bl: [-0.6, -0.8, 0], lock: 1, fol: 1 }],
+      [0.20, { ...STAND, hip: [0, -0.03, 0.025], hy: -0.43, cy: -0.59, cp: -0.04, hr: -0.18, wr: [0.135, 1.36, -0.235], w: [0, 1, -0.01], f: [0, -0.01, -1], ff: 9, pr: [0.9, -0.55, 0.3], pl: [-0.5, -1, 0.1], bl: [-0.6, -0.8, 0], lock: 1, fol: 0.95 }],
+      [0.46, { ...STAND, hy: -0.32, cy: -0.40, cp: -0.12, hp: -0.25, wr: [0.23, 1.10, -0.24], w: [0.05, 0.8, 0.45], f: [-0.25, 0.42, -0.86], ff: 9, pr: [0.8, -0.7, 0.6], wl: [-0.29, 0.92, 0.05], pl: [-0.8, 0.1, 0.8], lock: 0, fol: 0.3 }],
+      [0.76, { ...STAND, hy: -0.30, cy: -0.36, cp: -0.14, hp: -0.32, wr: [0.22, 1.10, -0.22], w: [0.05, 0.85, 0.35], f: [-0.28, 0.32, -0.88], ff: 9, pr: [0.8, -0.7, 0.6], wl: [0.0, 1.25, -0.34], pl: [-0.8, -0.7, 0.2], bl: [-0.6, 0.8, 0], lock: 0, fol: 0.2 }]], end: 1.14 },
+};
+// fam, hold point in the weapon, turn of the grip in the weapon plane, own changes to the family poses. b = bounding box, k = look
+const HOLD = {
+  spear: { fam: 'long' }, trident: { fam: 'long' },
+  axe: { fam: 'heavy', at: b => [0, lerp(b.min.y, b.max.y, 0.2)] },
+  hammer: { fam: 'heavy', ease: 6.5, rel: 0.135, slow: 1.16, spring: 15, at: b => [0, lerp(b.min.y, b.max.y, 0.2)],
+    idle: { hip: [0.03, -0.015, 0.02], cr: -0.045, wr: [0.27, 1.23, -0.24], w: [0.07, 0.72, 0.69], pr: [0.6, -1, 0.1] }, mid: { wr: [0.36, 1.42, -0.12], w: [0.1, 0.75, 0.6], pr: [0.9, -0.6, 0.1] } },
+  star: { fam: 'flick', turn: Math.PI / 2, at: b => [0, b.min.y * 0.80], idle: { w: [0.35, -0.6, 0.75], f: [0.25, 0.9, -0.5], ff: 1.6 } },
+  dagger: { fam: 'flick', at: (b, k) => [0, -0.07 * [1, 1.1, 1.15][k]] },
+  ring: { fam: 'side', turn: Math.PI / 2, at: b => [0, b.min.y + 0.03] },
+  boomerang: { fam: 'side', turn: -0.84, at: b => [b.min.x * 0.80, b.min.y * 0.62] },
+  bolt: { fam: 'crossbow' },
+};
+const PICKS = { // showing it off: weapon on the camera side, flat face to the camera
+  heavy: { ...PROUD, wr: [0.47, 1.17, -0.20], w: [0.10, 1, -0.02], f: [0.9, 0.1, -0.42], ff: 2 },
+  flick: { ...PROUD, wr: [0.42, 1.36, -0.28], w: [0.12, 1, 0], f: [0.85, 0.2, -0.45], ff: 2, pr: [0.6, -1, 0.1] },
+  flat: { ...PROUD, wr: [0.41, 1.34, -0.30], w: [0.92, 0, -0.38], f: [0.05, 1, 0], ff: 3, pr: [0.6, -1, 0.1] },
+  crossbow: { ...PROUD, wr: [0.40, 1.16, -0.26], w: [-0.42, 0.10, -0.9], f: [0.12, 1, 0.05], ff: 9 },
+};
+function hermite(ts, rows, t, o) { // smooth curve through all throw keys, still at both ends
+  const n = ts.length; let i = 0; while (i < n - 2 && t > ts[i + 1]) i++;
+  const a = rows[i], b = rows[i + 1], z = rows[Math.max(0, i - 1)], d = rows[Math.min(n - 1, i + 2)], h = ts[i + 1] - ts[i], u = clamp((t - ts[i]) / h, 0, 1), u2 = u * u, u3 = u2 * u;
+  const ka = i ? h / (ts[i + 1] - ts[i - 1]) : 0, kb = i < n - 2 ? h / (ts[i + 2] - ts[i]) : 0, h1 = 2 * u3 - 3 * u2 + 1, h2 = u3 - 2 * u2 + u, h3 = 3 * u2 - 2 * u3, h4 = u3 - u2;
+  for (let c = 0; c < NC; c++) o[c] = a[c] * h1 + (b[c] - z[c]) * ka * h2 + b[c] * h3 + (d[c] - a[c]) * kb * h4;
+}
+const rigs = new Map(); // one per weapon and look, made at its first use
+function throwRig(def, k) {
+  const key = def.id + k; if (rigs.has(key)) return rigs.get(key);
+  const geo = weaponGeometry(def.id, k); if (!geo.boundingBox) geo.computeBoundingBox();
+  const b = geo.boundingBox, H = HOLD[def.id] || HOLD.spear, F = FAM[H.fam], slow = H.slow || 1, at = H.at ? H.at(b, k) : [0, 0], turn = H.turn || 0, long = H.fam === 'long', xb = H.fam === 'crossbow';
+  const idle = row(F.idle, H.idle || {}), wind = row(F.wind, H.wind || {}), mid = F.mid ? row(F.mid, H.mid || {}) : row().map((_, i) => (idle[i] + wind[i]) / 2);
+  const len = b.max.y - b.min.y, lean = Math.acos(clamp(2.16 / len, 0.6, 0.985)), s = 1.20 / Math.cos(lean); // long shafts lean so that the head stays in the picture
+  const pick = long ? row({ ...PROUD, wr: [0.46, 1.20, -0.24], w: [Math.sin(lean), Math.cos(lean), -0.03], f: [0.75, 0.0, -0.66], ff: 2, sl: b.min.y + s }) : row(PICKS[xb ? 'crossbow' : H.fam === 'heavy' ? 'heavy' : turn ? 'flat' : 'flick']);
+  const L = new THREE.Matrix4(); if (xb) L.makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)); else L.makeRotationZ(turn);
+  const r = { id: def.id, k, geo, box: b, fam: H.fam, xb, spin: def.spin, rate: def.rate || 0, idle, mid, wind, pick, ts: [0, ...F.t.map(q => q[0] * slow), F.end * slow], rows: [wind, ...F.t.map(q => row(q[1])), idle], rel: H.rel || F.rel, back: F.back * slow, end: F.end * slow, ease: H.ease || F.ease, spring: H.spring || F.spring, bob: F.bob,
+    at: xb ? V(0, -0.02, -0.055) : V(at[0], at[1], 0), axis: V(-Math.sin(turn), Math.cos(turn), 0), qInv: new THREE.Quaternion().setFromRotationMatrix(L).invert(),
+    mid0: def.spin === 'tumble' ? lerp(b.min.y, b.max.y, 0.72) : 0 };
+  rigs.set(key, r); return r;
+}
+
 /* ------------------------------------------------------------------ module */
 export function createArcher(ctx) {
   const U = ctx.U, root = new THREE.Group(); root.name = 'archer'; ctx.scene.add(root);
@@ -416,6 +521,116 @@ export function createArcher(ctx) {
   const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), qBow = new THREE.Quaternion(), qChest = new THREE.Quaternion(), eu = new THREE.Euler(), mb = new THREE.Matrix4(), mw = new THREE.Matrix4(), X = V(1, 0, 0), FWD = V(0, 0, -1), UP = V(0, 1, 0);
   const caps = new Float32Array(7 * 7);
 
+  /* ---- thrown weapons: P = pose on screen, off = old motion that fades out, so no change of plan ever makes a jump */
+  let wOn = false, rig = null, picking = false, wind = 0, clipT = 9, spT = 0, spW = 20, was = '', calm = true, swapT = 0, growT = 1, held = null, xbow = null, handS = 1, pile = null, fresh = null, liveS = null, wI = -1, wJ = -1;
+  const P = new Float32Array(NC), T0 = new Float32Array(NC), off = new Float32Array(NC), handP = V(0, 0, 0), handQ = new THREE.Quaternion(), relP = V(0, 0, 0), relQ = new THREE.Quaternion(), qGrip = new THREE.Quaternion(), qWas = new THREE.Quaternion();
+  const fly = { id: 0, geo: null, box: null, spin: 'none', rate: 0, t: 9, rel: 0, a: 0, mid0: 0, pos: V(0, 0, 0), dir: V(0, 0, -1) };
+  const f1 = V(0, 0, 0), f2 = V(0, 0, 0), f3 = V(0, 0, 0), f4 = V(0, 0, 0), qf = new THREE.Quaternion(), qg = new THREE.Quaternion(), mf = new THREE.Matrix4(), ZAX = V(0, 0, 1);
+  const bowBones = [bBow, ...limbs.U, ...limbs.D], bodyBones = [bHips, bChest, bHead, ...arm.L, ...arm.R, ...leg.L, ...leg.R, B('qv')], snapP = bodyBones.map(() => V(0, 0, 0)), snapQ = bodyBones.map(() => new THREE.Quaternion());
+  const get3 = (a, i, o) => o.set(a[i], a[i + 1], a[i + 2]);
+  function take() { // follow the armory
+    const A = ctx.api.armory, i = A?.i || 0, j = A?.j || 0; if (i === wI && j === wJ) return; const first = wI < 0, from = wOn; wI = i; wJ = j;
+    if (!i) { wOn = false; if (held) held.visible = false; if (xbow) xbow.visible = false; string.visible = vis; if (!from) return;
+      for (let k = 0; k < bodyBones.length; k++) { snapP[k].copy(bodyBones[k].position); snapQ[k].copy(bodyBones[k].quaternion); } swapT = 0.32; for (const b of [arm.L[2], arm.R[2], B('qv')]) b.scale.setScalar(1); B('gL').scale.setScalar(0); B('gR').scale.setScalar(0); return; }
+    rig = throwRig(A.def, j); wOn = true; growT = first ? 1 : 0;
+    if (!held) { held = makeWeapon(A.def.id, j, ctx); held.frustumCulled = false; root.add(held); }
+    held.geometry = rig.geo; held.visible = true; if (rig.xb && !xbow) { xbow = makeCrossbow(ctx); xbow.frustumCulled = false; root.add(xbow); } if (xbow) xbow.visible = rig.xb;
+    if (!from) { // the bow goes away: hand poses start from where the bow pose left the body
+      string.visible = nocked.visible = false; swapT = 0; clipT = 9; wind = 0; for (const b of bowBones) b.scale.setScalar(0); for (const b of [arm.L[2], arm.R[2]]) b.scale.setScalar(0); B('gL').scale.setScalar(1); B('gR').scale.setScalar(1);
+      if (first) calm = true; else { P.set(rig.idle); for (const [k, b] of [[CH.wr[0], arm.R[2]], [CH.wl[0], arm.L[2]]]) { P[k] = b.position.x; P[k + 1] = b.position.y; P[k + 2] = b.position.z; } P[CH.hy[0]] = -lerp(0.32, 0.62, raise) * 0.72; P[CH.cy[0]] = -lerp(0.32, 0.62, raise); P[CH.lock[0]] = 0; P[CH.pl[0]] = -0.75; P[CH.pl[0] + 1] = -0.55; P[CH.pl[0] + 2] = 0.25; P[CH.pr[0]] = 0.7; P[CH.pr[0] + 1] = -0.4; P[CH.pr[0] + 2] = 0.55; }
+    }
+    was = ''; B('qv').scale.setScalar(rig.xb ? 1 : 0); // arrows make no sense next to an axe
+    if (!pile) { pile = new THREE.Mesh(new THREE.BufferGeometry(), weaponMaterial(ctx)); fresh = new THREE.Mesh(rig.geo, weaponMaterial(ctx)); for (const m of [pile, fresh]) { m.frustumCulled = false; m.castShadow = true; m.visible = false; ctx.scene.add(m); } pile.onBeforeShadow = () => pile.geometry.setDrawRange(0, pileS); pile.onAfterShadow = () => pile.geometry.setDrawRange(0, pileN); }
+  }
+  function bowSwap(dt) { // a thrown weapon was put away: the arms move over and the bow grows into the hand
+    swapT = Math.max(0, swapT - dt); const k = smooth(0.32, 0, swapT); for (let i = 0; i < bodyBones.length; i++) { const b = bodyBones[i]; b.position.lerpVectors(snapP[i], b.position, k); b.quaternion.slerpQuaternions(snapQ[i], b.quaternion, k); }
+    const s = Math.max(0.001, k); a3.copy(bBow.position); for (const b of bowBones) { b.scale.setScalar(swapT ? s : 1); b.position.sub(a3).multiplyScalar(s).add(a3); } if (swapT) nocked.visible = false;
+  }
+  function throwIt() {
+    clipT = 0; const r = rig; fly.id = 1; fly.geo = r.geo; fly.box = r.box; fly.spin = r.spin; fly.rate = r.rate; fly.mid0 = r.mid0; fly.t = 0; fly.a = 0; fly.rel = r.rel;
+    if (arrow.geometry !== r.geo) arrow.geometry = r.geo; arrow.material = weaponMaterial(ctx);
+  }
+  function flyPose() { // true path; the first moments ride in the hand and then glide over to it
+    const s = fly.spin; f1.copy(fly.dir); f2.crossVectors(f1, UP); if (f2.lengthSq() < 1e-5) f2.set(1, 0, 0); f2.normalize(); f3.crossVectors(f2, f1); // right, up
+    if (s === 'tumble') { f4.copy(f1).multiplyScalar(0.72).addScaledVector(f2, 0.694); f2.multiplyScalar(0.72).addScaledVector(f1, -0.694); mf.makeBasis(f4, f3, f2); /* turned 44 degrees: the camera behind sees the face, not a thin edge */ qf.setFromRotationMatrix(mf); qf.multiply(qg.setFromAxisAngle(ZAX, -fly.a)); f4.set(0, -fly.mid0, 0).applyQuaternion(qf).add(fly.pos).addScaledVector(f1, -0.15); }
+    else if (s === 'flat') { f4.copy(f3).multiplyScalar(0.88).addScaledVector(f2, 0.32).addScaledVector(f1, -0.36).normalize(); f3.crossVectors(f4, f2).normalize(); f2.crossVectors(f3, f4); mf.makeBasis(f2, f3, f4); qf.setFromRotationMatrix(mf); qf.multiply(qg.setFromAxisAngle(ZAX, fly.a)); f4.copy(fly.pos).addScaledVector(f1, -0.1); }
+    else { mf.makeBasis(f2, f1, f3); qf.setFromRotationMatrix(mf); f4.copy(fly.pos).addScaledVector(f1, -fly.box.max.y); }
+    if (vis && wOn && fly.t < 0.2) {
+      if (fly.t <= fly.rel) { relP.copy(handP); relQ.copy(handQ); arrow.position.copy(handP); arrow.quaternion.copy(handQ); return; }
+      const u = (fly.t - fly.rel) / (0.2 - fly.rel), k = u * u * (2 - u); arrow.position.lerpVectors(relP, f4, k); arrow.quaternion.slerpQuaternions(relQ, qf, smooth(0, 0.8, u)); return;
+    }
+    arrow.position.copy(f4); arrow.quaternion.copy(qf);
+  }
+
+  /* weapons that stay in the ground: the newest shivers alone, the others are baked into one mesh (2 draw calls for all) */
+  let pileN = 0, pileS = 0; // vertices in use, and how many of them (the newest 4 weapons) cast a shadow
+  function pack() { // write all resting weapons one after the other, newest first
+    let n = 0; pileS = 0; for (const s of st) if (s.baked) n += s.g.attributes.position.count; pile.visible = n > 0; pileN = n; if (!n) return;
+    if (!pile.geometry.attributes.position || pile.geometry.attributes.position.count < n) { pile.geometry.dispose(); const g = pile.geometry = new THREE.BufferGeometry(), cap = Math.ceil(n * 1.6); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cap * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(cap * 3), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cap * 3), 3)); g.setAttribute('aMat', new THREE.BufferAttribute(new Float32Array(cap * 4), 4)); }
+    const A = pile.geometry.attributes, p = A.position.array, nn = A.normal.array; let o = 0, k4 = 0;
+    for (let k = 1; k <= NST; k++) { const s = st[(stN + NST - k) % NST]; if (!s.baked) continue; const g = s.g.attributes, P0 = g.position.array, N0 = g.normal.array, c = g.position.count, e = m4.compose(s.pos, s.q, one).elements;
+      for (let i = 0; i < c * 3; i += 3) { const x = P0[i], y = P0[i + 1], z = P0[i + 2], u = N0[i], v0 = N0[i + 1], w = N0[i + 2], q = o * 3 + i;
+        p[q] = e[0] * x + e[4] * y + e[8] * z + e[12]; p[q + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]; p[q + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]; nn[q] = e[0] * u + e[4] * v0 + e[8] * w; nn[q + 1] = e[1] * u + e[5] * v0 + e[9] * w; nn[q + 2] = e[2] * u + e[6] * v0 + e[10] * w; }
+      A.color.array.set(g.color.array, o * 3); A.aMat.array.set(g.aMat.array, o * 4); o += c; if (++k4 <= 4) pileS = o; }
+    for (const k in A) { const a = A[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; } pile.geometry.setDrawRange(0, n);
+  }
+  function dropSlot(s) { if (s === liveS) { liveS = null; fresh.visible = false; } s.g = null; if (s.baked) { s.baked = false; pack(); } }
+  function bake(s) { if (s === liveS) { liveS = null; fresh.visible = false; } s.baked = true; pack(); } // shiver over
+  function shiver(s) { if (s !== liveS) { s.t = 9; return; } q1.setFromAxisAngle(s.ax, 0.05 * Math.exp(-6 * s.t) * Math.sin(s.t * 55)); fresh.quaternion.copy(s.q).premultiply(q1); fresh.position.copy(s.pos).sub(s.hit).applyQuaternion(q1).add(s.hit); if (s.t > 1.2) bake(s); }
+  function stickIt(s, pos, d) { // d = unit flight direction
+    if (liveS) bake(liveS); const b = fly.box, roll = (((stN * 7) % 5) - 2) * 0.09; s.g = fly.geo; s.baked = false; s.t = 0; (s.hit ||= V(0, 0, 0)).copy(pos);
+    f2.crossVectors(d, UP); if (f2.lengthSq() < 1e-4) f2.set(1, 0, 0); f2.normalize(); f3.crossVectors(f2, d); s.ax.copy(f2); // right, up
+    if (fly.spin === 'tumble') { // head dug in, handle up and back towards the thrower
+      f4.copy(d).multiplyScalar(0.62).addScaledVector(f3, -0.70).addScaledVector(f2, roll).normalize(); f1.copy(d).addScaledVector(f4, -d.dot(f4)).normalize(); f2.crossVectors(f1, f4); mf.makeBasis(f1, f4, f2); s.q.setFromRotationMatrix(mf);
+      f4.set(b.max.x - 0.10, lerp(b.min.y, b.max.y, 0.84), 0).applyQuaternion(s.q); s.pos.copy(pos).sub(f4);
+    } else if (fly.spin === 'flat') { // on edge, one side in the ground
+      const wing = b.max.x > b.max.y * 1.5; f4.copy(f3).multiplyScalar(0.45 + roll).addScaledVector(f2, 0.9).normalize(); f1.crossVectors(d, f4).normalize(); mf.makeBasis(f1, d, f4.crossVectors(f1, d)); s.q.setFromRotationMatrix(mf);
+      if (wing) s.q.multiply(q1.setFromAxisAngle(ZAX, 2.2)); s.pos.copy(pos).addScaledVector(d, -(wing ? b.max.x * 0.72 : b.max.y * 0.55));
+    } else { mf.makeBasis(f2, d, f3); s.q.setFromRotationMatrix(mf); s.q.multiply(q1.setFromAxisAngle(UP, roll * 3)); s.pos.copy(pos).addScaledVector(d, Math.min(0.2, (b.max.y - b.min.y) * 0.2) - b.max.y); }
+    liveS = s; fresh.geometry = s.g; fresh.visible = true; fresh.position.copy(s.pos); fresh.quaternion.copy(s.q); return s;
+  }
+
+  function poseW(dt) {
+    const t = ctx.time || 0, r = rig, pull = power > 0.001, k1 = 1 - Math.exp(-r.ease * dt); root.position.copy(base); root.rotation.y = yaw; root.updateMatrixWorld(true);
+    clipT += dt; if (pull && clipT > 0.3) clipT = 9; const mode = picking ? 'pick' : clipT < r.end ? 'throw' : 'aim';
+    wind += ((mode === 'aim' ? power : 0) - wind) * k1; if (mode === 'throw') wind = 0;
+    if (mode === 'pick') T0.set(r.pick); else if (mode === 'throw') hermite(r.ts, r.rows, clipT, T0); else { const e = wind, a = (1 - e) * (1 - e), b = 2 * e * (1 - e), c = e * e; for (let i = 0; i < NC; i++) T0[i] = r.idle[i] * a + r.mid[i] * b + r.wind[i] * c; }
+    if (mode !== was) { if (calm) off.fill(0); else for (let i = 0; i < NC; i++) off[i] = P[i] - T0[i]; qWas.copy(qGrip); spT = 0; spW = mode === 'throw' ? r.spring : was === 'throw' ? 14 : 9; was = mode; calm = false; } else spT += dt;
+    const fade = (1 + spW * spT) * Math.exp(-spW * spT); for (let i = 0; i < NC; i++) P[i] = T0[i] + off[i] * fade;
+    growT = Math.min(1, growT + dt / 0.28);
+    // small life: breath, slow weight shift, strain at full pull
+    const br = Math.sin(t * 1.7), idle = mode === 'throw' ? 0 : 1 - wind, sway = Math.sin(t * 0.7) * idle, strain = wind * wind * (r.ease < 11 ? 0.0035 : 0.0012), jit = strain * (Math.sin(t * 47) + Math.sin(t * 61 + 1)) * 0.5;
+    const pf = pitch * P[CH.fol[0]], cy = P[CH.cy[0]], hy = P[CH.hy[0]];
+    hp.set(P[0] + 0.012 * sway, HIPY - 0.018 + P[1] + br * 0.003, P[2]); bHips.position.copy(hp); eu.set(P[CH.cp[0]] * 0.25, hy, P[CH.cr[0]] * 0.4); bHips.quaternion.setFromEuler(eu); B('qv').position.copy(hp); B('qv').quaternion.copy(bHips.quaternion);
+    eu.set(P[CH.cp[0]] + pf * 0.32 + br * 0.008, 0, P[CH.cr[0]] + 0.012 * sway); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, cy); qChest.copy(q1).multiply(q2); a3.set(0, 0.19, 0).applyQuaternion(q1); bChest.position.copy(hp).add(a3); bChest.quaternion.copy(qChest);
+    a3.set(0, 0.38, 0).applyQuaternion(qChest).add(bChest.position); bHead.position.copy(a3); eu.set(P[CH.hp[0]] + pf * 0.8 + 0.02 * br * idle, P[CH.hd[0]] + 0.09 * Math.sin(t * 0.31) * idle, P[CH.hr[0]]); bHead.quaternion.setFromEuler(eu);
+    // targets turn with the aim pitch about the shoulders, and move with the hips
+    q2.setFromAxisAngle(X, pf); turn(CH.wr[0], wR); turn(CH.wl[0], wL); wR.y += (br * 0.005 + sway * 0.004) * r.bob + jit; wR.x += jit; wL.y += br * 0.004 - jit * 0.6;
+    sh('R', wR.y, shR); sh('L', wL.y, shL);
+    // right arm, fist, weapon
+    get3(P, CH.pr[0], pole); reach(shR, wR); ik(shR, wR, UA, FA, pole, el); limb(arm.R, shR, wR); arm.R[2].position.copy(wR);
+    get3(T0, CH.w[0], a4).applyQuaternion(q2); a4.x += 0.02 * sway * r.bob; a4.z += 0.015 * br * r.bob * idle; a4.normalize(); // shaft
+    get3(T0, CH.f[0], a5).applyQuaternion(q2).multiplyScalar(T0[CH.ff[0]]); a5.add(tmp.copy(wR).sub(el).normalize()); a5.addScaledVector(a4, -a5.dot(a4)); if (a5.lengthSq() < 1e-4) a5.set(-a4.y, a4.x, 0); a5.normalize(); // fingers
+    up.crossVectors(a5, a4); mb.makeBasis(a5, a4, up); qGrip.setFromRotationMatrix(mb); if (fade > 0.002) { qGrip.slerp(qWas, fade); a5.set(1, 0, 0).applyQuaternion(qGrip); a4.set(0, 1, 0).applyQuaternion(qGrip); up.set(0, 0, 1).applyQuaternion(qGrip); } // up = flat face of the weapon. Turns the short way after a change of plan
+    { const c = Math.cos(Math.PI * P[CH.roll[0]]), s = Math.sin(Math.PI * P[CH.roll[0]]); bx.copy(a4).multiplyScalar(-c).addScaledVector(up, -s); by.copy(a5).negate(); bz.crossVectors(bx, by); mb.makeBasis(bx, by, bz); const g = B('gR'); g.position.copy(wR); g.quaternion.setFromRotationMatrix(mb); tm.copy(GRIP).applyQuaternion(g.quaternion).add(wR); }
+    qBow.copy(qGrip).multiply(r.qInv); const g1 = smooth(0, 1, growT); tq.copy(r.at).addScaledVector(r.axis, P[CH.sl[0]] * (r.xb ? 0 : 1)).multiplyScalar(g1).applyQuaternion(qBow); nock.copy(tm).sub(tq); // weapon origin
+    let s = g1; if (mode === 'throw') s = clipT < r.back ? 0 : smooth(r.back, r.back + 0.2, clipT);
+    if (r.xb) { xbow.position.copy(nock); xbow.quaternion.copy(qBow); xbow.scale.setScalar(Math.max(0.001, g1)); a3.set(0, 0.13, 0.036).multiplyScalar(g1).applyQuaternion(qBow); held.position.copy(nock).add(a3); }
+    else { if (s < g1) { tq.multiplyScalar(s); nock.copy(tm).sub(tq); } held.position.copy(nock); }
+    held.quaternion.copy(qBow); held.scale.setScalar(Math.max(0.001, s)); held.visible = s > 0.01;
+    if (mode !== 'throw' || clipT <= r.rel + 0.04) { const e = root.quaternion; handQ.copy(e).multiply(qBow); if (r.xb) handP.copy(held.position); else { tq.copy(r.at).applyQuaternion(qBow); handP.copy(tm).sub(tq); } handP.applyQuaternion(e).add(base); }
+    // left arm: free for balance, or on the fore end of the crossbow
+    if (r.xb && P[CH.lock[0]] > 0.001) { a3.set(-0.015, 0.20, -0.075).applyQuaternion(qBow).add(nock); a1.set(-0.35, -0.75, 0.1).applyQuaternion(qBow).multiplyScalar(0.035); a3.add(a1); wL.lerp(a3, clamp(P[CH.lock[0]], 0, 1)); }
+    get3(P, CH.pl[0], pole); reach(shL, wL); ik(shL, wL, UA, FA, pole, el); limb(arm.L, shL, wL); arm.L[2].position.copy(wL);
+    a3.copy(wL).sub(el).normalize(); if (r.xb) a3.addScaledVector(tmp.set(0.4, 0.75, 0).applyQuaternion(q2), clamp(P[CH.lock[0]], 0, 1)); a3.normalize().add(wL); get3(P, CH.bl[0], up); seg(B('gL'), wL, a3, up);
+    legs(dt, Math.max(0, P[CH.lift[0]]));
+  }
+  function turn(i, o) { get3(P, i, o); o.y -= 1.38; o.applyQuaternion(q2); o.y += 1.38 + P[1] * 0.5; o.z += P[2] * 0.3; }
+  function sh(k, y, o) { o.copy(R(k === 'L' ? 'uaL' : 'uaR')).sub(R('chest')); o.y += 0.035 * smooth(1.35, 1.7, y); o.applyQuaternion(qChest).add(bChest.position); }
+  function limb(b, s, w) { f1.copy(el).sub(w); seg(b[0], s, el, f1); f1.copy(el).sub(s); seg(b[1], el, w, f1); } // sleeve twist follows the bend of the elbow, so it never flips over
+  function reach(s, w) { a1.copy(w).sub(s); const d = a1.length(), m = UA + FA - 0.006; if (d > m) w.copy(s).addScaledVector(a1, m / d); }
+
+
   const localDir = (p, o) => o.set(0, Math.sin(p), -Math.cos(p));
   function seg(b, from, to, back) { // bone at `from`, local -Y towards `to`, local +Z near `back`
     by.copy(from).sub(to).normalize(); bx.crossVectors(by, back).normalize(); bz.crossVectors(bx, by); mb.makeBasis(bx, by, bz); b.position.copy(from); b.quaternion.setFromRotationMatrix(mb); }
@@ -448,7 +663,7 @@ export function createArcher(ctx) {
     stringTips(ty, tz, nzz);
     // spine
     const tw = lerp(0.32, 0.62, raise) + 0.14 * pull, lean = pe * lerp(0.1, 0.34, raise);
-    hp.set(0.0 + 0.012 * Math.sin(t * 0.6) * (1 - pull), HIPY - 0.012 - 0.022 * raise + br * 0.003, 0.02 * pull); bHips.position.copy(hp); eu.set(0, -tw * 0.72, 0); bHips.quaternion.setFromEuler(eu);
+    hp.set(0.0 + 0.012 * Math.sin(t * 0.6) * (1 - pull), HIPY - 0.012 - 0.022 * raise + br * 0.003, 0.02 * pull); bHips.position.copy(hp); eu.set(0, -tw * 0.72, 0); bHips.quaternion.setFromEuler(eu); B('qv').position.copy(hp); B('qv').quaternion.copy(bHips.quaternion);
     eu.set(lean * 0.8 - 0.03 + br * 0.008, 0, -0.03 * raise); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, -tw); qChest.copy(q1).multiply(q2);
     a3.set(0, 0.19, 0).applyQuaternion(q1); bChest.position.copy(hp).add(a3); bChest.quaternion.copy(qChest);
     const sh = (k, o) => { o.copy(R('ua' + k)).sub(R('chest')); if (k === 'R') { o.z += 0.05 * pull; o.y += 0.015 * pull; } else o.y += 0.01 * raise; return o.applyQuaternion(qChest).add(bChest.position); }; sh('L', shL); sh('R', shR);
@@ -463,14 +678,17 @@ export function createArcher(ctx) {
     a3.copy(nock).sub(wR); if (have < 1) a3.lerp(tmp.set(0, -0.3, -0.05), 1 - have); a3.add(wR); up.set(1, 0, 0).applyQuaternion(qBow); seg(arm.R[2], wR, a3, up);
     // arrow on the string
     nocked.visible = hand > 0.45; if (nocked.visible) { a3.copy(nock).lerp(wR, 1 - hand); nocked.quaternion.setFromUnitVectors(FWD, dir); q1.setFromAxisAngle(FWD, 0.5); nocked.quaternion.multiply(q1); nocked.position.copy(a3).addScaledVector(dir, ARROW_LEN - 0.008); }
-    // legs
+    if (swapT > 0) bowSwap(dt);
+    legs(dt, 0);
+  }
+  function legs(dt, lift) { // lift: right heel up and foot turned in (throws only)
     mw.copy(root.matrixWorld).invert();
     for (const k of ['L', 'R']) { const f = feet[k], s = k === 'L' ? -1 : 1;
       if (dt > 0) { footGoal(k, tmp); const err = Math.hypot(tmp.x - f.p.x, tmp.z - f.p.z), other = feet[k === 'L' ? 'R' : 'L']; if (f.t >= 1 && other.t >= 1 && (err > 0.13 || (err > 0.03 && Math.abs(yaw - lastYaw) < 1e-4))) { f.t = 0; f.a.copy(f.p); f.b.copy(tmp); f.ya = f.y; f.yb = f.y + wrap(yaw + FOOT[k][2] - f.y); }
         if (f.t < 1) { f.t = Math.min(1, f.t + dt / 0.24); const e = smooth(0, 1, f.t); f.p.lerpVectors(f.a, f.b, e); f.p.y += Math.sin(f.t * Math.PI) * 0.07; f.y = lerp(f.ya, f.yb, e); } }
-      a3.copy(f.p).applyMatrix4(mw); const fy = f.y - yaw; a4.set(0, 0.07, 0).add(a3); a5.set(s * 0.09, -0.03, 0).applyQuaternion(bHips.quaternion).add(hp);
+      a3.copy(f.p).applyMatrix4(mw); const li = k === 'R' ? lift : 0, fy = f.y - yaw + li * 1.05; a4.set(0, 0.07, 0).add(a3); if (li) { const c = 0.17 * (1 - Math.cos(li)); a4.x -= Math.sin(fy) * c; a4.z -= Math.cos(fy) * c; a4.y += 0.15 * Math.sin(li); } a5.set(s * 0.09, -0.03, 0).applyQuaternion(bHips.quaternion).add(hp);
       pole.set(-Math.sin(fy) * 0.8 + s * 0.10, 0.05, -Math.cos(fy)); ik(a5, a4, TH, SH - 0.03, pole, kn); pole.negate(); seg(leg[k][0], a5, kn, pole); seg(leg[k][1], kn, a4, pole);
-      leg[k][2].position.copy(a4); eu.set(f.t < 1 ? -Math.sin(f.t * Math.PI) * 0.35 : 0, fy, 0, 'YXZ'); leg[k][2].quaternion.setFromEuler(eu); eu.order = 'XYZ'; }
+      leg[k][2].position.copy(a4); eu.set(f.t < 1 ? -Math.sin(f.t * Math.PI) * 0.35 : -li, fy, 0, 'YXZ'); leg[k][2].quaternion.setFromEuler(eu); eu.order = 'XYZ'; }
     root.updateMatrixWorld(true);
   }
   // points of the string in bow space -> world ribbon
@@ -506,30 +724,35 @@ export function createArcher(ctx) {
     muzzle(out) { const L = GD + ARROW_LEN - FULL, c = Math.cos(yaw), s = Math.sin(yaw), y = CHIN.y + Math.sin(pitch) * L, z = CHIN.z - Math.cos(pitch) * L, x = CHIN.x; return out.set(base.x + x * c + z * s, base.y + y, base.z - x * s + z * c); },
     aimDir(out) { const c = Math.cos(pitch); return out.set(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c); },
     shoulder(out) { return out.set(base.x, base.y + 1.42, base.z); },
-    release() { kick = 1; wob = 0.0001; api._amp = 0.05 + 0.09 * drawV; relT = 0; hand = 0; drawV = 0; power = 0; },
-    setStation(i) { station = i ? 1 : 0; const S = ISLANDS[station].station; base.set(S.x, S.y, S.z); yaw = lastYaw = S.yaw; pitch = 0; power = drawV = 0; hand = 1; relT = 9; plant(); for (const o of cloths) o.c.ready = false; settle = 60; },
-    setVisible(b) { if (b && !vis) { for (const o of cloths) o.c.ready = false; settle = 40; } vis = !!b; root.visible = cloth.visible = string.visible = vis; },
-    setArrow(pos, vel, visible) { arrow.visible = visible !== false; if (!arrow.visible || !pos) return; arrow.position.copy(pos); if (vel && vel.lengthSq() > 1e-6) { a1.copy(vel).normalize(); arrow.quaternion.setFromUnitVectors(FWD, a1); q1.setFromAxisAngle(FWD, spin); arrow.quaternion.multiply(q1); } },
-    stick(pos, d) { const s = st[stN]; stN = (stN + 1) % NST; a1.copy(d).normalize(); s.on = true; s.t = 0; s.pos.copy(pos).addScaledVector(a1, 0.10); s.q.setFromUnitVectors(FWD, a1); s.ax.crossVectors(a1, UP); if (s.ax.lengthSq() < 1e-4) s.ax.set(1, 0, 0); s.ax.normalize(); return s; },
-    clearStuck(pos, r) { for (const s of st) if (s.on && (!pos || s.pos.distanceTo(pos) < r)) { s.on = false; s.t = 0; } },
+    release() { if (wOn) throwIt(); else fly.id = 0; kick = 1; wob = 0.0001; api._amp = 0.05 + 0.09 * drawV; relT = 0; hand = 0; drawV = 0; power = 0; },
+    setPicking(b) { picking = !!b; },
+    setStation(i) { station = i ? 1 : 0; const S = ISLANDS[station].station; base.set(S.x, S.y, S.z); yaw = lastYaw = S.yaw; pitch = 0; power = drawV = 0; hand = 1; relT = 9; plant(); for (const o of cloths) o.c.ready = false; settle = 60; if (wOn) { clipT = 9; wind = 0; calm = true; } },
+    setVisible(b) { if (b && !vis) { for (const o of cloths) o.c.ready = false; settle = 40; } vis = !!b; root.visible = cloth.visible = vis; string.visible = vis && !wOn; },
+    setArrow(pos, vel, visible) { arrow.visible = visible !== false; if (!arrow.visible || !pos) return; if (fly.id) { fly.pos.copy(pos); if (vel && vel.lengthSq() > 1e-6) fly.dir.copy(vel).normalize(); flyPose(); return; } if (arrow.geometry !== arrowGeo) { arrow.geometry = arrowGeo; arrow.material = arrowMat; } arrow.position.copy(pos); if (vel && vel.lengthSq() > 1e-6) { a1.copy(vel).normalize(); arrow.quaternion.setFromUnitVectors(FWD, a1); q1.setFromAxisAngle(FWD, spin); arrow.quaternion.multiply(q1); } },
+    stick(pos, d) { const s = st[stN]; stN = (stN + 1) % NST; a1.copy(d).normalize(); if (s.g) dropSlot(s); s.on = true; if (fly.id) return stickIt(s, pos, a1); s.t = 0; s.pos.copy(pos).addScaledVector(a1, 0.10); s.q.setFromUnitVectors(FWD, a1); s.ax.crossVectors(a1, UP); if (s.ax.lengthSq() < 1e-4) s.ax.set(1, 0, 0); s.ax.normalize(); return s; },
+    clearStuck(pos, r) { for (const s of st) if (s.on && (!pos || s.pos.distanceTo(pos) < r)) { s.on = false; s.t = 0; if (s.g) dropSlot(s); } },
     setTier(n) { tier = n; body.geometry.setIndex(n < 2 ? body.geometry.userData.mid : body.geometry.userData.hi); body.receiveShadow = cloth.receiveShadow = n >= 2; },
     update(dt) {
       if (ctx.state === 'aim' && ctx.station !== undefined && ctx.station !== station) api.setStation(ctx.station);
       spin += dt * 14;
       // stuck arrows: short shiver, then rest
-      let dirty = false; for (let i = 0; i < NST; i++) { const s = st[i]; if (s.t > 1.2) continue; s.t += dt; dirty = true; if (!s.on) { stuck.setMatrixAt(i, zero); s.t = 9; continue; } q1.setFromAxisAngle(s.ax, 0.055 * Math.exp(-5 * s.t) * Math.sin(s.t * 62)); q1.multiply(s.q); stuck.setMatrixAt(i, m4.compose(s.pos, q1, one)); } if (dirty) { stuck.instanceMatrix.needsUpdate = true; let n = 0; for (let i = 0; i < NST; i++) if (st[i].on) n = i + 1; stuck.count = n; }
+      let dirty = false; for (let i = 0; i < NST; i++) { const s = st[i]; if (s.t > 1.2) continue; s.t += dt; dirty = true; if (!s.on || s.g) { stuck.setMatrixAt(i, zero); if (s.g) shiver(s); else s.t = 9; continue; } q1.setFromAxisAngle(s.ax, 0.055 * Math.exp(-5 * s.t) * Math.sin(s.t * 62)); q1.multiply(s.q); stuck.setMatrixAt(i, m4.compose(s.pos, q1, one)); } if (dirty) { stuck.instanceMatrix.needsUpdate = true; let n = 0; for (let i = 0; i < NST; i++) if (st[i].on && !st[i].g) n = i + 1; stuck.count = n; }
       const glow = 0.55 + 0.35 * U.uNight.value; arrowMat.userData.u.uGlow.value = 1.1 + 1.0 * drawV;
+      if (arrow.visible && fly.id) { fly.t += dt; fly.a += dt * TAU * fly.rate; if (!vis) flyPose(); }
       if (!vis) return;
+      take();
       relT += dt; const ease = r => 1 - Math.exp(-r * dt), pulling = power > 0.001;
       const rt = pulling || relT < 0.9 ? 1 : ctx.state === 'menu' ? 0 : 0.35; raise += (rt - raise) * ease(rt > raise ? 13 : 3.2);
       if (pulling) hand = Math.min(1, hand + dt * 6); else if (relT > 0.85) hand = Math.min(1, hand + dt * 2.6);
       drawV += (power * (hand > 0.98 ? 1 : 0) - drawV) * ease(20);
       kick *= Math.exp(-7 * dt); if (relT < 0.9) { wob = (api._amp || 0.05) * Math.exp(-6.5 * relT) * Math.cos(relT * 95); } else wob = 0;
       G.uGlow.value = glow + 1.05 * drawV * drawV + 1.4 * Math.max(0, kick); G.uFill.value = kick > 0.15 ? 1.2 : drawV * 1.15; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value + 0.7 * drawV; sMat.color.setRGB(0.75 + drawV * 0.9, 0.72 + drawV * 1.6, 0.58 + drawV * 1.5).multiplyScalar(1 - 0.45 * U.uNight.value * (1 - drawV));
+      if (wOn) { G.uGlow.value = glow; G.uFill.value = 0; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value; poseW(dt); if (arrow.visible && fly.id) flyPose(); lastYaw = yaw; simCloth(dt); return; }
       pose(dt); lastYaw = yaw; simCloth(dt); writeString();
     },
-    dispose() { for (const o of [root, string, cloth, stuck, arrow]) ctx.scene.remove(o); body.geometry.dispose(); cg.dispose(); sGeo.dispose(); mat.dispose(); cMat.dispose(); sMat.dispose(); },
+    dispose() { for (const o of [root, string, cloth, stuck, arrow, ...(pile ? [pile, fresh] : [])]) ctx.scene.remove(o); body.geometry.dispose(); cg.dispose(); sGeo.dispose(); mat.dispose(); cMat.dispose(); sMat.dispose(); },
   };
+  for (const k of ['gL', 'gR']) B(k).scale.setScalar(0);
   api.setStation(ctx.station || 0);
   return api;
 }

@@ -5,7 +5,7 @@ export const QUALITIES = ['auto', 'low', 'mid', 'high', 'max'];
 export const data = {
   quality: 'auto', dayAuto: true, day: 0.1, sound: true, volume: 0.8,
   reduced: null, // null = follow the phone's own setting
-  haptics: true, hintDone: false, presets: {}, tweaks: {},
+  haptics: true, hintDone: false, presets: {}, tweaks: {}, weapon: [0, 0], // weapon, look
 };
 
 const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
@@ -23,6 +23,7 @@ export function load() {
   data.volume = unit(s.volume, data.volume);
   if (isObj(s.presets)) data.presets = Object.fromEntries(Object.entries(s.presets).filter(([k]) => k !== '__proto__').map(([k, v]) => [k, numbers(v)]));
   data.tweaks = numbers(s.tweaks);
+  if (Array.isArray(s.weapon) && s.weapon.length === 2 && s.weapon.every((v) => Number.isInteger(v) && v >= 0 && v < 20)) data.weapon = s.weapon;
   return data;
 }
 

@@ -137,6 +137,49 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .sk-veil { position: absolute; inset: 0; background: #0E0D24; opacity: 0; transition-property: opacity; transition-timing-function: linear; }
 .sk-veil.sk-dark { opacity: 1; pointer-events: auto; }
 
+/* weapon button and drawer */
+.sk-weapon { position: absolute; right: max(12px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 66px); width: 60px; height: 60px; display: grid; place-items: center; padding: 0; overflow: hidden;
+  border-radius: 50%; border: 1.5px solid var(--gold); background: rgba(26, 27, 58, 0.62); pointer-events: auto; cursor: pointer; }
+.sk-weapon img { width: 46px; height: 46px; object-fit: contain; }
+.sk-weapon span { font-size: 10.5px; line-height: 1.15; text-align: center; }
+.sk-picking .sk-left, .sk-picking .sk-hint, .sk-picking .sk-beacon { display: none; }
+.sk-gear { position: relative; z-index: 3; } /* stays in reach beside the drawer */
+.sk-veil { z-index: 4; }
+.sk-picker { position: absolute; inset: 0; z-index: 2; pointer-events: auto; display: flex; flex-direction: column; justify-content: flex-end; touch-action: none; }
+.sk-drawer { flex: none; max-height: 72%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; display: flex; flex-direction: column; gap: 8px;
+  padding: 10px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: rgba(27, 27, 60, 0.94); border-top: 1px solid var(--line); border-radius: 26px 26px 0 0; box-shadow: 0 -12px 40px rgba(8, 6, 28, 0.35); }
+.sk-drawer:focus { outline: none; }
+.sk-drawer > * { flex: none; width: 100%; max-width: 560px; margin: 0 auto; }
+.sk-drawer button { border: 0; padding: 0; cursor: pointer; }
+.sk-dhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; }
+.sk-dhead > div { min-width: 0; }
+.sk-dhead b { display: block; font-weight: 300; font-size: 22px; line-height: 1.15; }
+.sk-dhead small { display: block; font-size: 14px; line-height: 1.3; color: var(--soft); }
+.sk-drawer .sk-use { flex: none; min-height: 48px; min-width: 76px; padding: 0 24px; border-radius: 24px; background: linear-gradient(135deg, var(--gold2), #EDAE5C); color: #2B1B33; font-weight: 600; }
+.sk-weapons { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.sk-weapons button { height: 56px; min-width: 0; display: grid; place-items: center; border-radius: 14px; background: rgba(255, 255, 255, 0.07); }
+.sk-weapons img { width: 50px; height: 50px; object-fit: contain; }
+.sk-weapons span { font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.sk-looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sk-looks button { min-height: 76px; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 8px 4px 4px; border-radius: 16px; background: rgba(255, 255, 255, 0.07); font-size: 14px; line-height: 1.2; text-align: left; }
+.sk-looks img { flex: none; width: 66px; height: 66px; object-fit: contain; }
+.sk-looks span { min-width: 0; }
+.sk-drawer [aria-pressed=true] { background: rgba(244, 200, 112, 0.24); box-shadow: inset 0 0 0 2px var(--gold); }
+@media (max-width: 440px), (min-aspect-ratio: 23/20) {
+  .sk-looks button { flex-direction: column; gap: 2px; padding: 4px; text-align: center; }
+  .sk-looks img { width: 56px; height: 56px; }
+}
+@media (max-width: 380px) {
+  .sk-drawer { padding-left: 10px; padding-right: 10px; }
+  .sk-weapons { gap: 4px; }
+}
+/* wide screens: a side panel, so the archer keeps the left part */
+@media (min-aspect-ratio: 23/20) {
+  .sk-picker { flex-direction: row; }
+  .sk-drawer { width: calc(380px + env(safe-area-inset-right)); max-width: 100%; height: 100%; max-height: none; padding-top: max(12px, env(safe-area-inset-top)); padding-left: 12px; border-top: 0; border-left: 1px solid var(--line); border-radius: 26px 0 0 26px; }
+}
+
 /* short landscape (Fold open, phones on their side) */
 @media (orientation: landscape) and (max-height: 700px) {
   .sk-menu { padding-top: 40px; }
