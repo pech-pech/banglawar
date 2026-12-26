@@ -154,7 +154,7 @@ const release = async (a) => {
 };
 /** Angle that breaks most discs, planned by the game's own rules. */
 const bestAngle = () => page.evaluate(() => {
-  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') };
   let best = -Math.PI / 2, val = -1;
   for (let i = 0; i <= 360; i++) {
     const a = -Math.PI * (0.03 + 0.94 * i / 360), p = c.api.rules.planShot(c.stage, a, o);
@@ -165,7 +165,7 @@ const bestAngle = () => page.evaluate(() => {
 });
 /** Longest first leg, so the arrow flies straight long enough to look at. */
 const longAngle = () => page.evaluate(() => {
-  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') };
   let best = -Math.PI / 2, val = -1e9;
   for (let i = 0; i <= 240; i++) {
     const a = -Math.PI * (0.2 + 0.6 * i / 240), p = c.api.rules.planShot(c.stage, a, o).path;
@@ -308,7 +308,7 @@ async function through(type) {
   for (let seed = SEED; seed < SEED + 6; seed++) {
     await fresh(seed);
     const plan = await page.evaluate((type) => {
-      const c = window.__test.ctx, st = c.stage, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+      const c = window.__test.ctx, st = c.stage, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') };
       for (let i = 0; i <= 720; i++) {
         const a = -Math.PI * (0.03 + 0.94 * i / 720), p = c.api.rules.planShot(st, a, o);
         if ((p.events || []).some((e) => e.type === type)) return { a, planned: true };
@@ -421,15 +421,16 @@ async function drifting(axis) {
   ok(b.discs.every((d) => Number.isFinite(d.x0) && Number.isFinite(d.z0) && Math.hypot(d.x - d.x0, d.z - d.z0) < 2.2), 'twist: discs stay round their home x0,z0', JSON.stringify(b.discs.map((d) => [d.x, d.z, d.x0, d.z0])));
 }
 
-/** What the fields' own rules give for the same three shots, without booting the fields page. */
+/** What the fields' own rules give for the same three shots and the same sliders, without booting the fields page. */
 let base0 = null;
 async function fieldsBase() {
   if (base0) return base0;
+  const o = await page.evaluate(() => { const c = window.__test.ctx; return { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') }; });
   globalThis.GA_LEVEL = 'fields';
   const R = await import(pathToFileURL(path.join(GAME, 'src', 'rules.js')).href);
   let len = 0, bounces = 0;
   for (const a of [-Math.PI / 2, -Math.PI / 2 - 0.3, -Math.PI / 2 + 0.3]) {
-    const p = R.planShot(R.makeStage(SEED), a).path;
+    const p = R.planShot(R.makeStage(SEED), a, o).path;
     len = Math.max(len, p.len); bounces = Math.max(bounces, p.bounces.length);
   }
   return (base0 = { len, bounces });
@@ -492,7 +493,7 @@ const stored = () => page.evaluate((k) => JSON.parse(localStorage.getItem(k) || 
 const card = (id) => page.locator(`#ui #s-menu [data-act=level][data-v="${id}"]`);
 const winningPlan = () => page.evaluate((from) => {
   const c = window.__test.ctx, R = c.api.rules;
-  const o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), bounceMult: c.tw('bounceMult'), hitMult: c.tw('hitMult') };
+  const o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), bounceMult: c.tw('bounceMult'), hitMult: c.tw('hitMult'), speed: c.tw('speed') };
   for (let seed = from; seed < from + 40; seed++) {
     const st = R.makeStage(seed, { discR: c.tw('discR'), blockers: c.tw('blockers') }), angles = [];
     while (angles.length < c.tw('arrows') && st.discs.some((d) => d.up)) {

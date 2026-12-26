@@ -243,7 +243,7 @@ async function standing(id, want) {
   const s = await fresh();
   ok(Math.abs(s.cover - want) < 1e-6, `plants: stage.cover = ${want} (worlds.${id}.cover)`, s.cover);
   ok(s.discs.length === 4 && s.discs.every((d) => d.cover === true && d.up && d.amount > 0.99), 'plants: 4 covers stand', JSON.stringify(s.discs));
-  ok(s.arrows === 8 && s.hud === 8, 'plants: 8 arrows on the HUD and in api.play.arrows', `play ${s.arrows} hud ${s.hud}`);
+  ok(s.arrows === 12 && s.hud === 12, 'plants: 12 arrows on the HUD and in api.play.arrows', `play ${s.arrows} hud ${s.hud}`);
 }
 
 async function coverEvent() {
@@ -343,7 +343,7 @@ async function realDrag() {
   const s = await S(), d = s.discs[plan.disc];
   ok(sd && sd.pts === 0 && sd.covers === 1 && s.score === 0, 'first hit: no points, shotdone.covers 1', `${JSON.stringify(sd)} score ${s.score}`);
   ok(d.up && d.cover === false && d.amount < 0.01, 'first hit: the disc is still up, api.cover.amount is 0', JSON.stringify(d));
-  ok(s.arrows === 7 && s.hud === 7, 'first hit: 7 arrows left', `play ${s.arrows} hud ${s.hud}`);
+  ok(s.arrows === 11 && s.hud === 11, 'first hit: 11 arrows left', `play ${s.arrows} hud ${s.hud}`);
   const again = await shoot(rel.angle);
   const br = again.find((e) => e.n === 'break' && e.disc === plan.disc);
   ok(br && br.pts > 0 && !again.some((e) => e.n === 'cover' && e.disc === plan.disc), 'second hit: the same disc breaks', JSON.stringify(again));
@@ -405,7 +405,7 @@ async function round() {
   for (let seed = SEED; seed < SEED + 4 && !end?.win; seed++) {
     s0 = await fresh(seed);
     let s = s0;
-    for (shots = 0; s.state !== 'end' && shots < 10; shots++) {
+    for (shots = 0; s.state !== 'end' && shots < 14; shots++) {
       const ev = await shoot(await bestAngle());
       end = ev.find((e) => e.n === 'end') || end;
       await step(6);
@@ -420,7 +420,7 @@ async function round() {
   await page.locator('#ui button').filter({ hasText: /same glass/i }).filter({ visible: true }).first().click({ timeout: 15000 });
   let s = await S();
   for (let i = 0; i < 30 && s.state !== 'aim'; i++) { await step(30); s = await S(); }
-  ok(s.seed === s0.seed && layout(s) === layout(s0) && s.discs.every((d) => d.up && d.cover && d.amount > 0.99) && s.arrows === 8 && s.hud === 8, 'round: Same glass regrows the plants', JSON.stringify(s));
+  ok(s.seed === s0.seed && layout(s) === layout(s0) && s.discs.every((d) => d.up && d.cover && d.amount > 0.99) && s.arrows === 12 && s.hud === 12, 'round: Same glass regrows the plants', JSON.stringify(s));
 }
 
 async function report() {

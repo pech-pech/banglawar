@@ -292,6 +292,8 @@ const JOBS = {
     ok(at >= 0 && near(ev[at].left, clearLeft, 1e-6) && (!tick || tick.left > clearLeft - 0.5), 'the timer is unchanged over the swap', `clear ${clearLeft}, begin ${ev[at]?.left}, first tick ${tick?.left}`);
     const frames = await page.evaluate(() => window.__E.frames().map((f) => ({ old: !!f.contentWindow?.__old, o: f.style.opacity })));
     ok(!frames.some((f) => f.old) && frames.filter((f) => f.o === '1').length === 1 && frames.length <= 2, 'the old iframe is gone, one live realm and at most one hidden', JSON.stringify(frames));
+    const log = await page.evaluate(() => { const r = window.__E.run(); return { logs: r.logs.length, shots: r.summary().shots }; });
+    ok(log.logs === log.shots, 'every arrow is logged, the clearing one too', JSON.stringify(log));
     s = await ready(2);
     ok(s.run.hits === 0, 'the new stage starts at 0 of 4', s.run.hits);
     noErrors();
@@ -469,6 +471,13 @@ const JOBS = {
     let asked = 0;
     await open(browser, { before: (c) => c.route(/\/glass-archery\/(dist|src)\/main\.js(\?|$)/, (route) => (++asked === 1 ? route.continue() : route.abort())) });
     await load();
+    // every realm iframe made from here on, to see which of them leave the document
+    await page.evaluate(() => {
+      const made = window.__E.made = [];
+      new MutationObserver((list) => {
+        for (const m of list) for (const f of m.addedNodes) if (f.tagName === 'IFRAME') made.push({ f, n: +new URL(f.src).searchParams.get('n') });
+      }).observe(document.querySelector('#realms'), { childList: true });
+    });
     const a = await play();
     await clearCovers();
     await page.evaluate(() => { window.__E.live().__old = 1; window.__gaHost.cleared(); });
@@ -476,7 +485,11 @@ const JOBS = {
     const b = await ready(2);
     ok(asked >= 2, 'the hidden realm was really blocked', asked);
     ok(b.level === a.level && b.seed !== a.seed && b.run.hits === 0, 'the run goes on in the current world with the new seed', JSON.stringify([a, b]));
-    ok(b.frames === 1 && b.shown === 1, 'the failed iframe is removed', JSON.stringify(b));
+    // by now a fresh hidden iframe for stage 3 may stand (shell soon()): the ones that failed for stage 2 must be gone
+    const made = await page.evaluate(() => window.__E.made.map(({ f, n }) => ({ n, inDoc: f.isConnected, o: f.style.opacity })));
+    const lost = made.filter((f) => f.n === 2), extra = made.filter((f) => f.n !== 2 && f.inDoc);
+    console.log('note: ' + tag + 'iframes made since Play: ' + JSON.stringify(made));
+    ok(lost.length && lost.every((f) => !f.inDoc) && extra.length <= 1 && extra.every((f) => f.n === 3 && f.o === '0') && b.frames === 1 + extra.length && b.shown === 1, 'the failed iframe is removed', JSON.stringify([made, b]));
     await hitShot();
     ok((await S()).run.hits === 1, 'and can be played');
   },
