@@ -1,0 +1,4 @@
+{
+  "//": "Only for tools/bundle_game.mjs (esbuild): where the name three points to",
+  "compilerOptions": { "paths": { "three": ["./vendor/three.module.js"] } }
+}

@@ -78,7 +78,7 @@ def check_bundle(pages, game):
 
 MAX_CODE_FILES = 12
 # Games from before the rule (L-LOAD-1). Pack a game, then take it off this list. Never add to it.
-UNPACKED_OK = {'cricket-sixes', 'glass-archery', 'ridgeline', 'squad-duel', 'war-table', 'windward-line'}
+UNPACKED_OK = {'cricket-sixes', 'ridgeline', 'squad-duel', 'war-table', 'windward-line'}
 
 
 def code_files(gdir):
