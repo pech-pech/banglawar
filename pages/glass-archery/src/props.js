@@ -1,7 +1,7 @@
 // Wrenlight's enchanted school things (owner X): tomes that fly like birds, winged candle cups, a brass sky globe,
 // potion shelves, bookcases, a slate that chalks up your last shot, pennants. All outside the balustrade.
 import * as THREE from 'three';
-import { clamp, hash2, mulberry32, smooth } from './layout.js';
+import { BOW, clamp, hash2, mulberry32, smooth } from './layout.js';
 
 const { sin, cos, PI, sqrt, abs, max, min, hypot, exp, floor } = Math, TAU = PI * 2;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -171,6 +171,7 @@ export async function createProps(ctx) {
   // ---- where the still candles stand: their light is baked into wood, spines and brass -------------------------------
   const lamps = [
     V(-8.35, 1.12, -5.9), V(-8.35, 1.12, 1.9), V(8.4, 1.12, -3.0), V(8.4, 1.12, 4.6), V(-9.35, 1.95, -2.2), V(9.35, 1.95, 0.7), V(9.35, 1.95, -6.4),
+    V(-8.35, 1.12, 8.65), V(-8.35, 1.12, 13.75), V(8.4, 1.12, 10.55), V(-9.35, 1.95, 10.0), V(9.35, 1.95, 7.0), V(9.35, 1.95, 13.7),
     V(-3.95, 2.16, -9.62), V(-0.95, 2.16, -9.62), V(3.7, 2.16, -9.62)];
   const flameUp = 0.42, lampGlow = lamps.map((l) => V(l.x, l.y + flameUp, l.z));
 
@@ -183,27 +184,27 @@ export async function createProps(ctx) {
     const base = M(x, 0, z, 0, ry), at = (px, py, pz, rx = 0, rz = 0, r2 = 0) => base.clone().multiply(M(px, py, pz, rx, r2, rz));
     for (const s of [-1, 1]) {
       k.add(bar(H, 0.13, D + 0.04, 0.03), at(s * W / 2, H / 2, 0, 0, PI / 2), WALNUT, 0.5);
-      k.add(lathe([[0, 0], [0.1, 0], [0.11, 0.05], [0.06, 0.1], [0.045, 0.16], [0.08, 0.24], [0.05, 0.33], [0, 0.4]], 10), at(s * W / 2, H + 0.02, 0.05), BRASS, 0.3, 1);
-      k.add(lathe([[0.05, 0], [0.05, H - 0.5]], 7), at(s * W / 2, 0.25, D / 2 + 0.03), OAK, 0.45);
+      k.add(lathe([[0, 0], [0.1, 0], [0.11, 0.05], [0.06, 0.1], [0.045, 0.16], [0.08, 0.24], [0, 0.4]], 5), at(s * W / 2, H + 0.02, 0.05), BRASS, 0.3, 1);
+      k.add(lathe([[0.05, 0], [0.05, H - 0.5]], 5), at(s * W / 2, 0.25, D / 2 + 0.03), OAK, 0.45);
     }
-    k.add(bar(W, H, 0.05, 0.01, 4), at(0, H / 2, -D / 2 + 0.02), DARK, 0.85);
-    k.add(bar(W + 0.2, 0.2, D + 0.12, 0.05, 3), at(0, 0.1, 0.02), WALNUT, 0.6);
-    k.add(bar(W + 0.24, 0.14, D + 0.16, 0.05, 3), at(0, H, 0.02), WALNUT, 0.5);
+    k.add(bar(W, H, 0.05, 0.01, 2), at(0, H / 2, -D / 2 + 0.02), DARK, 0.85);
+    k.add(bar(W + 0.2, 0.2, D + 0.12, 0.05), at(0, 0.1, 0.02), WALNUT, 0.6);
+    k.add(bar(W + 0.24, 0.14, D + 0.16, 0.05, 2), at(0, H, 0.02), WALNUT, 0.5);
     // pointed pediment with a brass star
     for (const s of [-1, 1]) k.add(bar(W * 0.56, 0.11, 0.14, 0.03), at(s * W * 0.25, H + 0.3, 0.1, 0, s * -0.42), OAK, 0.5);
-    for (let j = 0; j < 8; j++) k.add(petal(0.17, 0.035, 0.01, 2), at(0, H + 0.3, 0.2).multiply(M(0, 0, 0, PI / 2, 0, 0)).multiply(M(0, 0, 0, 0, j * PI / 4, 0)), BRASS, 0.3, 1);
+    for (let j = 0; j < 6; j++) k.add(petal(0.17, 0.035, 0.01, 2), at(0, H + 0.3, 0.2).multiply(M(0, 0, 0, PI / 2, 0, 0)).multiply(M(0, 0, 0, 0, j * PI / 3, 0)), BRASS, 0.3, 1);
     const rows = potions ? 4 : 5, gap = (H - 0.24) / rows;
     for (let r = 0; r < rows; r++) {
       const y = 0.2 + r * gap;
-      if (r) { k.add(bar(W - 0.1, 0.055, D - 0.03, 0.012, 4), at(0, y, 0.01), OAK, 0.5); k.add(bar(W - 0.1, 0.025, 0.02, 0.005, 2), at(0, y + 0.012, D / 2 + 0.005), BRASS, 0.3, 1); }
+      if (r) { k.add(bar(W - 0.1, 0.055, D - 0.03, 0.012, 2), at(0, y, 0.01), OAK, 0.5); k.add(bar(W - 0.1, 0.025, 0.02, 0.005), at(0, y + 0.012, D / 2 + 0.005), BRASS, 0.3, 1); }
       if (potions) {
-        const n = 5 + floor(rnd() * 2);
+        const n = 4 + floor(rnd() * 2);
         for (let b = 0; b < n; b++) if (rnd() > 0.07) bottles.push({ p: V((b + 0.5 + R(-0.18, 0.18)) / n * (W - 0.3) - (W - 0.3) / 2, y + 0.03, R(-0.06, 0.1)).applyMatrix4(base), s: R(0.8, 1.15) * gap / 0.62 });
       } else {
         let px = -W / 2 + 0.1; const stop = W / 2 - 0.12;
         while (px < stop) {
           if (rnd() < 0.05) { px += R(0.12, 0.3); continue; }
-          const w = R(0.055, 0.12), h = gap * R(0.6, 0.86), lean = rnd() < 0.14 ? R(-0.3, 0.3) : R(-0.02, 0.02); if (px + w > stop) break;
+          const w = R(0.066, 0.138), h = gap * R(0.6, 0.86), lean = rnd() < 0.14 ? R(-0.3, 0.3) : R(-0.02, 0.02); if (px + w > stop) break;
           const m = at(px + w / 2 + abs(lean) * h * 0.5, y + 0.03 + h / 2, R(-0.02, 0.06), 0, lean).multiply(M(0, 0, 0, 0, 0, 0, w, h, R(0.26, 0.32)));
           shelfBooks.push({ m, c: LEATHER[floor(rnd() * 10)], side }); px += w * 1.04 + abs(lean) * h;
         }
@@ -212,11 +213,12 @@ export async function createProps(ctx) {
   }
   bookcase(-1, -7.4, false); bookcase(-1, -4.7, true); bookcase(-1, -2.0, false); bookcase(-1, 0.7, true); bookcase(-1, 3.4, false);
   bookcase(1, -7.4, true); bookcase(1, -4.7, false); bookcase(1, -2.0, true); bookcase(1, 0.7, false); bookcase(1, 3.4, true);
+  bookcase(-1, 6.7, true); bookcase(-1, 10.2, false); bookcase(-1, 13.9, true); bookcase(1, 6.7, false); bookcase(1, 10.2, true); bookcase(1, 13.9, false);
 
   function desk(k, x, z, ry) {
     const b = M(x, 0, z, 0, ry), at = (...a) => b.clone().multiply(M(...a));
     k.add(bar(1.5, 0.07, 0.72, 0.022, 5), at(0, 1.0, 0, 0.09), OAK, 0.42); k.add(bar(1.36, 0.16, 0.56, 0.02, 3), at(0, 0.89, 0), WALNUT, 0.6);
-    for (const s of [-1, 1]) for (const t of [-1, 1]) k.add(lathe([[0.03, 0], [0.055, 0.04], [0.03, 0.12], [0.045, 0.5], [0.028, 0.62], [0.05, 0.82]], 7), at(s * 0.6, 0, t * 0.22), WALNUT, 0.5);
+    for (const s of [-1, 1]) for (const t of [-1, 1]) k.add(lathe([[0.03, 0], [0.055, 0.04], [0.03, 0.12], [0.045, 0.5], [0.028, 0.62], [0.05, 0.82]], 5), at(s * 0.6, 0, t * 0.22), WALNUT, 0.5);
     k.add(bar(1.2, 0.04, 0.05, 0.01), at(0, 0.2, 0), WALNUT, 0.6);
     for (let j = 0, y = 1.05; j < 4; j++) { const h = R(0.05, 0.09); k.add(bar(R(0.34, 0.44), h, 0.28, 0.01), at(-0.46, y + h / 2, -0.03, 0, R(-0.4, 0.4)), LEATHER[floor(rnd() * 10)], 0.6); y += h; }
     k.add(bar(0.42, 0.012, 0.3, 0.002), at(0.1, 1.045, 0.08, 0.09, 0.2), PAPER, 0.9);
@@ -224,6 +226,7 @@ export async function createProps(ctx) {
     k.add(petal(0.4, 0.035, 0.06, 6), at(0.42, 1.12, -0.12, 0, 0.7, 1.15), LEAF, 0.8);
   }
   desk(kits.L, -8.45, -6.05, 0.5); desk(kits.L, -8.45, 1.75, 0.35); desk(kits.R, 8.5, -3.15, -0.4); desk(kits.R, 8.5, 4.45, -0.35);
+  desk(kits.L, -8.45, 8.5, 0.45); desk(kits.L, -8.45, 13.6, 0.35); desk(kits.R, 8.5, 10.4, -0.4);
 
   function arrowRack(k, x, z, ry) {
     const b = M(x, 0, z, 0, ry), at = (...a) => b.clone().multiply(M(...a));
@@ -231,10 +234,11 @@ export async function createProps(ctx) {
     for (const y of [0.3, 1.1]) k.add(bar(1.3, 0.07, 0.22, 0.02, 2), at(0, y, 0), OAK, 0.5); k.add(bar(1.4, 0.05, 0.34, 0.015), at(0, 0.03, 0), WALNUT, 0.6);
     for (let j = 0; j < 7; j++) {
       const px = -0.48 + j * 0.16; k.add(lathe([[0.011, 0.28], [0.011, 1.5]], 5), at(px, 0, 0.02, 0.03, 0, R(-0.03, 0.03)), WAX, 0.5);
-      for (let f = 0; f < 3; f++) k.add(petal(0.24, 0.045, 0, 3), at(px, 1.3, 0.03, 0, f * TAU / 3, 1.35), LEATHER[(j * 3) % 10], 0.8);
+      for (let f = 0; f < 3; f++) k.add(petal(0.24, 0.045, 0, 2), at(px, 1.3, 0.03, 0, f * TAU / 3, 1.35), LEATHER[(j * 3) % 10], 0.8);
     }
   }
   arrowRack(kits.R, 8.7, -5.4, -PI / 2 + 0.3); arrowRack(kits.L, -8.8, -3.4, PI / 2 - 0.25);
+  arrowRack(kits.R, 8.8, 8.3, -PI / 2 + 0.25); arrowRack(kits.L, -8.8, 11.4, PI / 2 - 0.3);
 
   // Far potion bench: low, right under the windows, so the glass is lit from behind and shows in the portrait aim view.
   function bench(x0, x1, seed) {
@@ -261,6 +265,7 @@ export async function createProps(ctx) {
     flags.push({ m: M(x, H - 0.13, z, 0, ry, 0).multiply(M(0, 0, 0.05, 0, 0, 0, 0.74, 1.35 * s, 1)), c: flags.length % 3 });
   }
   standard(4.62, -9.5, 0.98); standard(-4.75, -9.6, 0.98); standard(6.85, -5.3, 0.95, -0.35); standard(6.85, 0.4, 0.95, -0.35); standard(-6.85, -2.6, 0.95, 0.35); standard(-6.85, 2.8, 0.95, 0.35);
+  standard(6.85, 6.2, 0.95, -0.35); standard(6.85, 12.0, 0.95, -0.35); standard(-6.85, 8.4, 0.95, 0.35); standard(-6.85, 14.0, 0.95, 0.35);
 
   const hardM = hard('hard', { side: THREE.DoubleSide });
   const still = Object.entries(kits).map(([n, k]) => put(new THREE.Mesh(k.build(), hardM), { cast: n === 'F' }));
@@ -295,10 +300,10 @@ export async function createProps(ctx) {
     ];
     const p = [], n = [], col = [], cen = [], dat = [], ix = [];
     bottles.forEach((b, j) => {
-      const kind = floor(rnd() * 4), g = lathe(S[kind].filter((_, i, a) => i !== a.length - 2 && i !== 1), 7), P = g.attributes.position, N = g.attributes.normal, o = p.length / 3, hue = HUES[(j * 5 + floor(rnd() * 3)) % 8], H = S[kind].at(-1)[1] * b.s, lvl = R(0.42, 0.66) * H, sd = rnd(), rr = 0.15 * b.s;
+      const kind = floor(rnd() * 4), g = lathe(S[kind].filter((_, i, a) => i !== a.length - 2 && i !== 1 && i !== 5), 5), P = g.attributes.position, N = g.attributes.normal, o = p.length / 3, hue = HUES[(j * 5 + floor(rnd() * 3)) % 8], H = S[kind].at(-1)[1] * b.s, lvl = R(0.42, 0.66) * H, sd = rnd(), rr = 0.15 * b.s;
       const push = (GP, GN, GI, cork) => { const o2 = p.length / 3; for (let k = 0; k < GP.count; k++) { p.push(b.p.x + GP.getX(k) * b.s, b.p.y + GP.getY(k) * b.s, b.p.z + GP.getZ(k) * b.s); n.push(GN.getX(k), GN.getY(k), GN.getZ(k)); col.push(...hue); cen.push(b.p.x, b.p.y, b.p.z, sd); dat.push(lvl, cork, rr); } for (let k = 0; k < GI.count; k++) ix.push(o2 + GI.getX(k)); };
       push(P, N, g.index, 0);
-      const ck = lathe([[0.036, 0], [0.045, 0.07], [0, 0.075]], 5).translate(0, H / b.s - 0.02, 0); push(ck.attributes.position, ck.attributes.normal, ck.index, 1);
+      const ck = lathe([[0.036, 0], [0.045, 0.07], [0, 0.075]], 4).translate(0, H / b.s - 0.02, 0); push(ck.attributes.position, ck.attributes.normal, ck.index, 1);
     });
     const g = mkGeo(p, n, ix, { aCol: [col, 3], aC: [cen, 4], aD: [dat, 3] }); g.computeBoundingSphere();
     potionMesh = put(new THREE.Mesh(g, raw({
@@ -331,10 +336,10 @@ export async function createProps(ctx) {
   const N_T = 512, track = new Float32Array(N_T * 3);
   {
     // both lanes pass behind and above the watcher flowers as the aim camera sees them: books must never hide those
-    const c = new THREE.CatmullRomCurve3([[7.0, 3.3, 5.2], [7.0, 3.6, 1.5], [7.0, 3.3, -2.5], [6.9, 3.9, -6.6], [5.2, 4.5, -8.4], [1.7, 4.5, -8.5], [-1.8, 4.7, -8.5], [-5.0, 4.5, -8.4], [-6.95, 3.9, -6.4], [-7.0, 3.35, -2], [-7.0, 3.65, 2], [-7.0, 3.3, 5.2],
-      [-7.4, 3.1, 6.6], [-7.9, 2.7, 4.5], [-7.95, 2.6, 0], [-7.9, 2.8, -4.5], [-7.7, 4.4, -8.2], [-4.4, 5.3, -9.2], [-1, 5.2, -9.2], [2.5, 5.4, -9.2], [5.5, 5.3, -9.0], [7.7, 4.2, -7.2], [7.95, 2.6, -2], [7.95, 2.7, 3], [7.4, 3.0, 6.4]].map((a) => V(...a)), true, 'centripetal');
+    const c = new THREE.CatmullRomCurve3([[7.0, 3.3, 14.2], [7.0, 3.7, 9.8], [7.0, 3.35, 5.6], [7.0, 3.6, 1.5], [7.0, 3.3, -2.5], [6.9, 3.9, -6.6], [5.2, 4.5, -8.4], [1.7, 4.5, -8.5], [-1.8, 4.7, -8.5], [-5.0, 4.5, -8.4], [-6.95, 3.9, -6.4], [-7.0, 3.35, -2], [-7.0, 3.65, 2], [-7.0, 3.35, 5.6], [-7.0, 3.7, 9.8], [-7.0, 3.3, 14.2],
+      [-7.4, 3.1, 15.6], [-7.9, 2.7, 13.5], [-7.95, 2.9, 9], [-7.9, 2.7, 4.5], [-7.95, 2.6, 0], [-7.9, 2.8, -4.5], [-7.7, 4.4, -8.2], [-4.4, 5.3, -9.2], [-1, 5.2, -9.2], [2.5, 5.4, -9.2], [5.5, 5.3, -9.0], [7.7, 4.2, -7.2], [7.95, 2.6, -2], [7.95, 2.7, 3], [7.95, 2.9, 9], [7.9, 2.7, 13.5], [7.4, 3.0, 15.4]].map((a) => V(...a)), true, 'centripetal');
     const K = 1500, acc = [0], pts = [c.getPoint(0)];
-    for (let j = 1; j <= K; j++) { const q = c.getPoint(j / K); acc.push(acc[j - 1] + q.distanceTo(pts[j - 1]) * (q.z < -6.2 ? 2 : q.z < -1 ? 1.25 : 1)); pts.push(q); }
+    for (let j = 1; j <= K; j++) { const q = c.getPoint(j / K); acc.push(acc[j - 1] + q.distanceTo(pts[j - 1]) * (q.z < -6.2 ? 2.6 : q.z < -1 ? 1.4 : 1)); pts.push(q); }
     for (let j = 0, k = 0; j < N_T; j++) { const s = acc[K] * j / N_T; while (acc[k + 1] < s) k++; const f = (s - acc[k]) / (acc[k + 1] - acc[k]); pts[k].clone().lerp(pts[k + 1], f).toArray(track, j * 3); }
   }
   function route(u, out) {
@@ -399,12 +404,12 @@ export async function createProps(ctx) {
   let cups, cupA, flames, flP, flL;
   {
     const k = new Kit([V(0, 0.42, 0)]);
-    k.add(lathe([[0, -0.17], [0.03, -0.16], [0.015, -0.11], [0.05, -0.07], [0.14, -0.03], [0.185, 0.05], [0.2, 0.13], [0.212, 0.135], [0.2, 0.14], [0.17, 0.05], [0, 0.03]], 10), null, BRASS, 0.28, 1);
-    k.add(lathe([[0.085, 0.03], [0.088, 0.3], [0.075, 0.335], [0.05, 0.32], [0, 0.315]], 8), null, WAX, 0.6);
-    for (let j = 0; j < 3; j++) { const a = j * 1.7 + 0.4; k.add(lathe([[0, -0.09], [0.018, -0.07], [0.014, 0], [0, 0.03]], 4), M(cos(a) * 0.085, 0.27 - 0.03 * (j % 3), sin(a) * 0.085), WAX, 0.55); }
+    k.add(lathe([[0, -0.17], [0.03, -0.16], [0.015, -0.11], [0.05, -0.07], [0.14, -0.03], [0.185, 0.05], [0.2, 0.13], [0.212, 0.135], [0.2, 0.14], [0.17, 0.05], [0, 0.03]], 7), null, BRASS, 0.28, 1);
+    k.add(lathe([[0.085, 0.03], [0.088, 0.3], [0.075, 0.335], [0.05, 0.32], [0, 0.315]], 7), null, WAX, 0.6);
+    for (let j = 0; j < 1; j++) { const a = j * 1.7 + 0.4; k.add(lathe([[0, -0.09], [0.018, -0.07], [0.014, 0], [0, 0.03]], 4), M(cos(a) * 0.085, 0.27 - 0.03 * (j % 3), sin(a) * 0.085), WAX, 0.55); }
     k.add(lathe([[0.008, 0.31], [0.007, 0.37]], 4), null, DARK, 0.9);
     const body = k.p.length / 3;
-    for (const s of [-1, 1]) for (let f = 0; f < 4; f++) k.add(petal(0.46 - f * 0.055, 0.075, 0.09 - f * 0.05, 3), M(s * 0.17, 0.09 - f * 0.025, 0.02, 0, (s < 0 ? PI : 0) + s * (0.42 - f * 0.36), 0).multiply(M(0, 0, 0, 0, 0, 0.35 - f * 0.12)), BRASS, 0.3, 1);
+    for (const s of [-1, 1]) for (let f = 0; f < 4; f++) k.add(petal(0.46 - f * 0.055, 0.075, 0.09 - f * 0.05, 2), M(s * 0.17, 0.09 - f * 0.025, 0.02, 0, (s < 0 ? PI : 0) + s * (0.42 - f * 0.36), 0).multiply(M(0, 0, 0, 0, 0, 0.35 - f * 0.12)), BRASS, 0.3, 1);
     const g = k.build(), wing = new Float32Array(k.p.length / 3); wing.fill(1, body); g.setAttribute('aW', new THREE.BufferAttribute(wing, 1));
     cupA = new THREE.InstancedBufferAttribute(new Float32Array(NF * 3), 3).setUsage(THREE.DynamicDrawUsage); g.setAttribute('iA', cupA); // wing angle, wing size, flame life
     cups = new THREE.InstancedMesh(g, hard('cups', { side: THREE.DoubleSide, vHead: 'attribute float aW; attribute vec3 iA;',
@@ -438,17 +443,17 @@ export async function createProps(ctx) {
       for (let k = 0; k < 420; k++) { g.fillStyle = `rgba(190,215,255,${0.3 + 0.6 * r()})`; g.beginPath(); g.arc(r() * w, r() * h, 0.8 + 1.8 * r() ** 3, 0, TAU); g.fill(); }
       for (let c = 0; c < 11; c++) { let x = (c + 0.5) * w / 11, y = h * (0.25 + 0.5 * r()); g.strokeStyle = '#6fd8ff'; g.lineWidth = 2.5; const s = [[x, y]]; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 4 + r() * 3; k++) { x += (r() - 0.45) * 60; y += (r() - 0.5) * 80; g.lineTo(x, y); s.push([x, y]); } g.stroke(); g.fillStyle = '#fff2c8'; for (const q of s) { g.beginPath(); g.arc(q[0], q[1], 5, 0, TAU); g.fill(); } }
     });
-    const ball = new THREE.SphereGeometry(0.56, 36, 24), cnt = ball.attributes.position.count, fill = (v) => new THREE.Float32BufferAttribute(new Float32Array(cnt * 3).map((_, i) => v[i % 3]), 3);
+    const ball = new THREE.SphereGeometry(0.56, 28, 18), cnt = ball.attributes.position.count, fill = (v) => new THREE.Float32BufferAttribute(new Float32Array(cnt * 3).map((_, i) => v[i % 3]), 3);
     ball.setAttribute('aCol', fill([0.018, 0.035, 0.13])); ball.setAttribute('aM', fill([0.22, 0, 0]));
     const vary = 'varying vec2 vQ;', bm = hard('ball', { uniforms: { pStar: { value: star }, pWake: wake }, vHead: vary, vBody: 'vQ=uv;', fHead: `uniform sampler2D pStar; uniform float pWake; ${vary}`,
       fBody: 'vec3 st=texture2D(pStar,vQ).rgb; float neb=pN(vPo*5.+3.)*pN(vPo*11.); pc+=vec3(.10,.03,.16)*neb; pe=st*(1.3+pWake*1.4)*(.75+.35*sin(pTime*2.+vQ.x*70.+vQ.y*40.))+vec3(.05,.10,.26)*(.35+neb);' });
     const b = new THREE.Mesh(ball, bm); globe.add(b); rings.push(b);
     const GL = [V(0, 0, 0)];
     const mk = (build) => { const k = new Kit(GL); build(k); const m = new THREE.Mesh(k.build(), hardM); globe.add(m); rings.push(m); };
-    mk((k) => { k.add(ringGeo(0.72, 0.07, 0.035, 56), null, BRASS, 0.22, 1); for (let j = 0; j < 24; j++) k.add(bar(0.05, 0.02, 0.012, 0.003), M(cos(j * TAU / 24) * 0.72, 0.024, sin(j * TAU / 24) * 0.72, 0, -j * TAU / 24, 0), IRON, 0.4, 1); for (const s of [-1, 1]) k.add(lathe([[0.016, 0], [0.016, 0.2], [0.04, 0.22], [0, 0.3]], 6), M(s * 0.55, 0, 0, 0, 0, -s * PI / 2), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.075, 10, 8), M(0, 0, 0.72), lin(0xe06a4a), 0.25, 0.3); });
-    mk((k) => { k.add(ringGeo(0.88, 0.05, 0.07, 60), null, BRASS, 0.22, 1); k.add(new THREE.SphereGeometry(0.1, 12, 8), M(0.88, 0, 0), lin(0x5fd0b8), 0.25, 0.2); k.add(ringGeo(0.15, 0.03, 0.01, 18), M(0.88, 0, 0, 0.5), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.055, 10, 8), M(-0.5, 0, 0.724), WAX, 0.3, 0.2);
+    mk((k) => { k.add(ringGeo(0.72, 0.07, 0.035, 40), null, BRASS, 0.22, 1); for (let j = 0; j < 12; j++) k.add(bar(0.05, 0.02, 0.012, 0.003), M(cos(j * TAU / 12) * 0.72, 0.024, sin(j * TAU / 12) * 0.72, 0, -j * TAU / 12, 0), IRON, 0.4, 1); for (const s of [-1, 1]) k.add(lathe([[0.016, 0], [0.016, 0.2], [0.04, 0.22], [0, 0.3]], 6), M(s * 0.55, 0, 0, 0, 0, -s * PI / 2), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.075, 10, 8), M(0, 0, 0.72), lin(0xe06a4a), 0.25, 0.3); });
+    mk((k) => { k.add(ringGeo(0.88, 0.05, 0.07, 44), null, BRASS, 0.22, 1); k.add(new THREE.SphereGeometry(0.1, 12, 8), M(0.88, 0, 0), lin(0x5fd0b8), 0.25, 0.2); k.add(ringGeo(0.15, 0.03, 0.01, 18), M(0.88, 0, 0, 0.5), BRASS, 0.25, 1); k.add(new THREE.SphereGeometry(0.055, 10, 8), M(-0.5, 0, 0.724), WAX, 0.3, 0.2);
       for (let j = 0; j < 8; j++) k.add(petal(0.13, 0.03, 0.02, 2), M(cos(j * TAU / 8 + 0.4) * 0.9, 0, sin(j * TAU / 8 + 0.4) * 0.9, 0, -j * TAU / 8 - 0.4, 0), BRASS, 0.3, 1); });
-    mk((k) => { k.add(ringGeo(GLOBE_R, 0.09, 0.04, 72), null, BRASS, 0.2, 1); k.add(ringGeo(GLOBE_R - 0.075, 0.02, 0.06, 60), null, BRASS, 0.2, 1); for (let j = 0; j < 36; j++) k.add(bar(j % 3 ? 0.05 : 0.09, 0.016, 0.012, 0.003), M(cos(j * TAU / 36) * GLOBE_R, 0.026, sin(j * TAU / 36) * GLOBE_R, 0, -j * TAU / 36, 0), IRON, 0.4, 1); });
+    mk((k) => { k.add(ringGeo(GLOBE_R, 0.09, 0.04, 52), null, BRASS, 0.2, 1); k.add(ringGeo(GLOBE_R - 0.075, 0.02, 0.06, 40), null, BRASS, 0.2, 1); for (let j = 0; j < 24; j++) k.add(bar(j % 3 ? 0.05 : 0.09, 0.016, 0.012, 0.003), M(cos(j * TAU / 24) * GLOBE_R, 0.026, sin(j * TAU / 24) * GLOBE_R, 0, -j * TAU / 24, 0), IRON, 0.4, 1); });
   }
 
   // ---- slate: diagrams, and the last shot in chalk ------------------------------------------------------------------------------
@@ -457,14 +462,14 @@ export async function createProps(ctx) {
     const base = canvas(512, 608, (g, w, h) => {
       const r = mulberry32(8); g.fillStyle = '#000'; g.fillRect(0, 0, w, h); for (let k = 0; k < 60; k++) { g.strokeStyle = `rgba(255,255,255,${0.012 + r() * 0.03})`; g.lineWidth = 14 + r() * 40; const x = r() * w, y = r() * h; g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + 80, y - 40, x + 190 * r(), y + 60 * r()); g.stroke(); }
       g.strokeStyle = g.fillStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 4; g.font = 'italic 40px Georgia, serif'; g.fillText('Mend what you break', 60, 58); g.lineWidth = 3; g.beginPath(); g.moveTo(58, 74); g.quadraticCurveTo(250, 86, 440, 70); g.stroke();
-      g.lineWidth = 5; g.strokeRect(38, 104, 356, 463); g.lineWidth = 3; for (let l = 0; l < 6; l++) runes(g, r, 412, 300 + l * 30, 70, 17);
+      g.lineWidth = 5; g.strokeRect(111, 104, 210, 463); for (let l = 0; l < 12; l++) runes(g, r, 40, 140 + l * 34, 50, 17); g.lineWidth = 3; for (let l = 0; l < 6; l++) runes(g, r, 412, 300 + l * 30, 70, 17);
       g.beginPath(); g.moveTo(410, 200); g.lineTo(496, 200); g.stroke(); g.beginPath(); g.moveTo(414, 130); g.lineTo(453, 200); g.lineTo(492, 130); g.stroke(); g.setLineDash([7, 7]); g.beginPath(); g.moveTo(453, 200); g.lineTo(453, 122); g.stroke(); g.setLineDash([]); g.beginPath(); g.arc(453, 200, 30, -2.08, -1.06); g.stroke(); crest(g, 453, 520, 32, 'rgba(255,255,255,.85)');
     }, false);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), raw({ uniforms: { pBase: { value: base }, pSeg: { value: chalk.segs }, pDiscs: { value: chalk.discs }, pBlk: { value: chalk.blocks }, pNum: chalk.n, pS: chalk.s, pLive: chalk.live },
       vertexShader: 'varying vec2 vQ; varying vec3 vW,vN; void main(){vQ=uv;vec4 w=modelMatrix*vec4(position,1.);vW=w.xyz;vN=normalize(mat3(modelMatrix)*normal);gl_Position=projectionMatrix*viewMatrix*w;}',
       fragmentShader: `uniform sampler2D pBase; uniform vec4 pSeg[8],pDiscs[4],pBlk[3]; uniform float pNum,pS,pLive; varying vec2 vQ; varying vec3 vW,vN;
-        void main(){ vec2 px=vec2(vQ.x*512.,(1.-vQ.y)*608.); float k=texture2D(pBase,vQ).r,aw=max(fwidth(px.x)*.0277,.03);
-          vec2 q=vec2((px.x-216.)/35.6,(px.y-335.5)/35.6); float grit=.55+.75*pN(vec3(px*.42,1.)); // yard metres
+        void main(){ vec2 px=vec2(vQ.x*512.,(1.-vQ.y)*608.); float k=texture2D(pBase,vQ).r,aw=max(fwidth(px.x)*.0475,.06);
+          vec2 q=vec2((px.x-216.)/21.05,(px.y-335.5)/21.05+4.5); float grit=.55+.75*pN(vec3(px*.42,1.)); // yard metres
           for(int i=0;i<4;i++){vec4 d=pDiscs[i];float r=length(q-d.xy);k=max(k,d.w*smoothstep(aw+.08,.04,abs(r-d.z))); k=max(k,d.w*.7*smoothstep(aw+.05,.03,abs(r-d.z*.4)));}
           for(int i=0;i<3;i++){vec4 b=pBlk[i];vec2 e=abs(q-b.xy)-b.zw;float d=max(e.x,e.y);if(b.z>0.)k=max(k,max(smoothstep(aw+.06,.03,abs(d)),d<0.?.5*step(.6,fract((q.x+q.y)*2.2)):0.));}
           float tr=0.,hd=0.,s=0.; for(int i=0;i<8;i++){ if(float(i)>=pNum)break; vec4 g=pSeg[i];vec2 v=g.zw-g.xy;float l=max(length(v),.001),t=clamp(dot(q-g.xy,v)/(l*l),0.,1.),m=s+t*l;float d=length(q-g.xy-v*t);
@@ -479,7 +484,7 @@ export async function createProps(ctx) {
     for (let j = 0; j < 4; j++) { const d = st.discs?.[j]; chalk.discs[j].set(d ? d.x : 0, d ? d.z : 0, st.R || 0.93, d ? 1 : 0); }
     for (let j = 0; j < 3; j++) { const b = st.blocks?.[j]; b ? chalk.blocks[j].set(b.x + b.w / 2, b.z + b.h / 2, b.w / 2, b.h / 2) : chalk.blocks[j].set(0, 0, 0, 0); }
     // until the first shot: the lesson of the day, one bounce drawn over and over
-    chalk.segs[0].set(0, 5.33, -5, -0.2); chalk.segs[1].set(-5, -0.2, 0.6, -6.4); chalk.n.value = 2; chalk.len = 15.8; chalk.seen = null; chalk.live.value = 0; chalk.s.value = 0;
+    chalk.segs[0].set(BOW.x, BOW.z, -5, 6); chalk.segs[1].set(-5, 6, 1.5, -6.4); chalk.n.value = 2; chalk.len = 23.7; chalk.seen = null; chalk.live.value = 0; chalk.s.value = 0;
   }
   drawYard();
 
@@ -491,7 +496,7 @@ export async function createProps(ctx) {
         g.strokeStyle = ink; g.lineWidth = 7; g.beginPath(); g.moveTo(16, 0); g.lineTo(16, 468); g.lineTo(128, 366); g.lineTo(240, 468); g.lineTo(240, 0); g.stroke(); g.fillStyle = ink; g.fillRect(0, 22, 256, 8); crest(g, 128, 176, 84, ink, b); g.lineWidth = 3; runes(g, mulberry32(j + 3), 58, 318, 140, 22); g.restore();
       });
     });
-    const N = flags.length, g = new THREE.PlaneGeometry(1, 1, 6, 10).translate(0, -0.5, 0), id = new Float32Array(N); flags.forEach((f, j) => { id[j] = f.c + j * 10; }); g.setAttribute('iI', new THREE.InstancedBufferAttribute(id, 1));
+    const N = flags.length, g = new THREE.PlaneGeometry(1, 1, 5, 8).translate(0, -0.5, 0), id = new Float32Array(N); flags.forEach((f, j) => { id[j] = f.c + j * 10; }); g.setAttribute('iI', new THREE.InstancedBufferAttribute(id, 1));
     const m = new THREE.InstancedMesh(g, raw({ side: THREE.DoubleSide, uniforms: { pTex: { value: tex }, pHit: U.uHit },
       vertexShader: `attribute float iI; uniform float pTime; uniform vec4 pHit; varying vec2 vQ; varying vec3 vW,vN; varying float vI;
         void main(){ vQ=uv; float k=mod(iI,10.),j=floor(iI/10.),d=1.-uv.y; vI=k; vec3 p=position; vec4 c=modelMatrix*instanceMatrix*vec4(0.,-.5,0.,1.); float gust=exp(-pHit.w*1.4)*smoothstep(14.,1.,distance(c.xyz,pHit.xyz));
@@ -548,11 +553,11 @@ export async function createProps(ctx) {
   function push(p, c, r) { const d = p.distanceTo(c); if (d < r && d > 0.001) { T2.copy(p).sub(c).multiplyScalar((r - d) / d); p.add(T2); } }
 
   function moveAll(dt) {
-    const rate = (ctx.reduced ? 0.45 : 1) * (1 + joy * 1.6) / 190; // a full round in about three minutes
+    const rate = (ctx.reduced ? 0.45 : 1) * (1 + joy * 1.6) / 250; // a full round in about four minutes
     for (const m of movers) {
       m.u += dt * rate * m.rate; route(m.u, T); T.y += 0.2 + sin(clock * 0.8 + m.ph) * 0.16;
       if (menuK > 0.001 && m.menu) { // menu: some wander through the hall itself, past the lens
-        const a = (m.u * 3 + m.id * 0.13) * TAU, k = smooth(0, 1, menuK); X.set(sin(a) * 3.3 + 0.2, (m.book ? 1.9 : 2.0) + 0.4 * sin(a * 2 + m.ph), -2.6 + cos(a) * 4.6); T.lerp(X, k);
+        const a = (m.u * 3 + m.id * 0.13) * TAU, k = smooth(0, 1, menuK); X.set(sin(a) * 3.3 + 0.2, (m.book ? 1.9 : 2.0) + 0.4 * sin(a * 2 + m.ph), 4.5 + cos(a) * 6.5); T.lerp(X, k);
       }
       if (m.wait >= 0 && (m.wait -= dt) < 0) {
         X.copy(m.p).sub(hitP).setY(0).normalize(); m.v.addScaledVector(X, 2.7 * m.kick).y += 3.1 * m.kick; m.fear = min(1.4, m.fear + m.kick); if (m.book && m.kick > 0.5) shed(m, 2 + floor(m.kick * 1.8));
@@ -612,7 +617,7 @@ export async function createProps(ctx) {
     if (F0 && F0.path?.segs) {
       if (chalk.seen !== F0) { chalk.seen = F0; const n = min(8, F0.path.segs.length); for (let j = 0; j < n; j++) { const s = F0.path.segs[j]; chalk.segs[j].set(s.x, s.z, s.x + s.dx * s.len, s.z + s.dz * s.len); } chalk.n.value = n; }
       chalk.s.value = F0.s || 0; chalk.live.value = 1;
-    } else if (chalk.seen) { chalk.live.value *= exp(-0.8 * dt); chalk.s.value = 1e3; } else { chalk.s.value += dt * 2.4; chalk.live.value = chalk.s.value < chalk.len ? 0.45 : chalk.live.value * exp(-2 * dt); if (chalk.s.value > chalk.len + 16) chalk.s.value = 0; }
+    } else if (chalk.seen) { chalk.live.value *= exp(-0.8 * dt); chalk.s.value = 1e3; } else { chalk.s.value += dt * 4; chalk.live.value = chalk.s.value < chalk.len ? 0.45 : chalk.live.value * exp(-2 * dt); if (chalk.s.value > chalk.len + 24) chalk.s.value = 0; }
   }
   function setTier(t) {
     tomes.castShadow = t >= 2; still[2].castShadow = t >= 1; // the globe casts no shadow: a dark ring on the floor would read as a target

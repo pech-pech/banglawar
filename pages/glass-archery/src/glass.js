@@ -1,11 +1,12 @@
 // Stained glass discs: real lead-cut cells, crack, shatter, settle, regrow. Everything is "pieces" posed by one data texture.
 import * as THREE from 'three';
-import { AH, DISC_R, DISC_TILT, SUN, YARD, WALL_H, BLOCK_H, RING_COLORS, mulberry32, noise2, clamp, smooth } from './layout.js';
+import { FIELDS, ROOM, AH, DISC_R, DISC_TILT, SUN, YARD, WALL_H, BLOCK_H, RING_COLORS, mulberry32, noise2, clamp, smooth } from './layout.js';
 
 const TAU = Math.PI * 2, HT = 0.0115;                         // glass half thickness (unit disc space)
 const INTACT = 0, WAIT = 1, FLY = 2, SLEEP = 3, REGROW = 4, HIDE = 5, FOLLOW = 6, SETTLE = 7;
 const GLASS = 0, LEAD = 1, RIM = 2, SLIVER = 3, CELL = 4;
 const REST = [0.30, 0.06, 0.26, 0.34, 0.24], MU = [0.34, 0.6, 0.4, 0.3, 0.34];
+const BOUNCE = FIELDS ? .4 : 1, GRIP = FIELDS ? .85 : .6, DRAG = FIELDS ? 3.6 : 2.2, BED = FIELDS ? .024 : 0;   // fields: grass swallows the shards, they lie on top of the short blades
 const RINGS = [1, 0.8, 0.6, 0.4, 0.3];                       // lead circles; heart cell inside the last, gold drawn to .2
 const DESIGNS = [                                            // cells per band, swirl, ring wave amplitude, waves
   { n: [16, 12, 12, 6], swirl: 0.0, amp: 0.022, wave: 12, sharp: 0 },   // wren: petals
@@ -222,6 +223,10 @@ const POSE = /* glsl */`
 uniform highp sampler2D uPose;
 vec4 poseTex(float id, int k){ int i=int(id+.5); return texelFetch(uPose, ivec2((i%128)*3+k, i/128), 0); }
 vec3 qrot(vec4 q, vec3 v){ return v+2.*cross(q.xyz, cross(q.xyz,v)+q.w*v); }
+// a flying shard (w = .55) close to the lens (the tail camera flies through the burst) slides off the view axis and shrinks: it never fills the screen
+void nearLens(inout vec4 a, float w){ if(w<.4||w>.9) return; vec3 d=a.xyz-cameraPosition; float l=length(d); if(l>1.35) return;
+ vec3 f=-vec3(viewMatrix[0][2],viewMatrix[1][2],viewMatrix[2][2]); vec3 s=d-f*dot(d,f)-vec3(0.,.12,0.);
+ a.xyz+=s/max(length(s),1e-3)*(1.-smoothstep(.45,1.35,l))*.4; a.w*=1.-.72*(1.-smoothstep(.3,1.25,l)); }
 `;
 const FALLBACK = /* glsl */`
 uniform vec3 uSunDir,uSunCol,uSkyCol,uGndCol,uFogCol; uniform float uFogDen; uniform sampler2D uWinTex;
@@ -277,7 +282,7 @@ export async function createGlass(ctx) {
   const uPose = { value: pose }, uWake = { value: new THREE.Vector4() }, uHitL = { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -1, 0)) }, uDesign = { value: tex.own }, uDetail = { value: detail }, uR = { value: DISC_R };
   const G = [0, 1, 2, 3].map((i) => ({ x: 0, z: 0, state: 'up', t: 9, light: 1, bob: i * 1.7, Q: new THREE.Quaternion(), X: new THREE.Vector3(), Y: new THREE.Vector3(), N: new THREE.Vector3(), C: new THREE.Vector3(), near: 0, heatT: 0 }));
   let R = DISC_R, tier = ctx.tier ?? 2, regT = -1, regDur = 2.2, regK = 1, pull = 0, pullV = 0, breaks = 0, lands = 0, blocks = stage?.blocks || [];
-  const NG = 96, grid = new Uint8Array(NG * NG), cellAt = (x, z) => { const a = Math.floor((x + 7) / 14 * NG), b = Math.floor((z + 8) / 16 * NG); return a < 0 || b < 0 || a >= NG || b >= NG ? -1 : b * NG + a; };
+  const NG = 96, NZ = 176, GZ = YARD.z0 - 1.5, GL = YARD.h + 4, grid = new Uint8Array(NG * NZ), cellAt = (x, z) => { const a = Math.floor((x + 7) / 14 * NG), b = Math.floor((z - GZ) / GL * NZ); return a < 0 || b < 0 || a >= NG || b >= NZ ? -1 : b * NG + a; };
   const unGrid = (i) => { if (gcell[i] >= 0) { if (grid[gcell[i]]) grid[gcell[i]]--; gcell[i] = -1; } };
   const stats = { ms: 0, msMax: 0, awake: 0, pieces: NP, bodies: N };
 
@@ -288,7 +293,7 @@ export async function createGlass(ctx) {
     uniforms: uni, transparent: true, depthWrite: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`precision highp float; attribute vec4 aC; attribute vec2 aE; ${POSE}
 varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying vec4 vD; flat varying float vK,vT;
-void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2); vK=aE.y; vE=aE.x; vT=aC.z;
+void main(){ vec4 a=poseTex(aC.w,0), q=poseTex(aC.w,1); vD=poseTex(aC.w,2); nearLens(a,vD.w); vK=aE.y; vE=aE.x; vT=aC.z;
  vec3 p=position; vL=vec3(p.xy+aC.xy,p.z);
  float hide=(vK==3.&&vD.y<.5)?0.:1.;            // fracture walls stay folded until the piece is loose
  vX=qrot(q,vec3(1,0,0)); vY=qrot(q,vec3(0,1,0)); vN=qrot(q,normal);
@@ -299,10 +304,10 @@ varying vec3 vW,vN,vL; varying float vE; flat varying vec3 vX,vY; flat varying v
 float h11(float p){ return fract(sin(p*127.1)*43758.5453); }
 // what a ray sees: the lit far wall, the dim hall, or the wet floor mirroring both
 vec3 winEnv(vec3 p, vec3 d){ float k=1.;
- if(d.y<0.){ float tf=-p.y/min(d.y,-1e-3); if(d.z>-.02||tf<(-10.5-p.z)/d.z){ p+=d*tf; d.y=-d.y; k=.42; } }
+ if(d.y<0.){ float tf=-p.y/min(d.y,-1e-3); if(d.z>-.02||tf<(-10.5-p.z)/d.z){ p+=d*tf; d.y=-d.y; ${FIELDS ? 'return vec3(.10,.17,.05);' : 'k=.42;'} } }
  vec3 s=skyCol(d)*.55;
  if(d.z<-.02){ vec2 h=p.xy+d.xy*((-10.5-p.z)/d.z); if(abs(h.x)<10.5&&h.y<13.&&h.y>0.){ vec4 w=texture2D(uWinTex,vec2((h.x+10.5)/21.,h.y/13.));
-  vec3 g=mix(vec3(3.4,1.55,.62),vec3(1.1,.62,1.15),smoothstep(1.,10.,h.y)); s=mix(s*.3,w.rgb*g,w.a); } }
+  vec3 g=mix(vec3(3.4,1.55,.62),vec3(1.1,.62,1.15),smoothstep(1.,10.,h.y)); s=mix(s*.3,w.rgb*g,w.a${FIELDS ? '*step(.02,1.-min(w.r,min(w.g,w.b)))' : ''}); } }
  s+=uSunCol*pow(max(dot(d,uSunDir),0.),220.)*1.6; return s*k; }
 void main(){
  vec2 l=vL.xy; int ti=int(vT+.5); vec2 tuv=(vec2(mod(vT,2.),floor(vT*.5+.01))+.5+l*.48)*.5;
@@ -324,7 +329,7 @@ void main(){
  float F=.045+.955*pow(1.-nv,5.);
  if(vK==1.){ F=min(1.,F+.10); c*=1.18; }
  vec3 hv=normalize(Vv+uSunDir); float sp=pow(max(dot(nf,hv),0.),420.)*26.+pow(max(dot(nf,hv),0.),70.)*.16;
- vec3 spec=er*F*mix(1.15,1.8,loose)+sun*sp;
+ vec3 spec=er*F*${FIELDS ? 'mix(.30+T*.55,vec3(1.5),loose)' : 'mix(1.15,1.8,loose)'}+sun*sp;
  // tumbling flash: when the flat face mirrors the rose window toward the lens
  float fl=pow(max(dot(r,normalize(vec3(0.,7.3,-10.5)-vW)),0.),90.); spec+=mix(vec3(1.),T,.35)*vec3(2.6,1.7,1.)*fl*loose*step(.4,vD.w)*1.5;
  spec=mix(min(spec,vec3(1.1)+T*.6),spec,loose); spec=spec/(1.+dot(spec,vec3(.05)));
@@ -334,7 +339,7 @@ void main(){
  // cracks: a spider of spokes and rungs running out from the hit
  vec4 hl=uHitL[ti]; float cr=0.; 
  if(hl.z>0.&&vK!=3.){ vec2 q=l-hl.xy; float rr=length(q)+1e-4, an=atan(q.y,q.x)/6.2831853+.5; float NS=23.; float wk=rr*9.+hl.w; float wob=(mix(h11(floor(wk)),h11(floor(wk)+1.),fract(wk))-.5)*.05;
-  float u=(an+wob*.35/(rr+.25))*NS, id=floor(u), f=abs(fract(u)-.5); float ds=(.5-f)*6.28*rr/NS; float aa=min(fwidth(rr)*.6+.0007,.012); float keep=step(h11(id+hl.w)*.45,1.15-rr);
+  float u=(an+wob*.35/(rr+.25))*NS, id=floor(u), f=abs(fract(u)-.5); float ds=(.5-f)*6.28*rr/NS; float aa=min(fwidth(rr)*.6+.0015,.012); float keep=step(h11(id+hl.w)*.45,1.15-rr);
   cr=(1.-smoothstep(aa*.5,aa*1.6,ds))*keep; float g=rr*7.+h11(id*3.1+hl.w)*1.; float dr=abs(fract(g)-.5); cr=max(cr,(1.-smoothstep(aa*.5,aa*1.8,(.5-dr)/7.))*step(h11(floor(g)*7.7+id),.62)*smoothstep(1.1,.2,rr));
   float ahead=step(rr,hl.z), hot=exp(-max(hl.z-rr,0.)*5.); vec3 cc=mix(vec3(1.,.93,.8),T,.25); float held=step(.2,vD.y); c*=1.+cr*ahead*held*.45; c+=cc*cr*ahead*(.5*(1.-held)*(lamp+dot(light,vec3(.2)))+2.*hot*max(vD.z,lamp)); 
   float impact=exp(-rr*rr*90.); c=mix(c,vec3(1.,.95,.88)*(light*.35+.2)*(.4+T),impact*ahead*.4*(.5+dt.b)); }
@@ -353,7 +358,7 @@ void main(){
       old?.call(m, s, r); s.uniforms.uPose = uPose;
       s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nattribute vec4 aC; attribute vec2 aE; varying vec4 vGl; varying vec3 vGp; ${POSE}`)
         .replace('#include <beginnormal_vertex>', 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2); vec3 objectNormal=qrot(gq,normalize(normal-vec3(2.*gd.y*position.xy,0.)*step(aE.y,1.5)));')
-        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
+        .replace('#include <begin_vertex>', `vec4 ga=poseTex(aC.w,0); ${lit ? '' : 'vec4 gq=poseTex(aC.w,1),gd=poseTex(aC.w,2);'} ${lit ? 'nearLens(ga,gd.w); ' : ''}vec3 gp=position; if(aE.y<1.5) gp.z+=gd.y*dot(gp.xy,gp.xy)+gd.y*.8*gp.x*gp.y; vec3 transformed=ga.xyz+qrot(gq,gp*ga.w); vGl=vec4(gd.x,aE.y,gd.z,gd.w); vGp=position+vec3(aC.xy,aC.w);`);
       if (lit) s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec4 vGl; varying vec3 vGp;')
         .replace('#include <color_fragment>', `#include <color_fragment>
  float gn=.5+.5*sin(vGp.x*71.+sin(vGp.y*53.)*2.+vGp.z*3.); if(vGl.y<.5) diffuseColor.rgb=mix(vec3(.018,.02,.032),vec3(.03,.033,.05),gn); else diffuseColor.rgb=mix(vec3(.44,.23,.07),vec3(.62,.35,.115),gn);`)
@@ -457,7 +462,7 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
     for (let i = 0; i < NP; i++) {
       if (kind[i] === 9) { sx[i] = px[i]; sz[i] = pz[i]; s0x[i] = first ? 0 : scl[i]; continue; }
       if (mode[i] === HIDE) continue; unGrid(i);
-      if (first) { const a = rnA[i] * TAU, r = .4 + 2.2 * rnB[i], g = G[dsc[i]]; px[i] = clamp(g.x + r * Math.cos(a), -4.7, 4.7); pz[i] = clamp(g.z + r * Math.sin(a), -6.2, 6); py[i] = .02; _q.setFromAxisAngle(_e.set(1, 0, 0), -Math.PI / 2); _q2.setFromAxisAngle(_e.set(0, 1, 0), a * 3); _q.premultiply(_q2); qx[i] = _q.x; qy[i] = _q.y; qz[i] = _q.z; qw[i] = _q.w; }
+      if (first) { const a = rnA[i] * TAU, r = .4 + 2.2 * rnB[i], g = G[dsc[i]]; px[i] = clamp(g.x + r * Math.cos(a), -4.7, 4.7); pz[i] = clamp(g.z + r * Math.sin(a), YARD.z0 + .3, YARD.z1 - .7); py[i] = .02 + BED; _q.setFromAxisAngle(_e.set(1, 0, 0), -Math.PI / 2); _q2.setFromAxisAngle(_e.set(0, 1, 0), a * 3); _q.premultiply(_q2); qx[i] = _q.x; qy[i] = _q.y; qz[i] = _q.z; qw[i] = _q.w; }
       sx[i] = px[i]; sy[i] = py[i]; sz[i] = pz[i]; s0x[i] = qx[i]; s0y[i] = qy[i]; s0z[i] = qz[i]; s0w[i] = qw[i]; s0b[i] = bend[i]; bendT[i] = 0; parent[i] = -1; mode[i] = REGROW; crk[i] = 1; glint[i] = 0;
       const r = Math.min(1, Math.hypot(cx[i], cy[i])), late = kind[i] === LEAD ? .035 : kind[i] === RIM ? -.05 : 0;
       t0[i] = regDur * (.01 + .16 * rnA[i]); t1[i] = regDur * clamp(.46 + .44 * (1 - r) + .06 * rnB[i] + late, .3, .97);
@@ -503,7 +508,7 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
       let x = qx[i], y = qy[i], z = qz[i], w = qw[i]; const nx = 2 * (x * z + w * y), ny = 2 * (y * z - w * x), nz = 1 - 2 * (x * x + y * y);
       if (K !== LEAD && K !== RIM) { const vn = vx[i] * nx + vy[i] * ny + vz[i] * nz, dr = -vn * Math.min(.5, .1 * Math.abs(vn) * dt * 2); vx[i] += nx * dr; vy[i] += ny * dr; vz[i] += nz * dr; }   // plates plane on the air
       const opx = px[i], opz = pz[i]; px[i] += vx[i] * dt; py[i] += vy[i] * dt; pz[i] += vz[i] * dt; spin(i, wx[i], wy[i], wz[i], dt);
-      if (pz[i] < -9.9) { pz[i] = -9.9; vz[i] = Math.abs(vz[i]) * .3; } if (Math.abs(px[i]) > 9.8) { px[i] = Math.sign(px[i]) * 9.8; vx[i] *= -.3; }
+      if (pz[i] < -9.9) { pz[i] = -9.9; vz[i] = Math.abs(vz[i]) * .3; } if (pz[i] > ROOM.z1 - .3) { pz[i] = ROOM.z1 - .3; vz[i] = -Math.abs(vz[i]) * .3; } if (Math.abs(px[i]) > 9.8) { px[i] = Math.sign(px[i]) * 9.8; vx[i] *= -.3; }
       // balustrade and blockers
       const pad = .1 + r * .35, e = REST[K];
       if (py[i] < WALL_H) { let hit = 0; if (Math.abs(opx) < YARD.x1 && Math.abs(px[i]) > YARD.x1 - pad) { hit = Math.abs(vx[i]); px[i] = Math.sign(px[i]) * (YARD.x1 - pad); if (vx[i] * px[i] > 0) vx[i] *= -e; } if (opz > YARD.z0 && pz[i] < YARD.z0 + pad) { hit = Math.max(hit, Math.abs(vz[i])); pz[i] = YARD.z0 + pad; if (vz[i] < 0) vz[i] *= -e; } if (hit > 1.2) { knock(i, hit); if (K === CELL && mode[i] === HIDE) continue; } }
@@ -519,18 +524,18 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
       const cvx = vx[i] + wy[i] * rz - wz[i] * ry, cvy = vy[i] + wz[i] * rx - wx[i] * rz, cvz = vz[i] + wx[i] * ry - wy[i] * rx;
       py[i] += pen;
       if (cvy < 0) {
-        const er = cvy < -.45 ? e * (.7 + .6 * rnB[i]) : 0, jn = -(1 + er) * cvy / (1 + (rx * rx + rz * rz) / I), vt = Math.hypot(cvx, cvz), jt = Math.min(MU[K] * jn, vt * .6), fx = vt > 1e-4 ? -cvx / vt * jt : 0, fz = vt > 1e-4 ? -cvz / vt * jt : 0;
+        const er = cvy < -.45 ? e * BOUNCE * (.7 + .6 * rnB[i]) : 0, jn = -(1 + er) * cvy / (1 + (rx * rx + rz * rz) / I), vt = Math.hypot(cvx, cvz), jt = Math.min(MU[K] * jn, vt * GRIP), fx = vt > 1e-4 ? -cvx / vt * jt : 0, fz = vt > 1e-4 ? -cvz / vt * jt : 0;
         vx[i] += fx; vy[i] += jn; vz[i] += fz; const o = .82 / I; wx[i] += (ry * fz - rz * jn) * o; wy[i] += (rz * fx - rx * fz) * o; wz[i] += (rx * jn - ry * fx) * o;
         const w2 = Math.hypot(wx[i], wy[i], wz[i]), wm = Math.min(40, 5 / r); if (w2 > wm) { const q = wm / w2; wx[i] *= q; wy[i] *= q; wz[i] *= q; }
         if (-cvy > 1.1) { knock(i, -cvy); land(i, -cvy, r); if (mode[i] !== FLY) continue; }
       }
-      // topple and lose energy on the wet stone
-      const s = Ny < 0 ? -1 : 1, tq = (16 + 45 * Math.max(0, age[i] - .8)) * clamp(.13 / r, 1, 4) * dt, g2 = Math.exp(-(2.2 + 7 * Math.max(0, age[i] - .8)) * dt); wx[i] = (wx[i] - nz * s * tq) * g2; wz[i] = (wz[i] + nx * s * tq) * g2; wy[i] *= g2; vx[i] *= g2; vz[i] *= g2;
+      // topple and lose energy on the floor
+      const s = Ny < 0 ? -1 : 1, tq = (16 + 45 * Math.max(0, age[i] - .8)) * clamp(.13 / r, 1, 4) * dt, g2 = Math.exp(-(DRAG + 7 * Math.max(0, age[i] - .8)) * dt); wx[i] = (wx[i] - nz * s * tq) * g2; wz[i] = (wz[i] + nx * s * tq) * g2; wy[i] *= g2; vx[i] *= g2; vz[i] *= g2;
       const v2 = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i], ww = (wx[i] * wx[i] + wz[i] * wz[i]) * r * r;
       if ((Math.abs(Ny) > .93 && v2 + ww < .35) || age[i] > 3.2) {
         if (K === CELL) { split(i, .3); continue; }
         mode[i] = SETTLE; age[i] = 0; const g = cellAt(px[i], pz[i]); let ly = 0; if (g >= 0) { ly = Math.min(3, grid[g]); if (grid[g] < 250) grid[g]++; gcell[i] = g; } layer[i] = ly;
-        sy[i] = hh[i] * R + ly * .011 + rnB[i] * .006 + (K === LEAD ? Math.abs(bendT[i]) * rad[i] * rad[i] * .4 * R : 0); const tl = ly ? .04 + .07 * rnA[i] : .012, ta = rnB[i] * TAU; s0x[i] = Math.sin(tl) * Math.cos(ta); s0z[i] = Math.sin(tl) * Math.sin(ta);
+        sy[i] = BED + hh[i] * R + ly * .011 + rnB[i] * .006 + (K === LEAD ? Math.abs(bendT[i]) * rad[i] * rad[i] * .4 * R : 0); const tl = ly ? .04 + .07 * rnA[i] : .012, ta = rnB[i] * TAU; s0x[i] = Math.sin(tl) * Math.cos(ta); s0z[i] = Math.sin(tl) * Math.sin(ta);
       }
     }
     stats.awake = awake;
@@ -543,7 +548,7 @@ uniform float uCau; void main(){ float r=length(vQ); float f=smoothstep(1.,.1,r)
   function write() {
     for (const cs of cellsOf) for (const c of cs) if (mode[c.id] === FLY || mode[c.id] === SETTLE) followCell(c.id);
     for (let i = 0; i < NP; i++) {
-      const m = mode[i], o = i * 12; if (kind[i] === 9) { data[o] = px[i]; data[o + 1] = 0; data[o + 2] = pz[i]; data[o + 3] = scl[i]; data[o + 7] = 1; data[o + 4] = data[o + 5] = data[o + 6] = 0; data[o + 8] = heat[i]; data[o + 9] = 0; data[o + 10] = 0; data[o + 11] = .5; continue; }
+      const m = mode[i], o = i * 12; if (kind[i] === 9) { data[o] = px[i]; data[o + 1] = 0; data[o + 2] = pz[i]; data[o + 3] = scl[i]; data[o + 7] = 1; data[o + 4] = data[o + 5] = data[o + 6] = 0; data[o + 8] = heat[i]; data[o + 9] = 0; data[o + 10] = 0; data[o + 11] = .2; continue; }
       if (m === INTACT || m === WAIT) seat(i);
       const g = G[dsc[i]], sl = kind[i] === SLIVER, met = kind[i] === LEAD || kind[i] === RIM;
       data[o] = px[i]; data[o + 1] = py[i]; data[o + 2] = pz[i]; data[o + 3] = m === HIDE || (sl && m === WAIT) ? 0 : R * scl[i];

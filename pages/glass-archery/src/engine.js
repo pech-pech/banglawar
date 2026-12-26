@@ -2,6 +2,7 @@
 // No THREE import here (main.js passes it in), so the pure parts load in plain node.
 import * as L from './layout.js';
 import { get } from './config.js';
+import { save } from './save.js';
 
 /* ------------------------------------------------------------------ pure: quality ladder + governor */
 
@@ -119,8 +120,10 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'light', 'sky', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'light', 'sky', 'field', 'fieldset', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
+
+const VIEWS = ['top', 'third'];
 
 export function createEngine(THREE, canvas, query) {
   const forced = query.get('tier') != null && query.get('tier') !== '' && Number.isFinite(+query.get('tier'))
@@ -142,22 +145,24 @@ export function createEngine(THREE, canvas, query) {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 220);
-  camera.position.set(0, 17.5, 17.2); camera.lookAt(0, 0, -0.6);
+  camera.position.set(0, 28.7, 25.7); camera.lookAt(0, 0, 4);      // stand-in until cam.js solves the rest pose for the 22 m yard
   scene.add(camera);
 
   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), V4 = (...a) => new THREE.Vector4(...a);
   const px = (...c) => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
   const seedQ = parseInt(query.get('seed'), 10);
   const seed = Number.isFinite(seedQ) ? seedQ >>> 0 : 7;          // admin default: the first yard is always seed 7
-  const discs = [[-2.7, -4.2], [2.4, -2.6], [-1.2, 0.3], [3.2, 2.2]].map(([x, z]) => ({ x, z, up: true }));
+  const discs = [[-2.7, -4.0], [2.5, -0.8], [-1.6, 3.6], [3.0, 7.4]].map(([x, z]) => ({ x, z, up: true }));
   const bus = createBus(), api = {};
   const ctx = {
     renderer, scene, camera, bus, api, seed, time: 0, rt: 0, tier: 2, w: 1, h: 1, pr: 1,
     reduced: !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     tw: get, focus: V3(0, L.AH, 0), state: 'menu', timeScale: 1, scale: 1, flight: null, aim: null,
+    level: L.LEVEL, view: VIEWS.includes(query.get('view')) ? query.get('view') : save.get('view') === 'third' ? 'third' : 'top',
+    hold: false,                                                  // play.js owns it: finger held in flight, tail camera wanted
     // placeholder yard so that modules built before play.js have something valid to read
-    stage: { seed, R: L.DISC_R, discs, blocks: [{ x: -0.2, z: -3.2, w: 0.5, h: 2.2 }, { x: -3.6, z: -1.6, w: 1.9, h: 0.5 }] },
-    stats: { fps: 0, p50: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, boot: {} },   // boot: name -> [fetch ms, build ms]
+    stage: { seed, R: L.DISC_R, discs, blocks: [{ x: 0.2, z: -2.6, w: 0.5, h: 2.2 }, { x: -3.4, z: 1.2, w: 1.9, h: 0.5 }] },
+    stats: { fps: 0, p50: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, level: L.LEVEL, boot: {} },   // boot: name -> [fetch ms, build ms]
     U: {
       uTime: { value: 0 }, uSunDir: { value: V3(...L.SUN) }, uSunCol: { value: new THREE.Color(6, 3.4, 1.7) },
       uSkyCol: { value: new THREE.Color(0.5, 0.45, 0.9) }, uGndCol: { value: new THREE.Color(0.28, 0.16, 0.14) },
@@ -172,6 +177,22 @@ export function createEngine(THREE, canvas, query) {
     },
   };
   const U = ctx.U;
+
+  function showView(v) { if (v !== ctx.view) { ctx.view = v; bus.emit('view', { v }); } }
+  ctx.setView = (v) => { if (!VIEWS.includes(v)) return ctx.view; save.set('view', v); showView(v); return v; };
+  /** Save the pick and load the page again: layout.js bakes the level for the life of the page. False when locked. */
+  ctx.goLevel = (id, enter = 'aim') => {
+    if (!L.LEVEL_IDS.includes(id)) return false;
+    const open = id === 'hall' || (save.isOpen ? save.isOpen(id) : !!save.get('unlocked', {})[id]);
+    if (!open) return false;
+    save.set('level', id);
+    try { sessionStorage.setItem('ga-enter', enter === 'menu' ? 'menu' : 'aim'); } catch (_) { /* then the menu comes first */ }
+    const u = new URL(location.href); u.searchParams.delete('level');
+    let kept = false; try { kept = JSON.parse(localStorage.getItem(L.SAVE_KEY)).level === id; } catch (_) { /* no storage */ }
+    if (!kept) u.searchParams.set('level', id);                   // nothing can be saved here: the link carries the pick
+    if (u.href === location.href) location.reload(); else location.replace(u.href);
+    return true;
+  };
 
   /* pooled glows: slots 0 and 1 are held, 2..7 fade out by themselves */
   const col = new THREE.Color(), glows = Array.from({ length: 8 }, () => ({ i: 0, s: 1, t: 9, c: new THREE.Color() }));
@@ -257,13 +278,15 @@ export function createEngine(THREE, canvas, query) {
     rdt = Math.min(0.05, rdt);
     if (sizeDirty) sizeAll();
     if (paused()) return;
-    ctx.scale = ctx.reduced ? Math.max(1, ctx.timeScale) : easeScale(ctx.scale, ctx.timeScale, rdt);
+    ctx.scale = ctx.reduced && !ctx.hold ? Math.max(1, ctx.timeScale)   // reduced motion: no slow motion, but holding still slows the arrow
+      : easeScale(ctx.scale, ctx.timeScale, rdt);
     const dt = rdt * ctx.scale, n = Math.min(8, Math.max(1, Math.ceil(dt / 0.05 - 1e-6)));  // fast-forward in safe slices
     for (let i = 0; i < n; i++) tick(Math.min(0.05, dt / n), rdt / n);
   }
   function draw(rdt) {
     if (sizeDirty) sizeAll();
     renderer.info.reset(); camera.updateMatrixWorld();
+    guard('field', 'follow');                                     // grass patches sit round this frame's camera
     guard('floor', 'renderMirror');
     // Set after the mirror pass: a shadow map drawn for the mirror camera would hold layer 1 objects only.
     const every = ctx.tier >= 2 ? 1 : ctx.tier === 1 ? 2 : 4;
@@ -332,14 +355,15 @@ export function createEngine(THREE, canvas, query) {
   const run = (n, until) => { for (let i = 0; i < n; i++) { if (until?.()) return true; advance(F); } return !!until?.(); };
   const freeze = () => { frozen = true; cancelAnimationFrame(raf); raf = 0; };
 
-  /** The angle that breaks most discs now (rules.js decides); without rules: straight at a standing disc. */
-  function bestAngle(k) {
+  /** The angle that breaks most discs now (rules.js decides); without rules: straight at a standing disc.
+   *  far = metres of free flight wanted before the first break. */
+  function bestAngle(k, far = 0) {
     const st = ctx.stage, plan = api.rules?.planShot;
     if (plan) {
       const o = { bounces: get('bounces'), flightLen: get('flightLen') }; let best = -Math.PI / 2, n = -1;
       for (let i = 0; i <= 480; i++) {
         const a = -Math.PI * (0.03 + 0.94 * i / 480), h = plan(st, a, o).hits;
-        const v = h.length + (h.length ? h[0].ring * 0.01 : 0); if (v > n) { n = v; best = a; }
+        const v = h.length + (h.length ? h[0].ring * 0.01 - (h[0].at < far ? 10 : 0) : 0); if (v > n) { n = v; best = a; }
       }
       return best;
     }
@@ -350,8 +374,15 @@ export function createEngine(THREE, canvas, query) {
     ui('hide'); play('toAim'); play('newStage', ctx.seed);
     run(900, () => ctx.state === 'aim' && (api.cam?.isHome?.() ?? true)); ui('show', 'hud'); run(6);
   }
-  let shots = 0;
-  const shoot = () => { run(240, () => ctx.state === 'aim'); play('shoot', bestAngle(shots++)); };
+  let shots = 0, viewBack = null;
+  /** Same path as a held finger when play.js offers one, else only the flag and its event. */
+  function hold(on) {
+    on = !!on; const fn = ['hold', 'setHold'].find((k) => typeof api.play?.[k] === 'function');
+    if (fn) play(fn, on); else if (ctx.hold !== on) { ctx.hold = on; bus.emit('hold', { on }); }
+    return ctx.hold;
+  }
+  const firstHit = () => ctx.flight?.hits?.[0]?.at ?? 12;
+  const shoot = (far) => { run(240, () => ctx.state === 'aim'); play('shoot', bestAngle(shots++, far)); };
   const scenes = {
     menu() { play('newStage', ctx.seed); play('toMenu'); ui('show', 'menu'); run(Math.round(get('regrow') * 60) + 60); },
     how() { scenes.menu(); ui('show', 'how'); run(5); },
@@ -363,18 +394,24 @@ export function createEngine(THREE, canvas, query) {
       for (let i = 1; i <= 12; i++) { pointer('pointermove', x + 3 * i, y + ctx.h * 0.02 * i); run(2); }
       run(20);
     },
-    flight() { toAim(); shoot(); run(240, () => (ctx.flight?.s ?? 0) >= 3); },
+    flight() { toAim(); shoot(); const s = Math.max(2, Math.min(6, firstHit() - 1.5)); run(600, () => !ctx.flight || ctx.flight.s >= s); },
+    tail() {                                                       // held in flight, about 5 m before the first break
+      toAim(); shoot(12); const s = Math.max(2.5, firstHit() - 5);
+      run(600, () => !ctx.flight || ctx.flight.s >= s - 6);        // 6 m at half speed: the camera has settled behind the arrow
+      hold(true); run(900, () => !ctx.flight || ctx.flight.s >= s);
+    },
+    third() { viewBack = ctx.view; showView('third'); toAim(); run(40); },   // not saved; the next goto gives the old view back
     shatter() {                                                    // the slow last break when the yard gets cleared, else a plain break
       toAim(); let broke = 0; const off = bus.on('break', (e) => { broke = e.last ? 2 : 1; });
       for (let k = 0; k < 12 && broke < 2 && ctx.state !== 'end'; k++) {
-        broke = 0; shoot(); run(900, () => broke === 2 || ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight));
+        broke = 0; shoot(); run(1500, () => broke === 2 || ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight));
       }
-      if (broke < 2) { toAim(); broke = 0; for (let k = 0; k < 6 && !broke; k++) { shoot(); run(600, () => broke || (ctx.state === 'aim' && !ctx.flight)); } }
+      if (broke < 2) { toAim(); broke = 0; for (let k = 0; k < 6 && !broke; k++) { shoot(); run(1500, () => broke || (ctx.state === 'aim' && !ctx.flight)); } }
       off(); run(24);
     },
     end() {
       toAim();
-      for (let k = 0; k < 14 && ctx.state !== 'end'; k++) { shoot(); run(900, () => ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight)); }
+      for (let k = 0; k < 14 && ctx.state !== 'end'; k++) { shoot(); run(1500, () => ctx.state === 'end' || (ctx.state === 'aim' && !ctx.flight)); }
       run(120);
     },
     regrow() { ui('hide'); play('toAim'); play('newStage', ctx.seed); ui('show', 'hud'); run(Math.round(get('regrow') * 0.45 * 60)); },
@@ -384,7 +421,7 @@ export function createEngine(THREE, canvas, query) {
   const whenUp = (fn) => (test.booted ? fn() : boot.then(fn));     // answers at once when up, else a promise
   const test = {
     /** A promise until every module stands (then true). Shaders may still be warming: goto, step and seed wait for that. */
-    ready: built.then(() => true), booted: false, ctx, states: () => STATES.slice(),
+    ready: built.then(() => true), booted: false, ctx, states: () => STATES.slice(),   // the nine of the layout gate; goto also knows 'tail' and 'third'
     /** Fixed 1/60 s frames, only the last is drawn. Leaves the loop frozen. */
     step(n = 1) { return whenUp(() => { freeze(); run(n); draw(F); return ctx.state; }); },
     goto(name) {
@@ -392,12 +429,16 @@ export function createEngine(THREE, canvas, query) {
       return whenUp(() => {
         freeze();
         if (fakeDrag) { pointer('pointercancel', ...fakeDrag); fakeDrag = null; }
+        if (ctx.hold) hold(false);
+        if (viewBack) { showView(viewBack); viewBack = null; }
         shots = 0; ctx.time = (Math.floor(ctx.time / 100) + 1) * 100;   // same clock phase on every run
         scenes[name](); draw(F); draw(F);                            // twice: mirror and history buffers settle
         return ctx.state;
       });
     },
     seed(n) { return whenUp(() => { ctx.seed = n >>> 0; play('newStage', ctx.seed); if (frozen) test.step(1); return ctx.stage.seed; }); },
+    /** hold(true) in flight = finger held: tail camera. */
+    hold,
     /** Let the live loop go on after step/goto. */
     run() { frozen = false; kick(); },
   };

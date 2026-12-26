@@ -139,3 +139,49 @@ All WebAudio synth, own seeded stream. L-HB-2: unlock on pointerdown + keydown, 
 
 ### T tests
 tests/e2e.cjs (playwright from NODE_PATH, own static server on pages/, GL flags `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`, viewport 475x638 DPR 1, ?tier=0 unless stated): boots with 0 console errors; every __test state renders non-blank; real pointer drag shoots at the angle play reports; short pull cancels; bounce and break events fire; break clears pip and score = ring x mult; playing all arrows reaches end; New glass gives a new seed, Same glass same layout; same seed + same angle twice = same result; tweak change shows DEV and saves; preset code round trip; Copy report parses; reduced motion has timeScale 1; offline second load works; tier 2 frame: calls < 250 and tris < 400k printed. Fast: one page reused.
+
+---
+# SLICE 2 (2026-12-26): 22 m stages, green fields, tail camera, 3rd person view. Outranks everything above where they differ.
+
+## M's words (the spec)
+1. "Want the stage to be larger. More distance to travel for the arrows." 2. "Also, add another level. Open green fields. Swaying grass and light beams." 3. "Also add a new camera. Arrow FPV. Activates when pressing and holding the screen during arrow flight. the arrow flight needs to be slowed down so there is enough time to experience it." corrected to "Arrow third person view actually. From the arrow tail pov" 4. "Also add a 3rd person view mode."
+Picks: stage 22 m, both levels. Fields unlock after a hall win. 3rd person view = "low behind bow, no person". NO archer.
+Locked look = the four pictures in /mnt/project-files/games-design/bow-arrow/glass-archery/2026-12-26-redesign/ (1-hall-size panel A, 2-tail-camera, 3-green-fields, 4-third-person panel A). Copy the look, do not redesign.
+
+## Fixed by the lead (read only)
+`src/layout.js`: LEVEL 'hall'|'fields', FIELDS bool, YARD (z -6.5..15.5, h 22), BOW.z 14.33, ZONE_Z, ROOM.z1 20, WALL_H, SUN, RUNES_SIDE 22, FRAMES, SAVE_KEY. LEVEL never changes while the page lives: a switch saves and reloads. So bake it: `const X = FIELDS ? a : b`, GLSL strings too. The unused level costs nothing.
+`src/config.js`: new tweaks speed 12, holdSlow .5, holdMs 180, tailBack 2.05, tailUp .5, tailFov 68, trailDim .13, thirdBack 2.7, thirdUp 2.05, thirdFov 66, grass, wind, beams. `src/field-land.js`: ground height (JS + GLSL), gust, wall shade, noise texture, arch, mesh Kit, stoneGeo.
+Modules by level. hall: light sky room floor glass plants props bow cam fx vol post audio play ui. fields: light field fieldset glass bow cam fx vol post audio play ui (no sky, room, floor, plants, props: every use of them is `ctx.api.x?.fn?.()`).
+
+## ctx and events, new
+`ctx.level` = LEVEL. `ctx.view` 'top'|'third' (saved; engine owns `ctx.setView(v)`: sets, saves, emits 'view' {v}). `ctx.hold` bool: finger held in flight, tail camera wanted (play owns; emits 'hold' {on}). `ctx.goLevel(id, enter)` (engine): saves level, sessionStorage 'ga-enter' = enter ('aim' default | 'menu'), reloads without ?level. main.js reads and clears 'ga-enter' after boot: 'aim' starts a round directly instead of the menu.
+'end' data gains `level` and `unlocked` (true only when this win opened the fields). 'state', 'stage' as before.
+Save (save.js, same key, old settings stay): `level`, `view`, `unlocked` {fields:true}, `best22` {hall:n, fields:n} (new yard = new best; the old `best` is left alone, unread). save.best(level) / save.setBest(level,n) / save.isOpen(level).
+api.field: {update,setTier, follow()} follow = place grass patches round ctx.camera; the engine calls it in draw() before rendering. api.fieldset: {update,setTier, runePos(wall,idx,out?)} same signature as room.runePos.
+
+## Slices, one owner per file
+| Maker | Files | Job |
+|---|---|---|
+| room | src/room.js | hall is 9 m longer |
+| floor | src/floor.js | 22 m floor |
+| light | src/atmos.js src/light.js src/vol.js src/sky.js | per level light, sun at the new angle |
+| plants | src/plants.js | longer beds, budget |
+| props | src/props.js | longer aisles, paths |
+| field | src/field.js | ground, grass, flowers, seeds, butterflies, light beams |
+| fieldset | src/fieldset.js | walls, runes, rail, blockers, window frames + uWinTex paint, trees, hills, towers, sky dome |
+| cam | src/cam.js | rest pose 22 m, third, tail |
+| bow | src/bow.js src/fx.js | spare fan, third view, trail dim |
+| play | src/play.js src/rules.js tests/rules.test.mjs tests/bots.mjs | hold, speed, unlock, balance |
+| ui | src/ui.js src/save.js index.html sw.js css/ui.css layout-gate.json manifest | level cards, view button, precache |
+| glass | src/glass.js src/post.js | per level sky reflection and grade |
+| audio | src/audio.js | fields bed |
+| e2e | tests/e2e.cjs | new checks |
+| engine = integrator | src/main.js src/engine.js, then joins | |
+
+## Rules for all (short)
+Saiyan. Fast makers. Zero waits: neighbours' files may be half done or absent; guess, comment `// admin default`, go on. Never edit another file, never commit. No Math.random/Date for world shape. No per-frame allocation. Keep what works in the file: smallest change that reaches the locked look; no rewrites. Fold phone, 60 fps tier 2, whole frame < 250 draws and < 400k triangles in EACH level, and lower than that is better.
+Seen from the ground now: 3rd person view and tail camera look at everything from 1.5-2 m height, from the bow (z 17) to the far wall. Cheap tricks that only worked from above must hold there.
+Never move inside x -5..5, y > 1.8 (lens and arrow air); aim-view READABILITY LAW stays.
+Near rail (z = 15.5+) hidden while ctx.view === 'third' && state is aim/draw: owner listens 'view' and checks at build.
+Shots: `node /tmp/ga/shot.cjs --level hall|fields --mods all --view aim|third|third2|tail|menu|dive|far|side|top --out /tmp/ga/<you>/a.png` (header lists more flags: --cam, --js, --more, --tier; default 475x638; --mods list for fewer = much faster; omit --view to use cam.js). SLOW software GL, 3 slots shared by 14 makers: use few modules, max ~6 shots, only look at what you changed. Mock source: /tmp/ga/mock (hall-harness.js, field-src/, tail.js, tp.js).
+Return: path + max 3 lines.

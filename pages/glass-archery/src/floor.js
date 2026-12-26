@@ -1,9 +1,12 @@
 // Wet flagstone floor of the Wrenlight glasshouse (maker M). One plane, one planar mirror pass.
 // Bake once at load (GPU): slabs, moss, brass inlay, water level -> 2 mipmapped textures. All else is the shader.
 import * as THREE from 'three';
-import { AH, mulberry32 } from './layout.js';
+import { AH, YARD, mulberry32 } from './layout.js';
 
-const HALF = 11;            // baked area is x, z in -11..11 m; mirrored repeat beyond (only a little apron at the near side)
+// Baked area: x -7..7, z -8..24 (the 22 m yard, its walls and the lens ground); mirrored repeat beyond (planted aisles, far apron).
+const BX = 7, BZ0 = -8, BZ1 = 24, BW = 2 * BX, BL = BZ1 - BZ0;   // square texels at res W x H (93 per metre)
+const UVW = `p.xz-vec2(${(-BX).toFixed(1)},${BZ0.toFixed(1)}))/vec2(${BW.toFixed(1)},${BL.toFixed(1)})`;
+const MID = (YARD.z0 + YARD.z1) / 2, HZ = YARD.h / 2;
 const INLAY = 7.2;          // metres across the inlay canvas
 const SLOTS = 8, PEND = 24;
 
@@ -49,7 +52,7 @@ const QUAD = 'varying vec2 vUv; void main(){ vUv = position.xy*.5+.5; gl_Positio
 const BAKE_H = /* glsl */`
 varying vec2 vUv; uniform sampler2D tInlay; ${NOISE}${SLABS}
 void main(){
-  vec2 p = (vUv*2.-1.)*${HALF}.;
+  vec2 p = vec2(${(-BX).toFixed(1)},${BZ0.toFixed(1)}) + vUv*vec2(${BW.toFixed(1)},${BL.toFixed(1)});
   vec4 s = flSlab(p);
   float joint = smoothstep(.006,.034 + .03*flN(p*9.,71),s.x);           // worn, uneven arris
   float edge = smoothstep(0.,.16,s.x);
@@ -61,23 +64,25 @@ void main(){
   h -= (1.-edge)*.0035;
   float cr = abs(flF(p*1.35+s.yz*9.,4,92)-.5); float crack = (s.w>.72?1.:0.)*(1.-smoothstep(.0,.009,cr))*edge;   // some stones cracked
   h -= crack*.006;
-  float moss = smoothstep(.40,.60,flF(p*.9+4.,4,101))*(1.-smoothstep(.0,.075,s.x+.05*(flN(p*22.,103)-.5)));
+  float wd = min(p.y>${(YARD.z0 - .3).toFixed(1)}&&p.y<${(YARD.z1 + .3).toFixed(1)} ? abs(abs(p.x)-${YARD.x1.toFixed(1)}) : 9., abs(p.x)<${(YARD.x1 + .3).toFixed(1)} ? abs(p.y-(${YARD.z0.toFixed(1)})) : 9.);   // metres to the balustrade foot
+  float foot = 1.-smoothstep(.05,.8,wd);
+  float moss = smoothstep(.40,.60,flF(p*.9+4.,4,101)+.09*foot)*(1.-smoothstep(.0,.075,s.x+.05*(flN(p*22.,103)-.5)));
   h = mix(-.0125, h, joint) + moss*(.006+.005*flN(p*46.,104));
   vec2 iu = p/${INLAY.toFixed(1)}+.5; float brass = (all(greaterThan(iu,vec2(0.)))&&all(lessThan(iu,vec2(1.)))) ? texture2D(tInlay, vec2(iu.x,1.-iu.y)).r : 0.;
-  vec2 b = abs(p); float bd = max(b.x-4.62,b.y-6.12); brass = max(brass, (1.-smoothstep(.012,.022,abs(bd)))+(1.-smoothstep(.005,.013,abs(bd+.085))));   // border fillets
-  brass *= smoothstep(.18,.34,flF(p*3.3,3,111)); brass = clamp(brass,0.,1.);                // worn away in places
+  vec2 b = abs(p-vec2(0.,${MID.toFixed(2)})); float bd = max(b.x-4.62,b.y-${(HZ - .38).toFixed(2)}); brass = max(brass, (1.-smoothstep(.012,.022,abs(bd)))+(1.-smoothstep(.005,.013,abs(bd+.085))));   // border fillets
+  brass *= smoothstep(.14,.29,flF(p*3.3,3,111)); brass = clamp(brass,0.,1.);                // worn away in places
   h = mix(h, h*.5+.0012, brass*.8);
   gl_FragColor = vec4(h, moss, brass, joint*(1.-crack*.7));
 }`;
 
 const BAKE_A = /* glsl */`
-varying vec2 vUv; uniform sampler2D tH; uniform float uPx; uniform int uOut; ${NOISE}${SLABS}
+varying vec2 vUv; uniform sampler2D tH; uniform vec2 uPx; uniform int uOut; ${NOISE}${SLABS}
 void main(){
-  vec2 p = (vUv*2.-1.)*${HALF}.; vec4 g = texture2D(tH,vUv); vec4 s = flSlab(p);
+  vec2 p = vec2(${(-BX).toFixed(1)},${BZ0.toFixed(1)}) + vUv*vec2(${BW.toFixed(1)},${BL.toFixed(1)}); vec4 g = texture2D(tH,vUv); vec4 s = flSlab(p);
   float brass = g.b, moss = g.g, joint = g.a;
   if (uOut == 1) {
-    float e = uPx, m = ${(HALF * 2).toFixed(1)}*uPx;
-    float dx = texture2D(tH,vUv+vec2(e,0.)).r-texture2D(tH,vUv-vec2(e,0.)).r, dz = texture2D(tH,vUv+vec2(0.,e)).r-texture2D(tH,vUv-vec2(0.,e)).r;
+    vec2 e = uPx; float m = ${BW.toFixed(1)}*uPx.x;
+    float dx = texture2D(tH,vUv+vec2(e.x,0.)).r-texture2D(tH,vUv-vec2(e.x,0.)).r, dz = texture2D(tH,vUv+vec2(0.,e.y)).r-texture2D(tH,vUv-vec2(0.,e.y)).r;
     vec2 n = -vec2(dx,dz)/(2.*m); n /= sqrt(1.+dot(n,n));
     float ro = .5 + .2*(flF(p*4.,3,121)-.5) + .16*(s.z-.5); ro = mix(.9,ro,joint); ro = mix(ro,.95,moss); ro = mix(ro,.34+.2*flN(p*8.,124),brass);
     gl_FragColor = vec4(n*.5+.5, ro, brass); return;
@@ -97,8 +102,11 @@ void main(){
   c = mix(c, mix(vec3(.36,.215,.075), vec3(.09,.15,.12), smoothstep(.52,.74,pat)), brass);
   // water: level field minus height, so puddles lie in the low stones and follow the joints
   float lvl = (flF(p*.42+vec2(2.3,7.1),3,161)-.565)*.066 + (flF(p*1.6,3,165)-.5)*.014;
-  float sm = g.r*.3; for (int i=0;i<10;i++) { float a=float(i)*2.4; sm += .07*texture2D(tH, vUv+vec2(cos(a),sin(a))*.0032*sqrt(float(i)+.6)/3.2).r; }     // calm the shoreline
+  float sm = g.r*.3; for (int i=0;i<10;i++) { float a=float(i)*2.4; sm += .07*texture2D(tH, vUv+vec2(cos(a),sin(a))*sqrt(float(i)+.6)*.022/vec2(${BW.toFixed(1)},${BL.toFixed(1)})).r; }     // calm the shoreline
+  lvl -= .016*(1.-smoothstep(2.7,3.5,length(p)));                                                // the compass court lies nearly dry, so the inlay reads
   float w = clamp(.5+(lvl-sm)*18.,0.,1.);
+  float wd = min(p.y>${(YARD.z0 - .3).toFixed(1)}&&p.y<${(YARD.z1 + .3).toFixed(1)} ? abs(abs(p.x)-${YARD.x1.toFixed(1)}) : 9., abs(p.x)<${(YARD.x1 + .3).toFixed(1)} ? abs(p.y-(${YARD.z0.toFixed(1)})) : 9.);
+  c *= mix(.55,1.,smoothstep(.04,.75,wd));                                                      // balustrade contact shade
   gl_FragColor = vec4(sqrt(clamp(c,0.,1.)), w);
 }`;
 
@@ -171,15 +179,15 @@ vec3 flFake(vec3 p, vec3 r, vec3 rs, float sharp){                     // tier 0
 }
 void main(){
   vec3 p = vW, V = normalize(cameraPosition-p); float dist = distance(cameraPosition,p);
-  vec2 uv = (p.xz+${HALF}.)/${HALF * 2}.;
+  vec2 uv = (${UVW};
   vec4 A = texture2D(uFA,uv), B = texture2D(uFN,uv);
-  vec2 sn = (B.rg*2.-1.); if (p.z > ${HALF}.) sn.y = -sn.y; if (abs(p.x) > ${HALF}.) sn.x = -sn.x;
+  vec2 sn = (B.rg*2.-1.); if (p.z > ${BZ1}. || p.z < ${BZ0}.) sn.y = -sn.y; if (abs(p.x) > ${BX}.) sn.x = -sn.x;
   float brass = B.a, near = 1.-smoothstep(3.,13.,dist);
   vec4 T = texture2D(uFTile,p.xz*1.9); sn += (T.rg*2.-1.)*(.10+.12*near);
   vec3 alb = A.rgb*A.rgb;
 
   // water
-  float w = A.a + (uFWet-1.)*.32;
+  float w = A.a + (uFWet-1.)*.32 ; w = mix(w, min(w,.50), smoothstep(6.,10.,p.z));                             // by the bow: damp stones, no big pool (it mirrored the dark gable as one flat shape)
   float pud = smoothstep(.49,.565,w), damp = clamp(uFWet,0.,1.)*smoothstep(.10,.5,w);
   float film = clamp(uFWet,0.,1.5)*mix(.45,1.,damp);
   vec2 wn = (texture2D(uFTile,p.xz*.31+uFClock*vec2(.011,.017)).ba + texture2D(uFTile,p.zx*.53-uFClock*vec2(.019,.008)).ba - 1.)*.045;
@@ -196,7 +204,8 @@ void main(){
 
   // light that lands here
   float sh = getShadowMask(); float lowV = smoothstep(9.,3.5,cameraPosition.y)*uFDim; vec3 tint = sunAt(p), sun = uSunCol*tint*sh*mix(vec3(1.),vec3(.50,.47,.52),lowV); float nl = max(dot(N,uSunDir),0.);
-  vec3 dif = sun*nl + mix(uGndCol,uSkyCol,.5+.5*N.y)*.95 + glowAt(p,N)*mix(1.1,.55,lowV);
+  float nearHalf = smoothstep(${(MID - 5).toFixed(1)},${(MID + 6).toFixed(1)},p.z);             // the half by the bow is furthest from the window: lift it so the stones read
+  vec3 dif = sun*nl + mix(uGndCol,uSkyCol,.5+.5*N.y)*.95*(1.+mix(.75,.3,lowV)*nearHalf) + glowAt(p,N)*mix(1.1,.55,lowV);
   vec3 col = alb*(1.-brass*.55)*dif;
 
   // Fresnel: water film on stone, lifted for the look (a real 2% at 50 degrees would hide the mirror) // admin default
@@ -219,6 +228,7 @@ void main(){
     m /= ws; rc = min(m.rgb,vec3(12.))*(1.-.62*dm); if (m.a < .98) rc += flRoof(p,Rs,pud)*(1.-clamp(m.a,0.,1.));
   } else rc = flFake(p,R,Rs,pud);
   col = col*(1.-Fc) + rc*Fc*mix(1.,.72,ro);
+  col += brass*(1.-pud*.7)*vec3(.085,.056,.024);                                              // the compass keeps a faint gleam, so it reads from the far lens
 
   // sun on water: tight lobe in puddles, broad sheen on damp stone, sparks on the grit
   vec3 H = normalize(V+uSunDir); float nh = max(dot(N,H),0.), a2 = pow(max(ro,.11),4.), dd = nh*nh*(a2-1.)+1.;
@@ -286,18 +296,18 @@ function tileTexture() {                                              // rg = st
 
 export function createFloor(ctx) {
   const { renderer, scene, U } = ctx;
-  const res = ctx.tier <= 1 ? 1024 : 2048;
+  const k = ctx.tier <= 1 ? .5 : 1, resW = 1344 * k, resH = 3072 * k;
 
   /* bake */
   const quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
   quad.frustumCulled = false; const qs = new THREE.Scene(), qc = new THREE.Camera(); qs.add(quad);
   const run = (mat, rt) => { const o = renderer.getRenderTarget(); quad.material = mat; renderer.setRenderTarget(rt); renderer.render(qs, qc); renderer.setRenderTarget(o); };
-  const bakeRT = () => new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
+  const bakeRT = () => new THREE.WebGLRenderTarget(resW, resH, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter,
     wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) });
-  const hRT = new THREE.WebGLRenderTarget(res, res, { depthBuffer: false, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-  const aRT = bakeRT(), nRT = bakeRT(), inlay = inlayCanvas(res);
+  const hRT = new THREE.WebGLRenderTarget(resW, resH, { depthBuffer: false, type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+  const aRT = bakeRT(), nRT = bakeRT(), inlay = inlayCanvas(1536 * k);
   const bm = (fragmentShader, uniforms) => new THREE.ShaderMaterial({ vertexShader: QUAD, fragmentShader, uniforms, depthTest: false, depthWrite: false, toneMapped: false });
-  const mh = bm(BAKE_H, { tInlay: { value: inlay } }), ma = bm(BAKE_A, { tH: { value: hRT.texture }, uPx: { value: 1 / res }, uOut: { value: 0 } });
+  const mh = bm(BAKE_H, { tInlay: { value: inlay } }), ma = bm(BAKE_A, { tH: { value: hRT.texture }, uPx: { value: new THREE.Vector2(1 / resW, 1 / resH) }, uOut: { value: 0 } });
   const sa = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;
   run(mh, hRT); run(ma, aRT); ma.uniforms.uOut.value = 1; run(ma, nRT);
   renderer.shadowMap.autoUpdate = sa; hRT.dispose(); inlay.dispose(); mh.dispose(); ma.dispose(); quad.geometry.dispose();
@@ -308,7 +318,7 @@ export function createFloor(ctx) {
   const FLIPY = new THREE.Matrix4().makeScale(1, -1, 1), FLIPX = new THREE.Matrix4().makeScale(-1, 1, 1);
   const BIAS = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1);
   const plane = new THREE.Plane(), clip = new THREE.Vector4(), qv = new THREE.Vector4(), size = new THREE.Vector2(), up = new THREE.Vector3(0, 1, 0), clr = new THREE.Color();
-  const mat4 = new THREE.Matrix4(), rip = Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, -99, 0));
+  const mat4 = new THREE.Matrix4(), mat4b = new THREE.Matrix4(), rip = Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 0, -99, 0));
 
   const at = ctx.api.atmos;
   const base = THREE.UniformsUtils.clone(THREE.UniformsLib.lights);
@@ -319,19 +329,27 @@ export function createFloor(ctx) {
   const mat = new THREE.ShaderMaterial({ lights: true, uniforms: Object.assign(base, shared, mine), vertexShader: VERT,
     fragmentShader: frag(at?.ATMOS_GLSL || FALLBACK).replace('void main(){', 'float interleavedGn(vec2 q){ return fract(52.9829189*fract(dot(q,vec2(.06711056,.00583715)))); }\nvoid main(){') });
   mat.name = 'wetFloor';
-  const geo = new THREE.PlaneGeometry(44, 34, 1, 1).rotateX(-Math.PI / 2); geo.translate(0, 0, 6.4);      // z -10.6..23.4 // admin default
+  const geo = new THREE.PlaneGeometry(44, 42.6, 1, 1).rotateX(-Math.PI / 2); geo.translate(0, 0, 10.7);   // z -10.6..32
   const mesh = new THREE.Mesh(geo, mat); mesh.name = 'floor'; mesh.receiveShadow = true; mesh.renderOrder = 1; mesh.matrixAutoUpdate = false; scene.add(mesh);
 
   let tier = ctx.tier, scale = .5, first = true, lightsSeen = -1, clock = 0;
   function setTier(t) { tier = t; scale = t >= 2 ? .5 : 1 / 3; mine.uFTaps.value = t >= 2 ? 5 : 3; if (t === 0) mine.uFMirrorOn.value = 0; }
   setTier(tier);
 
+  // The last image stays valid with its own uFMat, so while the lens rests (planning, menu, end) every second frame reuses it.
+  const last = new THREE.Matrix4(), lastP = new THREE.Matrix4(), frustum = new THREE.Frustum(), box = new THREE.Box3(new THREE.Vector3(-11, -.01, -10.6), new THREE.Vector3(11, .01, 32));
+  let reused = false;
+  const same = (a, b) => { for (let i = 0; i < 16; i++) if (Math.abs(a.elements[i] - b.elements[i]) > .004) return false; return true; };
   function renderMirror() {
     const cam = ctx.camera; cam.updateMatrixWorld();
     const e = cam.matrixWorld.elements;
     if (tier === 0 || e[13] < .02) { mine.uFMirrorOn.value = 0; return; }
+    if (!frustum.setFromProjectionMatrix(mat4b.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)).intersectsBox(box)) return;   // no floor in shot
     renderer.getDrawingBufferSize(size); const w = Math.max(16, Math.round(size.x * scale)), h = Math.max(16, Math.round(size.y * scale));
+    const s = ctx.state, rest = (s === 'aim' || s === 'menu' || s === 'end') && same(last, cam.matrixWorld) && same(lastP, cam.projectionMatrix);
     if (mRT.width !== w || mRT.height !== h) mRT.setSize(w, h);
+    else if (rest && !reused && mine.uFMirrorOn.value) { reused = true; return; }
+    reused = false; last.copy(cam.matrixWorld); lastP.copy(cam.projectionMatrix);
     if (lightsSeen !== scene.children.length) { lightsSeen = scene.children.length; scene.traverse((o) => { if (o.isLight) o.layers.enable(1); }); }   // layers also filter lights
     // Reflect the camera in y = 0. The x flip keeps it a right-handed camera; uFMat holds the same flip, so the image lines up.
     mCam.matrixWorld.multiplyMatrices(FLIPY, cam.matrixWorld).multiply(FLIPX); mCam.matrix.copy(mCam.matrixWorld); mCam.matrixWorldInverse.copy(mCam.matrixWorld).invert();

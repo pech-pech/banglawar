@@ -1,7 +1,8 @@
 // Glass Archery audio (maker A). All WebAudio synth, no assets. Samples are synthesised once at boot
 // into AudioBuffers, so playing a sound is one source + gain + pan (cheap on a phone).
-// Chain: voices -> mix (+ glass-hall reverb) -> compressor -> trim -> soft ceiling (< .87) -> volume.
-import { mulberry32, clamp } from './layout.js';
+// The level is baked (FIELDS): glass hall or open fields. Both have the tail-camera air (bus 'hold').
+// Chain: voices -> mix (+ hall or open-air reverb) -> compressor -> trim -> soft ceiling (< .87) -> volume.
+import { mulberry32, clamp, FIELDS } from './layout.js';
 
 const MAX_VOICES = 24;
 const SR = 44100;                         // rate of the synthesised samples (the context resamples)
@@ -153,7 +154,69 @@ function makeSamples(rnd) {
     for (let k = 0; k < 6; k++) noise(d, rnd, k * 0.08 + R(0, 0.02), 0.06, (u) => 1800 + 2500 * u, 0.8, (u) => Math.pow(Math.sin(Math.PI * u), 2), 'band', 1 - k * 0.11);
   });
   S.air = buffer(3, (d) => noise(d, rnd, 0, 3, () => 900, 0.6, () => 1, 'low'));
+  // tail camera / flight air: flat noise for a loop (no fade, so no blip at the seam)
+  S.hiss = new AudioBuffer({ length: 2 * SR, sampleRate: SR, numberOfChannels: 1 });
+  const h = S.hiss.getChannelData(0);
+  for (let i = 0; i < h.length; i++) h[i] = rnd() * 2 - 1;
+  if (FIELDS) fieldSamples(S, rnd, R);
   return S;
+}
+
+// open green fields: dry grass, stone tick, three far birds, a bee
+function fieldSamples(S, rnd, R) {
+  S.grass = [0, 1].map(() => buffer(2.4, (d) => {              // many dry blades, thickest mid-gust
+    for (let k = 0; k < 220; k++) {
+      const at = R(0, 2.3), w = Math.pow(Math.sin(Math.PI * at / 2.4), 2), f = R(2800, 7500);
+      noise(d, rnd, at, R(0.008, 0.05), () => f, 0.8, (u) => Math.sin(Math.PI * u), 'band', w * R(0.15, 0.7));
+    }
+    noise(d, rnd, 0, 2.4, () => 3600, 0.7, (u) => Math.pow(Math.sin(Math.PI * u), 2), 'band', 0.12);
+  }));
+  S.tick = buffer(0.09, (d) => {                               // arrow tip on drystone: dry, no ring
+    noise(d, rnd, 0, 0.018, () => 3100, 1.1, (u) => (1 - u) * (1 - u), 'band', 1.2);
+    partial(d, 820, 0.5, 0.008); partial(d, 2150, 0.3, 0.005); partial(d, 240, 0.4, 0.012);
+  });
+  const chirp = (d, at, sec, f0, f1, amp) => {                 // gliding whistle with a soft edge
+    const i0 = (at * SR) | 0, n = Math.min(d.length - i0, (sec * SR) | 0);
+    for (let i = 0, ph = 0; i < n; i++) {
+      const u = i / n, e = Math.sin(Math.PI * u);
+      ph += TAU * (f0 + (f1 - f0) * u) / SR;
+      d[i0 + i] += (Math.sin(ph) + 0.12 * Math.sin(2 * ph)) * e * e * amp;
+    }
+  };
+  S.birds = [
+    buffer(1.6, (d) => {                                       // lark: a fast rolling trill
+      for (let k = 0, t = 0; k < 16; k++, t += R(0.07, 0.1)) { const f = R(3200, 4600); chirp(d, t, R(0.04, 0.065), f, f * R(0.8, 1.3), R(0.5, 1)); }
+    }),
+    buffer(1.1, (d) => { chirp(d, 0, 0.32, 2450, 2380, 1); chirp(d, 0.48, 0.45, 1960, 1840, 0.85); }),   // two falling notes
+    buffer(0.7, (d) => { for (let k = 0; k < 3; k++) chirp(d, k * 0.17, 0.09, 2900 + 250 * k, 4300 + 200 * k, 1 - 0.2 * k); }),
+  ];
+  S.bee = buffer(3, (d) => {
+    for (let i = 0, ph = 0; i < d.length; i++) {
+      const t = i / SR, u = t / 3, e = Math.sin(Math.PI * u);
+      ph += TAU * (212 + 14 * Math.sin(TAU * 1.7 * t) + 6 * Math.sin(TAU * 11 * t) - 16 * u) / SR;
+      d[i] = (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.33 * Math.sin(3 * ph) + 0.2 * Math.sin(4 * ph))
+           * (0.85 + 0.15 * Math.sin(TAU * 27 * t)) * e * e * e;
+    }
+  });
+}
+
+// open air: a short, thin scatter off the walls, no hall tail
+function openImpulse(ac, rnd) {
+  const sr = ac.sampleRate, len = (0.6 * sr) | 0, ir = ac.createBuffer(2, len, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    let lp = 0, e = 0;
+    for (let i = (0.03 * sr) | 0; i < len; i++) {
+      const t = i / sr;
+      lp += 0.35 * (rnd() * 2 - 1 - lp);
+      d[i] = lp * Math.exp(-t / 0.11) * Math.min(1, (0.6 - t) / 0.1);
+      e += d[i] * d[i];
+    }
+    const k = 0.45 / Math.sqrt(e);
+    for (let i = 0; i < len; i++) d[i] *= k;
+    for (const [t, g] of [[0.019, 0.18], [0.043, -0.1], [0.088, 0.06]]) d[((t + (ch ? 0.005 : 0) + rnd() * 0.003) * sr) | 0] += g;
+  }
+  return ir;
 }
 
 // tall glass hall: pre-delay, early slaps off the panes, long tail that darkens as it dies
@@ -213,8 +276,8 @@ export function createAudio(ctx, opts = {}) {
     ac = context;
     mix = ac.createGain(); mix.gain.value = 0.85;
     send = ac.createGain(); send.gain.value = 0.3;
-    const verb = ac.createConvolver(); verb.normalize = false; verb.buffer = impulse(ac, mulberry32(0x9A11));
-    const wet = ac.createGain(); wet.gain.value = 0.8;
+    const verb = ac.createConvolver(); verb.normalize = false; verb.buffer = (FIELDS ? openImpulse : impulse)(ac, mulberry32(0x9A11));
+    const wet = ac.createGain(); wet.gain.value = FIELDS ? 0.55 : 0.8;
     const hp = ac.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 30;
     const comp = ac.createDynamicsCompressor();
     comp.threshold.value = -12; comp.knee.value = 10; comp.ratio.value = 6;
@@ -224,13 +287,18 @@ export function createAudio(ctx, opts = {}) {
     vol = ac.createGain(); vol.gain.value = muted ? 0 : volume;
     mix.connect(hp); send.connect(verb); verb.connect(wet); wet.connect(hp);
     hp.connect(comp); comp.connect(trim); trim.connect(ceil); ceil.connect(vol); vol.connect(ac.destination);
-    nodes = { mix, send, comp, trim, ceil, vol };
+    // the ambience has its own bus, so the tail camera can muffle it
+    bedLp = ac.createBiquadFilter(); bedLp.type = 'lowpass'; bedLp.frequency.value = OPEN_HZ; bedLp.Q.value = -3;
+    bedBus = ac.createGain(); bedBus.connect(bedLp); bedLp.connect(mix);
+    bedSend = ac.createGain(); bedSend.connect(send);
+    nodes = { mix, send, comp, trim, ceil, vol, bedBus, bedLp };
     bed();
+    flightAir();
     lastAc = ac.currentTime;
   }
 
   // ---- voices: cap with priority. Lowest priority, then oldest, is stolen; a weaker new sound is dropped.
-  function play(buf, { gain = 0.2, rate = 1, pan = 0, when = 0, prio = 3, rev = 1, lp = 0 } = {}) {
+  function play(buf, { gain = 0.2, rate = 1, pan = 0, when = 0, prio = 3, rev = 1, lp = 0, amb = false } = {}) {
     if (!live() || !buf) return null;
     const now = ac.currentTime;
     for (let i = voices.length - 1; i >= 0; i--) if (voices[i].end <= now) voices.splice(i, 1);
@@ -257,38 +325,27 @@ export function createAudio(ctx, opts = {}) {
     p.pan.value = clamp(fin(pan, 0), -1, 1);
     let tail = src, f = null;
     if (lp) { f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; src.connect(f); tail = f; }
-    tail.connect(g); g.connect(p); p.connect(mix);
+    tail.connect(g); g.connect(p); p.connect(amb ? bedBus : mix);
     let s = null;
-    if (rev > 0) { s = ac.createGain(); s.gain.value = rev; p.connect(s); s.connect(send); }
+    if (rev > 0) { s = ac.createGain(); s.gain.value = rev; p.connect(s); s.connect(amb ? bedSend : send); }
     src.onended = () => { src.disconnect(); f?.disconnect(); g.disconnect(); p.disconnect(); s?.disconnect(); };
     src.start(start);
-    const v = { src, g, level, prio, start, end: start + buf.duration / rate };
+    const v = { src, g, p, level, prio, start, end: start + buf.duration / rate };
     voices.push(v);
     if (voices.length > peakVoices) peakVoices = voices.length;
     return v;
   }
 
   // ---- bed: air, glass-harmonica drone that breathes, bow hum (all fixed nodes, not voices)
-  let hum = null, humOsc = null;
+  const OPEN_HZ = 18000;
+  let hum = null, humOsc = null, bedBus = null, bedLp = null, bedSend = null, windG = null, windF = null;
   function bed() {
     const lfo = (hz, depth, param) => {
       const o = ac.createOscillator(), g = ac.createGain();
       o.frequency.value = hz; g.gain.value = depth; o.connect(g); g.connect(param); o.start();
     };
-    const air = ac.createBufferSource(); air.buffer = S.air; air.loop = true;
-    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 520;
-    const ag = ac.createGain(); ag.gain.value = 0.022;
-    air.connect(f); f.connect(ag); ag.connect(mix); air.start();
-    lfo(0.061, 0.009, ag.gain); lfo(0.037, 160, f.frequency);
-    [[D4 / 2, 0.011, 0.083], [D4 * semi(7), 0.007, 0.059], [D4 * semi(16), 0.0042, 0.047], [D4 * semi(18), 0.0022, 0.031]]
-      .forEach(([hz, lvl, breath], i) => {
-        const o = ac.createOscillator(), trem = ac.createGain(), g = ac.createGain();
-        o.frequency.value = hz; trem.gain.value = 1; g.gain.value = lvl;
-        o.connect(trem); trem.connect(g); g.connect(mix);
-        const s = ac.createGain(); s.gain.value = 0.7; g.connect(s); s.connect(send);
-        lfo(breath, lvl * 0.9, g.gain); lfo(3.7 + i * 0.83, 0.18, trem.gain);
-        o.start();
-      });
+    if (FIELDS) windBed(lfo);
+    else hallBed(lfo);
     hum = ac.createGain(); hum.gain.value = 0;
     humOsc = [1, 2.004, 3.01].map((m, i) => {
       const o = ac.createOscillator(), g = ac.createGain();
@@ -297,6 +354,65 @@ export function createAudio(ctx, opts = {}) {
       return { o, m };
     });
     hum.connect(mix); hum.connect(send);
+  }
+  function windBed(lfo) {                 // level and colour are steered by gusts in update()
+    const air = ac.createBufferSource(); air.buffer = S.air; air.loop = true;
+    windF = ac.createBiquadFilter(); windF.type = 'lowpass'; windF.frequency.value = 600;
+    windG = ac.createGain(); windG.gain.value = 0.04 * wind();
+    air.connect(windF); windF.connect(windG); windG.connect(bedBus); air.start();
+    lfo(0.083, 90, windF.frequency);
+  }
+  function hallBed(lfo) {
+    const air = ac.createBufferSource(); air.buffer = S.air; air.loop = true;
+    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 520;
+    const ag = ac.createGain(); ag.gain.value = 0.022;
+    air.connect(f); f.connect(ag); ag.connect(bedBus); air.start();
+    lfo(0.061, 0.009, ag.gain); lfo(0.037, 160, f.frequency);
+    [[D4 / 2, 0.011, 0.083], [D4 * semi(7), 0.007, 0.059], [D4 * semi(16), 0.0042, 0.047], [D4 * semi(18), 0.0022, 0.031]]
+      .forEach(([hz, lvl, breath], i) => {
+        const o = ac.createOscillator(), trem = ac.createGain(), g = ac.createGain();
+        o.frequency.value = hz; trem.gain.value = 1; g.gain.value = lvl;
+        o.connect(trem); trem.connect(g); g.connect(bedBus);
+        const s = ac.createGain(); s.gain.value = 0.7; g.connect(s); s.connect(bedSend);
+        lfo(breath, lvl * 0.9, g.gain); lfo(3.7 + i * 0.83, 0.18, trem.gain);
+        o.start();
+      });
+  }
+
+  // ---- flight air: one looping noise, not a voice. Faint while the arrow flies, a rush on the tail camera.
+  let airSrc = null, airBp = null, airG = null, flying = false, held = false, airT = 0;
+  function flightAir() {
+    airSrc = ac.createBufferSource(); airSrc.buffer = S.hiss; airSrc.loop = true;
+    airBp = ac.createBiquadFilter(); airBp.type = 'bandpass'; airBp.frequency.value = 900; airBp.Q.value = 0.8;
+    airG = ac.createGain(); airG.gain.value = 0;
+    airSrc.connect(airBp); airBp.connect(airG); airG.connect(mix); airSrc.start();
+  }
+  // metres per real second, relative to the normal 12
+  const pace = () => clamp(fin(ctx?.flight?.speed, 12) * fin(ctx?.scale, 1) / 12, 0.1, 3);
+  function steerAir(tc) {
+    const t = ac.currentTime, v = flying ? pace() : 1;
+    airG.gain.setTargetAtTime(!flying ? 0 : held ? 0.17 * clamp(0.5 + 0.5 * v, 0.55, 1.4) : 0.016, t, tc);
+    airBp.frequency.setTargetAtTime((held ? 1150 : 850) * Math.pow(v, 0.7), t, tc);
+    airSrc.playbackRate.setTargetAtTime(clamp(0.6 + 0.4 * v, 0.5, 1.6), t, tc);
+  }
+  function muffle(tc) {
+    const t = ac.currentTime;
+    bedLp.frequency.setTargetAtTime(held ? 900 : OPEN_HZ, t, tc);
+    bedBus.gain.setTargetAtTime(held ? 0.65 : 1, t, tc);
+    bedSend.gain.setTargetAtTime(held ? 0.5 : 1, t, tc);
+  }
+  function hold(on) {
+    if (!live()) return;
+    held = !!on && flying;
+    const tc = held ? 0.1 : 0.13;              // in by .3 s, back by .4 s
+    steerAir(tc); muffle(tc);
+  }
+  function land() {                             // the flight is over: nothing of it keeps sounding
+    if (!flying) return;
+    flying = false;
+    if (!live()) return;
+    steerAir(0.05);
+    if (held) { held = false; muffle(0.13); }
   }
 
   // ---- draw / release
@@ -322,9 +438,22 @@ export function createAudio(ctx, opts = {}) {
   const bellStep = (mult) => clamp(Math.round((clamp(fin(mult, 1), 1, 40) - 1) * 2), 0, 14);
   function bounce(e = {}) {
     const d = bellStep(e.mult), pan = clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7);
-    play(S.knock, { gain: e.kind === 'block' ? 0.2 : 0.14, rate: e.kind === 'near' ? 1.7 : e.kind === 'block' ? 1.35 : R(0.9, 1.1), pan, prio: 5, rev: 0.5 });
+    if (FIELDS) play(S.tick, { gain: e.kind === 'block' ? 0.24 : 0.19, rate: (e.kind === 'block' ? 1.15 : 1) * R(0.9, 1.1), pan, prio: 5, rev: 0.4 });
+    else play(S.knock, { gain: e.kind === 'block' ? 0.2 : 0.14, rate: e.kind === 'near' ? 1.7 : e.kind === 'block' ? 1.35 : R(0.9, 1.1), pan, prio: 5, rev: 0.5 });
+    if (held) doppler(pan);
     play(S.bell, { gain: 0.3, rate: semi(degree(d)), pan, prio: 7, rev: 1.1 });
     if (d >= 4) play(S.bell, { gain: 0.09, rate: semi(degree(d + 4)), pan: -pan, when: 0.07, prio: 4, rev: 1.3 });
+  }
+
+  // the wall going past the tail camera: a whoosh that falls in pitch and crosses over
+  function doppler(pan) {
+    const v = play(S.whoosh, { gain: 0.09, rate: 1.5, pan, prio: 4, rev: 0.4 });
+    if (!v) return;
+    v.src.playbackRate.setValueAtTime(1.5, v.start);
+    v.src.playbackRate.exponentialRampToValueAtTime(0.75, v.start + 0.4);
+    v.p.pan.setValueAtTime(clamp(pan, -1, 1), v.start);
+    v.p.pan.linearRampToValueAtTime(clamp(-pan, -1, 1), v.start + 0.45);
+    v.end = v.start + S.whoosh.duration / 0.75;
   }
 
   // ---- break
@@ -340,16 +469,19 @@ export function createAudio(ctx, opts = {}) {
     play(S.burst, { gain: 0.34, rate: 0.9 + ring * 0.018 + R(-0.03, 0.03), pan, when: 0.022, prio: 8, rev: 0.7 });
     // the scoring note: higher for a better ring
     play(S.bell, { gain: 0.11, rate: semi(degree(Math.round(ring / 2) + 2)), pan, when: 0.05, prio: 6, rev: 1.2 });
-    const n = tier === 0 ? 18 : last ? 46 : 32;
+    const n = FIELDS ? (tier === 0 ? 9 : last ? 22 : 15) : tier === 0 ? 18 : last ? 46 : 32;
     for (let i = 0; i < n; i++) {
       const u = (i + rnd()) / n, at = 0.045 + 1.5 * Math.pow(u, 1.7);
       const oct = 12 * ((rnd() * rnd() * 2.6) | 0);
       push(at, 0, semi(SHARDS[(rnd() * SHARDS.length) | 0] + oct - (rnd() < 0.2 ? 12 : 0)) * R(0.996, 1.004),
-        0.125 * (1 - 0.75 * u) * R(0.45, 1), clamp(pan + R(-0.55, 0.55) * (0.3 + u), -1, 1));
+        (FIELDS ? 0.075 : 0.125) * (1 - 0.75 * u) * R(0.45, 1), clamp(pan + R(-0.55, 0.55) * (0.3 + u), -1, 1));
     }
     if (last) play(S.thud, { gain: 0.5, when: 0.0, prio: 9, rev: 0.35 });
-    play(S.pages, { gain: 0.05, rate: R(0.9, 1.15), pan: -pan, when: 0.18, prio: 1 });
-    play(S.rustle, { gain: 0.035, rate: R(0.8, 1.1), pan: R(-0.8, 0.8), when: 0.25, prio: 1 });
+    if (FIELDS) play(S.grass[0], { gain: 0.05, rate: R(1.3, 1.7), pan, when: 0.2, prio: 1, rev: 0.2 });
+    else {
+      play(S.pages, { gain: 0.05, rate: R(0.9, 1.15), pan: -pan, when: 0.18, prio: 1 });
+      play(S.rustle, { gain: 0.035, rate: R(0.8, 1.1), pan: R(-0.8, 0.8), when: 0.25, prio: 1 });
+    }
   }
 
   // glass shards landing (size 0..1, big = lower). Rate limited; lowest priority above the ambience.
@@ -357,11 +489,11 @@ export function createAudio(ctx, opts = {}) {
   function tinkle(size = 0.3, pan = 0) {
     if (!live()) return;
     const now = ac.currentTime;
-    if (now - lastTinkle < 0.03 && now >= lastTinkle) return;
+    if (now - lastTinkle < (FIELDS ? 0.075 : 0.03) && now >= lastTinkle) return;
     lastTinkle = now;
     const s = clamp(fin(size, 0.3), 0, 1);
     const note = SHARDS[(rnd() * SHARDS.length) | 0] + (s > 0.6 ? -12 : s > 0.3 ? 0 : 12);
-    play(S.tinkle[(rnd() * S.tinkle.length) | 0], { gain: 0.03 + 0.055 * s, rate: semi(note), pan: clamp(fin(pan, 0), -1, 1), prio: 1, rev: 0.6 });
+    play(S.tinkle[(rnd() * S.tinkle.length) | 0], { gain: (0.03 + 0.055 * s) * (FIELDS ? 0.55 : 1), rate: semi(note), pan: clamp(fin(pan, 0), -1, 1), prio: 1, rev: 0.6, lp: FIELDS ? 4500 : 0 });
   }
 
   // ---- regrow: tinkles played backwards, climbing into a chord
@@ -378,7 +510,7 @@ export function createAudio(ctx, opts = {}) {
   }
 
   function end(e = {}) {
-    slack(0.1);
+    slack(0.1); land();
     if (e.win) {
       [0, 4, 7, 11, 14, 18].forEach((s, i) => play(S.bell, { gain: 0.15, rate: semi(s - 12), pan: (i - 2.5) * 0.2, when: 0.1 + i * 0.11, prio: 8, rev: 1.4 }));
       const stars = clamp(fin(e.stars, 1) | 0, 0, 3);
@@ -400,13 +532,53 @@ export function createAudio(ctx, opts = {}) {
     if (rem > 0.35 || rem <= 0) return;
     swellDone = true;
     const slow = ctx.reduced ? 1 : clamp(fin(ctx.tw?.('slowmo'), 0.16), 0.05, 1);
-    const real = Math.max(0, rem - 0.18) + Math.min(rem, 0.18) / slow;
+    const cruise = held ? clamp(fin(ctx.tw?.('holdSlow'), 0.5), 0.1, 1) : 1;
+    const real = Math.max(0, rem - 0.18) / cruise + Math.min(rem, 0.18) / slow;
     if (real < 0.15) return;
     play(S.swell, { gain: 0.24, rate: clamp(S.swell.duration / real, 0.75, 3), prio: 8, rev: 0.6 });
   }
 
   // ---- update: queue, ambience one-shots. Allocates nothing while idle.
   let tDrip = 1.5, tFlick = 0.8, tMoth = 3, tRustle = 5, tPage = 7;
+
+  // ---- fields ambience: gusts swell and fall, grass answers, far birds, a rare bee
+  const wind = () => clamp(fin(ctx?.tw?.('wind'), 1), 0, 2.5);
+  const BIRD_GAIN = [0.02, 0.028, 0.022];
+  let tGust = 2, gustAge = 99, gustLen = 1, gustAmp = 0, tWind = 0, tBird = 2.5, tBee = 18;
+  function fields(real) {
+    const w = wind();
+    gustAge += real;
+    if ((tGust -= real) < 0) {
+      gustLen = R(3, 6); gustAge = 0; gustAmp = R(0.45, 1); tGust = gustLen + R(1, 5);
+      if (w > 0.05) play(S.grass[(rnd() * 2) | 0], { gain: 0.05 * gustAmp * Math.min(w, 2), rate: clamp(2.4 / gustLen * R(0.9, 1.2), 0.5, 1), pan: R(-0.6, 0.6), when: gustLen * 0.15, prio: 1, rev: 0.2, amb: true });
+    }
+    if ((tWind -= real) < 0) {
+      tWind = 0.12;
+      const g = gustAge < gustLen ? gustAmp * Math.pow(Math.sin(Math.PI * gustAge / gustLen), 2) : 0;
+      windG.gain.setTargetAtTime((0.032 + 0.075 * g) * w, ac.currentTime, 0.25);
+      windF.frequency.setTargetAtTime(420 + 650 * g, ac.currentTime, 0.3);
+    }
+    if ((tBird -= real) < 0) {
+      tBird = R(3.5, 10);
+      const k = (rnd() * 3) | 0, pan = R(-0.9, 0.9), gain = BIRD_GAIN[k] * R(0.5, 1), rate = R(0.94, 1.06);
+      play(S.birds[k], { gain, rate, pan, prio: 0, rev: 1.2, lp: 5200, amb: true });
+      if (rnd() < 0.3) play(S.birds[k], { gain: gain * 0.6, rate, pan, when: R(1.8, 2.6), prio: 0, rev: 1.2, lp: 4200, amb: true });   // it calls again
+    }
+    if ((tBee -= real) < 0) {
+      tBee = R(25, 55);
+      const side = rnd() < 0.5 ? -1 : 1;
+      const v = play(S.bee, { gain: 0.03, rate: R(0.9, 1.1), pan: -side, prio: 0, rev: 0.1, amb: true });
+      if (v) { v.p.pan.setValueAtTime(-side * 0.9, v.start); v.p.pan.linearRampToValueAtTime(side * 0.9, v.end); }
+    }
+  }
+  function hall(real) {
+    if ((tDrip -= real) < 0) { tDrip = R(1.2, 4.5); play(S.drip, { gain: R(0.012, 0.035), rate: R(0.7, 1.35), pan: R(-0.9, 0.9), prio: 0, rev: 1.6, amb: true }); }
+    if ((tFlick -= real) < 0) { tFlick = R(0.5, 2); play(S.flicker, { gain: R(0.008, 0.02), rate: R(0.8, 1.2), pan: R(-0.8, 0.8), prio: 0, rev: 0.3, amb: true }); }
+    if ((tMoth -= real) < 0) { tMoth = R(4, 9); play(S.flutter, { gain: R(0.01, 0.02), rate: R(0.85, 1.3), pan: R(-0.9, 0.9), prio: 0, rev: 0.6, amb: true }); }
+    if ((tRustle -= real) < 0) { tRustle = R(6, 13); play(S.rustle, { gain: 0.014, rate: R(0.6, 0.9), pan: R(-0.9, 0.9), prio: 0, amb: true }); }
+    if ((tPage -= real) < 0) { tPage = R(8, 17); play(S.pages, { gain: 0.016, rate: R(0.8, 1.1), pan: R(-0.9, 0.9), prio: 0, amb: true }); }
+  }
+
   function update(dt) {
     if (!live()) return;
     const now = ac.currentTime, real = clamp(now - lastAc, 0, 0.1);
@@ -424,11 +596,12 @@ export function createAudio(ctx, opts = {}) {
     }
     watchSwell();
     if (drawing && ctx?.state !== 'aim' && ctx?.state !== 'regrow') slack(0.05);
-    if ((tDrip -= real) < 0) { tDrip = R(1.2, 4.5); play(S.drip, { gain: R(0.012, 0.035), rate: R(0.7, 1.35), pan: R(-0.9, 0.9), prio: 0, rev: 1.6 }); }
-    if ((tFlick -= real) < 0) { tFlick = R(0.5, 2); play(S.flicker, { gain: R(0.008, 0.02), rate: R(0.8, 1.2), pan: R(-0.8, 0.8), prio: 0, rev: 0.3 }); }
-    if ((tMoth -= real) < 0) { tMoth = R(4, 9); play(S.flutter, { gain: R(0.01, 0.02), rate: R(0.85, 1.3), pan: R(-0.9, 0.9), prio: 0, rev: 0.6 }); }
-    if ((tRustle -= real) < 0) { tRustle = R(6, 13); play(S.rustle, { gain: 0.014, rate: R(0.6, 0.9), pan: R(-0.9, 0.9), prio: 0 }); }
-    if ((tPage -= real) < 0) { tPage = R(8, 17); play(S.pages, { gain: 0.016, rate: R(0.8, 1.1), pan: R(-0.9, 0.9), prio: 0 }); }
+    if (flying) {
+      if (!ctx?.flight) land();
+      else if ((airT -= real) < 0) { airT = 0.08; steerAir(held ? 0.1 : 0.13); }
+    }
+    if (FIELDS) fields(real);
+    else hall(real);
   }
 
   // ---- bus
@@ -438,17 +611,22 @@ export function createAudio(ctx, opts = {}) {
   on('release', (e = {}) => {
     const p = clamp(fin(e.pull, 0.8), 0, 1);
     slack(0.03); swellDone = false;
-    play(S.thrum, { gain: 0.2 + 0.16 * p, rate: 0.9 + 0.2 * p, prio: 7, rev: 0.5 });
-    play(S.whoosh, { gain: 0.09 + 0.09 * p, rate: 0.85 + 0.35 * p, when: 0.02, prio: 6, rev: 0.7 });
+    // a slower arrow leaves lower and longer; the flight air then lasts as long as the flight
+    play(S.thrum, { gain: 0.2 + 0.16 * p, rate: 0.82 + 0.18 * p, prio: 7, rev: 0.5 });
+    play(S.whoosh, { gain: 0.08 + 0.08 * p, rate: 0.62 + 0.26 * p, when: 0.02, prio: 6, rev: 0.7 });
+    flying = true; airT = 0;
+    if (live()) steerAir(0.08);
   });
+  on('hold', (e) => hold(e?.on));
   on('bounce', bounce);
   on('break', brk);
   on('arrowend', (e) => {
+    land();
     const pan = clamp(fin(e?.pos?.x, 0) / 7, -0.7, 0.7);
     play(S.flutter, { gain: 0.07, rate: 1.4, pan, prio: 3, rev: 1 });
     play(S.tinkleRev[0], { gain: 0.04, rate: semi(7), pan, prio: 3, rev: 1.4 });
   });
-  on('stage', () => { swellDone = false; regrow(); });
+  on('stage', () => { swellDone = false; land(); regrow(); });
   on('end', end);
   on('ui', () => play(S.tinkle[0], { gain: 0.05, rate: semi(12), prio: 6, rev: 0.4 }));
 

@@ -1,5 +1,6 @@
 // Saved settings, best score and tweak presets (owner U). One localStorage key; every access is guarded.
-export const KEY = 'glass-archery-v1';
+import { SAVE_KEY } from './layout.js';
+export const KEY = SAVE_KEY;
 let data = null;
 function load() {
   if (data) return data;
@@ -30,5 +31,14 @@ export function parseCode(text) {
     return Object.values(o).every((v) => typeof v === 'number' && Number.isFinite(v)) ? o : null;
   } catch (_) { return null; }
 }
-export const save = { get, set, parseCode };
+// ---- levels ----  best22 {hall, fields} is the 22 m yard's best; the old `best` stays in the save, unread
+const obj = (k) => { const v = get(k); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
+export const best = (level) => Math.max(0, Number(obj('best22')[level]) || 0);
+export function setBest(level, n) {
+  if (Number(n) > best(level)) set('best22', { ...obj('best22'), [level]: Number(n) });
+  return best(level);
+}
+export const isOpen = (level) => level === 'hall' || !!obj('unlocked')[level];
+export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), [level]: true }); }
+export const save = { get, set, parseCode, best, setBest, isOpen, unlock };
 export default save;

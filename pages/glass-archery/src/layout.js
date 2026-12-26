@@ -1,27 +1,44 @@
 // Shared world constants (lead's file, finished: read only). Metres, Y up. Pure: no THREE, no DOM.
 // Yard maths are 2D in (x, z). z grows toward the viewer, so shooting "up the screen" is -z.
-export const YARD = { x0: -5, x1: 5, z0: -6.5, z1: 6.5, w: 10, h: 13 };
-export const ZONE_Z = 6.5 - 13 * 0.18;          // no targets or blockers nearer than this line
-export const BOW = { x: 0, z: 5.33 };
+// The level is fixed for the life of the page: switching saves the pick and reloads (engine.js goLevel), so every
+// module may bake these constants into geometry and shaders. Both levels share the yard, so rules never differ.
+export const LEVEL_IDS = ['hall', 'fields'], SAVE_KEY = 'glass-archery-v1';
+export const LEVEL = pickLevel();               // 'hall' | 'fields'
+export const FIELDS = LEVEL === 'fields';
+export const YARD = { x0: -5, x1: 5, z0: -6.5, z1: 15.5, w: 10, h: 22 };
+export const ZONE_Z = 15.5 - 22 * 0.18;         // no targets or blockers nearer than this line
+export const BOW = { x: 0, z: 14.33 };
 export const AH = 1.05;                          // height of the arrow, disc centres, runes, aim line
-export const WALL_H = 1.7;                       // balustrade height: far, left, right. Near side = thin rail only
+export const WALL_H = FIELDS ? 1.35 : 1.7;       // balustrade / drystone wall height: far, left, right. Near side = thin rail only
 export const DISC_COUNT = 4, DISC_R = 0.93;      // radius at tweak 1.0
 export const DISC_TILT = 8 * Math.PI / 180;      // disc leans toward the camera (+z)
 export const BLOCK_T = 0.5, BLOCK_H = 1.75;      // blocker thickness and height
 // Room (glasshouse). Near side is open: the aim camera hangs out there, above the eaves.
-export const ROOM = { x0: -10.5, x1: 10.5, z0: -10.5, z1: 11, eaves: 9, ridge: 13 };
+export const ROOM = { x0: -10.5, x1: 10.5, z0: -10.5, z1: 20, eaves: 9, ridge: 13 };
 // Far wall windows, in far-wall plane coords (x, y). uWinTex covers x -10.5..10.5, y 0..13.
 export const WIN = {
   rose: { x: 0, y: 7.3, r: 3.1 },
   lancets: [-7.6, -5.0, 5.0, 7.6].map((x) => ({ x, w: 1.9, y0: 1.9, y1: 8.6 })),   // pointed tops
   low: [-2.2, 0, 2.2].map((x) => ({ x, w: 1.7, y0: 1.9, y1: 3.7 })),               // small arches under the rose
 };
-export const SUN = norm([-0.30, 0.46, -0.84]);   // unit vector TO the sun (low, behind the far wall, a bit left)
-export const RUNES_SIDE = 13, RUNES_FAR = 10;    // one rune plate per metre of balustrade
+// Fields: free-standing stone window frames on the plane z = ROOM.z0. Same uWinTex mapping as the hall wall.
+export const FRAMES = [{ x: -3.5, w: 4.3, y0: 1.25, ys: 4.7, two: true }, { x: 4.5, w: 1.9, y0: 1.25, ys: 3.5 }];
+export const SUN = norm(FIELDS ? [-0.36, 0.42, -0.84] : [-0.30, 0.36, -0.84]);   // unit vector TO the sun (low, behind the far wall, a bit left)
+export const RUNES_SIDE = 22, RUNES_FAR = 10;    // one rune plate per metre of balustrade
 export const RING_COLORS = [                     // outside in: ring 1-2, 3-4, 5-6, 7-8, 9-10 (sRGB hex)
   0x2f6f8f, 0x3b3fa8, 0x8a2fa0, 0xd2334a, 0xffc24a];
 export const ARCANE = 0x6ff2e0, EMBER = 0xffb45a; // school light colours: rune teal, candle gold
 
+function pickLevel() {
+  const ok = (v) => LEVEL_IDS.includes(v);
+  try {
+    if (ok(globalThis.GA_LEVEL)) return globalThis.GA_LEVEL;                               // node tests
+    const q = new URLSearchParams(globalThis.location?.search || '').get('level'); if (ok(q)) return q;   // links and tests, no lock check
+    const s = JSON.parse(globalThis.localStorage?.getItem(SAVE_KEY) || 'null');
+    if (s && s.level === 'fields' && s.unlocked && s.unlocked.fields) return 'fields';
+  } catch (_) { /* no storage: first level */ }
+  return 'hall';
+}
 function norm(v) { const l = Math.hypot(...v); return v.map((c) => c / l); }
 export function mulberry32(a) {
   a >>>= 0;

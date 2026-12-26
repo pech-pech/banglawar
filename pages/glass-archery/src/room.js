@@ -6,7 +6,8 @@ import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN, RUNES_SIDE, RUNES_FAR, ARCANE, MA
 const PI = Math.PI, TAU = PI * 2;
 const lin = (hex, k = 1) => { const c = new THREE.Color(hex); return [c.r * k, c.g * k, c.b * k]; };
 const STONE = lin(0xb3a291), STONE_D = lin(0x82757a), SOIL = lin(0x2b211c), IRON = lin(0x2c4244), LEAD = lin(0x35383f), BRASS = lin(0xd6a850), BRASS_D = lin(0x8a6a38), BRONZE = lin(0x3b2f2a);
-const Z0 = ROOM.z0, BAY = 4.3, FRAMES = [-10.5, -6.2, -1.9, 2.4, 6.7, 11];
+const Z0 = ROOM.z0, BAY = 4.3, NBAY = 7, FRAMES = Array.from({ length: NBAY + 1 }, (_, k) => Z0 + k * BAY), END = FRAMES[NBAY]; // last frame 19.6, just inside ROOM.z1
+const ZN = YARD.z1, MIDZ = (Z0 + END) / 2, LENZ = END - Z0;
 const LANCET_H = 1.65, LOW_H = 1.1;
 const TILT = 0.62;                               // rune plates lean back so the high camera can read them
 const NB = 8, NRUNE = RUNES_SIDE * 2 + RUNES_FAR;
@@ -75,6 +76,10 @@ class Build {
     this.sweep([a, b], [N.x, N.y, N.z], poly(r, sides), false, col);
   }
   geo(geom, col) { const g = geom.index ? geom.toNonIndexed() : geom, p = g.attributes.position, n = g.attributes.normal; for (let i = 0; i < p.count; i += 3) { const v = [0, 1, 2].map((k) => this.vert([p.getX(i + k), p.getY(i + k), p.getZ(i + k)], [n.getX(i + k), n.getY(i + k), n.getZ(i + k)], col)); this.tri(...v); } geom.dispose(); }
+  cull(hid) { // drop triangles no camera inside the hall can see: hid(x, y, nx, ny, nz) true for all three corners
+    const p = this.p, n = this.n, k = (i) => hid(p[i * 3], p[i * 3 + 1], n[i * 3], n[i * 3 + 1], n[i * 3 + 2]), out = [];
+    for (let t = 0; t < this.i.length; t += 3) { const a = this.i[t], b = this.i[t + 1], c = this.i[t + 2]; if (!(k(a) && k(b) && k(c))) out.push(a, b, c); } this.i = out; return this;
+  }
   done() {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setIndex(this.i); return g;
@@ -194,7 +199,7 @@ uniform float uLamp; uniform vec3 uSunDir;
 float r_l1(vec3 d, vec3 n, float k){ float q=dot(d,d); return (.55-.45*dot(n,d)/sqrt(q+.02))/(1.+k*q); }
 vec3 roomLamps(vec3 p, vec3 n){
   vec3 d=vec3(abs(p.x)-9.6,p.y-4.3,mod(p.z+1.9+2.15,4.3)-2.15); vec3 m=vec3(n.x*sign(p.x),n.y,n.z);
-  float s=r_l1(d,m,1.6)*smoothstep(9.4,7.6,abs(p.z));
+  float s=r_l1(d,m,1.6)*smoothstep(-9.4,-7.6,p.z)*(1.-smoothstep(${(END - 2.5).toFixed(2)},${(END - .7).toFixed(2)},p.z));
   if(p.z<-6.){ float ax=abs(p.x); s+=r_l1(vec3(ax-1.1,p.y-2.85,p.z+10.05),m,3.2)*.8+r_l1(vec3(ax-6.3,p.y-3.1,p.z+10.0),m,2.2); }
   return vec3(1.,.50,.19)*s*uLamp; }
 vec3 roomEnv(vec3 r){ // cheap dusk hall reflection
@@ -261,8 +266,15 @@ export function createRoom(ctx) {
   const metalMat = metal('metal'), overMat = metal('over', 'if(uOver<.995 && fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>uOver) discard;');
   const add = (geo, mat, o = {}) => { geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.castShadow = !!o.cast; m.receiveShadow = !!o.recv; m.renderOrder = o.order || 0; if (o.mirror) m.layers.enable(1); (o.parent || room).add(m); m.matrixAutoUpdate = !!o.move; m.updateMatrix(); return m; };
 
+  // far and near half of a long mesh share their buffers, so the half behind a low camera is culled
+  const add2 = (build, mat, o) => {
+    const far = build.done(), near = far.clone(), P = build.p, ix = [[], []], g2 = [far, near]; near.attributes = { ...far.attributes };
+    for (let t = 0; t < build.i.length; t += 3) { const q = build.i.slice(t, t + 3); ix[(P[q[0] * 3 + 2] + P[q[1] * 3 + 2] + P[q[2] * 3 + 2]) / 3 < MIDZ ? 0 : 1].push(...q); }
+    g2.forEach((g, k) => { g.setIndex(ix[k]); add(g, mat, o); const b = new THREE.Box3(), w = new THREE.Vector3(); for (const i of ix[k]) b.expandByPoint(w.fromArray(P, i * 3)); b.getBoundingSphere(g.boundingSphere); });
+  };
+
   /* ---- far wall ---- */
-  const S = new Build(), M = new Build(), K = new Build(), B = new Build(), O = new Build(), W = new Build(), C = new Build(); // W: flat wall for the mirror only, C: plain boxes that cast the balustrade's shadow; stone far, metal walls, stone sides, balustrade metal, overhead metal
+  const S = new Build(), M = new Build(), K = new Build(), B = new Build(), O = new Build(), W = new Build(), C = new Build(); // W: flat wall for the mirror only, C: plain boxes, the balustrade in the shadow and mirror passes; stone far, metal walls, stone sides, balustrade metal, overhead metal
   {
     const sh = new THREE.Shape([[-10.7, -.1], [10.7, -.1], [10.7, 9.1], [0, 13.2], [-10.7, 9.1]].map((p) => new THREE.Vector2(...p)));
     const hole = (pts) => sh.holes.push(new THREE.Path(pts.map((p) => new THREE.Vector2(p[0], p[1]))));
@@ -310,7 +322,7 @@ export function createRoom(ctx) {
   function sconce(b, x, y, z, ry) { // brass bracket, open cage with two petal wings; the light itself is a sprite
     b.at(x, y, z, ry); b.box(0, .02, .03, .14, .42, .05, BRASS_D, .02);
     b.sweep([[0, -.1, .05], [0, -.16, .16], [0, -.12, .3], [0, 0, .36], [0, .08, .4]], [1, 0, 0], poly(.018, 5), false, BRASS);
-    b.lathe([[0, .04], [.05, .06], [.11, .12], [.115, .14], [.1, .15], [0, .13]], 0, .4, 10, BRASS); for (let k = 0; k < 4; k++) { const a = k * PI / 2 + .78, c = Math.cos(a), s = Math.sin(a); b.bar([c * .1, .14, .4 + s * .1], [c * .085, .4, .4 + s * .085], .009, BRASS_D, 4); }
+    b.lathe([[0, .04], [.05, .06], [.11, .12], [.115, .14], [.1, .15], [0, .13]], 0, .4, 7, BRASS); for (let k = 0; k < 4; k++) { const a = k * PI / 2 + .78, c = Math.cos(a), s = Math.sin(a); b.bar([c * .1, .14, .4 + s * .1], [c * .085, .4, .4 + s * .085], .009, BRASS_D, 4); }
     b.lathe([[.12, .4], [.11, .43], [.05, .5], [.02, .56], [.03, .59], [0, .63]], 0, .4, 8, BRASS);
     for (const s of [-1, 1]) for (let k = 0; k < 3; k++) { const a = .35 + k * .5, l = .26 - k * .05; b.sweep([[s * .09, .12, .4], [s * (.09 + Math.cos(a) * l * .6), .12 + Math.sin(a) * l * .7, .38], [s * (.09 + Math.cos(a) * l), .14 + Math.sin(a) * l * 1.15, .34]], [0, 0, 1], [[-.028, 0], [0, .012], [.028, 0], [0, -.012]], false, BRASS); }
     b.at();
@@ -325,49 +337,49 @@ export function createRoom(ctx) {
   };
   const paneGeo = (T) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3)); g.setAttribute('aQ', new THREE.Float32BufferAttribute(T.q, 4)); g.setAttribute('aK', new THREE.Float32BufferAttribute(T.k, 2)); g.setIndex(T.i); return g; };
   function bay(b, len) { // iron pointed window in local space: x along the wall, z = 0 plane, faces +z
-    const a = len / 2 - .3, F = [0, 0, 1]; b.sweep(arch(0, a, 1.2, 8.35, 2.6, 8).map((p) => [p[0], p[1], 0]), F, poly(.075, 6, .1), false, IRON); b.sweep(arch(0, a - .16, 1.2, 8.12, 2.5, 8).map((p) => [p[0], p[1], .02]), F, poly(.022, 3), false, BRASS_D);
+    const a = len / 2 - .3, F = [0, 0, 1]; b.sweep(arch(0, a, 1.2, 8.35, 2.6, 8).map((p) => [p[0], p[1], 0]), F, poly(.075, 6, .1), false, IRON); b.sweep(arch(0, a - .16, 1.2, 8.12, 2.5, 6).map((p) => [p[0], p[1], .02]), F, poly(.022, 3), false, BRASS_D);
     for (const q of [-1, 0, 1]) b.bar([q * a / 2, 1.2, 0], [q * a / 2, q ? 6.1 : 5.7, 0], q ? .026 : .038, IRON, 5);
     for (const s of [-1, 1]) { b.sweep(arch(s * a / 2, a / 2, 1.2, 6.9, 1.5, 5).slice(1, -1).map((p) => [p[0], p[1], 0]), F, poly(.034, 5), false, IRON); b.sweep(circle(s * a / 2, 5.95, 0, .3, 12), F, poly(.022, 3), true, IRON); }
-    b.sweep(circle(0, 7.15, 0, .52, 18), F, poly(.036, 4), true, IRON); for (let k = 0; k < 6; k++) { const q = k * TAU / 6; b.sweep(circle(Math.cos(q) * .27, 7.15 + Math.sin(q) * .27, 0, .19, 9), F, poly(.014, 3), true, BRASS_D); }
+    b.sweep(circle(0, 7.15, 0, .52, 18), F, poly(.036, 4), true, IRON); for (let k = 0; k < 6; k++) { const q = k * TAU / 6; b.sweep(circle(Math.cos(q) * .27, 7.15 + Math.sin(q) * .27, 0, .19, 7), F, poly(.014, 3), true, BRASS_D); }
     b.bar([-a, 3.4, 0], [a, 3.4, 0], .028, IRON, 5); b.bar([-a, 5.2, 0], [a, 5.2, 0], .028, IRON, 5);
     b.bar([-len / 2, 9, 0], [len / 2, 9, 0], .1, IRON, 8); b.bar([-len / 2, 8.72, .03], [len / 2, 8.72, .03], .03, BRASS_D, 5);
-    for (let x = -len / 2 + .2; x < len / 2; x += .61) b.sweep(circle(x, 8.86, .03, .11, 7), F, poly(.014, 3), true, BRASS_D);
+    for (let x = -len / 2 + .2; x < len / 2; x += .61) b.sweep(circle(x, 8.86, .03, .11, 5), F, poly(.014, 3), true, BRASS_D);
   }
   for (const s of [-1, 1]) {
     const X = s * 10.45, ry = -s * PI / 2;
-    for (let k = 0; k < 5; k++) { const zc = FRAMES[k] + BAY / 2; M.at(X, 0, zc, ry); bay(M, BAY); pane(G, [X + s * .03, 5.1, zc], [0, 0, s], [0, 1, 0], BAY, 7.8, 0, k + (s > 0 ? 7 : 0)); }
-    K.at(); K.box(s * 10.5, .55, .25, .5, 1.1, 21.6, STONE_D, .06); K.box(s * 10.42, 1.14, .25, .5, .12, 21.6, STONE, .04);
+    for (let k = 0; k < NBAY; k++) { const zc = FRAMES[k] + BAY / 2; M.at(X, 0, zc, ry); bay(M, BAY); pane(G, [X + s * .03, 5.1, zc], [0, 0, s], [0, 1, 0], BAY, 7.8, 0, k + (s > 0 ? NBAY : 0)); }
+    K.at(); K.box(s * 10.5, .55, MIDZ, .5, 1.1, LENZ + .1, STONE_D, .06); K.box(s * 10.42, 1.14, MIDZ, .5, .12, LENZ + .1, STONE, .04);
     FRAMES.forEach((z, k) => {
-      if (k === 0) return; const zz = k === 5 ? 10.8 : z; column(K, s * 10.12, zz, .19, 6.2, 10); for (const q of [-.27, .27]) column(K, s * 10.2, zz + q, .09, 6.18, 7); K.box(s * 10.12, .4, zz, .72, .8, .9, STONE, .08); K.box(s * 10.12, 6.42, zz, .62, .2, .78, STONE, .06);
-      if (k < 5) sconce(M, s * 9.98, 4.0, z, ry);
+      if (k === 0) return; const zz = k === NBAY ? END - .2 : z; column(K, s * 10.12, zz, .19, 6.2, 9); for (const q of [-.27, .27]) column(K, s * 10.2, zz + q, .09, 6.18, 5); K.box(s * 10.12, .4, zz, .72, .8, .9, STONE, .08); K.box(s * 10.12, 6.42, zz, .62, .2, .78, STONE, .06);
+      if (k < NBAY) sconce(M, s * 9.98, 4.0, z, ry);
     });
     // bed kerbs and soil, side
-    K.at(); for (let j = 0; j < 14; j++) K.box(s * 7.55, .19, -7.9 + j * 1.04 + .3, .26, .4, 1.02, STONE, .05); K.box(s * 6.45, .1, -.2, 2.0, .22, 13.4, SOIL, .02); K.box(s * 6.45, .19, 6.66, 2.42, .4, .28, STONE, .05);
+    K.at(); for (let j = 0; j < 23; j++) K.box(s * 7.55, .19, -7.6 + j * 1.0243, .26, .4, 1.005, STONE, 0); K.box(s * 6.45, .1, (ZN - 6.9) / 2, 2.0, .22, ZN + 6.9, SOIL, .02); K.box(s * 6.45, .19, ZN + .16, 2.42, .4, .28, STONE, .05);
     // near end: iron bay on each side of the open court, seen when the camera looks back
-    M.at(s * 8.1, 0, 10.9, PI); M.m.multiply(new THREE.Matrix4().makeScale(1, .62, 1)); bay(M, 4.4); K.at(); K.box(s * 8.1, .5, 11, 4.6, 1.0, .4, STONE_D, .06); column(K, s * 5.75, 10.9, .2, 5.6, 10); K.lathe([[.2, 5.7], [.3, 5.8], [.22, 5.95], [.08, 6.2], [.12, 6.28], [0, 6.42]], s * 5.75, 10.9, 10, STONE);
-    pane(G, [s * 8.1, 3.4, 10.95], [-1, 0, 0], [0, 1, 0], 4.5, 4.6, 0, 20 + s);
+    M.at(s * 8.1, 0, END - .1, PI); M.m.multiply(new THREE.Matrix4().makeScale(1, .62, 1)); bay(M, 4.4); K.at(); K.box(s * 8.1, .5, END, 4.6, 1.0, .4, STONE_D, .06); column(K, s * 5.75, END - .1, .2, 5.6, 10); K.lathe([[.2, 5.7], [.3, 5.8], [.22, 5.95], [.08, 6.2], [.12, 6.28], [0, 6.42]], s * 5.75, END - .1, 10, STONE);
+    pane(G, [s * 8.1, 3.4, END - .05], [-1, 0, 0], [0, 1, 0], 4.5, 4.6, 0, 20 + s);
   }
   for (let j = 0; j < 15; j++) K.box(-7.3 + j * 1.043, .19, -8.65, 1.02, .4, .26, STONE, .05); K.box(0, .1, -7.85, 14.8, .22, 1.5, SOIL, .02);
-  for (let j = 0; j < 9; j++) K.box(-4.6 + j * 1.15, .2, 10.9, 1.13, .4, .42, STONE, .06); // low near kerb
+  for (let j = 0; j < 9; j++) K.box(-4.6 + j * 1.15, .2, END - .1, 1.13, .4, .42, STONE, .06); // low near kerb
 
   /* ---- roof: hidden from above ---- */
   {
     const F = [0, 0, 1]; O.at();
     for (const z of FRAMES) {
-      const curve = [], rnd = 11; for (let k = 0; k <= rnd; k++) { const t = k / rnd, u = 1 - t, bz = (a, b, c, d) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; curve.push([bz(10.2, 10.0, 6.2, 0), bz(6.4, 9.9, 11.3, 12.55), z]); }
+      const curve = [], rnd = 9; for (let k = 0; k <= rnd; k++) { const t = k / rnd, u = 1 - t, bz = (a, b, c, d) => u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d; curve.push([bz(10.2, 10.0, 6.2, 0), bz(6.4, 9.9, 11.3, 12.55), z]); }
       for (const s of [-1, 1]) {
         const c = curve.map((p) => [p[0] * s, p[1], z]); O.sweep(c, F, poly(.1, 6, .13), false, IRON); O.sweep(c.map((p) => [p[0], p[1] - .11, z]), F, poly(.022, 4, .06), false, BRASS_D);
         O.bar([s * 10.5, 9, z], [0, 13, z], .075, IRON, 6);
-        for (const [x, y, r] of [[8.75, 9.02, .42], [7.15, 9.88, .23], [9.75, 8.75, .2]]) { O.sweep(circle(s * x, y, z, r, 16), F, poly(.028, 4), true, IRON); if (r > .4) O.sweep(circle(s * x, y, z, r * .55, 12), F, poly(.016, 4), true, BRASS_D); }
+        for (const [x, y, r] of [[8.75, 9.02, .42], [7.15, 9.88, .23], [9.75, 8.75, .2]]) { O.sweep(circle(s * x, y, z, r, r > .4 ? 16 : 10), F, poly(.028, r > .4 ? 4 : 3), true, IRON); if (r > .4) O.sweep(circle(s * x, y, z, r * .55, 10), F, poly(.016, 3), true, BRASS_D); }
       }
       O.lathe([[0, 11.7], [.05, 11.78], [.1, 11.95], [.22, 12.1], [.26, 12.3], [.2, 12.5], [0, 12.6]], 0, z, 8, BRASS);
     }
-    for (const s of [-1, 1]) for (const t of [.25, .5, .75]) O.bar([s * 10.5 * (1 - t), 9 + 4 * t, -10.5], [s * 10.5 * (1 - t), 9 + 4 * t, 11], .045, IRON, 5);
-    O.bar([0, 13, -10.5], [0, 13, 11], .1, IRON, 6);
-    for (const s of [-1, 1]) for (let z = -10.5 + BAY / 4; z < 11; z += BAY / 4) O.bar([s * 10.5, 9.03, z], [0, 13.03, z], .02, IRON, 4);
+    for (const s of [-1, 1]) for (const t of [.25, .5, .75]) O.bar([s * 10.5 * (1 - t), 9 + 4 * t, -10.5], [s * 10.5 * (1 - t), 9 + 4 * t, END], .045, IRON, 5);
+    O.bar([0, 13, -10.5], [0, 13, END], .1, IRON, 6);
+    for (const s of [-1, 1]) for (let z = -10.5 + BAY / 4; z < END; z += BAY / 4) O.bar([s * 10.5, 9.03, z], [0, 13.03, z], .02, IRON, 4);
     // lantern chains
-    for (const s of [-1, 1]) for (let k = 1; k < 5; k++) { const z = FRAMES[k], x = s * 6.6, y = 6.6 + (k % 2) * .7, top = 10.9; for (let j = 0, n = Math.floor((top - y - .75) / .25); j < n; j++) { O.at(x, y + .82 + j * .25, z, j % 2 ? PI / 2 : 0); O.sweep([[0, .145, 0], [.04, .08, 0], [.04, -.08, 0], [0, -.145, 0], [-.04, -.08, 0], [-.04, .08, 0]], F, poly(.009, 3), true, BRASS_D); } lantern(O, x, y, z); }
-    const T = { p: [], n: [], q: [], k: [], i: [] }, l = Math.hypot(10.5, 4); for (const s of [-1, 1]) for (let k = 0; k < 5; k++) pane(T, [s * 5.25, 11.05, FRAMES[k] + BAY / 2], [0, 0, 1], [-s * 10.5 / l, 4 / l, 0], BAY, l, 3, 30 + k + s * 5);
+    for (const s of [-1, 1]) for (let k = 1; k < NBAY; k++) { const z = FRAMES[k], x = s * 6.6, y = 6.6 + (k % 2) * .7, top = 10.9; for (let j = 0, n = Math.floor((top - y - .75) / .34); j < n; j++) { O.at(x, y + .86 + j * .34, z, j % 2 ? PI / 2 : 0); O.sweep([[0, .195, 0], [.045, .11, 0], [.045, -.11, 0], [0, -.195, 0], [-.045, -.11, 0], [-.045, .11, 0]], F, poly(.009, 3), true, BRASS_D); } lantern(O, x, y, z); }
+    const T = { p: [], n: [], q: [], k: [], i: [] }, l = Math.hypot(10.5, 4); for (const s of [-1, 1]) for (let k = 0; k < NBAY; k++) pane(T, [s * 5.25, 11.05, FRAMES[k] + BAY / 2], [0, 0, 1], [-s * 10.5 / l, 4 / l, 0], BAY, l, 3, 30 + k + s * NBAY);
     overhead.userData.panes = paneGeo(T);
   }
   function lantern(b, x, y, z) {
@@ -382,12 +394,12 @@ export function createRoom(ctx) {
   modules.forEach(([x, z, ry], id) => {
     K.at(x, 0, z, ry); K.box(0, .13, .22, .985, .28, .4, STONE, .045);
     B.at(x, 0, z, ry); const F = [0, 0, 1], zc = .2;
-    B.box(-.5, .95, zc, .075, 1.42, .1, IRON, .02); B.lathe([[.06, 1.66], [.085, 1.7], [.05, 1.74], [.07, 1.79], [.045, 1.85], [0, 1.9]], -.5, zc, 7, BRASS);
+    B.box(-.5, .95, zc, .075, 1.42, .1, IRON, .02); B.lathe([[.06, 1.66], [.085, 1.7], [.05, 1.74], [.07, 1.79], [.045, 1.85], [0, 1.9]], -.5, zc, 5, BRASS);
     B.box(0, .3, zc, .93, .05, .08, BRASS_D, .012); B.box(0, .83, zc - .02, .93, .045, .08, IRON, .012); B.box(0, 1.3, zc + .08, .93, .04, .07, IRON, .012);
     B.sweep([[-.5, WALL_H - .04, zc], [.5, WALL_H - .04, zc]], F, [[-.035, -.07], [-.045, 0], [-.035, .07], [.015, .09], [.045, .05], [.055, 0], [.045, -.05], [.015, -.09]], false, BRASS); // hand rail
     B.sweep(circle(0, 1.485, zc, .135, 12), F, poly(.014, 3), true, BRASS); for (const s of [-1, 1]) B.sweep([[s * .14, 1.485, zc], [s * .24, 1.6, zc], [s * .36, 1.58, zc], [s * .4, 1.47, zc], [s * .33, 1.4, zc], [s * .27, 1.45, zc], [s * .3, 1.5, zc]], F, poly(.012, 3), false, BRASS_D);
-    C.at(x, 0, z, ry); C.box(-.5, .92, zc, .08, 1.84, .1, IRON, 0); C.box(0, WALL_H - .02, zc, 1, .1, .16, IRON, 0); for (const y of [.3, .83, 1.3]) C.box(0, y, zc, .93, .05, .08, IRON, 0); C.box(0, 1.485, zc, .2, .22, .02, IRON, 0);
-    B.at(x, 0, z, ry); mtx.makeRotationX(TILT).setPosition(0, AH + .02, .14); B.m.multiply(mtx); B.box(0, 0, 0, .86, .46, .05, BRONZE, .014); C.m.multiply(mtx); C.box(0, 0, 0, .88, .46, .05, IRON, 0); // plate, leaning back
+    C.at(x, 0, z, ry); C.box(-.5, .92, zc, .08, 1.84, .1, IRON, 0); C.box(0, WALL_H - .02, zc, 1, .1, .16, BRASS, 0); for (const y of [.3, .83, 1.3]) C.box(0, y, zc, .93, .05, .08, IRON, 0); C.box(0, 1.485, zc, .2, .22, .02, IRON, 0);
+    B.at(x, 0, z, ry); mtx.makeRotationX(TILT).setPosition(0, AH + .02, .14); B.m.multiply(mtx); B.box(0, 0, 0, .86, .46, .05, BRONZE, .014); C.m.multiply(mtx); C.box(0, 0, 0, .88, .46, .05, BRONZE, 0); // plate, leaning back
     for (const s of [-1, 1]) { B.box(0, s * .215, -.032, .88, .026, .02, BRASS, .006); B.box(s * .425, 0, -.032, .026, .43, .02, BRASS, .006); B.box(s * .36, 0, -.03, .05, .05, .015, BRASS, .012); }
     let gl; do gl = runeRnd() * MARKS.length | 0; while (gl === lastG); lastG = gl;
     const base = [[1, -1], [-1, -1], [-1, 1], [1, -1], [-1, 1], [1, 1]]; for (const [a, c] of base) { vv.set(a * .41, c * .205, -.0285).applyMatrix4(B.m); RU.p.push(vv.x, vv.y, vv.z); RU.u.push(-a, c, gl % 8, gl / 8 | 0); RU.id.push(id); vv.set(0, 0, -1).transformDirection(B.m); RU.n.push(vv.x, vv.y, vv.z); }
@@ -395,15 +407,18 @@ export function createRoom(ctx) {
     const c = Math.cos(ry), s = Math.sin(ry), U1 = [-c, 0, s], at = (y) => [x + s * zc, y, z + c * zc]; // faces the yard
     pane(G, at(.565), U1, [0, 1, 0], .92, .5, 1, 40 + id); pane(G, at(1.485), U1, [0, 1, 0], .92, .32, 1, 90 + id);
   });
-  for (const [x, z] of [[-5.2, -6.7], [5.2, -6.7], [-5.2, 6.62], [5.2, 6.62]]) { // newels
+  for (const [x, z] of [[-5.2, -6.7], [5.2, -6.7], [-5.2, ZN + .12], [5.2, ZN + .12]]) { // newels
     K.at(); K.box(x, .2, z, .5, .4, .5, STONE, .06); C.at(); C.box(x, 1.1, z, .22, 2.2, .22, IRON, 0); B.at(); B.box(x, .95, z, .2, 1.5, .2, IRON, .04); for (const y of [.5, 1.05, 1.6]) B.box(x, y, z, .25, .07, .25, BRASS, .02);
     B.lathe([[.17, 1.7], [.19, 1.76], [.07, 1.83], [.1, 1.9], [.15, 2.0], [.14, 2.1], [.06, 2.24], [.03, 2.34], [0, 2.4]], x, z, 10, BRASS);
   }
-  B.at(); B.bar([-5.1, AH, 6.56], [5.1, AH, 6.56], .032, BRASS, 8); B.bar([-5.1, AH - .14, 6.56], [5.1, AH - .14, 6.56], .012, BRASS_D, 5); // near rail
-  for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) { B.lathe([[.07, 0], [.07, .04], [.025, .09], [.018, .5], [.032, .53], [.018, .56], [.018, AH - .1], [.04, AH - .03], [0, AH]], x, 6.56, 7, BRASS_D); }
-
-  C.at(); C.box(0, AH, 6.56, 10.2, .06, .06, IRON, 0); C.box(0, AH - .14, 6.56, 10.2, .025, .025, IRON, 0); for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) C.box(x, AH / 2, 6.56, .045, AH, .045, IRON, 0);
-  add(S.done(), stoneMat); add(W.done(), stoneMat).layers.set(1); add(K.done(), stoneMat, { recv: true }); add(M.done(), metalMat); { const n = B.i.length, o = B.p.length / 3; B.p.push(...C.p); B.n.push(...C.n); B.u.push(...C.u); B.c.push(...C.c); for (const i of C.i) B.i.push(i + o); const m = add(B.done(), metalMat, { mirror: true, cast: true }); A?.passRanges?.(m, { main: [0, n], shadow: [n, C.i.length] }); } add(O.done(), overMat, { parent: overhead });
+  { // near rail: own mesh, so the low 3rd person view can hide it while aiming; too thin to need a shadow
+    const N = new Build(), z = ZN + .06; N.bar([-5.1, AH, z], [5.1, AH, z], .032, BRASS, 8); N.bar([-5.1, AH - .14, z], [5.1, AH - .14, z], .012, BRASS_D, 5);
+    for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) N.lathe([[.07, 0], [.07, .04], [.025, .09], [.018, .5], [.032, .53], [.018, .56], [.018, AH - .1], [.04, AH - .03], [0, AH]], x, z, 7, BRASS_D);
+    const rail = add(N.done(), metalMat), sync = () => { rail.visible = !(ctx.view === 'third' && (ctx.state === 'aim' || ctx.state === 'draw')); };
+    bus.on('view', sync); bus.on('state', sync); sync();
+  }
+  const hidSide = (x, y, nx, ny) => (Math.abs(x) > 9.9 && nx * Math.sign(x) > .93) || (ny < -.9 && y < .3);
+  add(S.cull((x, y, nx, ny, nz) => nz < -.9 || (ny < -.9 && y < .3)).done(), stoneMat); add(W.done(), stoneMat).layers.set(1); add2(K.cull(hidSide), stoneMat, { recv: true }); add2(M.cull(hidSide), metalMat); { const n = B.i.length, o = B.p.length / 3; B.p.push(...C.p); B.n.push(...C.n); B.u.push(...C.u); B.c.push(...C.c); for (const i of C.i) B.i.push(i + o); const m = add(B.done(), metalMat, { mirror: true, cast: true }); A?.passRanges?.(m, { main: [0, n], shadow: [n, C.i.length], mirror: [n, C.i.length] }); } add2(O, overMat, { parent: overhead });
 
   /* ---- glass shaders ---- */
   const base = { uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uSkyCol: U.uSkyCol, ...own };
@@ -473,7 +488,7 @@ export function createRoom(ctx) {
       gl_FragColor=vec4((vec3(5.,2.9,1.1)*fl+vec3(1.1,.5,.16)*cage*.8+vec3(1.,.46,.16)*halo*.34)*f*uLamp,1.); }`,
   });
   const lamps = (list) => { const p = [], o = [], ix = []; list.forEach((l, i) => { for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { p.push(...l); o.push(a, b, i * 1.37 % 5); } ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3); }); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aO', new THREE.Float32BufferAttribute(o, 3)); g.setIndex(ix); return g; };
-  const wl = [[-1.1, 2.88, Z0 + .42], [1.1, 2.88, Z0 + .42], [-6.3, 3.13, Z0 + .42], [6.3, 3.13, Z0 + .42]], ol = []; for (const s of [-1, 1]) for (let k = 1; k < 5; k++) { wl.push([s * 9.58, 4.28, FRAMES[k]]); ol.push([s * 6.6, 6.87 + (k % 2) * .7, FRAMES[k]]); }
+  const wl = [[-1.1, 2.88, Z0 + .42], [1.1, 2.88, Z0 + .42], [-6.3, 3.13, Z0 + .42], [6.3, 3.13, Z0 + .42]], ol = []; for (const s of [-1, 1]) for (let k = 1; k < NBAY; k++) { wl.push([s * 9.58, 4.28, FRAMES[k]]); ol.push([s * 6.6, 6.87 + (k % 2) * .7, FRAMES[k]]); }
   add(lamps(wl), lampMat, { order: 9, mirror: true }); add(lamps(ol), lampMat, { order: 9, parent: overhead });
 
   /* ---- banners and motto ---- */
@@ -548,7 +563,7 @@ export function createRoom(ctx) {
       if (riseV < 0) { rise = Math.max(0, rise - dt / .3); if (rise === 0) { if (pend) buildBlocks(); pend = false; riseV = 1; } } else if (rise < 1) rise = Math.min(1, rise + dt / .85);
       blk.scale.y = Math.max(.001, rise < 1 && riseV > 0 ? 1 - Math.pow(1 - rise, 3) * Math.cos(rise * 7) : rise); blk.visible = rise > .002;
       pulse *= Math.exp(-dt * 2.2); own.uLamp.value = 1 + pulse * 1.2 + .05 * Math.sin(t * 2.3) * Math.sin(t * 5.1); own.uPull.value += ((pull || ctx.aim?.pull || 0) - own.uPull.value) * Math.min(1, dt * 10);
-      ctx.camera.getWorldPosition(v); const o = v.z > 12.5 || Math.abs(v.x) > 11 ? 0 : 1 - smooth(6.8, 8.2, v.y); own.uOver.value = o; overhead.visible = o > .02; overhead.children[1].visible = overhead.children[2].visible = o > .5;
+      ctx.camera.getWorldPosition(v); const o = v.z > ROOM.z1 + 1.5 || Math.abs(v.x) > 11 ? 0 : 1 - smooth(6.8, 8.2, v.y); own.uOver.value = o; overhead.visible = o > .02; /* 0, 1 = iron, then panes and lamps */ for (let i = 2; i < overhead.children.length; i++) overhead.children[i].visible = o > .5;
     },
   };
 }

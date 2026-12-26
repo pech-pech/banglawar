@@ -6,7 +6,9 @@ export const RULES = { bounces: 2, flightLen: 2.2, bounceMult: 1, hitMult: 1, di
 const EPS = 3e-8;          // 1e-6 px of the old game, in metres
 const FLAT = 1e-9;         // direction part that counts as zero
 const DISC_GAP = 0.43, BLOCK_GAP = 0.25, WALL_GAP = 0.19;   // old 14, 8 and 6 px
-const HIDE_GAP = (BLOCK_H - AH) / Math.tan(53 * Math.PI / 180) + 0.05;   // a blocker hides this much behind it in the aim view
+// A blocker hides this much behind it in the aim view. Tilt 53 is the ray to mid-yard; on the 22 m yard the ray to the
+// far end is flatter (46 deg on every screen shape), so the gap is taken there.
+const HIDE_GAP = (BLOCK_H - AH) / Math.tan(46 * Math.PI / 180) + 0.05;
 
 /** 1..10 inside the disc, 0 outside. */
 export function ringScore(d, r) {

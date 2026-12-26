@@ -1,8 +1,14 @@
 // Boot (owner E): renderer, then every module on its own. A broken module is logged and skipped, the rest runs.
 import * as THREE from 'three';
 import { createEngine, showError } from './engine.js';
+import { FIELDS } from './layout.js';
 
-const MODULES = [   // name, load bar label, share of the bar
+const MODULES = FIELDS ? [   // name, load bar label, share of the bar
+  ['light', 'Lowering the sun', 1], ['field', 'Growing the grass', 6], ['fieldset', 'Stacking the stones', 5],
+  ['glass', 'Cutting the glass', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['fx', 'Lighting the runes', 2], ['vol', 'Opening the sky', 1], ['post', 'Opening the sky', 2],
+  ['audio', 'Tuning the wind', 1], ['play', 'Setting the class', 1],
+] : [
   ['light', 'Lowering the sun', 1], ['sky', 'Painting the dusk', 2], ['room', 'Raising the glasshouse', 5],
   ['floor', 'Wetting the stone', 3], ['glass', 'Cutting the glass', 4], ['plants', 'Waking the plants', 4],
   ['props', 'Opening the books', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
@@ -55,6 +61,8 @@ async function boot() {
 
   eng.modulesUp();
   const call = (n, fn, ...a) => { try { return api[n]?.[fn]?.(...a); } catch (e) { console.error(`[glass] ${n}.${fn} failed`, e); } };
+  let enter = null;             // left by ctx.goLevel: a level switch goes straight into a round
+  try { enter = sessionStorage.getItem('ga-enter'); sessionStorage.removeItem('ga-enter'); } catch (_) { /* no storage: menu */ }
   if (!staged) call('play', 'newStage', ctx.seed);
   call('play', 'toMenu');
   call('cam', 'set', 'menu');   // the first 'stage' event sent the camera home, and the state was 'menu' all along
@@ -66,7 +74,7 @@ async function boot() {
   mark('warm', t0); t0 = performance.now();
   const cadence = await displayCadence(); mark('cadence', t0);
   done = TOTAL; bar('Ready');
-  call('ui', 'show', 'menu');
+  if (enter === 'aim' && api.play) { call('ui', 'show', 'hud'); call('play', 'newStage', ctx.seed); } else call('ui', 'show', 'menu');
   eng.start(cadence);
 }
 boot();
