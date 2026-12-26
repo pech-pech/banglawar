@@ -166,13 +166,14 @@ void main(){
 
 const TRAIL_VS = /* glsl */`
 in vec4 iA, iB, iC, iD; // four neighbours, xyz + birth
-out vec2 vUv; out float vAge; flat out float vStrand;
-uniform float uLife, uPower; uniform vec3 uHead;
+out vec2 vUv; out float vAge, vAlong, vWide; flat out float vStrand;
+uniform float uLife, uPower, uWeapon, uWidth, uLines, uGap, uSmoke; uniform vec3 uHead, uAxis;
 ${COMMON}
 vec3 curl(vec4 p, vec3 dir, float strand){
   float a = clamp(uT - p.w, 0., 9.), g = a * a;
   vec3 q = p.xyz + uWind * .55 * g;
   float ph = dot(p.xyz, vec3(.31, .23, .37));
+  if (uWeapon > .5) return p.xyz + uWind * mix(.2, .55, uSmoke) * g + vec3(sin(ph * 1.3 + a * 2.), sin(ph + a * 1.4) * .5 + uSmoke * 1.6, cos(ph * 1.1 - a * 1.8)) * mix(.1, .3, uSmoke) * g;
   q += vec3(sin(ph * 1.3 + a * 2.), sin(ph + a * 1.4 + 1.7) * .8, cos(ph * 1.1 - a * 1.8)) * .34 * g;
   if (strand > .5) {
     vec3 u = anyPerp(dir), w = cross(dir, u);
@@ -185,23 +186,38 @@ void main(){
   float strand = position.z; vec3 dB = normalize(iA.xyz - iC.xyz + 1e-5), dC = normalize(iB.xyz - iD.xyz + 1e-5);
   bool far_ = position.x > .5; vec4 P = far_ ? iC : iB;
   float age = clamp((uT - P.w) / uLife, 0., 1.);
-  if (uT - iC.w > uLife + .3) { gl_Position = GONE; return; }
+  if (uT - iC.w > uLife + .3 || (uWeapon > .5 && strand > uLines - .5)) { gl_Position = GONE; return; }
   vec3 b = curl(iB, dB, strand), c = curl(iC, dC, strand);
   vec3 a = curl(iA, dB, strand), d = curl(iD, dC, strand);
   vec3 p = far_ ? c : b, tn = normalize((far_ ? b - d : a - c) + 1e-5);
   vec3 V = cameraPosition - p; float dist = length(V);
   vec3 side = cross(tn, V / dist); float sl = length(side); side = sl > .02 ? side / sl : anyPerp(tn);
+  vUv = vec2(position.y, age); vStrand = strand; vWide = smoothstep(.1, .2, uWidth) * (1. - uSmoke); vAlong = dot(P.xyz, uAxis); // metres along the throw: dashes and smoke stay put in the world
+  if (uWeapon > .5) { // thrown weapons: 1 to 3 flat lines side by side, width and gap from the look
+    float hw = max(uWidth * .5 * mix(mix(.85, 1.25, age), mix(.6, 2.4, age), uSmoke), .9 * dist / uPx);
+    p += side * ((strand - (uLines - 1.) * .5) * max(uGap, 3. * dist / uPx) + position.y * hw);
+    vAge = pow(1. - age, .7) * smoothstep(.8, mix(3., 6., vWide), dist) * mix(1., fogKeep(dist), .6) * smoothstep(0., .5, distance(p, uHead));
+    gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); return;
+  }
   float w = strand < .5 ? mix(.05, .13, age) : .016 + .012 * age;
   w = max(w, 1.0 * dist / uPx);
   p += side * position.y * w;
-  vUv = vec2(position.y, age); vStrand = strand;
   vAge = pow(1. - age, strand < .5 ? 2.2 : 1.3) * smoothstep(1.2, 5., dist) * mix(1., fogKeep(dist), .6) * smoothstep(.0, .8, distance(p, uHead)) * (strand < .5 ? .9 : .6);
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }`;
 const TRAIL_FS = /* glsl */`
-in vec2 vUv; in float vAge; flat in float vStrand; out vec4 outC; uniform float uPower; uniform float uNight;
+in vec2 vUv; in float vAge, vAlong, vWide; flat in float vStrand; out vec4 outC; uniform float uPower; uniform float uNight;
+uniform float uWeapon, uDash, uSmoke; uniform vec3 uCol;
 void main(){
   float x = 1. - vUv.x * vUv.x, core = x * x * x * x;
+  if (uWeapon > .5) { // see-through paint, not light: reads on bright sky (darker rim) and on grass, dark colours stay dark
+    if (uDash > 0. && fract(vAlong / 1.3) < uDash) discard;
+    float k = smoothstep(0., .55, x) * vAge * mix(.75, 1., uPower);
+    k *= mix(1., mix(.3, .8, smoothstep(.45, .85, abs(vUv.x))), vWide); // broad trails: two clear edges, thin middle, so the weapon stays the star
+    if (uSmoke > .5) k *= clamp(1.15 + .45 * sin(vAlong * 2.3 + vUv.x * 4.) * sin(vAlong * .9 - vUv.x * 2.3 + vStrand), 0., 1.);
+    vec3 col = uCol * mix(.5, 1.12, smoothstep(.25, .85, x)) * mix(1., .6, uNight * (1. - uSmoke)) + uSmoke * vec3(.09, .06, .17) * (1. - x * x);
+    outC = vec4(col * k, k); return;
+  }
   vec3 hot = vec3(1., .56, .17), cool = mix(vec3(1., .42, .2), vec3(.25, .6, 1.), uNight * .8);
   vec3 c = vStrand < .5 ? mix(mix(vec3(.62, .13, .03), vec3(.1, .16, .5), uNight * .8), mix(hot * 1.6, cool, smoothstep(0., .4, vUv.y)), core) : mix(mix(vec3(1., .40, .07), vec3(.3, .75, 1.), uNight), cool, vUv.y * .7) * mix(1.1, 1.6, uNight);
   float a = (x * .35 + core) * vAge;
@@ -425,6 +441,10 @@ export function createFx(ctx) {
     const a = ctx.api.archer; ctx.camera.getWorldDirection(fwd);
     if (a?.muzzle) { const r = a.muzzle(tmp); if (r && r !== tmp) tmp.copy(r); } else tmp.copy(ctx.camera.position).addScaledVector(fwd, 4); // admin default
     basis(fwd.x, fwd.y, fwd.z); const x = tmp.x, y = tmp.y, z = tmp.z, p = 0.4 + 0.6 * power;
+    if (ctx.api.armory?.i > 0) { // thrown weapon: only a light puff of dust
+      for (let i = nK(5 * p); i--;) emit(x, y, z, nx * 1.4 + rs() * 0.7, 0.2 + rs() * 0.4, nz * 1.4 + rs() * 0.7, 0.45 + 0.4 * rng(), DUST, 0.8, 0, 0.07, 0.35, PUFF, 3, -0.2, 0.8, 0.3);
+      return;
+    }
     emit(x + nx * 0.5, y + ny * 0.5, z + nz * 0.5, nx, ny, nz, 0.4, WARM, 1.5 * p, 1, 0.08, 0.5 + 0.7 * p, RING, 0, 0, 0, 0.12);
     for (let i = nK(16 * p); i--;) { const an = rng() * TAU, sp = 0.4 + 1.6 * rng(), f = 3 + 9 * rng(), ca = Math.cos(an) * sp, sa = Math.sin(an) * sp; emit(x, y, z, ux * ca + wx * sa + nx * f, uy * ca + wy * sa + ny * f, uz * ca + wz * sa + nz * f, 0.35 + 0.5 * rng(), rng() < 0.5 ? GOLD : CYAN, 2.2, 1, 0.015, 0.005, SPARK, 3.5, 0, 0.3, 0.045); }
     for (let i = nK(4); i--;) emit(x, y, z, nx * 1.6 + rs() * 0.5, 0.2 + rs() * 0.3, nz * 1.6 + rs() * 0.5, 0.5 + 0.4 * rng(), CREAM, 0.35, 0.3, 0.06, 0.32, PUFF, 3, -0.2, 0.8, 0);
@@ -444,7 +464,30 @@ export function createFx(ctx) {
   { const v = [], ix = []; for (let s = 0; s < 3; s++) { const o = s * 4; v.push(0, -1, s, 0, 1, s, 1, -1, s, 1, 1, s); ix.push(o, o + 2, o + 1, o + 1, o + 2, o + 3); } tGeo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); tGeo.setIndex(ix); }
   ['iA', 'iB', 'iC', 'iD'].forEach((n, i) => tGeo.setAttribute(n, new THREE.InterleavedBufferAttribute(tBuf, 4, i * 4)));
   const uHead = { value: new THREE.Vector3() }, uPower = { value: 1 };
-  const tMat = mat(TRAIL_VS, TRAIL_FS, { uLife: { value: TRAIL_LIFE }, uHead, uPower }), trail = addMesh(tGeo, tMat, 11, 'fx-trail');
+  const look = { uWeapon: { value: 0 }, uCol: { value: new THREE.Color() }, uWidth: { value: 0.1 }, uLines: { value: 1 }, uGap: { value: 0 }, uDash: { value: 0 }, uSmoke: { value: 0 }, uAxis: { value: new THREE.Vector3(0, 0, -1) } };
+  const dotC = [0, 0, 0], dotCol = new THREE.Color();
+  let dotKind = null, dotAcc = 0; // loose bits of a thrown weapon's trail, null = none
+  function setLook() { // read once per throw, so the flight and the ride keep it
+    ctx.camera.getWorldDirection(look.uAxis.value).setY(0).normalize();
+    const l = ctx.api.armory?.look, t = l?.trail; dotKind = null; dotAcc = 0; look.uWeapon.value = t ? 1 : 0;
+    if (!t) return;
+    look.uCol.value.set(t.color); look.uWidth.value = t.width; look.uLines.value = clamp(t.lines || 1, 1, 3); look.uGap.value = t.gap || 0; look.uDash.value = t.dash || 0;
+    const c = look.uCol.value; look.uSmoke.value = c.r * 0.21 + c.g * 0.72 + c.b * 0.07 < 0.08 ? 1 : 0;
+    if (!t.dots) return;
+    dotCol.set(t.dots); dotC[0] = dotCol.r; dotC[1] = dotCol.g; dotC[2] = dotCol.b;
+    const n = l.trailName || '';
+    dotKind = look.uSmoke.value ? 'smoke' : /spark/.test(n) ? 'spark' : /grit/.test(n) ? 'grit' : /puff/.test(n) ? 'puff' : /mist/.test(n) ? 'mist' : 'mote';
+  }
+  function bits(x, y, z, vel) {
+    const vx = vel.x * 0.04 + rs() * 0.8, vy = vel.y * 0.04 + rs() * 0.8, vz = vel.z * 0.04 + rs() * 0.8;
+    if (dotKind === 'spark') emit(x, y, z, vx * 2, vy * 2 + 1, vz * 2, 0.35 + 0.35 * rng(), dotC, 2.4, 1, 0.022, 0.006, SPARK, 2, 7, 0.3, 0.035);
+    else if (dotKind === 'grit') emit(x, y, z, vx, vy, vz, 0.6 + 0.6 * rng(), dotC, 0.9, 0, 0.04 + 0.04 * rng(), 0.025, PETAL, 0.8, 8, 0.2, 0);
+    else if (dotKind === 'puff') emit(x, y, z, vx, vy, vz, 0.7 + 0.7 * rng(), dotC, 0.95, 0, 0.06, 0.16 + 0.14 * rng(), PUFF, 2.6, -0.15, 0.6, 0.6);
+    else if (dotKind === 'smoke') emit(x, y, z, vx, vy, vz, 0.8 + 0.8 * rng(), dotC, 1, 0, 0.08, 0.3 + 0.2 * rng(), PUFF, 2.4, -0.5, 0.6, 0.5);
+    else if (dotKind === 'mist') emit(x, y, z, vx * 1.4, vy * 1.4, vz * 1.4, 0.6 + 0.8 * rng(), dotC, 0.9, 0.15, 0.035, 0.018, GLOW, 2, 1.2, 0.8, 0);
+    else emit(x, y, z, vx, vy, vz, 0.5 + 0.8 * rng(), dotC, 1, 0.1, 0.045 + 0.03 * rng(), 0.015, GLOW, 1.8, 1.5, 0.6, 0);
+  }
+  const tMat = mat(TRAIL_VS, TRAIL_FS, { uLife: { value: TRAIL_LIFE }, uHead, uPower, ...look }), trail = addMesh(tGeo, tMat, 11, 'fx-trail');
   tGeo.instanceCount = 0; trail.visible = false;
   let tN = 0, tEnd = -1, tDist = 0, tDirty = false; // tN = committed points after the lead + head pair
   const setP = (i, x, y, z, t) => { const o = i * 4; td[o] = x; td[o + 1] = y; td[o + 2] = z; td[o + 3] = t; };
@@ -456,7 +499,9 @@ export function createFx(ctx) {
     if (d > 0.7) {
       td.copyWithin(8, 4, (TRAIL_N - 1) * 4); if (tN < TRAIL_N - 3) tN++;
       const steps = Math.min(4, Math.max(1, Math.round(d * 0.7 * K)));
-      for (let i = 0; i < steps; i++) { const f = rng(); emit(td[8] + (x - td[8]) * f, td[9] + (y - td[9]) * f, td[10] + (z - td[10]) * f, vel.x * 0.05 + rs() * 0.7, vel.y * 0.05 + rs() * 0.7, vel.z * 0.05 + rs() * 0.7, 0.6 + 1.1 * rng(), rng() < 0.6 ? GOLD : CYAN, 2, 1, 0.03 + 0.03 * rng(), 0.01, GLOW, 1.5, 0.2, 0.7, 0); }
+      if (look.uWeapon.value) { // calm: a few dots in the look's colour, never magic sparks
+        if (dotKind) { dotAcc += d * K * (dotKind === 'mist' ? 1.6 : dotKind === 'spark' ? 0.35 : dotKind === 'puff' || dotKind === 'smoke' ? 0.55 : 0.8); for (let n = Math.min(4, dotAcc | 0); n-- > 0;) { const f = rng(); bits(td[8] + (x - td[8]) * f, td[9] + (y - td[9]) * f, td[10] + (z - td[10]) * f, vel); } dotAcc %= 1; }
+      } else for (let i = 0; i < steps; i++) { const f = rng(); emit(td[8] + (x - td[8]) * f, td[9] + (y - td[9]) * f, td[10] + (z - td[10]) * f, vel.x * 0.05 + rs() * 0.7, vel.y * 0.05 + rs() * 0.7, vel.z * 0.05 + rs() * 0.7, 0.6 + 1.1 * rng(), rng() < 0.6 ? GOLD : CYAN, 2, 1, 0.03 + 0.03 * rng(), 0.01, GLOW, 1.5, 0.2, 0.7, 0); }
     }
     setP(1, x, y, z, T); setP(0, x + vel.x / v * 0.2, y + vel.y / v * 0.2, z + vel.z / v * 0.2, T);
     uHead.value.set(x, y, z); tEnd = T + TRAIL_LIFE; tDirty = true;
@@ -492,7 +537,7 @@ export function createFx(ctx) {
   const offs = [], on = (n, f) => { const o = bus?.on?.(n, f); if (typeof o === 'function') offs.push(o); };
   on('draw', (e) => { drawP = e?.power || 0; });
   on('cancel', () => { drawP = 0; });
-  on('release', (e) => { drawP = 0; tN = 0; uPower.value = e?.power ?? 1; release(uPower.value); });
+  on('release', (e) => { drawP = 0; tN = 0; uPower.value = e?.power ?? 1; setLook(); release(uPower.value); });
   on('arrowmove', (e) => { if (e?.pos && e.vel) trailMove(e.pos, e.vel); });
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
   on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
@@ -539,7 +584,7 @@ export function createFx(ctx) {
     headV.setFromMatrixPosition(cam.matrixWorld);
     if (camInit && dt > 1e-4) { tmp.copy(headV).sub(camP).divideScalar(dt); if (tmp.lengthSq() < 40000) camV.lerp(tmp, 0.3); } camInit = true; camP.copy(headV);
     if (riding && !ctx.reduced && dt > 0) ride(dt);
-    if (drawP > 0.45 && ctx.api.archer?.muzzle && dt > 0) { // light gathers at the arrow head on a strong pull
+    if (drawP > 0.45 && !(ctx.api.armory?.i > 0) && ctx.api.archer?.muzzle && dt > 0) { // light gathers at the arrow head on a strong pull
       moteAcc += dt * 34 * K * drawP;
       while (moteAcc >= 1) { moteAcc -= 1; const r = ctx.api.archer.muzzle(tmp) || tmp, a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), R = 0.35 + 0.35 * rng(), k = -3.2; // drag 3 lets it stop near the tip
         const x = Math.cos(a) * q * R, y = h * R, z = Math.sin(a) * q * R; emit(r.x + x, r.y + y, r.z + z, x * k, y * k, z * k, 0.55, rng() < 0.6 ? GOLD : CYAN, 2 * drawP, 1, 0.012, 0.028, GLOW, 3, 0, 0, 0); }

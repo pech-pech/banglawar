@@ -273,6 +273,35 @@ async function check(name, fn) {
     assert.strictEqual(q.q, 'auto'); assert.ok(q.tier < 3, 'still tier ' + q.tier); assert.strictEqual(q.auto, true, 'governor off');
   });
 
+  await check('weapons: 28 looks all fly the same path, stay after a reload, and are in the report', async () => {
+    await toAim();
+    const r = await ev(async () => {
+      const c = window.__test.ctx, A = c.api.armory, P = c.api.play, out = [];
+      for (let i = 0; i < A.list.length; i++) for (let k = 0; k < A.list[i].looks.length; k++) {
+        await window.__test.goto('aim'); if (!A.set(i, k)) out.push([i, k, 'set failed']);
+        P.fire(3, 9, 0.9); window.__adv(30); const a = P.arrow; out.push([A.def.id + k, [a.pos.x, a.pos.y, a.pos.z, a.vel.x, a.vel.y, a.vel.z].join()]);
+      }
+      return out;
+    });
+    assert.strictEqual(r.length, 28); assert.deepStrictEqual(r.filter((q) => q[1] !== r[0][1]), [], 'flight differs from the bow');
+    await toAim(); await ev(() => window.__test.ctx.api.armory.set(2, 1)); await open('?tier=0'); await toAim();
+    assert.deepStrictEqual(await ev(() => { const A = window.__test.ctx.api.armory; return [A.def.name, A.look.name]; }), ['Axe', 'Steel']);
+    assert.ok(/axe\/steel/i.test(await ev(() => JSON.stringify(window.__test.ctx.api.ui.report?.() ?? ''))), 'report has no weapon');
+  });
+
+  await check('picker: button opens the drawer, weapon and look change at once, no shot while open, Use and Escape close it', async () => {
+    await toAim(); await ev(() => window.__test.ctx.api.armory.set(0, 0)); await adv(4);
+    const st = () => ev(() => { const c = window.__test.ctx, A = c.api.armory, d = document.querySelector('#sk-pick'); return { pick: A.picking, cam: c.api.cam.mode, w: A.i + '/' + A.j, open: !!d && d.getClientRects().length > 0, shots: c.api.play.shots.length, state: c.state }; });
+    const n = (await st()).shots;
+    await page.tap('#sk-weapon'); await adv(60); let q = await st(); assert.deepStrictEqual([q.pick, q.cam, q.open, q.state], [true, 'pick', true, 'aim']);
+    await page.tap('#sk-pick [data-w="7"]'); await adv(5); assert.strictEqual((await st()).w, '7/0');
+    await page.tap('#sk-pick [data-k="2"]'); await adv(5); assert.strictEqual((await st()).w, '7/2');
+    const small = await ev(() => [...document.querySelectorAll('#sk-pick button')].filter((b) => { const r = b.getBoundingClientRect(); return r.width < 47.5 || r.height < 47.5 || r.bottom > innerHeight + 0.5 || r.right > innerWidth + 0.5; }).map((b) => b.id || b.textContent)); assert.deepStrictEqual(small, [], 'small or cut buttons');
+    await page.tap('#sk-use'); await adv(60); q = await st(); assert.deepStrictEqual([q.pick, q.cam, q.open, q.shots], [false, 'aim', false, n]);
+    await page.tap('#sk-weapon'); await adv(10); await page.keyboard.press('Escape'); await adv(10); q = await st(); assert.deepStrictEqual([q.pick, q.open], [false, false]);
+    assert.ok(await shootGoal(), 'war hammer misses'); await ev(() => window.__test.ctx.api.armory.set(0, 0));
+  });
+
   await check('resize: portrait to landscape keeps playing', async () => {
     await toAim();
     await page.setViewportSize({ width: 500, height: 344 });

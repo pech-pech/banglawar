@@ -10,6 +10,7 @@ const MODULES = [
   ['flora', './flora.js', 'createFlora', 'Growing the meadow'],
   ['water', './water.js', 'createWater', 'Filling the lake'],
   ['targets', './targets.js', 'createTargets', 'Raising the beacons'],
+  ['armory', './armory.js', 'createArmory', 'Sharpening the axes'],
   ['archer', './archer.js', 'createArcher', 'Stringing the bow'],
   ['dinos', './dinos.js', 'createDinos', 'Waking the dinosaurs'],
   ['hunt', './hunt.js', 'createHunt', 'Finding the herd'],
@@ -119,7 +120,7 @@ async function goto(name) {
     ctx.api.ui?.show?.(name); E.step(4); return;
   }
   const falls = name === 'aim-falls', p = ctx.api.play;
-  for (const k of ['ui', 'fx']) ctx.api[k]?.reset?.();
+  for (const k of ['ui', 'fx', 'armory']) ctx.api[k]?.reset?.();
   for (const k of ['targets', 'dinos', 'hunt']) ctx.api[k]?.reseed?.(ctx.seed); // every state starts from the same clean world
   ctx.U.uHit.value.w = 99;
   ctx.setDay(name === 'night' ? 0.92 : falls ? 0.22 : 0.12);

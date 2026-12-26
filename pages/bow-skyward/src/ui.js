@@ -107,7 +107,99 @@ export function createUI(ctx) {
       el('div', { class: 'sk-right' }, fps, dev, gear)),
     hint, beacon);
 
+  /* ---------- weapon picker (look only: aim and flight never read it) ---------- */
+  const armory = () => ctx.api?.armory;
+  const weaponBtn = el('button', { type: 'button', id: 'sk-weapon', class: 'sk-weapon', hidden: true,
+    onclick: () => armory()?.pick(true) });
+  hud.append(weaponBtn);
+  const pickTitle = el('b');
+  const pickNote = el('small');
+  const useBtn = el('button', { type: 'button', id: 'sk-use', class: 'sk-use', text: 'Use', onclick: () => closePicker() });
+  const grid = el('div', { class: 'sk-weapons', role: 'group', 'aria-label': 'Weapon' });
+  const looks = el('div', { class: 'sk-looks', role: 'group', 'aria-label': 'Look' });
+  const drawer = el('div', { id: 'sk-pick', class: 'sk-drawer', role: 'dialog', 'aria-label': 'Weapons', tabindex: -1 },
+    el('div', { class: 'sk-dhead' }, el('div', null, pickTitle, pickNote), useBtn), grid, looks);
+  const picker = el('div', { class: 'sk-picker', hidden: true, onclick: (e) => { if (e.target === picker) closePicker(); } }, drawer);
+  let pics = {}, picsBusy = false, picsAsked = false;
+  const lastLook = [];
+  async function loadPics() {
+    if (picsBusy) return;
+    picsAsked = picsBusy = true;
+    try {
+      const got = await (await import('./weapons.js')).thumbs(ctx);
+      if (got && Object.keys(got).length) { pics = got; drawWeapon(); if (!picker.hidden) renderPicker(); }
+    } catch (err) { console.warn('weapon pictures', err); } // names stand in
+    picsBusy = false;
+  }
+  // picture of weapon w in look k, or the name while there is none
+  const face = (w, k, name) => {
+    const src = pics[w.id + k];
+    return src ? el('img', { src, alt: '', draggable: 'false' }) : el('span', { text: name });
+  };
+  function drawWeapon() {
+    const a = armory();
+    if (!a) return;
+    weaponBtn.replaceChildren(face(a.def, a.j, a.def.name));
+    weaponBtn.setAttribute('aria-label', `Change weapon. Now: ${a.def.name}, ${a.look.name}`);
+  }
+  function choose(i, k) {
+    const a = armory();
+    if (a?.set(i, k)) renderPicker();
+  }
+  const cell = (i, k, pressed, label, kids) => el('button', { type: 'button', 'data-w': i, 'data-k': k,
+    'aria-pressed': String(pressed), 'aria-label': label, onclick: () => choose(i, k) }, kids);
+  function renderPicker() {
+    const a = armory();
+    if (!a) return;
+    const held = drawer.contains(document.activeElement) ? document.activeElement : null;
+    const hw = held?.dataset.w, hg = held?.parentNode;
+    lastLook[a.i] = a.j;
+    pickTitle.textContent = a.def.name;
+    const note = String(a.def.note || '').replace(/\.$/, '');
+    pickNote.textContent = `${note}. Trail: ${String(a.look.trailName || '').toLowerCase()}`;
+    grid.replaceChildren(...a.list.map((w, i) => {
+      const k = i === a.i ? a.j : w.looks[lastLook[i]] ? lastLook[i] : 0;
+      return cell(i, k, i === a.i, w.name, face(w, k, w.name));
+    }));
+    looks.replaceChildren(...a.def.looks.map((l, k) => {
+      const src = pics[a.def.id + k];
+      return cell(a.i, k, k === a.j, `${a.def.name}, ${l.name}`,
+        [src ? el('img', { src, alt: '', draggable: 'false' }) : null, el('span', { text: l.name })]);
+    }));
+    looks.classList.toggle('sk-one', a.def.looks.length === 1);
+    if (hw != null) (hg === grid ? grid.querySelector(`[data-w="${hw}"]`) : looks.querySelector(`[data-k="${held.dataset.k}"]`))?.focus();
+  }
+
+  // Back closes the drawer: one history entry while it is open, taken away again when it closes any other way.
+  let backPending = false;
+  const pushBack = () => { if (!history.state?.skPick) history.pushState({ skPick: true }, ''); };
+  function onPop() {
+    if (backPending) { backPending = false; if (!picker.hidden) pushBack(); return; }
+    if (!picker.hidden) closePicker();
+  }
+  addEventListener('popstate', onPop);
+  function closePicker() { if (armory()?.picking) armory().pick(false); }
+  function onPicking(open) {
+    if (open === !picker.hidden) return;
+    const hadFocus = picker.contains(document.activeElement);
+    picker.hidden = !open;
+    hud.classList.toggle('sk-picking', open);
+    if (open) {
+      pops.textContent = '';
+      if (!Object.keys(pics).length) loadPics();
+      renderPicker();
+      drawer.scrollTop = 0;
+      drawer.focus({ preventScroll: true });
+      if (!backPending) pushBack();
+    } else {
+      if (history.state?.skPick && !backPending) { backPending = true; history.back(); }
+      weaponBtn.hidden = ctx.state !== 'aim';
+      if (hadFocus && !weaponBtn.hidden) weaponBtn.focus({ preventScroll: true });
+    }
+  }
+
   /* ---------- session record (for the report) ---------- */
+  pops.before(picker);
   const session = { shots: 0, hits: 0, bestRing: 0, longestHit: 0, streak: 0 };
   const shots = [];
   let shot = null;
@@ -158,6 +250,8 @@ export function createUI(ctx) {
   });
   on('beaconopen', () => ui.pop('Beacon is open'));
   on('cancel', () => { shot = null; });
+  on('picking', (e) => onPicking(!!e?.on));
+  on('weapon', () => { drawWeapon(); if (!picker.hidden) renderPicker(); });
   on('state', (e) => {
     const s = e?.s ?? e?.state ?? ctx.state;
     if (s === 'menu' && !screen) show('menu');
@@ -174,6 +268,7 @@ export function createUI(ctx) {
     emit('state', { s });
   }
   function mount(name, panel) {
+    closePicker();
     screen = name;
     loading.hidden = true;
     hud.hidden = true;
@@ -183,6 +278,7 @@ export function createUI(ctx) {
     overlay.hidden = false;
   }
   function hide() {
+    closePicker();
     screen = null;
     loading.hidden = true;
     overlay.hidden = true;
@@ -228,9 +324,9 @@ export function createUI(ctx) {
       el('h2', { text: 'How to play' }),
       el('div', { html: DRAWING }),
       el('ol', null,
-        el('li', { text: 'Drag down to draw. Let go to shoot.' }),
+        el('li', { text: 'Drag down, then let go to let fly.' }),
         el('li', { text: 'Swipe left or right to look around.' }),
-        el('li', { text: 'Shoot a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
+        el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
         el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
       btn('Play', 'sk-play', play, 'sk-primary'),
       btn('Back', 'sk-back', () => show('menu')));
@@ -374,6 +470,7 @@ export function createUI(ctx) {
     const played = typeof p?.stats === 'function' ? p.stats() : p?.stats;
     return JSON.stringify({
       game: 'bow-skyward', build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
+      weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
       session: { ...session, ...(played || {}) }, shots, tweaksChanged: changed(),
@@ -416,6 +513,7 @@ export function createUI(ctx) {
       x = W / 2 + dx * k; y = H / 2 + dy * k; a = Math.atan2(dx, -dy);
     }
     x = Math.min(W - 64, Math.max(64, x)); y = Math.min(H - 56, Math.max(108, y));
+    if (!weaponBtn.hidden && y < 170) x = Math.min(x, W - 136); // keep clear of the weapon button
     beacon.classList.toggle('sk-on', inside);
     beacon.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     beaconArrow.style.transform = `rotate(${a.toFixed(2)}rad)`;
@@ -425,6 +523,8 @@ export function createUI(ctx) {
 
   function frame() {
     if (audioSeen !== ctx.api?.audio) applyAudio();
+    if (!picsAsked && screen !== 'load' && ctx.renderer && armory()) { drawWeapon(); loadPics(); }
+    if (!picker.hidden && ctx.state !== 'aim') closePicker();
     if (screen === 'settings' && S.dayAuto && dayInput && ctx.day != null && document.activeElement !== dayInput) {
       dayInput.value = ctx.day; text(dayValue, dayName(ctx.day));
     }
@@ -434,19 +534,22 @@ export function createUI(ctx) {
     fps.hidden = !want;
     if (want) text(fps, Math.round(ctx.stats?.fps || 0) + ' fps');
     hint.hidden = S.hintDone || ctx.state !== 'aim' || !!ctx.api?.play?.drawing;
+    weaponBtn.hidden = !armory() || ctx.state !== 'aim' || !picker.hidden;
+    if (!weaponBtn.hidden && !weaponBtn.firstChild) drawWeapon();
     frameBeacon();
   }
   const loop = () => { frame(); raf = requestAnimationFrame(loop); };
   let raf = requestAnimationFrame(loop);
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && screen === 'settings') (from === 'menu' ? show('menu') : hide());
+    if (e.key === 'Escape' && !picker.hidden) closePicker();
+    else if (e.key === 'Escape' && screen === 'settings') (from === 'menu' ? show('menu') : hide());
   });
   motionQuery?.addEventListener?.('change', applyReduced);
 
   let fadeTimer = 0;
   const ui = {
     update() {}, setTier() {},
-    dispose() { cancelAnimationFrame(raf); root.textContent = ''; },
+    dispose() { cancelAnimationFrame(raf); removeEventListener('popstate', onPop); root.textContent = ''; },
     progress(p, label) {
       barFill.style.transform = `scaleX(${Math.min(1, Math.max(0, p || 0))})`;
       if (label) loadLabel.textContent = String(label);
@@ -470,7 +573,7 @@ export function createUI(ctx) {
       if (onOff) fadeTimer = setTimeout(() => veil.classList.remove('sk-dark'), (sec + 4) * 1000); // never stay dark for good
     },
     show, hide, report,
-    reset() { clearLast(); pops.textContent = ''; }, // a fresh scene starts with a clean HUD
+    reset() { closePicker(); clearLast(); pops.textContent = ''; }, // a fresh scene starts with a clean HUD
     get screen() { return screen; },
     error(msg) {
       mount('error', el('div', { class: 'sk-card sk-error', role: 'alert' },
