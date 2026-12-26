@@ -3,7 +3,7 @@ import { mulberry32 } from './layout.js';
 import { LEVEL_IDS } from './worlds.js';
 
 const NEED = 4;                // target hits that clear a stage
-const LOG = 40;                // shots kept for Copy report
+const LOG = 60;                // shots kept for Copy report
 const WARN = 5;                // seconds left that get a 'sec'
 const SIZE_KEY = { big: 'ptsBig', medium: 'ptsMed', small: 'ptsSmall' };
 const DEF = { runLen: 180, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20 };

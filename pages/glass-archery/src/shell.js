@@ -7,7 +7,7 @@ import { get, apply, diff } from './config.js';
 import { createRun } from './run.js';
 import { createScoreUI } from './score-ui.js';
 
-const QUIET_MS = 250, REST_MIN = 80, REST_MAX = 300, NEXT_AFTER = 1000, GIVE_UP = 15000, READY_MAX = 8000;
+const QUIET_MS = 250, REST_CALM = 34, REST_MIN = 80, REST_MAX = 300, NEXT_AFTER = 100, NEXT_AFTER_PLAY = 300, GIVE_UP = 15000, READY_MAX = 8000;
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 const query = new URLSearchParams(location.search), num = (k) => { const n = parseInt(query.get(k), 10); return Number.isFinite(n) ? n >>> 0 : null; };
 const build = /^(__|dev$|$)/.test(window.PGS_BUILD || '') ? document.querySelector('meta[name=pgs-build]')?.content || '' : window.PGS_BUILD;
@@ -41,31 +41,34 @@ function shell() {
 
   /* ---- gate: when may a hidden realm do its next heavy step ---- */
   const queue = [];
-  let pump = 0, restTo = 0, idleAt = 0, fingers = 0, touchAt = -1e9;
+  let pump = 0, restAt = 0, restFor = 0, idleAt = 0, fingers = 0, touchAt = -1e9;
   const idle = () => {
     if (closing) return false;                         // nothing heavy while the curtain moves
     if (phase !== 'play' || overlayOn) return true;
     const c = live?.realm?.ctx; if (!c) return true;
-    if (c.state === 'regrow' || c.state === 'menu' || c.state === 'end') return true;
-    return c.state === 'aim' && fingers === 0 && !c.api.play?.dragging && performance.now() - touchAt >= QUIET_MS;
+    if (c.state === 'menu' || c.state === 'end') return true;
+    if (fingers > 0 || c.api.play?.dragging) return false;                    // a finger down is aiming, or about to
+    return calm() || (c.state === 'aim' && performance.now() - touchAt >= QUIET_MS);
   };
+  /** The glass grows (the timer stands) or the last arrow is down: nobody aims, so the steps may follow each other closely. */
+  const calm = () => { const c = live?.realm?.ctx; return !!c && (c.state === 'regrow' || !!c.api.play?.resting); };
   function drain() {
     pump = 0; if (!queue.length) return;
     const now = performance.now();
     // idleMs: how much quiet time this realm has had so far (Copy report, tests)
     const free = phase === 'play' && idle(); if (free && idleAt && next) next.idleMs += now - idleAt; idleAt = free ? now : 0;
-    if (held && !swapping) { /* a test drives the realm by hand */ } else if (idle() && (phase !== 'play' || now >= restTo)) {
-      restTo = Infinity; queue.shift().go();
+    if (held && !swapping) { /* a test drives the realm by hand */ } else if (idle() && (phase !== 'play' || now >= restAt + (calm() ? REST_CALM : restFor))) {
+      const { go, name } = queue.shift(), level = next?.level; restAt = Infinity; go();
       // the step runs in this very task's promise jobs: the next task sees how long it blocked
       // a cheap step earns a short rest, a dear one the full
       const playing = phase === 'play'; setTimeout(() => {
-        const end = performance.now(), ms = end - now; restTo = end + Math.max(REST_MIN, Math.min(REST_MAX, ms * 3));
-        if (playing) stats.steps.push(Math.round(ms));
+        const end = performance.now(), ms = end - now; restAt = end; restFor = Math.max(REST_MIN, Math.min(REST_MAX, ms * 3));
+        if (playing) { stats.steps.push({ name, level, ms: Math.round(ms) }); if (stats.steps.length > 120) stats.steps.shift(); }
       }, 0);
     }
-    if (queue.length) pump = setTimeout(drain, phase === 'play' ? 50 : 0);
+    if (queue.length) pump = setTimeout(drain, phase === 'play' ? 20 : 0);
   }
-  const gate = (realm) => new Promise((go) => { queue.push({ realm, go }); if (!pump) pump = setTimeout(drain, 0); });
+  const gate = (realm, name) => new Promise((go) => { queue.push({ realm, go, name }); if (!pump) pump = setTimeout(drain, 0); });
   function watchTouch(rec) {
     const w = rec.frame.contentWindow, down = new Set(), set = () => { fingers = down.size; touchAt = performance.now(); };
     w.addEventListener('pointerdown', (e) => { down.add(e.pointerId); set(); }, true);
@@ -116,7 +119,7 @@ function shell() {
     drop(next); next = make(r, n);
     return next;
   }
-  function soon() { clearTimeout(nextTimer); nextTimer = held ? 0 : setTimeout(() => { if (!held && phase === 'play' && run && fails < 2) prepare(run, run.stage + 1); }, NEXT_AFTER); }
+  function soon(ms = NEXT_AFTER) { clearTimeout(nextTimer); nextTimer = held ? 0 : setTimeout(() => { if (!held && phase === 'play' && run && fails < 2) prepare(run, run.stage + 1); }, ms); }
   /** rec comes to the front, the old realm goes with all its memory. */
   function front(rec) {
     const old = live, view = old?.realm?.ctx.view;
@@ -135,7 +138,6 @@ function shell() {
   const nameOf = (level) => WORLDS[level]?.name || '';
   function startLive(r, n, seed, view) {
     r.begin(n); live.used = true;
-    const off = live.realm.ctx.bus.on('ready', () => { off(); soon(); });
     live.realm.start({ n, seed, view });
   }
   /** Curtain, next world, curtain. When that world does not come, the stage starts in the one that is here. */
@@ -167,6 +169,7 @@ function shell() {
       const t2 = performance.now();
       phase = 'play';
       await ui.curtain(false);
+      if (!gone()) soon();                             // the glass still grows for about 2 s: the best time to build
       stats.swaps.push({ n, level: live.level, ready: readyFirst, shut: Math.round(shut - t0), wait: Math.round(t1 - shut), start: Math.round(t2 - t1), total: Math.round(performance.now() - shut) });
       return stats.swaps[stats.swaps.length - 1];
     } finally { swapping = closing = false; if (gone()) { live?.realm?.wake(); ui.curtain(false); host.menu(); } }
@@ -190,7 +193,7 @@ function shell() {
       if (swapping || phase === 'load' || !coming) return;
       const r = coming; coming = null; fails = 0;
       if (live && !live.dead && live.run === r && live.n === 1 && !live.used) {   // its world is the menu's background: no curtain
-        run = r; phase = 'play'; ui.hud(r, { dev: isDev() }); startLive(r, 1, live.seed);
+        run = r; phase = 'play'; ui.hud(r, { dev: isDev() }); startLive(r, 1, live.seed); soon(NEXT_AFTER_PLAY);
       } else swapTo(r, 1);
     },
     menu() {
@@ -222,7 +225,7 @@ function shell() {
       const c = live?.realm?.ctx, s = c?.stats || {};
       return JSON.stringify({
         game: 'glass-archery', mode: 'score', build: window.PGS_BUILD || 'dev', run: run?.summary() || null, best: save.bestRun(), phase, stage: run?.stage, hits: run?.hits,
-        level: live?.level, seed: live?.realm?.ctx.seed, view: c?.view, swaps: stats.swaps.slice(-12), built: stats.built.slice(-12), slowestStep: Math.max(0, ...stats.steps.slice(-60)), fails: stats.fails,
+        level: live?.level, seed: live?.realm?.ctx.seed, view: c?.view, swaps: stats.swaps.slice(-12), built: stats.built.slice(-12), slowestStep: Math.max(0, ...stats.steps.map((s) => s.ms)), slowSteps: stats.steps.slice().sort((a, b) => b.ms - a.ms).slice(0, 6), fails: stats.fails,
         stats: { fps: s.fps, p50: s.p50, p95: s.p95, tier: s.tier, pr: s.pr, gpu: s.gpu, calls: s.calls, tris: s.tris, screen: innerWidth + 'x' + innerHeight, dpr: devicePixelRatio || 1 },
         shots: run?.logs || [], tweaksChanged: diff(),
       });

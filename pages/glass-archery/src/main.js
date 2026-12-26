@@ -71,7 +71,7 @@ const realm = host && {
 if (realm) globalThis.__gaRealm = realm;
 /** A hidden realm asks before every heavy step, so the realm in play never stutters under a finger. */
 const SMALL = new Set(['light', 'cam', 'vol', 'play']);   // a few ms each: no turn of their own
-const gate = () => host?.gate(realm);
+const gate = (name) => host?.gate(realm, name);
 async function load(name) {
   const t0 = performance.now(); let t1 = t0;
   try {
@@ -112,7 +112,7 @@ async function boot() {
 
   let staged = false; ctx.bus.on('stage', () => { staged = true; });
   await load('ui');
-  for (const [name, label, share] of MODULES) { bar(label); await frame(); if (!SMALL.has(name)) await gate(); if (!eng) return; await load(name); if (!eng) return; done += share; }   // no eng: the shell dropped this realm
+  for (const [name, label, share] of MODULES) { bar(label); await frame(); if (!SMALL.has(name)) await gate(name); if (!eng) return; await load(name); if (!eng) return; done += share; }   // no eng: the shell dropped this realm
 
   if (host && !(api.play?.startStage && api.ui && api.glass)) { host.failed(realm, 'A part of the world did not load.'); return; }
   eng.modulesUp();
@@ -122,12 +122,12 @@ async function boot() {
   if (!staged) call('play', 'newStage', ctx.seed);
   call('play', 'toMenu');
   call('cam', 'set', 'menu');   // the first 'stage' event sent the camera home, and the state was 'menu' all along
-  bar('Lighting the lamps'); await frame(); await gate(); if (!eng) return;
+  bar('Lighting the lamps'); await frame(); await gate('compile'); if (!eng) return;
   const mark = (k, t) => { ctx.stats.boot[k] = [0, Math.round(performance.now() - t)]; }; let t0 = performance.now();
   await eng.precompile(); if (!eng) return; mark('compile', t0); done += TAIL * 0.6; bar('Lighting the lamps'); await frame();
   t0 = performance.now();
   if (host) { await eng.warmParts(gate, host.busy); if (!eng) return; }
-  for (let i = 0; i < 2; i++) { await gate(); if (!eng) return; eng.advance(1 / 60); eng.draw(1 / 60); await frame(); }   // shadow, mirror, post programs
+  for (let i = 0; i < 2; i++) { await gate('full' + i); if (!eng) return; eng.advance(1 / 60); eng.draw(1 / 60); await frame(); }   // shadow, mirror, post programs
   mark('warm', t0); t0 = performance.now();
   const cadence = host?.quality?.()?.cadence || await displayCadence(); mark('cadence', t0);
   if (!eng) return;

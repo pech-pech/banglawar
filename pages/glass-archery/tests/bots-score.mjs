@@ -4,9 +4,11 @@ import { mulberry32, BOW } from '../src/layout.js';
 import { WORLDS } from '../src/worlds.js';
 import { makeStage, planShot, standing, tick, flyTo, applyEvent } from '../src/rules.js';
 import { createRun } from '../src/run.js';
+import { get } from '../src/config.js';
 
 const RUNS = Math.max(1, Number(process.argv[2]) || 40), D = Math.PI / 180, HOME = 0.4;
 const SCORE = { big: 1.4, med: 1, small: 0.65, movers: 1, speed: 1, span: 1.2 };     // the Tweak defaults
+const SHOT = Object.fromEntries(['bounces', 'flightLen', 'speed', 'bullZone'].map((k) => [k, get(k)]));   // as play.js shoots
 const VALUE = { big: 10, medium: 20, small: 30 };
 const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
 const upward = (r) => -Math.PI * r();
@@ -16,7 +18,7 @@ const pay = (p) => p.hits.reduce((s, h) => s + VALUE[h.size] * (h.bull ? 2 : 1) 
 const best = (n, sd) => (st, r) => {
   let b = null, w = -1, v = -1;
   for (let i = 0; i < n; i++) {
-    const p = planShot(st, upward(r)), pw = worth(p), pv = pay(p);
+    const p = planShot(st, upward(r), SHOT), pw = worth(p), pv = pay(p);
     if (pw > w || (pw === w && pv > v)) { b = p; w = pw; v = pv; }
   }
   return b.angle + gauss(r) * sd * D;
@@ -55,7 +57,7 @@ function playRun(bot, seed) {
   while (run.phase === 'play') {
     wait(bot.think);
     if (run.phase !== 'play') break;                      // time ran out while aiming: no arrow in the air
-    const p = planShot(st, bot.aim(st, r));
+    const p = planShot(st, bot.aim(st, r), SHOT);
     run.shot();
     let at = 0, cleared = false;
     const flyFor = (s) => {                                // the clock runs while the arrow flies

@@ -473,7 +473,7 @@ export function createBow(ctx) {
     update, arrow: out, grip,
     setTier(t) { S.tier = t; bow.castShadow = arrows.castShadow = t > 0; },
     setAim(a) { S.manual = a || null; },
-    setSpare(n) { S.spare = Math.max(0, n | 0); S.auto = false; },
+    setSpare(n) { S.spare = Math.max(0, Math.min(9, n | 0));     /* 9 drawn at most (triangle budget), the HUD has the number */ S.auto = false; },
     get stats() { return { tris: (bow.geometry.attributes.position.count + ag.attributes.position.count * arrows.count) / 3 | 0 }; },
   };
 }
