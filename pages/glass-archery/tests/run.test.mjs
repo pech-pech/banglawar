@@ -160,3 +160,10 @@ test('summary numbers and shot log', () => {
   r.finish();
   assert.deepEqual(over, { score: 10 + 120 + 40, stages: 0, hits: { big: 1, medium: 1, small: 1 }, bulls: 1, movers: 2, plants: 1, shots: 4, misses: 1, late: 0, accuracy: 0.5, seed: 9, length: 180 });
 });
+
+test('an arrow that clears plants and then hits counts as a good arrow; default length is 90 s', () => {
+  const r = createRun({ seed: 1 });
+  assert.equal(r.time, 90);
+  r.begin(1); r.resume(); r.shot(); r.plants(); r.hit({ size: 'big' });
+  assert.deepEqual([r.summary().accuracy, r.summary().plants, r.summary().misses, r.summary().length], [1, 1, 0, 90]);
+});

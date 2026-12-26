@@ -6,7 +6,7 @@ import { WORLDS } from '../src/worlds.js';
 const SEEDS = 200, D = Math.PI / 180;
 const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
 const upward = (r) => -Math.PI * r();
-const worth = (p) => p.hits.length * 2 + (p.stop ? 1 : 0);   // plants cleared count half a break
+const worth = (p) => p.hits.length * 2 + (p.covers?.length || 0);   // plants cleared count half a break
 /* best of n angles, then the hand misses by sd degrees */
 const best = (n, sd) => (st, r) => {
   let b = null;

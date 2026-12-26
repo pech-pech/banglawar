@@ -167,14 +167,14 @@ const release = async (a) => {
 };
 async function shoot(a) { await release(a); await finishShot(); return events(); }
 
-/** The middle of the widest band of angles whose first event is the plants of one disc, straight (no bounce) if any. */
+/** The middle of the widest band of angles whose arrow only clears the plants of one disc, straight (no bounce before) if any. */
 const coverAngle = () => page.evaluate(() => {
-  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') };
   for (const straight of [true, false]) {
     let best = null, run = null;
     for (let i = 0; i <= 721; i++) {
       const a = -Math.PI * (0.03 + 0.94 * i / 720);
-      const ev = i <= 720 ? c.api.rules.planShot(c.stage, a, o).events : [];
+      const p = i <= 720 ? c.api.rules.planShot(c.stage, a, o) : null, ev = p && !p.hits.length && p.covers?.length === 1 ? p.events : [];
       const e = straight ? ev[0] : ev.find((q) => q.type !== 'bounce');
       const d = e && e.type === 'cover' ? e.disc : -1;
       if (run && run.disc === d) run.to = i;
@@ -193,7 +193,7 @@ const coverAngle = () => page.evaluate(() => {
 });
 /** Greedy next arrow: most breaks, then most plants cleared. planShot never changes a stage. */
 const bestAngle = () => page.evaluate(() => {
-  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), speed: c.tw('speed') };
   let best = -Math.PI / 2, val = -1;
   for (let i = 0; i <= 720; i++) {
     const a = -Math.PI * (0.03 + 0.94 * i / 720), p = c.api.rules.planShot(c.stage, a, o);
@@ -249,12 +249,12 @@ async function standing(id, want) {
 async function coverEvent() {
   await fresh();
   const plan = await coverAngle();
-  if (!ok(plan, 'cover: some angle ends in the plants')) return;
+  if (!ok(plan, 'cover: some angle clears one plant')) return;
   const ev = await shoot(plan.a);
   const c = ev.filter((e) => e.n === 'cover')[0];
   const at = ev.findIndex((e) => e.n === 'cover');
   ok(c && c.disc === plan.disc && c.vec && c.ring >= 1 && c.ring <= 10 && [1, 2, 3, 4].includes(c.fx) && Number.isFinite(c.seed), 'cover: event carries disc, pos, dir, ring, fx, seed', JSON.stringify(ev));
-  ok(at >= 0 && ev[at + 1]?.n === 'arrowend' && !ev.some((e) => e.n === 'break' && e.disc === plan.disc), "cover: right before that flight's arrowend, the disc does not break", JSON.stringify(ev.map((e) => e.n)));
+  ok(at >= 0 && ev.findIndex((e) => e.n === 'arrowend') > at + 1 && !ev.some((e) => e.n === 'break' && e.disc === plan.disc), 'cover: the arrow flies on (a bounce comes before arrowend), the disc does not break', JSON.stringify(ev.map((e) => e.n)));
   await step(40);
   const s = await S(), d = s.discs[plan.disc];
   ok(d.up && d.cover === false && d.amount < 0.01, 'cover: the disc is still up, its plants are gone', JSON.stringify(d));
@@ -329,13 +329,13 @@ async function speed() {
 async function realDrag() {
   await fresh();
   const plan = await coverAngle();
-  if (!ok(plan, 'first hit: some angle ends in the plants')) return;
+  if (!ok(plan, 'first hit: some angle clears one plant')) return;
   await clearEvents();
   await drag(plan.a);
   const rel = (await events('release'))[0];
   if (!ok(rel, 'first hit: a real pointer drag releases an arrow')) return;
-  const f = await page.evaluate(() => { const f = window.__test.ctx.flight; return f && { stop: f.stop, len: f.path.len }; });
-  ok(f && f.stop && f.stop.disc === plan.disc && Math.abs(f.len - f.stop.at) < 0.01, 'first hit: flight.stop set and the path is cut there', JSON.stringify([f, plan]));
+  const f = await page.evaluate(() => { const f = window.__test.ctx.flight; return f && { covers: f.covers, len: f.path.len }; });
+  ok(f && f.covers.length === 1 && f.covers[0].disc === plan.disc && f.len > f.covers[0].at + 1, 'first hit: the flight goes on behind the plants', JSON.stringify([f, plan]));
   await finishShot();
   const ev = await events(), sd = ev.find((e) => e.n === 'shotdone');
   ok(ev.filter((e) => e.n === 'cover').length === 1 && !ev.some((e) => e.n === 'break'), "first hit: gives 'cover', no 'break'", JSON.stringify(ev));

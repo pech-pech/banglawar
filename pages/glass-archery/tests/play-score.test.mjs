@@ -57,7 +57,7 @@ function angleFor(g, want) {
   }
   return null;
 }
-const isMiss = (p) => !p.hits.length && !p.stop, isPlant = (p) => !p.hits.length && !!p.stop, isHit = (p) => p.hits.length > 0;
+const isMiss = (p) => !p.hits.length && !p.covers, isPlant = (p) => !p.hits.length && p.covers?.length === 1, isHit = (p) => p.hits.length > 0;
 function shot(g, want, fps = 60) {
   const a = angleFor(g, want);
   assert.notEqual(a, null, 'no such shot');
@@ -78,7 +78,7 @@ test('the timer stands while glass grows and while settings are open, and runs i
   g.play.startStage({ n: 1, seed: 7 }); g.run.begin(1);
   g.step(60, 30);
   assert.equal(g.ctx.state, 'regrow');
-  assert.equal(g.run.time, 180);
+  assert.equal(g.run.time, 90);
   g.until(() => g.ctx.state === 'aim');
   const t = g.run.time;
   g.step(60, 60);
@@ -99,7 +99,7 @@ test('a realm that was not started never touches the run', () => {
   g.play.newStage(7);
   g.until(() => g.ctx.state === 'aim');
   g.step(60, 60);
-  assert.equal(g.run.time, 180);
+  assert.equal(g.run.time, 90);
   assert.equal(g.run.running, false);
 });
 

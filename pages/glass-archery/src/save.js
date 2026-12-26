@@ -51,11 +51,11 @@ export function setStars(level, n) {
 }
 export const isOpen = (level) => level === 'hall' || !!obj('unlocked').fields;
 export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), fields: true }); }
-// best score of the 3-minute run
-export const bestRun = () => Math.max(0, Number(get('bestRun')) || 0);
-export function setBestRun(n) {
-  if (Number(n) > bestRun()) set('bestRun', Number(n));
-  return bestRun();
+// best score per run length in seconds; the old `bestRun` is that of the first, 180 s game
+export const bestRun = (len) => Math.max(0, Number(obj('bestRuns')[len]) || 0, len === 180 ? Number(get('bestRun')) || 0 : 0);
+export function setBestRun(len, n) {
+  if (Number(n) > bestRun(len)) set('bestRuns', { ...obj('bestRuns'), [len]: Number(n) });
+  return bestRun(len);
 }
 export const save = { get, set, parseCode, best, setBest, stars, setStars, isOpen, unlock, bestRun, setBestRun, isBlocked };
 export default save;

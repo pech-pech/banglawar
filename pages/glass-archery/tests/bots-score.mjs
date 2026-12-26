@@ -1,4 +1,4 @@
-// Slice 5 balance bots: whole score runs through rules.js + run.js, all ten worlds. Run: node tests/bots-score.mjs [runs]
+// Slice 5 balance bots: whole score runs through rules.js + run.js, all ten worlds. Run: node tests/bots-score.mjs [runs] [seconds]
 // Clock per arrow: think (timer running) + path length / speed + HOME. Stage loads are free (timer stopped).
 import { mulberry32, BOW } from '../src/layout.js';
 import { WORLDS } from '../src/worlds.js';
@@ -6,14 +6,14 @@ import { makeStage, planShot, standing, tick, flyTo, applyEvent } from '../src/r
 import { createRun } from '../src/run.js';
 import { get } from '../src/config.js';
 
-const RUNS = Math.max(1, Number(process.argv[2]) || 40), D = Math.PI / 180, HOME = 0.4;
+const RUNS = Math.max(1, Number(process.argv[2]) || 40), LEN = Number(process.argv[3]) || get('runLen'), D = Math.PI / 180, HOME = 0.4;
 const SCORE = { big: 1.4, med: 1, small: 0.65, movers: 1, speed: 1, span: 1.2 };     // the Tweak defaults
 const SHOT = Object.fromEntries(['bounces', 'flightLen', 'speed', 'bullZone'].map((k) => [k, get(k)]));   // as play.js shoots
 const VALUE = { big: 10, medium: 20, small: 30 };
 const gauss = (r) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r());
 const upward = (r) => -Math.PI * r();
 /* glass first, then plants (as in bots.mjs); between equal shots the one that pays more */
-const worth = (p) => p.hits.length * 2 + (p.stop ? 1 : 0);
+const worth = (p) => p.hits.length * 2 + (p.covers?.length || 0);
 const pay = (p) => p.hits.reduce((s, h) => s + VALUE[h.size] * (h.bull ? 2 : 1) * (h.moving ? 2 : 1), 0);
 const best = (n, sd) => (st, r) => {
   let b = null, w = -1, v = -1;
@@ -32,7 +32,7 @@ const BOTS = {                                   // think = seconds of aiming pe
 };
 
 function playRun(bot, seed) {
-  const run = createRun({ seed }), r = mulberry32(seed * 7919 + 13);
+  const run = createRun({ seed, cfg: (k) => (k === 'runLen' ? LEN : undefined) }), r = mulberry32(seed * 7919 + 13);
   const got = { big: 0, medium: 0, small: 0, bull: 0, moving: 0, clear: 0, flight: 0 };
   let st = null, n = 0;
   run.on('hit', (e) => {
@@ -70,13 +70,13 @@ function playRun(bot, seed) {
       flyFor(e.at);
       flyTo(st, p, e.at);
       applyEvent(st, e);
+      if (e.type === 'cover') run.plants();
       if (e.type === 'break' && run.hit(e).clear) { cleared = true; break; }   // the rest of the flight is not waited for
     }
     if (!cleared) {
       flyFor(p.path.len);
       flyTo(st, p, p.path.len);
-      if (p.stop) run.plants();
-      else if (!p.hits.length) run.miss();
+      if (!p.hits.length && !p.covers) run.miss();
       if (run.phase === 'play') {
         const before = run.time;
         wait(HOME);
@@ -90,7 +90,7 @@ function playRun(bot, seed) {
 }
 
 const t0 = performance.now();
-console.log(`${RUNS} runs of 180 s per bot. Points: by disc size + clear = 100%; bull and moving = share earned by such hits (they overlap).`);
+console.log(`${RUNS} runs of ${LEN} s per bot. Points: by disc size + clear = 100%; bull and moving = share earned by such hits (they overlap).`);
 console.log('bot     score  min   max  stages arrows acc% miss | big% med% small% clear% | bull% moving% | flight%');
 for (const [name, bot] of Object.entries(BOTS)) {
   const all = [];
@@ -103,6 +103,6 @@ for (const [name, bot] of Object.entries(BOTS)) {
     col(mean((x) => x.stages).toFixed(1), 7), col(mean((x) => x.shots).toFixed(1), 6),
     col((sum((x) => x.accuracy * x.shots) / (sum((x) => x.shots) || 1) * 100).toFixed(0), 4), col(mean((x) => x.misses).toFixed(1), 4), '|',
     col(share('big'), 4), col(share('medium'), 4), col(share('small'), 6), col(share('clear'), 6), '|',
-    col(share('bull'), 5), col(share('moving'), 7), '|', col((sum((x) => x.got.flight) / (RUNS * 180) * 100).toFixed(0), 6));
+    col(share('bull'), 5), col(share('moving'), 7), '|', col((sum((x) => x.got.flight) / (RUNS * LEN) * 100).toFixed(0), 6));
 }
 console.log(`took ${((performance.now() - t0) / 1000).toFixed(1)} s`);

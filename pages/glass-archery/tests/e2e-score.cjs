@@ -1,4 +1,4 @@
-// Glass Archery, the 3-minute score attack (CONTRACT "SLICE 5"). Helpers and style from tests/e2e-cover.cjs.
+// Glass Archery, the 90-second score attack (CONTRACT "SLICE 5"). Helpers and style from tests/e2e-cover.cjs.
 // One PASS/FAIL line per check, exit 1 on any FAIL.
 //   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e-score.cjs [--only boot,stage] [--src 1] [--out dir] [--minutes 8]
 // --only takes ids, so parts can run in parallel processes (one per GL slot); without it everything runs in turn:
@@ -158,10 +158,10 @@ const shoot = (kind) => page.evaluate((kind) => {
   for (const k of ['bounces', 'flightLen', 'speed', 'bullZone', 'bounceMult', 'hitMult']) o[k] = c.tw(k);
   const plan = (a) => c.api.rules.planShot(c.stage, a, o);
   const fits = (p) => {
-    const br = p.events.filter((e) => e.type === 'break'), cv = p.events.some((e) => e.type === 'cover');
+    const br = p.events.filter((e) => e.type === 'break'), cv = p.events.filter((e) => e.type === 'cover').length;
     if (kind === 'hit') return br.length === 1 && !cv;
-    if (kind === 'plant') return !br.length && cv;
-    return !br.length && !cv && !p.stop && !p.events.some((e) => e.type === 'lid');     // miss
+    if (kind === 'plant') return !br.length && cv === 1;
+    return !br.length && !cv && !p.events.some((e) => e.type === 'lid');     // miss
   };
   const good = [];
   for (let i = 0; i <= 720; i++) { const a = -Math.PI * (0.03 + 0.94 * i / 720); good.push(fits(plan(a)) ? a : null); }
@@ -224,9 +224,9 @@ const JOBS = {
     const a = await S();
     await step(20);
     const b = await S();
-    if (a.state === 'regrow' && b.state === 'regrow') ok(a.run.time === 180 && b.run.time === 180, 'the timer stands during the regrow', `${a.run.time} ${b.run.time}`);
+    if (a.state === 'regrow' && b.state === 'regrow') ok(a.run.time === 90 && b.run.time === 90, 'the timer stands during the regrow', `${a.run.time} ${b.run.time}`);
     s = await ready(1);
-    ok(await page.evaluate(() => window.__E.atReady) === 180, 'at the end of the regrow the clock still shows the full 3:00', await page.evaluate(() => window.__E.atReady));
+    ok(await page.evaluate(() => window.__E.atReady) === 90, 'at the end of the regrow the clock still shows the full 1:30', await page.evaluate(() => window.__E.atReady));
     const want = await page.evaluate(() => window.__E.run().world(1));
     ok(s.level === want && s.shown === 1, 'Play starts stage 1 in run.world(1)', `${s.level} want ${want}`);
     await step(60);
@@ -244,7 +244,7 @@ const JOBS = {
     const level1 = s.level;
 
     const plant = await shoot('plant');
-    if (ok(plant, 'plants: some angle ends in the plants')) {
+    if (ok(plant, 'plants: some angle clears one plant')) {
       const n = await flown();
       const v = await S(), sum = await page.evaluate(() => window.__E.run().summary());
       ok(v.run.score === 0 && v.run.hits === 0, 'plants: a plant break pays 0 and is not a hit', JSON.stringify(v.run));
@@ -276,7 +276,7 @@ const JOBS = {
       ok(h.pts === pays(h) && br.pts === h.pts && h.total === was + h.pts + bonus && h.size === sh.plan.size && h.moving === sh.plan.moving && h.bull === sh.plan.bull,
         `hit ${k}: pays by size, bullseye, moving (${h.size}${h.bull ? ' bull' : ''}${h.moving ? ' moving' : ''} = ${h.pts}${bonus ? ' + 20' : ''})`, JSON.stringify([h, br, sh.plan, was]));
       if (k < 4) await flown();
-      else { ok(h.clear && h.bonus === 20, 'the 4th hit clears the stage, +20', JSON.stringify(h)); clearLeft = h.left; await flown(); }
+      else { ok(h.clear && h.bonus === 20, 'the 4th hit clears the stage, +20', JSON.stringify(h)); clearLeft = h.left; }      // no flown(): the world may change while this arrow still flies
     }
     // the realm itself calls host.cleared() about 1.1 s later
     for (let i = 0; i < 20; i++) {
@@ -326,7 +326,7 @@ const JOBS = {
     const card = await page.evaluate(() => {
       const e = document.querySelector('#score .sc-end'), sum = window.__E.run().summary();
       return { sum, final: e.querySelector('.final').textContent, sizes: [...e.querySelectorAll('.sizes dd')].map((d) => +d.textContent), facts: [...e.querySelectorAll('.facts dd')].map((d) => d.textContent), line: e.querySelector('.bestline').textContent,
-        saved: JSON.parse(localStorage.getItem('glass-archery-v1') || '{}').bestRun };
+        saved: JSON.parse(localStorage.getItem('glass-archery-v1') || '{}').bestRuns?.[90] };
     });
     const h = card.sum.hits;
     ok(+card.final === card.sum.score && card.sum.score > 0 && JSON.stringify(card.sizes) === JSON.stringify([h.big, h.medium, h.small]) && +card.facts[0] === card.sum.stages && card.facts[1] === Math.round(card.sum.accuracy * 100) + '%',
@@ -336,7 +336,7 @@ const JOBS = {
     await clickPlay();
     await poll((n) => { const r = window.__E.run(); return r && r.phase === 'play' && r.stage === 1 && r.seed !== n; }, card.sum.seed, 180000, 'Play again');
     const again = await ready(1);
-    ok(again.run.score === 0 && again.run.time > 178 && again.run.hits === 0 && again.shown === 1, 'Play again starts a fresh run', JSON.stringify(again));
+    ok(again.run.score === 0 && again.run.time > 88 && again.run.hits === 0 && again.shown === 1, 'Play again starts a fresh run', JSON.stringify(again));
     await load();
     const best = await page.evaluate(() => +document.querySelector('#score .sc-menu .best b').textContent);
     ok(best === card.sum.score, 'the best shows after a reload', `${best} want ${card.sum.score}`);
