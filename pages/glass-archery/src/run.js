@@ -1,4 +1,4 @@
-// One 3 minute score run: clock, score, world order (slice 5). Pure: no DOM, no THREE.
+// One 90 second score run: clock, score, world order (slice 5). Pure: no DOM, no THREE.
 import { mulberry32 } from './layout.js';
 import { LEVEL_IDS } from './worlds.js';
 
@@ -6,7 +6,7 @@ const NEED = 4;                // target hits that clear a stage
 const LOG = 60;                // shots kept for Copy report
 const WARN = 5;                // seconds left that get a 'sec'
 const SIZE_KEY = { big: 'ptsBig', medium: 'ptsMed', small: 'ptsSmall' };
-const DEF = { runLen: 180, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20 };
+const DEF = { runLen: 90, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20 };
 
 export function createRun({ seed = 0, cfg } = {}) {
   seed = seed >>> 0;
@@ -95,7 +95,7 @@ export function createRun({ seed = 0, cfg } = {}) {
       emit('miss', { cost });
       if (cost > 0) burn(cost);
     },
-    plants() { if (run.phase !== 'over') { tally.plants++; fresh = false; } },
+    plants() { if (run.phase !== 'over') tally.plants++; },
     log(entry) {
       run.logs.push(JSON.parse(JSON.stringify(entry)));   // a copy: an object made in a realm would keep that whole world in memory
       if (run.logs.length > LOG) run.logs.shift();

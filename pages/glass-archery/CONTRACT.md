@@ -370,3 +370,11 @@ Self-test, then return: paths + max 3 lines.
 - Shot log: one line per arrow, also for the arrow that clears the stage (`logShot` in play.js, called at arrowend or at handOver).
 - Defaults from M's phone: speed 9, holdSlow .6, bounces 4, flightLen 3.1, aimLen 5, tailUp 1.45, trailDim 0, thirdFov 45, slowmo .9, shake .75, plantArrows 2. `RULES` in rules.js stays as it was: it shapes the layouts.
 - A hit in the last 5 s dips to endSlow also when it clears the stage (slowmo .9 alone would hide it).
+
+# SLICE 5c (2026-12-26): M's words "Change game length to 90 secs. Hitting plats no longer stops arrow. Just unveils." Outranks slices 4, 5 and 5b.
+- `runLen` default 90. The best score is kept per run length (save key `bestRuns` {90: n}); the old `bestRun` counts as the 180 s best.
+- Plants never stop an arrow, in score mode and in the classic levels. `{type:'cover'}` comes where the arrow enters the disc, the path is never cut. `plan.stop` / `flight.stop` are gone: `plan.covers` = [{disc, at}] (only there when plants broke), `flight.covers` = the same or [].
+- The pass that clears the plants leaves its glass whole; the same arrow may break it on a later stretch (after a bounce), and any other open glass on its way. One arrow may clear several plants.
+- Waiting sliding glass starts at the moment its plants go, also in the middle of the flight: planShot plans its later passes with that start.
+- Still so: plants pay 0, are not one of the four hits, and an arrow that cleared plants is no miss. `shotdone.covers` and the shot log's `cover` = how many. An arrow that clears plants and then breaks glass counts as a good arrow in the accuracy.
+- cam.js: the mode `linger` (watching where plants stopped the arrow) is gone.

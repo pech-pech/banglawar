@@ -104,7 +104,7 @@ export function createScoreUI(host) {
     $('.bar', load).setAttribute('aria-valuenow', pc);
     if (label != null) $('.label', load).textContent = label;
   }
-  const lengthText = () => { const s = cv('runLen', 180); return s % 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}`; };
+  const lengthText = () => { const s = cv('runLen', 90); return s % 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}`; };
   let menuData = { best: 0, dev: false };
   function showMenu(d = menuData) {
     menuData = d; unbind(); calmHud();
@@ -117,7 +117,7 @@ export function createScoreUI(host) {
     $('ul', how).innerHTML = [
       `Highest score in ${lengthText()}.`,
       `4 glass hits open the next world: <b>+${cv('clearBonus', 20)}</b>.`,
-      'Plants hide the glass. The first hit clears them, the next breaks the glass.',
+      'Plants hide the glass. An arrow clears them and flies on. The next hit breaks the glass.',
       `<span class="sizes">${[['big', 'Big', 'ptsBig', 10], ['med', 'Medium', 'ptsMed', 20], ['small', 'Small', 'ptsSmall', 30]].map(([c, n, k, d]) => `<span>${DISC(c)}${n} <b>${cv(k, d)}</b></span>`).join('')}</span>`,
       `Middle of the glass <b>×${cv('bullMult', 2)}</b>. Moving glass <b>×${cv('moveMult', 2)}</b>.`,
       `An arrow that hits nothing costs <b>${cv('missCost', 2)} s</b>.`,

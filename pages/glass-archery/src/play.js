@@ -315,7 +315,7 @@ export function createPlay(ctx) {
     run()?.shot();
     heldS = 0; shotView = session.view = ctx.view || 'top';
     cruise = plan.speed; boost = 1;
-    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: cruise, mult: 1, lastAt: plan.lastAt, burn: false, stop: plan.stop || null };
+    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: cruise, mult: 1, lastAt: plan.lastAt, burn: false, covers: plan.covers || [] };
     pose(0);
     setState('flight');
     bus.emit('release', { angle, pull });
@@ -342,7 +342,7 @@ export function createPlay(ctx) {
     const g = plan.path.segs[e.seg], k = e.at - g.s0;
     const pos = new V3(g.x + g.dx * k, AH, g.z + g.dz * k);
     applyEvent(ctx.stage, e);
-    if (e.type === 'cover') {             // the last event of its flight: 'arrowend' follows
+    if (e.type === 'cover') {             // plants only come off, the arrow flies on
       const fx = Math.round(tw('plantFx') || 0) || pickFx(ctx.seed + session.fxSalt, session.covers, lastFx);
       const seed = (Math.imul(ctx.seed, 31) + session.covers) >>> 0;   // admin default: seed for the effect's own dice
       lastFx = fx;
@@ -407,12 +407,12 @@ export function createPlay(ctx) {
     ctx.flight = null; plan = null;
     if (attack) {
       if (clearT < 0) { homing = 0; skipping = false; }     // a cleared stage waits for the shell, no next arrow
-      if (!p.hits.length && !p.stop && run()) {
+      if (!p.hits.length && !p.covers && run()) {
         run().miss();
         ui()?.pop?.('Miss', move.pos.clone?.() ?? new V3(spot.x, AH, spot.z), false);
       }
     } else if (p.left === 0 || arrows <= 0) { win = p.left === 0; ending = 0; } else { homing = 0; skipping = false; }
-    bus.emit('shotdone', { pts: won, bounces: p.path.bounces.length, hits: p.hits.length, covers: p.stop ? 1 : 0 });
+    bus.emit('shotdone', { pts: won, bounces: p.path.bounces.length, hits: p.hits.length, covers: p.covers ? p.covers.length : 0 });
     if (attack) zero();
   }
   /** One line per arrow in the Copy report: when it ends, or when the stage is handed over before that. */
@@ -421,7 +421,7 @@ export function createPlay(ctx) {
     logged = true;
     const p = plan, won = attack ? arrowPts : p.pts;
     const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
-    if (p.stop) log.cover = 1;
+    if (p.covers) log.cover = p.covers.length;
     session.shots.push(log);
     if (session.shots.length > 40) session.shots.shift();
     session.bestArrow = Math.max(session.bestArrow, won);

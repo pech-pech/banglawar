@@ -11,7 +11,7 @@ const ABOUT = { hall: 'The first class. Nothing moves here.', fields: 'Open air 
 const about = (id) => WORLDS[id].say || ABOUT[id] || '';
 const SAY_TIMES = 3, SAY_MS = 5200;   // the twist hint: the first 3 rounds of a level, then never again
 const RIDE_HINTS = 4;   // "Hold to ride the arrow" is shown at most this often
-const PLANT_HINT = 'Plants hide the glass. First hit clears them, next hit breaks it.';
+const PLANT_HINT = 'Plants hide the glass. An arrow clears them and flies on, the next hit breaks it.';
 
 const svg = (body, box = '0 0 24 24', cls = '') => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${body}</svg>`;
 const ICON = {

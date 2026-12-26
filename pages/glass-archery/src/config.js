@@ -6,7 +6,7 @@ const t = (key, label, group, min, max, step, def) => ({ key, label, group, min,
 export const TWEAKS = [
   // Slice 5: score attack. Read by play.js, run.js and (through play.js) rules.js.
   { ...t('classic', 'Classic levels', 'Score attack', 0, 1, 1, 0), names: ['Off', 'On'] },
-  t('runLen', 'Run length (s)', 'Score attack', 60, 300, 10, 180),
+  t('runLen', 'Run length (s)', 'Score attack', 60, 300, 10, 90),
   t('missCost', 'Miss costs (s)', 'Score attack', 0, 5, 0.5, 2),
   t('ptsBig', 'Points: big', 'Score attack', 0, 100, 5, 10),
   t('ptsMed', 'Points: medium', 'Score attack', 0, 100, 5, 20),

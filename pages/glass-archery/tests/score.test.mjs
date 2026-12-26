@@ -22,7 +22,7 @@ function clear(st, tag) {
   });
 }
 
-test('without score the stages are what they were before slice 5, plants on', () => {
+test('without score stages and shots stay the same, plants on', () => {
   const h = createHash('sha256');
   for (const id of LEVEL_IDS) for (let seed = 1; seed <= 40; seed++) {
     const st = R.makeStage(seed, { twist: WORLDS[id].twist, cover: WORLDS[id].cover }), rnd = mulberry32(seed);
@@ -33,8 +33,8 @@ test('without score the stages are what they were before slice 5, plants on', ()
       R.settle(st, p); R.tick(st, 1);
     }
   }
-  /* taken from rules.js as it was before slice 5 */
-  assert.equal(h.digest('hex'), 'a8333eb17d65710d9c2df484df96637b96fe6b4ace6a47cd1f43e15f26a67a99');
+  /* new in slice 5c, when arrows began to fly on through plants; the stages themselves did not change */
+  assert.equal(h.digest('hex'), '7ace0adeb88eac2cfb8a6411657fd6a8d9bdd7fb84959c67c90d7592f559210e');
 });
 
 test('same seed, same stage; sizes mixed; movers grow with the stage number', () => {
@@ -102,18 +102,18 @@ test('covered glass stays put; it starts softly when its own plants break, settl
     assert.deepEqual(where(st), home);
     const i = st.discs.findIndex((d) => d.moving), d = st.discs[i];
     let p = null;
-    for (let k = 0; k < 720 && !p; k++) { const q = R.planShot(st, -Math.PI * (k + 0.5) / 720); if (q.stop?.disc === i) p = q; }
+    for (let k = 0; k < 720 && !p; k++) { const q = R.planShot(st, -Math.PI * (k + 0.5) / 720); if (!q.hits.length && q.covers?.some((c) => c.disc === i)) p = q; }
     if (!p) continue;
     seen++;
     const copy = { ...st, discs: st.discs.map((x) => ({ ...x })), blocks: st.blocks.map((b) => ({ ...b })) };
     R.settle(st, p);
-    const from = p.t0 + p.stop.at / p.speed;
+    const from = p.t0 + p.covers.find((c) => c.disc === i).at / p.speed;
     assert.ok(Math.abs(st.discs[i].drift.from - from) < 1e-9 && !st.discs[i].cover && st.discs[i].up);
     assert.equal(copy.discs[i].drift.from, null);                      // a shallow copy of the discs is not touched
     for (const e of p.events) { R.flyTo(copy, p, e.at); R.applyEvent(copy, e); }
     R.flyTo(copy, p, p.path.len);
     assert.deepEqual(where(copy), where(st));
-    st.discs.forEach((x, j) => { if (j !== i) assert.deepEqual([x.x, x.z], home[j]); });
+    st.discs.forEach((x, j) => { if (!p.covers.some((c) => c.disc === j)) assert.deepEqual([x.x, x.z], home[j]); });
     R.tick(st, from + 0.02 - st.t);
     assert.ok(Math.hypot(st.discs[i].x - d.x0, st.discs[i].z - d.z0) < 0.01);     // soft start
     R.tick(st, 1.5);
