@@ -1,0 +1,2 @@
+{ "//": "Only for tools/bundle_game.mjs (esbuild): where three imports point to",
+  "compilerOptions": { "paths": { "three": ["./vendor/three.webgpu.js"], "three/webgpu": ["./vendor/three.webgpu.js"], "three/tsl": ["./vendor/three.tsl.js"], "three/addons/*": ["./vendor/addons/*"] } } }
