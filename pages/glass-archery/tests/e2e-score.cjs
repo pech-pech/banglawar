@@ -276,7 +276,7 @@ const JOBS = {
       ok(h.pts === pays(h) && br.pts === h.pts && h.total === was + h.pts + bonus && h.size === sh.plan.size && h.moving === sh.plan.moving && h.bull === sh.plan.bull,
         `hit ${k}: pays by size, bullseye, moving (${h.size}${h.bull ? ' bull' : ''}${h.moving ? ' moving' : ''} = ${h.pts}${bonus ? ' + 20' : ''})`, JSON.stringify([h, br, sh.plan, was]));
       if (k < 4) await flown();
-      else { ok(h.clear && h.bonus === 20, 'the 4th hit clears the stage, +20', JSON.stringify(h)); clearLeft = h.left; await flown(); }
+      else { ok(h.clear && h.bonus === 20, 'the 4th hit clears the stage, +20', JSON.stringify(h)); clearLeft = h.left; }      // no flown(): the world may change while this arrow still flies
     }
     // the realm itself calls host.cleared() about 1.1 s later
     for (let i = 0; i < 20; i++) {
