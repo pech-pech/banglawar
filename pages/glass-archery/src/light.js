@@ -1,6 +1,6 @@
 // Sun, sky light and the live light uniforms (owner L). The only two lights of the scene.
 import * as THREE from 'three';
-import { SUN, YARD, WALL_H, BLOCK_H, FIELDS, mulberry32, clamp } from './layout.js';
+import { SUN, YARD, WALL_H, BLOCK_H, OUTDOOR, NEW_WORLD, WORLD, mulberry32, clamp } from './layout.js';
 
 export function createLight(ctx) {
   const { scene, U } = ctx;
@@ -33,6 +33,7 @@ export function createLight(ctx) {
 
   const rnd = mulberry32((ctx.seed ^ 0x51a7) >>> 0), ph = [rnd() * 6, rnd() * 6, rnd() * 6];
   const mipped = new WeakSet();
+  const thin = NEW_WORLD ? 0.01 + 0.07 * WORLD.gap : 0.06;   // no clouds, no flicker
   let mapSize = 0;
 
   // soft window edges and disc edges read lower mips of the two light pictures
@@ -47,9 +48,9 @@ export function createLight(ctx) {
   function update() {
     ensureMips(U.uWinTex.value); ensureMips(U.uGlassTex.value);
     const t = ctx.time;
-    // thin clouds drifting past the sun, +-6 %
+    // thin clouds drifting past the sun, +-6 % (new worlds: by gap)
     const s = clamp(Math.sin(t * 0.23 + ph[0]) * 0.5 + Math.sin(t * 0.41 + ph[1]) * 0.3 + Math.sin(t * 0.97 + ph[2]) * 0.2, -1, 1);
-    const k = 1 + 0.06 * s;
+    const k = 1 + thin * s;
     U.uSunCol.value.setRGB(base.sun.r * k, base.sun.g * (k + 0.012 * s), base.sun.b * (k + 0.03 * s));
     const h = 1 - 0.02 * s;
     U.uSkyCol.value.copy(base.sky).multiplyScalar(h);
@@ -61,7 +62,7 @@ export function createLight(ctx) {
 
   function setTier(tier) {
     // fields: grass and ground shade themselves in closed form (field-land.js), only stones and discs read the map
-    const size = (FIELDS ? [512, 1024, 1024, 1536] : [1024, 1024, 1536, 2048])[clamp(tier | 0, 0, 3)];
+    const size = (OUTDOOR ? [512, 1024, 1024, 1536] : [1024, 1024, 1536, 2048])[clamp(tier | 0, 0, 3)];
     if (size === mapSize) return;
     mapSize = size;
     sun.shadow.mapSize.set(size, size);

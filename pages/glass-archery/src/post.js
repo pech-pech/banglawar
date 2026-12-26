@@ -1,9 +1,16 @@
 // Post processing (owner O). Scene -> HalfFloat target (MSAA, resolved depth) -> light shafts (api.vol) -> bloom -> one film pass.
 // Every step is optional: no vol, no half-float, no MSAA, tier 0 all end in the same film pass.
 import * as THREE from 'three';
-import { FIELDS } from './layout.js';
+import { OUTDOOR, NEW_WORLD, WORLD } from './layout.js';
 
 const MIPS = 5;
+// Optional in WORLD.grade: bloom = share of the normal bloom (1), black = light taken off the darks, for skies that must stay black (0).
+// The grade of this level. New worlds: from the WORLD record. low = how much a low camera deepens the darks (night worlds have few to spare).
+const n4 = (v) => { const s = String(+v.toFixed(4)); return s.includes('.') ? s : s + '.'; }, v4 = (a) => a.map(n4).join(', ');
+const NIGHT = NEW_WORLD && WORLD.sky.mid[1] < 0.2, G = NEW_WORLD ? WORLD.grade : null;
+const GRADE = G ? { vig: `${n4(G.vig)} * smoothstep(.35`, low: NIGHT ? '.06' : '.16', sh: v4(G.sh), hl: v4(G.hl), sat: n4(G.sat), exp: ` * ${n4(G.exp)}` }
+  : OUTDOOR ? { vig: '.24 * smoothstep(.35', low: '.18', sh: '.88, .98, 1.04', hl: '1.03, 1.0, .95', sat: '1.14', exp: '' }
+    : { vig: '.34 * smoothstep(.25', low: '.32', sh: '.66, .72, .98', hl: '1.05, 1.0, .92', sat: '1.08', exp: '' };
 const VERT = `in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
 const HEAD = /* glsl */`precision highp float; precision highp int; precision highp sampler2D;
 in vec2 vUv; out vec4 o;
@@ -94,14 +101,15 @@ void main(){
     }
   }
   if (uBloomK > 0.) c += safe(textureLod(uBloom, vUv, 0.).rgb) * uBloomK * (1. - .5 * disc);
-  c *= uExp * (1. - ${FIELDS ? '.24 * smoothstep(.35' : '.34 * smoothstep(.25'}, 1.7, r2));
+  c *= uExp${GRADE.exp} * (1. - ${GRADE.vig}, 1.7, r2));
   // low and into the sun: deepen round a mid pivot, so dusk stone stays dark behind the glass
-  if (uLow > 0.) c *= pow(max(lum(c), 1e-4) / .5, uLow * ${FIELDS ? '.18' : '.32'}) * (1. - .08 * uLow);
+  if (uLow > 0.) c *= pow(max(lum(c), 1e-4) / .5, uLow * ${GRADE.low}) * (1. - .08 * uLow);
   // grade: teal-violet shade, amber light
   float l = lum(c), sh = 1. - smoothstep(0., .42, l), hl = smoothstep(.45, 1.8, l);
-  c *= mix(vec3(1.), vec3(${FIELDS ? '.88, .98, 1.04' : '.66, .72, .98'}), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(${FIELDS ? '1.03, 1.0, .95' : '1.05, 1.0, .92'}), hl);
-  c = max(mix(vec3(lum(c)), c, ${FIELDS ? '1.14' : '1.08'}), 0.);
-  c = film(c);
+  c *= mix(vec3(1.), vec3(${GRADE.sh}), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(${GRADE.hl}), hl);
+  c = max(mix(vec3(lum(c)), c, ${GRADE.sat}), 0.);
+${G?.black ? `  c *= smoothstep(0., ${n4(G.black * 4)}, lum(c) + ${n4(G.black)});                   // black point: only the deepest darks sink
+` : ''}  c = film(c);
   c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1. / 2.4)) - .055, step(.0031308, c));
   float n = hash(gl_FragCoord.xy + uSeed) + hash(gl_FragCoord.xy + uSeed + 71.3) - 1.;
   c += n * (1. / 255. + .014 * (1. - lum(c)) * smoothstep(0., .1, lum(c)));
@@ -235,7 +243,7 @@ export function createPost(ctx) {
         if (api.volReady && depth && ctx.api?.vol?.render) try { vol = ctx.api.vol.render(depth, W, H); } catch (e) { volBad = true; console.error('[glass] vol off', e); }
         uVol.value = vol?.texture || black; uVolOn.value = vol ? 1 : 0; if (vol) f.uVolRes.value.set(vol.w, vol.h);
 
-        const bk = tier > 0 ? tw('bloom', 1) : 0;
+        const bk = tier > 0 ? tw('bloom', 1) * (G?.bloom ?? 1) : 0;
         pre.uniforms.uThr.value = (caps.hdr ? 1.05 : 0.8) + tail * (caps.hdr ? 0.55 : 0.1);
         f.uBloom.value = bk > 0.001 ? bloom(main.texture) : black; f.uBloomK.value = bk * 0.2 * (1 - 0.5 * tail);
 

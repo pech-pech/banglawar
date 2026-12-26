@@ -701,12 +701,17 @@ const checks = {
     if (!ok(end && end.win && end.level === 'hall' && end.unlocked === true, 'unlock: a hall win opens the fields', JSON.stringify(end))) return;
     ok(((await stored()).unlocked || {}).fields === true, 'unlock: the opening is saved', JSON.stringify(await stored()));
     await step(90); await sleep(1300);
-    let offer = page.locator('#ui #s-end [data-level="fields"], #ui #s-end [data-v="fields"]').or(page.locator('#ui #s-end button, #ui #s-end a').filter({ hasText: /field/i })).filter({ visible: true }).first();
-    const offered = await offer.count();
-    ok(offered, 'unlock: the end card offers the fields');
+    const pick = page.locator('#ui #s-end [data-act="pick"]').filter({ visible: true }).first();
+    const offered = await pick.count();
+    ok(offered, 'unlock: the end card offers the new worlds');
     await page.evaluate(() => { window.__old = 1; });
-    if (offered) await offer.click({ timeout: 8000 });
-    else await page.evaluate(() => { setTimeout(() => window.__test.ctx.goLevel('fields'), 0); });
+    if (offered) {                                                   // Pick a world -> menu -> Green fields -> Play
+      await pick.click({ timeout: 8000 });
+      const fieldsCard = page.locator('#ui #s-menu [data-act="level"][data-v="fields"]').filter({ visible: true }).first();
+      ok(await fieldsCard.count() === 1 && !(await fieldsCard.evaluate((e) => e.classList.contains('locked'))), 'unlock: the fields card is open in the menu');
+      await fieldsCard.click({ timeout: 8000 });
+      await page.locator('#ui #s-menu [data-act="play"]').click({ timeout: 8000 });
+    } else await page.evaluate(() => { setTimeout(() => window.__test.ctx.goLevel('fields'), 0); });
     await page.waitForFunction(() => !window.__old && window.__test && window.__test.booted, null, { timeout: 120000, polling: 100 });
     await hook();
     await step(10);

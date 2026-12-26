@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { createHash } from 'node:crypto';
 import * as L from '../src/layout.js';
 import * as R from '../src/rules.js';
 import { createPlay } from '../src/play.js';
@@ -86,6 +87,22 @@ test('events come in path order, multipliers grow, bounce facts are right', () =
     }
     assert.equal(p.events.length, p.hits.length + p.path.bounces.length);
     assert.equal(new Set(p.hits.map((h) => h.disc)).size, p.hits.length);
+  }
+});
+
+test('hall and fields: 1500 stages and 18000 shots are bit-identical to slice 2', () => {
+  for (const twist of [undefined, L.WORLDS.fields.twist]) {
+    const h = createHash('sha256');
+    for (let s = 1; s <= 1500; s++) {
+      const st = R.makeStage(s, { ...(s % 5 ? {} : { discR: 0.5 + (s % 12) / 10, blockers: s % 4 }), twist });
+      h.update(JSON.stringify(st));
+      for (let i = 0; i < 12; i++) {
+        const p = R.planShot(st, -Math.PI * (i + 0.37) / 12, s % 3 ? undefined : { bounces: 5, flightLen: 4 });
+        h.update(JSON.stringify([p.angle, p.path, p.hits, p.events, p.pts, p.lastAt, p.left, p.mult]));
+      }
+    }
+    /* made with the slice 2 rules.js */
+    assert.equal(h.digest('hex'), '766620a36d6c9e9be6587adc23591d84761fcb6353978251657aa1c4a1040d01');
   }
 });
 

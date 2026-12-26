@@ -1,11 +1,15 @@
 // The rules, pure: no THREE, no DOM. Port of pages/bow-ricochet/js/game-b.js (trace, cast, passes, ring,
 // multipliers, layout) in metres on YARD. z is the old y. This is the only truth about a shot.
-import { YARD, ZONE_Z, BOW, DISC_COUNT, DISC_R, BLOCK_T, BLOCK_H, AH, RUNES_SIDE, RUNES_FAR, mulberry32, clamp } from './layout.js';
+import { YARD, ZONE_Z, BOW, DISC_COUNT, DISC_R, BLOCK_T, BLOCK_H, AH, RUNES_SIDE, RUNES_FAR, WORLD, mulberry32, clamp } from './layout.js';
 
-export const RULES = { bounces: 2, flightLen: 2.2, bounceMult: 1, hitMult: 1, discR: 1, blockers: 2, arrows: 4, spareBonus: 15 };
+export const RULES = { bounces: 2, flightLen: 2.2, bounceMult: 1, hitMult: 1, discR: 1, blockers: 2, arrows: 4, spareBonus: 15, speed: 12 };
+export const MAX_FLIGHT_S = 14;      // only a guard for very long tweaked flights
+export const ICE_CAP = 3;             // most speed a flight can gain from ice walls
 const EPS = 3e-8;          // 1e-6 px of the old game, in metres
 const FLAT = 1e-9;         // direction part that counts as zero
 const DISC_GAP = 0.43, BLOCK_GAP = 0.25, WALL_GAP = 0.19;   // old 14, 8 and 6 px
+const MIRROR_W = [1.5, 2.1], MIRROR_T = 0.3;      // a mirror is thinner than a wall, so it is nearly always a face that answers
+const FORGE_DISC = 1.1;                           // two layers to break with the same four arrows: a little more glass to hit
 // A blocker hides this much behind it in the aim view. Tilt 53 is the ray to mid-yard; on the 22 m yard the ray to the
 // far end is flatter (46 deg on every screen shape), so the gap is taken there.
 const HIDE_GAP = (BLOCK_H - AH) / Math.tan(46 * Math.PI / 180) + 0.05;
@@ -16,13 +20,77 @@ export function ringScore(d, r) {
   return Math.max(1, Math.min(10, 10 - Math.floor(d / r * 10)));
 }
 
-/** Nearest surface along a unit ray: yard walls from inside, blockers from outside. block = -1 for a wall. */
+/* ---- the clock of a stage (slice 3) ----
+   stage.t runs while no arrow flies (tick) and follows the arrow's path length in flight (flyTo), so slow motion, holding
+   and skipping slow the glass with the arrow. stage.still = clock time spent in flights: mirrors do not turn in it.
+   Hall and fields stages have no clock and none of these fields. */
+const sway = (d, t) => Math.sin(d.w * t + d.ph);
+function setClock(stage, t) {
+  stage.t = t;
+  for (const d of stage.discs) if (d.drift) { const k = sway(d.drift, t); d.x = d.x0 + d.drift.ax * k; d.z = d.z0 + d.drift.az * k; }
+}
+/** Time passes with no arrow in the air. */
+export function tick(stage, dt) {
+  if (stage.t === undefined) return;
+  setClock(stage, stage.t + dt);
+  for (const b of stage.blocks) if (b.kind === 'mirror') b.ang = b.ang0 + b.rate * (stage.t - stage.still);
+}
+/** The stage as it stands when the planned arrow has flown s metres. */
+export function flyTo(stage, plan, s) {
+  if (stage.t === undefined) return;
+  const ds = s / plan.speed;
+  stage.still = plan.still + ds;
+  setClock(stage, plan.t0 + ds);
+}
+/** One planned event becomes fact on the stage. play.js does it event by event, bots all at once with settle(). */
+export function applyEvent(stage, e) {
+  if (e.type === 'break') stage.discs[e.disc].up = false;
+  else if (e.type === 'lid') stage.discs[e.disc].lid = false;
+  else if (e.type === 'lantern') stage.lanterns[e.i].lit = true;
+}
+export function settle(stage, plan) { for (const e of plan.events) applyEvent(stage, e); flyTo(stage, plan, plan.path.len); }
+
+/* Ray against a round trunk: the true normal goes into h. */
+function castRound(b, x, z, dx, dz, h) {
+  const px = b.cx - x, pz = b.cz - z, along = px * dx + pz * dz;
+  if (along <= 0) return;
+  const side = px * dz - pz * dx, k = b.r * b.r - side * side;
+  if (k <= 0) return;
+  const half = Math.sqrt(k), t = Math.max(0, along - half);
+  if (along - half < -EPS || 2 * half <= EPS || t >= h.t) return;
+  const nx = (dx * t - px) / b.r, nz = (dz * t - pz) / b.r, l = Math.hypot(nx, nz);
+  h.t = t; h.nx = nx / l; h.nz = nz / l; h.block = b;
+}
+/* Ray against a box turned by ang about its middle: the slab test in the box's own axes. ang turns +x toward +z. */
+function castTurned(b, x, z, dx, dz, h) {
+  const c = Math.cos(b.ang), s = Math.sin(b.ang), rx = x - b.cx, rz = z - b.cz;
+  const px = rx * c + rz * s, pz = rz * c - rx * s, ux = dx * c + dz * s, uz = dz * c - dx * s;
+  let ax = -Infinity, bx = Infinity, az = -Infinity, bz = Infinity;
+  if (Math.abs(ux) < FLAT) { if (Math.abs(px) >= b.w / 2) return; }
+  else { const m = -px / ux, n = b.w / 2 / Math.abs(ux); ax = m - n; bx = m + n; }
+  if (Math.abs(uz) < FLAT) { if (Math.abs(pz) >= b.h / 2) return; }
+  else { const m = -pz / uz, n = b.h / 2 / Math.abs(uz); az = m - n; bz = m + n; }
+  const enter = Math.max(ax, az), exit = Math.min(bx, bz);
+  if (enter < -EPS || exit <= enter + EPS || enter >= h.t) return;
+  const nx = ax >= az - EPS ? -Math.sign(ux) : 0, nz = az >= ax - EPS ? -Math.sign(uz) : 0, l = Math.hypot(nx, nz) || 1;
+  h.t = Math.max(0, enter); h.nx = (nx * c - nz * s) / l; h.nz = (nx * s + nz * c) / l; h.block = b;
+}
+
+const odd = { t: 0, nx: 0, nz: 0, block: null };
+/** Nearest surface along a unit ray: yard walls from inside, blockers from outside. block = -1 for a wall.
+ *  A round trunk or a turned mirror gives its normal in nx, nz; straight surfaces give fx, fz as before. */
 export function cast(x, z, dx, dz, blocks) {
   const tx = dx > FLAT ? (YARD.x1 - x) / dx : dx < -FLAT ? (YARD.x0 - x) / dx : Infinity;
   const tz = dz > FLAT ? (YARD.z1 - z) / dz : dz < -FLAT ? (YARD.z0 - z) / dz : Infinity;
-  let t = Math.max(0, Math.min(tx, tz)), fx = tx <= tz + EPS, fz = tz <= tx + EPS, block = -1;
+  let t = Math.max(0, Math.min(tx, tz)), fx = tx <= tz + EPS, fz = tz <= tx + EPS, block = -1, curved = false, nx = 0, nz = 0;
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
+    if (b.kind === 'round' || b.kind === 'mirror') {
+      odd.t = t; odd.block = null;
+      (b.kind === 'round' ? castRound : castTurned)(b, x, z, dx, dz, odd);
+      if (odd.block) { t = odd.t; nx = odd.nx; nz = odd.nz; curved = true; fx = fz = false; block = i; }
+      continue;
+    }
     let ax, bx, az, bz, s;
     if (Math.abs(dx) < FLAT) { if (x <= b.x || x >= b.x + b.w) continue; ax = -Infinity; bx = Infinity; }
     else { ax = (b.x - x) / dx; bx = (b.x + b.w - x) / dx; if (ax > bx) { s = ax; ax = bx; bx = s; } }
@@ -33,12 +101,13 @@ export function cast(x, z, dx, dz, blocks) {
     t = Math.max(0, enter);
     fx = ax >= az - EPS;
     fz = az >= ax - EPS;
-    block = i;
+    block = i; curved = false;
   }
-  return { t, fx, fz, block };
+  return curved ? { t, fx, fz, block, nx, nz } : { t, fx, fz, block };
 }
 
 function bounceInfo(x, z, dx, dz, hit, s, seg) {
+  if (hit.nx !== undefined) return { s, seg, x, z, nx: hit.nx, nz: hit.nz, kind: 'block', block: hit.block, wall: '', idx: -1 };
   let nx = hit.fx ? -Math.sign(dx) : 0, nz = hit.fz ? -Math.sign(dz) : 0;
   const l = Math.hypot(nx, nz) || 1;
   nx /= l; nz /= l;
@@ -61,6 +130,13 @@ export function trace(x, z, angle, maxBounce, maxLen, blocks) {
     x += dx * len; z += dz * len;
     if (len < hit.t || bounces.length >= maxBounce || total >= maxLen) break;
     bounces.push(bounceInfo(x, z, dx, dz, hit, total, bounces.length + 1));
+    if (hit.nx !== undefined) {
+      const k = 2 * (dx * hit.nx + dz * hit.nz);
+      dx -= k * hit.nx; dz -= k * hit.nz;
+      const l = Math.hypot(dx, dz);
+      dx /= l; dz /= l;
+      continue;
+    }
     if (hit.fx) dx = -dx;
     if (hit.fz) dz = -dz;
   }
@@ -95,18 +171,92 @@ export function passesFor(path, discs, R) {
   return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
 }
 
+/* Drifting discs: the same passes with the disc where it is when the arrow gets there, time = t0 + s / speed.
+   The distance along a segment is walked in small steps and the lowest dip is refined, so no fast or slow frame,
+   and no step size a player could notice, takes part in it. */
+const STEP = 0.12;
+function movingPasses(path, stage, t0, speed) {
+  const out = [], R = stage.R;
+  path.segs.forEach((g, seg) => stage.discs.forEach((c, disc) => {
+    const m = c.drift || { ax: 0, az: 0, w: 0, ph: 0 };
+    const away = (k) => {
+      const q = Math.sin(m.w * (t0 + (g.s0 + k) / speed) + m.ph);
+      return Math.hypot(g.x + g.dx * k - c.x0 - m.ax * q, g.z + g.dz * k - c.z0 - m.az * q);
+    };
+    /* only the part of the segment that can touch the whole range of the disc */
+    const mid = (c.x0 - g.x) * g.dx + (c.z0 - g.z) * g.dz, far = R + Math.hypot(m.ax, m.az);
+    const side = Math.abs((c.x0 - g.x) * g.dz - (c.z0 - g.z) * g.dx);
+    if (side > far) return;
+    const half = Math.sqrt(far * far - side * side), lo = Math.max(0, mid - half), hi = Math.min(g.len, mid + half);
+    if (hi < lo) return;
+    const n = Math.max(2, Math.ceil((hi - lo) / STEP)), h = (hi - lo) / n;
+    let d0 = Infinity, d1 = away(lo), best = d1, k = lo;
+    for (let i = 0; i <= n; i++) {
+      const d2 = i < n ? away(lo + h * (i + 1)) : Infinity;
+      if (d1 <= d0 && d1 <= d2) {
+        let a = Math.max(lo, lo + h * (i - 1)), b = Math.min(hi, lo + h * (i + 1));
+        for (let j = 0; j < 42; j++) { const p = a + (b - a) / 3, q = b - (b - a) / 3; if (away(p) <= away(q)) b = q; else a = p; }
+        const e = (a + b) / 2, de = away(e);
+        if (de < best) { best = de; k = e; }
+        if (d1 < best) { best = d1; k = lo + h * i; }
+      }
+      d0 = d1; d1 = d2;
+    }
+    const ring = ringScore(best, R);
+    if (ring <= 0) return;
+    let a = k, b = k;
+    while (b < g.len && away(b) <= R) { a = b; b = Math.min(g.len, b + STEP); }
+    if (away(b) <= R) a = b;
+    else for (let j = 0; j < 40; j++) { const p = (a + b) / 2; if (away(p) <= R) a = p; else b = p; }
+    out.push({ disc, seg, ring, at: g.s0 + k, exit: g.s0 + a });
+  }));
+  return out.sort((a, b) => a.exit - b.exit || a.seg - b.seg || a.disc - b.disc);
+}
+
+/** First touch of a still circle on the path: enter = path length where the arrow comes within r, at = the closest point
+ *  of that segment. null when it never does. */
+export function touch(path, c, r = c.r) {
+  for (let seg = 0; seg < path.segs.length; seg++) {
+    const g = path.segs[seg], along = (c.x - g.x) * g.dx + (c.z - g.z) * g.dz, k = clamp(along, 0, g.len);
+    if (Math.hypot(g.x + g.dx * k - c.x, g.z + g.dz * k - c.z) > r) continue;
+    const side = (c.x - g.x) * g.dz - (c.z - g.z) * g.dx;
+    return { seg, at: g.s0 + k, enter: g.s0 + clamp(along - Math.sqrt(Math.max(0, r * r - side * side)), 0, g.len) };
+  }
+  return null;
+}
+
 export function multAt(bounces, knocks, o = RULES) { return 1 + o.bounceMult * bounces + o.hitMult * knocks; }
 
-/** Everything one arrow will do, without changing the stage.
- *  hits = only passes that break a standing disc; events = bounces and breaks in path order. */
+const RANK = { bounce: 0, fire: 1, lantern: 2, lid: 3, break: 4 };   // same place: this order
+/** Everything one arrow will do, without changing the stage. The stage's own clock is the time of release.
+ *  hits = only passes that break a standing disc; events = bounces, breaks, lids, fire and lanterns in path order.
+ *  speed = release speed (no ice): it carries the clock. A bounce event has boost = ice speed after it. */
 export function planShot(stage, angle, opts) {
-  const o = opts ? { ...RULES, ...opts } : RULES;
-  const path = trace(BOW.x, BOW.z, angle, o.bounces, o.flightLen * YARD.h, stage.blocks);
-  const up = stage.discs.map((d) => d.up);
+  const o = opts ? { ...RULES, ...opts } : RULES, tw = stage.twist || {};
+  const path = trace(BOW.x, BOW.z, angle, o.bounces + (tw.bounces || 0), o.flightLen * (tw.flightLen || 1) * YARD.h, stage.blocks);
+  const speed = Math.max(o.speed, path.len / MAX_FLIGHT_S), t0 = stage.t || 0;
+  const up = stage.discs.map((d) => d.up), lid = stage.discs.map((d) => !!d.lid);
   let left = up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1;
-  const hits = [];
-  for (const h of passesFor(path, stage.discs, stage.R)) {
+  const hits = [], extra = [];
+  let fire = null;
+  (stage.fires || []).forEach((f, i) => {
+    const h = touch(path, f);
+    if (h && (!fire || h.enter < fire.at)) fire = { type: 'fire', i, at: h.enter, seg: h.seg };
+  });
+  if (fire) extra.push(fire);
+  (stage.lanterns || []).forEach((l, i) => {
+    const h = l.lit ? null : touch(path, l);
+    if (h) { extra.push({ type: 'lantern', i, at: h.at, seg: h.seg, pts: tw.lanterns.pts }); pts += tw.lanterns.pts; }
+  });
+  const passes = stage.discs.some((d) => d.drift) ? movingPasses(path, stage, t0, speed) : passesFor(path, stage.discs, stage.R);
+  for (const h of passes) {
     if (!up[h.disc]) continue;
+    if (lid[h.disc]) {
+      lid[h.disc] = false;
+      pts += h.ring;                                   // a lid pays its ring once, no multiplier  // admin default
+      extra.push({ type: 'lid', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, pts: h.ring });
+      if (!fire || fire.at > h.at) continue;           // a cold arrow leaves the glass standing
+    }
     up[h.disc] = false;
     left--;
     const mult = multAt(h.seg, knocks, o), p = h.ring * mult;
@@ -115,14 +265,17 @@ export function planShot(stage, angle, opts) {
     if (left === 0) lastAt = h.at;
     hits.push({ type: 'break', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, mult, pts: p, knocks, last: left === 0 });
   }
-  const events = hits.slice();
+  const events = hits.concat(extra);
+  let ice = 1;
   for (const b of path.bounces) {
     const k = hits.filter((h) => h.seg < b.seg).length;
-    events.push({ type: 'bounce', at: b.s, seg: b.seg, mult: multAt(b.seg, k, o), bounce: b });
+    const e = { type: 'bounce', at: b.s, seg: b.seg, mult: multAt(b.seg, k, o), bounce: b };
+    if (tw.iceSpeed) { if (b.kind === 'wall') ice = Math.min(ICE_CAP, ice * tw.iceSpeed); e.boost = ice; }
+    events.push(e);
   }
   /* a break belongs to its segment, so a break right at a wall still comes before (or after) that bounce */
-  events.sort((a, b) => a.at - b.at || a.seg - b.seg || (a.type === 'bounce' ? -1 : 1));
-  return { angle, path, hits, events, pts, lastAt, left, mult: multAt(path.bounces.length, knocks, o) };
+  events.sort((a, b) => a.at - b.at || a.seg - b.seg || RANK[a.type] - RANK[b.type]);
+  return { angle, path, hits, events, pts, lastAt, left, mult: multAt(path.bounces.length, knocks, o), speed, t0, still: stage.still || 0 };
 }
 
 export const standing = (stage) => stage.discs.reduce((n, d) => n + (d.up ? 1 : 0), 0);
@@ -144,16 +297,51 @@ export function rectDist(x, z, b) {
   return Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.z - z, 0, z - b.z - b.h));
 }
 
+/* Bounds a blocker can ever fill: a turning mirror fills its whole circle. */
+const reachOf = (b) => Math.hypot(b.w, b.h) / 2;
+/** Gap between a disc centre with its whole drift range (+-ax, +-az) and a blocker in any turn. */
+export function clearOf(x, z, b, ax = 0, az = 0) {
+  if (b.kind === 'round' || b.kind === 'mirror') {
+    return Math.hypot(Math.max(0, Math.abs(b.cx - x) - ax), Math.max(0, Math.abs(b.cz - z) - az)) - (b.kind === 'round' ? b.r : reachOf(b));
+  }
+  return Math.hypot(Math.max(b.x - (x + ax), 0, x - ax - b.x - b.w), Math.max(b.z - (z + az), 0, z - az - b.z - b.h));
+}
+/** Smallest distance two drifting centres could ever have (ranges as boxes, whatever the phase). */
+export function rangeGap(x, z, ax, az, d) {
+  const m = d.drift;
+  if (!m && !ax && !az) return Math.hypot(d.x - x, d.z - z);
+  return Math.hypot(Math.max(0, Math.abs(d.x0 - x) - ax - (m ? m.ax : 0)), Math.max(0, Math.abs(d.z0 - z) - az - (m ? m.az : 0)));
+}
 /* Free room round a disc centre: < 0 means too close to a disc or blocker, or hidden behind a blocker. */
-function roomAt(x, z, R, discs, blocks) {
+function roomAt(x, z, R, discs, blocks, ax = 0, az = 0) {
   let gap = Infinity;
-  for (const d of discs) gap = Math.min(gap, Math.hypot(d.x - x, d.z - z) - 2 * R - DISC_GAP);
+  for (const d of discs) gap = Math.min(gap, rangeGap(x, z, ax, az, d) - 2 * R - DISC_GAP);
   for (const b of blocks) {
-    gap = Math.min(gap, rectDist(x, z, b) - R - BLOCK_GAP);
-    if (z < b.z && x + R > b.x && x - R < b.x + b.w) gap = Math.min(gap, b.z - z - R - HIDE_GAP);
+    gap = Math.min(gap, clearOf(x, z, b, ax, az) - R - BLOCK_GAP);
+    const m = b.kind === 'mirror' ? reachOf(b) : 0;
+    const bx0 = m ? b.cx - m : b.x, bx1 = m ? b.cx + m : b.x + b.w, bz = m ? b.cz - m : b.z;
+    if (z - az < bz && x + ax + R > bx0 && x - ax - R < bx1) gap = Math.min(gap, bz - (z + az) - R - HIDE_GAP);
   }
   return gap;
 }
+
+/* Trunks and mirrors: circles that keep clear of the walls, the shooting zone and one another. */
+function placeRounds(rng, n, make, wall) {
+  const blocks = [];
+  for (let i = 0; i < n; i++) for (let t = 0; t < 200; t++) {
+    const b = make(rng), m = b.kind === 'mirror' ? reachOf(b) : b.r, k = m + wall;
+    b.cx = YARD.x0 + k + rng() * (YARD.w - 2 * k);
+    b.cz = YARD.z0 + k + rng() * (ZONE_Z - 1.5 - YARD.z0 - 2 * k);
+    b.x = b.cx - b.w / 2; b.z = b.cz - b.h / 2;
+    if (blocks.every((o) => Math.hypot(o.cx - b.cx, o.cz - b.cz) >= m + (o.kind === 'mirror' ? reachOf(o) : o.r) + BLOCK_GAP * 2)) { blocks.push(b); break; }
+  }
+  return blocks;
+}
+const trunk = (r0) => (rng) => { const r = r0 * (0.75 + rng() * 0.3); return { x: 0, z: 0, w: 2 * r, h: 2 * r, kind: 'round', cx: 0, cz: 0, r }; };
+const mirror = (rate) => (rng) => {
+  const ang0 = rng() * Math.PI * 2, way = rng() < 0.5 ? -1 : 1;
+  return { x: 0, z: 0, w: MIRROR_W[0] + rng() * (MIRROR_W[1] - MIRROR_W[0]), h: MIRROR_T, kind: 'mirror', cx: 0, cz: 0, ang: ang0, ang0, rate: rate * way };
+};
 
 function placeBlocks(rng, max) {
   const blocks = [], field = ZONE_Z - YARD.z0;
@@ -175,9 +363,12 @@ function placeBlocks(rng, max) {
 }
 
 /* Disc 1 stands in plain sight of the bow, disc 2 on the bounced line behind it, the rest anywhere clear. */
-function tryLayout(rng, R, maxBlocks) {
-  const blocks = placeBlocks(rng, maxBlocks), discs = [];
-  const m = R + WALL_GAP, x0 = YARD.x0 + m, x1 = YARD.x1 - m, z0 = YARD.z0 + m, z1 = ZONE_Z - m;
+function tryLayout(rng, R, maxBlocks, tw = {}, ex = null, amp = 1) {
+  const many = (n) => Math.round(n * maxBlocks / RULES.blockers);     // the blockers tweak scales trunks and mirrors too
+  const blocks = tw.trunks ? placeRounds(rng, many(tw.trunks.n), trunk(tw.trunks.r), 0.6)
+    : tw.mirrors ? placeRounds(rng, many(tw.mirrors.n), mirror(tw.mirrors.rate), 0.25) : placeBlocks(rng, maxBlocks), discs = [];
+  const ax = tw.drift && tw.drift.axis === 'x' ? tw.drift.amp * amp : 0, az = tw.drift && tw.drift.axis === 'z' ? tw.drift.amp * amp : 0;
+  const m = R + WALL_GAP, x0 = YARD.x0 + m + ax, x1 = YARD.x1 - m - ax, z0 = YARD.z0 + m + az, z1 = ZONE_Z - m - az;
   let worst = Infinity, line = null, from = 0;
   for (let i = 0; i < DISC_COUNT; i++) {
     let best = null, bestGap = -Infinity;
@@ -194,11 +385,15 @@ function tryLayout(rng, R, maxBlocks) {
         x = x0 + rng() * (x1 - x0);
         z = z0 + rng() * (z1 - z0);
       }
-      const gap = roomAt(x, z, R, discs, blocks);
+      const gap = roomAt(x, z, R, discs, blocks, ax, az);
       if (gap > bestGap) { bestGap = gap; best = { x, z, up: true }; }
       if (gap >= 0) break;
     }
     if (!best) return null;
+    if (tw.drift) {
+      best.x0 = best.x; best.z0 = best.z;
+      best.drift = { ax, az, w: 2 * Math.PI / (tw.drift.period * (0.88 + ex() * 0.24)), ph: ex() * 2 * Math.PI };
+    }
     discs.push(best);
     worst = Math.min(worst, bestGap);
     line = null;
@@ -213,16 +408,74 @@ function tryLayout(rng, R, maxBlocks) {
   return { discs, blocks, worst };
 }
 
-/** Same seed and options, same yard. opts: discR (scale), blockers (most). */
+/* Fires and lanterns: circles clear of every disc range and blocker. on = lines {x,z,dx,dz,a,b} to stand on, spot by spot. */
+function placeSpots(rng, n, r, R, st, on = []) {
+  const spots = [];
+  for (let i = 0; i < n; i++) for (let t = 0; t < 400; t++) {
+    const line = t < 200 ? on[i] : null, k = line ? line.a + rng() * (line.b - line.a) : 0;
+    const x = line ? line.x + line.dx * k : YARD.x0 + r + 0.3 + rng() * (YARD.w - 2 * r - 0.6);
+    const z = line ? line.z + line.dz * k : YARD.z0 + r + 0.3 + rng() * (ZONE_Z - YARD.z0 - 2 * r - 0.6);
+    if (Math.abs(x) > -YARD.x0 - r || z > ZONE_Z - r || z < YARD.z0 + r) continue;
+    if (st.discs.some((d) => rangeGap(x, z, 0, 0, { x0: d.x, z0: d.z, ...d }) < R + r + 0.2)) continue;
+    if (st.blocks.some((b) => clearOf(x, z, b) < r + 0.15) || spots.some((q) => Math.hypot(q.x - x, q.z - z) < 2 * r + 0.8)) continue;
+    spots.push({ x, z, r });
+    break;
+  }
+  return spots;
+}
+/* Forge: which discs wear a lid, and a fire on the straight way to each of them that the bow can see. */
+function dressForge(rng, st, R, tw) {
+  const order = [0, 1, 2, 3].map((i) => [rng(), i]).sort((a, b) => a[0] - b[0]).map((q) => q[1]).slice(0, tw.lids);
+  st.discs.forEach((d, i) => { d.lid = order.includes(i); });
+  const on = [];
+  for (const i of order) {
+    const d = st.discs[i], l = Math.hypot(d.x - BOW.x, d.z - BOW.z), dx = (d.x - BOW.x) / l, dz = (d.z - BOW.z) / l;
+    if (cast(BOW.x, BOW.z, dx, dz, st.blocks).t > l) on.push({ x: BOW.x, z: BOW.z, dx, dz, a: 2.5, b: l - R - tw.fires.r - 0.25 });
+  }
+  st.fires = placeSpots(rng, tw.fires.n, tw.fires.r, R, st, on);
+}
+/** Can a plain greedy player clear it with n arrows? Works on a copy. wait = clock between arrows. */
+export function solvable(stage, n = RULES.arrows, rays = 240, wait = 1, opts) {
+  const st = { ...stage, discs: stage.discs.map((d) => ({ ...d })), blocks: stage.blocks.map((b) => ({ ...b })) };
+  if (stage.lanterns) st.lanterns = stage.lanterns.map((l) => ({ ...l }));
+  for (let k = 0; k < n; k++) {
+    let best = null, top = -1;
+    for (let i = 0; i < rays; i++) {
+      const p = planShot(st, -Math.PI * (i + 0.5) / rays, opts), v = p.hits.length * 2 + p.events.filter((e) => e.type === 'lid').length;
+      if (v > top) { top = v; best = p; }
+    }
+    settle(st, best);
+    if (best.left === 0) return true;
+    tick(st, wait);
+  }
+  return false;
+}
+
+/** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level). */
 export function makeStage(seed, opts) {
-  const o = opts ? { ...RULES, ...opts } : RULES;
-  const R = DISC_R * o.discR;
+  const o = opts ? { ...RULES, ...opts } : RULES, tw = o.twist || WORLD.twist || {}, plain = !Object.keys(tw).length;
+  const R = DISC_R * o.discR * (tw.lids ? FORGE_DISC : 1);
   let best = null;
   for (let k = 0; k < 160; k++) {
-    /* very large discs may not fit beside many blockers: later tries use fewer */
-    const got = tryLayout(mulberry32((seed + k * 104729) >>> 0), R, Math.max(0, o.blockers - Math.floor(k / 50)));
+    /* very large discs may not fit beside many blockers: later tries use fewer, and drift less */
+    const s = (seed + k * 104729) >>> 0, ex = plain ? null : mulberry32((s ^ 0x5eedf00d) >>> 0);
+    const got = tryLayout(mulberry32(s), R, Math.max(0, o.blockers - Math.floor(k / 50)), tw, ex, k < 60 ? 1 : 1 - Math.floor((k - 40) / 20) * 0.16);
+    if (got && got.worst >= 0 && !plain) {
+      if (tw.lids) dressForge(ex, got, R, tw);
+      if (tw.lanterns) got.lanterns = placeSpots(ex, tw.lanterns.n, tw.lanterns.r, R, got).map((l) => ({ ...l, lit: false }));
+      const short = (tw.fires && got.fires.length < tw.fires.n) || (tw.lanterns && got.lanterns.length < tw.lanterns.n);
+      if (short || (tw.lids && !solvable({ ...got, R, twist: tw }))) got.worst = -1e-6 * (short ? 2 : 1);   // good glass, poor dressing: only if nothing better comes
+    }
     if (got && (!best || got.worst > best.worst)) best = got;
     if (best && best.worst >= 0) break;
   }
-  return { seed: seed >>> 0, R, discs: best.discs, blocks: best.blocks };
+  const st = { seed: seed >>> 0, R, discs: best.discs, blocks: best.blocks };
+  if (plain) return st;
+  for (const d of st.discs) { d.x0 ??= d.x; d.z0 ??= d.z; }
+  for (const b of st.blocks) if (!b.kind) { b.kind = 'box'; b.cx = b.x + b.w / 2; b.cz = b.z + b.h / 2; }
+  if (tw.lanterns) st.lanterns = best.lanterns || [];
+  if (tw.fires) { st.fires = best.fires || []; for (const d of st.discs) d.lid ??= false; }
+  Object.assign(st, { twist: tw, t: 0, still: 0 });
+  setClock(st, 0);
+  return st;
 }

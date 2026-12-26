@@ -31,14 +31,21 @@ export function parseCode(text) {
     return Object.values(o).every((v) => typeof v === 'number' && Number.isFinite(v)) ? o : null;
   } catch (_) { return null; }
 }
-// ---- levels ----  best22 {hall, fields} is the 22 m yard's best; the old `best` stays in the save, unread
+// ---- levels ----  best22 {hall, fields, lake...} is the 22 m yard's best and stars {id: 1..3} its best win; every key of
+// WORLDS is a level id, so a save from the two-level game reads as it is. The old `best` stays in the save, unread.
+// unlocked.fields is the one key for all outdoor levels (admin default).
 const obj = (k) => { const v = get(k); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; };
 export const best = (level) => Math.max(0, Number(obj('best22')[level]) || 0);
 export function setBest(level, n) {
   if (Number(n) > best(level)) set('best22', { ...obj('best22'), [level]: Number(n) });
   return best(level);
 }
-export const isOpen = (level) => level === 'hall' || !!obj('unlocked')[level];
-export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), [level]: true }); }
-export const save = { get, set, parseCode, best, setBest, isOpen, unlock };
+export const stars = (level) => Math.max(0, Math.min(3, Math.floor(Number(obj('stars')[level]) || 0)));
+export function setStars(level, n) {
+  if (Number(n) > stars(level)) set('stars', { ...obj('stars'), [level]: Math.min(3, Number(n)) });
+  return stars(level);
+}
+export const isOpen = (level) => level === 'hall' || !!obj('unlocked').fields;
+export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), fields: true }); }
+export const save = { get, set, parseCode, best, setBest, stars, setStars, isOpen, unlock };
 export default save;

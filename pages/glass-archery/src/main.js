@@ -1,9 +1,15 @@
 // Boot (owner E): renderer, then every module on its own. A broken module is logged and skipped, the rest runs.
 import * as THREE from 'three';
 import { createEngine, showError } from './engine.js';
-import { FIELDS } from './layout.js';
+import { FIELDS, NEW_WORLD, LEVEL, WORLD } from './layout.js';
+import { twistOf } from './config.js';
 
-const MODULES = FIELDS ? [   // name, load bar label, share of the bar
+const MODULES = NEW_WORLD ? [
+  ['light', 'Lighting the sky', 1], ['world', 'Building the world', 11],
+  ['glass', 'Cutting the glass', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['fx', 'Lighting the runes', 2], ['vol', 'Opening the sky', 1], ['post', 'Opening the sky', 2],
+  ['audio', 'Tuning the wind', 1], ['play', 'Setting the class', 1],
+] : FIELDS ? [   // name, load bar label, share of the bar
   ['light', 'Lowering the sun', 1], ['field', 'Growing the grass', 6], ['fieldset', 'Stacking the stones', 5],
   ['glass', 'Cutting the glass', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
   ['fx', 'Lighting the runes', 2], ['vol', 'Opening the sky', 1], ['post', 'Opening the sky', 2],
@@ -24,7 +30,7 @@ let eng = null;
 async function load(name) {
   const t0 = performance.now(); let t1 = t0;
   try {
-    const m = await import(`./${name}.js`), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
+    const m = await import(name === 'world' ? `./world/${LEVEL}.js` : `./${name}.js`), fn = m[name === 'ui' ? 'createUI' : 'create' + name[0].toUpperCase() + name.slice(1)];
     t1 = performance.now();                                       // fetch and parse apart from the module's own work
     eng.addModule(name, await inTime(Promise.resolve(fn(eng.ctx)), 90000));
   } catch (e) { console.error(`[glass] ${name} failed`, e); }
@@ -53,6 +59,7 @@ async function boot() {
   try {   // the real first yard, so modules built before play.js start from the right places
     const r = api.rules = await import('./rules.js'), st = r.makeStage(ctx.seed, { discR: ctx.tw('discR'), blockers: ctx.tw('blockers') });
     if (st?.discs?.length) ctx.stage = st;
+    ctx.cfg = { get twist() { return twistOf(WORLD.twist); } };      // the twist numbers in use (settings list, world files)
   } catch (e) { console.error('[glass] rules failed', e); }
 
   let staged = false; ctx.bus.on('stage', () => { staged = true; });

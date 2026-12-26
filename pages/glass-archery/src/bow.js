@@ -3,7 +3,7 @@
 // API: setAim(aim|null) (optional, ctx.aim is read anyway), setSpare(n) (n = arrows left, the nocked one included),
 //      arrow {pos (tip), dir, visible}, grip (Vector3), stats.
 import * as THREE from 'three';
-import { BOW, AH, YARD, ARCANE, EMBER, MARKS, mulberry32, clamp, smooth } from './layout.js';
+import { WORLD, NEW_WORLD, LEVEL, BOW, AH, YARD, ARCANE, EMBER, MARKS, mulberry32, clamp, smooth } from './layout.js';
 
 const L = 1.06, PTS = 24, BRACE_Y = -0.055, DRAW = 0.36, SIZE = 1.2, ARROW = 1.04;   // limb length, centre line samples, bow drop, draw length, bow scale, arrow length
 const MAX_ARROWS = 10, MAX_DOTS = 96, GLYPHS = 8;
@@ -130,15 +130,19 @@ void bend(inout vec3 p, inout vec3 n) {
   vec3 q = vec3(c.x, p.y, -c.y) + Nn * p.z + Tn * over, m = Tn * (n.x * sd) + Nn * n.z; m.y = n.y;
   q.x *= sd; m.x *= sd; p = q; n = m;
 }`;
+const g3 = (a, k = 1) => `vec3(${a.map((v) => (v * k).toFixed(4)).join(', ')})`, WET = LEVEL === 'storm', FIRES = !!WORLD.twist?.fires;   // storm: rain runs over bow and arrow. forge: the arrow can burn
+// what the brass mirrors: hall dusk, or the sky of the new world
+const ENV = NEW_WORLD ? `vec3 c = mix(${g3(WORLD.sky.hor)} + .05, ${g3(WORLD.sky.mid)} + .05, smoothstep(-.05, .65, d.y));
+  c = mix(${g3(WORLD.refl)}, c, smoothstep(-.35, .05, d.y));` : `vec3 c = mix(vec3(.95, .42, .20), vec3(.20, .19, .50), smoothstep(-.05, .65, d.y));
+  c = mix(vec3(.10, .07, .10), c, smoothstep(-.35, .05, d.y));`;
 const FRAG_HEAD = /* glsl */`
 varying vec4 vM; varying vec3 vL; varying vec3 vNl; varying vec4 vFx;
-uniform sampler2D uRunes; uniform float uPull, uDim, uT, uWake; uniform vec3 uSunDirB;
+uniform sampler2D uRunes; uniform float uPull, uDim, uT, uWake; uniform vec3 uSunDirB;${FIRES ? ' uniform float uBurn;' : ''}
 float bGlow; vec3 bEm;
 vec3 bEnv(vec3 d) {
-  vec3 c = mix(vec3(.95, .42, .20), vec3(.20, .19, .50), smoothstep(-.05, .65, d.y));
-  c = mix(vec3(.10, .07, .10), c, smoothstep(-.35, .05, d.y));
+  ${ENV}
   float s = max(dot(d, uSunDirB), 0.);
-  return c + vec3(6., 3.3, 1.6) * (pow(s, 48.) * 1.6 + pow(s, 7.) * .28);
+  return c + ${NEW_WORLD ? g3(WORLD.sunCol) : 'vec3(6., 3.3, 1.6)'} * (pow(s, 48.) * 1.6 + pow(s, 7.) * .28);
 }
 float bHash(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }`;
 const FRAG_COLOR = /* glsl */`
@@ -179,7 +183,11 @@ const FRAG_EM = /* glsl */`
     float c = clamp(dot(normal, Vw), 0., 1.), run = .7 + .3 * sin(vL.z * 26. + uT * 9.);
     diffuseColor.rgb *= .25; totalEmissiveRadiance += arc * (pow(c, 3.) * 3. * run * vFx.x + .18) + vec3(.8, 1., .95) * pow(c, 14.) * 1.6 * vFx.x + env * (.12 + .8 * fr);
   }
-  totalEmissiveRadiance += bEm;
+${WET ? /* glsl */`  { vec3 b = vL * vec3(70., 70., 46.); b.z -= uT * 1.6; vec3 bi = floor(b), bf = fract(b) - .5; float h = bHash(bi + 3.), bead = step(.72, h) * smoothstep(.42, .1, length(bf));   // beads of rain, and a cold glint that runs along
+    totalEmissiveRadiance += env * bead * .9 + vec3(.75, .95, 1.1) * (bead * .35 * pow(abs(sin(uT * 2. + h * 40.)), 6.) + .5 * fr * smoothstep(.93, 1., sin(vL.z * 7. + vL.x * 5. - uT * 3.))); }
+` : ''}${FIRES ? /* glsl */`  if (vFx.x > 1. && uBurn > 0.) { float h = bHash(floor(vL * 60. + vec3(0., 0., uT * 14.))), c = clamp(dot(normal, Vw), 0., 1.);     // red hot under the flames
+    totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(2.6, .55, .07) * (.35 + .5 * h) + vec3(3., 1.7, .5) * pow(c, 4.) * .5, uBurn * .85); }
+` : ''}  totalEmissiveRadiance += bEm;
 }`;
 function dress(ctx, mat, uni, bent) {
   mat.onBeforeCompile = (sh) => {
@@ -193,7 +201,7 @@ function dress(ctx, mat, uni, bent) {
       .replace('#include <begin_vertex>', 'vec3 transformed = bP;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + FRAG_HEAD)
       .replace('#include <color_fragment>', FRAG_COLOR)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vM.y;')
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = vM.y${WET ? ' * .4' : ''};`)
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = metal;')
       .replace('#include <emissivemap_fragment>', FRAG_EM);
   };
@@ -207,9 +215,9 @@ const ADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlendi
 /* ---------- module ---------- */
 export function createBow(ctx) {
   const root = new THREE.Group(); root.name = 'bow'; ctx.scene.add(root);
-  const runes = runeAtlas(), uT = { value: 0 }, uPull = { value: 0 }, uDim = { value: 1 }, uWake = { value: 0 }, uThird = { value: 0 }, uRunes = { value: runes };
+  const runes = runeAtlas(), uT = { value: 0 }, uPull = { value: 0 }, uDim = { value: 1 }, uWake = { value: 0 }, uBurn = { value: 0 }, uThird = { value: 0 }, uRunes = { value: runes };
   const uBend = { value: Array.from({ length: PTS + 1 }, () => new THREE.Vector4()) };
-  const uni = { uT, uPull, uDim, uWake, uRunes, uBend, uSunDirB: ctx.U.uSunDir };
+  const uni = { ...(FIRES ? { uBurn } : {}), uT, uPull, uDim, uWake, uRunes, uBend, uSunDirB: ctx.U.uSunDir };
   const noCull = (m, layer = true) => { m.frustumCulled = false; if (layer) m.layers.enable(1); return m; };
 
   // bow
@@ -250,18 +258,39 @@ export function createBow(ctx) {
   const hg = new THREE.BufferGeometry();
   hg.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 0, 1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 1, -1, 1, 1, 1, -1, 1, 1, 1, 1], 3));
   hg.setIndex([0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]); hg.setAttribute('iFx', fx);
-  const halo = noCull(new THREE.InstancedMesh(hg, new THREE.ShaderMaterial({ ...ADD, uniforms: { uT },
+  const halo = noCull(new THREE.InstancedMesh(hg, new THREE.ShaderMaterial({ ...ADD, uniforms: { uT, uBurn },
     vertexShader: `attribute vec4 iFx; varying vec3 vU; varying float vG;
       void main() { mat4 M = modelMatrix * instanceMatrix; vec3 A = (M * vec4(0., 0., .16, 1.)).xyz, B = (M * vec4(0., 0., 1.02, 1.)).xyz, p; vU = position;
         float sc = length(M[2].xyz); vG = iFx.x * (1. - iFx.y);
         if (position.z < .5) { p = mix(A, B, position.x); p += normalize(cross(B - A, cameraPosition - p) + 1e-5) * position.y * max(.075, length(cameraPosition - p) * .0042) * sc; }
         else { p = (M * vec4(0., 0., .1, 1.)).xyz; vec3 f = normalize(cameraPosition - p), r = normalize(cross(vec3(0., 1., 0.), f) + 1e-5); p += (r * position.x + cross(f, r) * position.y) * .24 * sc * min(1., iFx.x); }
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); }`,
-    fragmentShader: `varying vec3 vU; varying float vG; uniform float uT;
+    fragmentShader: `varying vec3 vU; varying float vG; uniform float uT${FIRES ? ', uBurn' : ''};
       void main() { float a; if (vU.z < .5) { a = (exp(-vU.y * vU.y * 5.) - .0067) * smoothstep(0., .12, vU.x) * smoothstep(1., .85, vU.x) * (.55 + .2 * sin(vU.x * 20. + uT * 9.)); }
         else a = pow(max(0., 1. - length(vU.xy)), 2.5) * .5 * max(0., vG - .6);
-        gl_FragColor = vec4(vec3(.12, .85, .68) * a * vG * 1.5, a * .18 * min(1., vG)); }` }), MAX_ARROWS));
+        gl_FragColor = vec4(${FIRES ? 'mix(vec3(.12, .85, .68), vec3(1., .34, .06), uBurn * step(1., vG))' : 'vec3(.12, .85, .68)'} * a * vG * 1.5, a * .18 * min(1., vG)); }` }), MAX_ARROWS));
   halo.instanceMatrix = arrows.instanceMatrix; halo.renderOrder = 10; ctx.scene.add(halo);
+
+  // fire round the arrow: tongues that are born on head and shaft, lick back and up, and die. One draw, all in the shader
+  const FL = 34, uTipF = { value: new THREE.Vector3() }, uTailF = { value: new THREE.Vector3() }, uCalm = { value: 1 }; let flames = null;
+  if (FIRES) {
+    const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]);
+    g.setAttribute('iR', new THREE.InstancedBufferAttribute(Float32Array.from({ length: FL * 4 }, ((r) => () => r())(mulberry32(90210))), 4)); g.instanceCount = FL;
+    flames = noCull(new THREE.Mesh(g, new THREE.ShaderMaterial({ ...ADD, uniforms: { uT, uBurn, uTipF, uTailF, uCalm },
+      vertexShader: `attribute vec4 iR; uniform vec3 uTipF, uTailF; uniform float uT, uBurn, uCalm; varying vec2 vP; varying vec3 vK;
+        void main() { float n = uT * (2.1 + 1.3 * iR.x) + iR.y, k = fract(n), id = fract(iR.z + floor(n) * .618); vec3 ax = uTailF - uTipF;
+          vec3 vel = ax * .5 + vec3(0., .26 * uCalm, 0.), sd = normalize(cross(ax, vec3(0., 1., 0.)) + 1e-5), p = uTipF + ax * (pow(id, 1.35) * .95 - .02) + vel * k * (.45 + .8 * iR.w); float an = iR.w * 6.283 + floor(n) * 2.4;
+          p += (sd * cos(an) + vec3(0., sin(an), 0.)) * (.035 + .05 * k);
+          vec4 mv = viewMatrix * vec4(p, 1.); float z = -mv.z; vec2 d = (viewMatrix * vec4(vel, 0.)).xy; vec2 a = normalize(d + vec2(0., .001)); float s = mix(.17, .10, id) * (.55 + .8 * k) * mix(.6, 1., uBurn) * mix(.6, 1., uCalm), l = 1. + 1.5 * length(d);
+          s = max(s, z * .0045); mv.xy += (a.yx * vec2(1., -1.) * position.x + a * (position.y * l + .3)) * s;
+          vP = position.xy; vK = vec3(k, iR.w * 7. + floor(n), smoothstep(0., .1, k) * (1. - k) * uBurn * smoothstep(.45, 1.3, z) * uCalm); gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `varying vec2 vP; varying vec3 vK; float h(vec2 p) { p = fract(p * vec2(.1031, .1130)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x * 7.3); }
+        float ns(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1., 0.)), f.x), mix(h(i + vec2(0., 1.)), h(i + 1.), f.x), f.y); }
+        void main() { float r = dot(vP, vP); if (r > 1.) discard; vec2 q = vec2(vP.x * 2. + vK.y * 3.7, vP.y * 1.6 - vK.x * 3. + vK.y); float n = ns(q) * .65 + ns(q * 2.3) * .35, w = .74 - .44 * smoothstep(-.6, 1., vP.y);
+          float e = 1. - length(vec2(vP.x / w, vP.y + .12)) + (n - .5) * 1.2 - vK.x * .4, m = smoothstep(0., .4, e) * (1. - smoothstep(.7, 1., r)) * vK.z; if (m < .003) discard;
+          vec3 c = mix(vec3(.9, .1, .015), vec3(1., .42, .07), smoothstep(.05, .5, e)); c = mix(c, vec3(1., .86, .45), smoothstep(.45, 1., e)); gl_FragColor = vec4(c * 2.7, .35) * m; }` })));
+    flames.renderOrder = 12; flames.visible = false; ctx.scene.add(flames);
+  }
 
   // aim line
   const dg = new THREE.InstancedBufferGeometry();
@@ -304,6 +333,13 @@ export function createBow(ctx) {
   ctx.bus.on('arrowend', () => { if (S.mode === 'fly') { S.mode = 'end'; S.end = 0; } });
   ctx.bus.on('stage', () => { S.manual = null; S.mode = 'nock'; S.nock = 0; if (S.auto) S.spare = null; });
   ctx.bus.on('end', (e) => { if (e?.win) S.wake = 1.2; });
+
+  let burning = false; if (FIRES) ctx.bus.on('fire', () => { burning = true; });
+  const HOTLIGHT = 0xff7a24;
+  function fire(dt, on) {                                             // p, q = tip and turn of the live arrow right now
+    uBurn.value = on ? Math.min(1, uBurn.value + dt * 7) : Math.max(0, uBurn.value - dt * 4.5); flames.visible = uBurn.value > 0.01; if (!flames.visible) return;
+    uCalm.value = damp(uCalm.value, ctx.hold ? 0.3 : 1, 8, dt); if (on) { uTipF.value.copy(p); uTailF.value.set(0, 0, 1.0).applyQuaternion(q).add(p); }
+  }
 
   // centre line: x across, y forward, z heading; pull rolls the limbs back
   function solve(pull) {
@@ -386,7 +422,7 @@ export function createBow(ctx) {
     const vib = S.vel ? clamp(S.vel * 0.0016, -0.05, 0.05) * calm : 0; uNock.value.set(0, 0, nockZ(Math.max(S.pull, -0.12)), vib);
 
     // the live arrow
-    const f = ctx.flight, n = clamp(left(), 0, MAX_ARROWS); let live = false;
+    const f = ctx.flight, n = clamp(left(), 0, MAX_ARROWS); let live = false, lit = false;
     if (f && f.path) {
       if (S.mode === 'nock') { S.mode = 'fly'; S.tip0 = 0.25; }
       if (S.mode === 'fly') {
@@ -395,14 +431,16 @@ export function createBow(ctx) {
         let yaw = yawOf(tp.dx, tp.dz); const g = f.path.segs[tp.seg];
         if (tp.seg > 0) { const o = f.path.segs[tp.seg - 1], k = smooth(0, 1.05, s - g.s0), y0 = yawOf(o.dx, o.dz); yaw = y0 + wrap(yaw - y0) * k; }   // tail swings round, stays out of the wall
         q.setFromEuler(eu.set(0, yaw, S.spin)); put(0, p, q, 1, 1.7, 0, S.flex, f.s * 3.2);
-        out.pos.copy(p); out.dir.set(tp.dx, 0, tp.dz); ctx.glowHold?.(0, p, ARCANE, 3.2, 3.2);
+        out.pos.copy(p); out.dir.set(tp.dx, 0, tp.dz);
+        const hot = FIRES && (f.burn || burning); if (FIRES) fire(dt, hot); lit = true; ctx.glowHold?.(0, p, hot ? HOTLIGHT : ARCANE, hot ? 4.2 + 0.6 * Math.sin(t * 31) * calm : 3.2, hot ? 3.8 : 3.2);
       }
     } else if (S.mode === 'fly' && S.evAge > 9.1) { S.mode = 'end'; S.end = 0; }
     if (S.mode === 'end') {
       S.end += dt; const k = S.end / 0.4;
-      if (k < 1) { live = true; p.copy(out.pos); q.setFromEuler(eu.set(0, yawOf(out.dir.x, out.dir.z), S.spin)); put(0, p, q, 1, 1.7 + k, k, S.flex, S.end * 40); ctx.glowHold?.(0, p, ARCANE, 3.2 * (1 - k), 3.2); }
+      if (k < 1) { live = true; p.copy(out.pos); q.setFromEuler(eu.set(0, yawOf(out.dir.x, out.dir.z), S.spin)); put(0, p, q, 1, 1.7 + k, k, S.flex, S.end * 40); ctx.glowHold?.(0, p, FIRES && uBurn.value > 0.3 ? HOTLIGHT : ARCANE, 3.2 * (1 - k), 3.2); }
       else if (!f) { S.mode = 'nock'; S.nock = 0; }
     }
+    if (FIRES && !lit) { burning = false; if (S.mode === 'nock') uBurn.value = 0; fire(dt, false); }
     const canNock = S.mode === 'nock' && n > 0 && ctx.state !== 'end';
     const inFan = clamp(canNock ? n - 1 : n, 0, MAX_ARROWS - 1);
     if (canNock) {

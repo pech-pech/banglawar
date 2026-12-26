@@ -1,7 +1,7 @@
 // Shared light model (owner L): sunlight that is coloured by the far-wall windows and by the discs, magic glows, fog, dusk sky.
 // Everything is linear HDR. Albedo x light convention: lit = albedo * (uSunCol * NdotL * sunAt + ambient + glowAt).
 import * as THREE from 'three';
-import { SUN, WIN, ROOM, FRAMES, FIELDS } from './layout.js';
+import { SUN, WIN, ROOM, FRAMES, OUTDOOR, NEW_WORLD, WORLD } from './layout.js';
 
 let U = null;
 const UNIFORMS = {   // name: GLSL declaration
@@ -10,17 +10,21 @@ const UNIFORMS = {   // name: GLSL declaration
   uDisc: 'vec4 uDisc[4]', uDiscX: 'vec4 uDiscX[4]', uDiscY: 'vec4 uDiscY[4]', uGlow: 'vec4 uGlow[8]', uGlowCol: 'vec3 uGlowCol[8]',
 };
 const v4s = (n) => Array.from({ length: n }, () => new THREE.Vector4());
-const rgb = (hall, fields) => new THREE.Color().setRGB(...(FIELDS ? fields : hall));
+// New worlds: every number comes from the WORLD record (worlds.js). The hall and the green fields keep their own tuned numbers.
+const rgb = (hall, fields, key) => new THREE.Color().setRGB(...(NEW_WORLD ? WORLD[key] : OUTDOOR ? fields : hall));
+const num = (v) => { const s = String(+v.toFixed(5)); return /[.e]/.test(s) ? s : s + '.0'; };
+const vec = (a) => `vec3(${a.map(num).join(', ')})`;
+const lumOf = (a) => a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
 const DEFAULTS = {
-  uTime: () => 0, uSunDir: () => new THREE.Vector3(...SUN), uSunCol: () => rgb([6, 3.4, 1.7], [5.6, 4.25, 2.45]),
-  uSkyCol: () => rgb([0.26, 0.27, 0.52], [0.40, 0.58, 0.84]), uGndCol: () => rgb([0.20, 0.13, 0.13], [0.17, 0.22, 0.08]),
-  uFogCol: () => rgb([0.20, 0.14, 0.26], [0.36, 0.52, 0.60]), uFogDen: () => (FIELDS ? 0.0016 : 0.0045),
+  uTime: () => 0, uSunDir: () => new THREE.Vector3(...SUN), uSunCol: () => rgb([6, 3.4, 1.7], [5.6, 4.25, 2.45], 'sunCol'),
+  uSkyCol: () => rgb([0.26, 0.27, 0.52], [0.40, 0.58, 0.84], 'skyCol'), uGndCol: () => rgb([0.20, 0.13, 0.13], [0.17, 0.22, 0.08], 'gndCol'),
+  uFogCol: () => rgb([0.20, 0.14, 0.26], [0.36, 0.52, 0.60], 'fogCol'), uFogDen: () => (NEW_WORLD ? WORLD.fogDen : OUTDOOR ? 0.0016 : 0.0045),
   uWinTex: () => null, uGlassTex: () => null, uDisc: () => v4s(4), uDiscX: () => v4s(4), uDiscY: () => v4s(4),
   uGlow: () => v4s(8), uGlowCol: () => Array.from({ length: 8 }, () => new THREE.Vector3()),
 };
 
 // Only the level's own half is baked in: the hall shaders carry no field code and the other way round.
-const WINDOW = FIELDS ? /* glsl */`// FIELD: gaps in the clouds. q = where the ray meets the ground, so a gap is a straight shaft along the sun.
+const GAP = /* glsl */`// FIELD: gaps in the clouds. q = where the ray meets the ground, so a gap is a straight shaft along the sun.
 float fieldGap(vec3 p) {
   vec2 q = p.xz - uSunDir.xz * (p.y / uSunDir.y), a = normalize(uSunDir.xz);
   float u = q.x * a.y - q.y * a.x + uTime * .10, v = dot(q, a);         // u across the beams, v along them
@@ -29,7 +33,11 @@ float fieldGap(vec3 p) {
   g += .20 * sin(v * .16 + u * .22 + 2.6);
   return smoothstep(.34, .86, g);
 }
-// Free-standing window frames on the plane z = ATM_WZ: stone stops the light, stained glass colours it. a = 1 where there is no frame.
+`;
+const WINDOW = NEW_WORLD ? /* glsl */`${GAP.replace('float fieldGap(', 'float gapRaw(')}// The same gaps at this world's strength: 1 = free light, WORLD.gap = how deep the shade goes. Evened out far away (it would flicker there).
+float fieldGap(vec3 p) { return ${WORLD.gap > 0.01 ? `mix(${num(1 - WORLD.gap)}, 1.0, mix(gapRaw(p), 0.55, smoothstep(45.0, 120.0, length(p.xz))))` : '1.0'}; }
+vec3 atmWindow(vec3 p) { return vec3(0.185 + 0.85 * fieldGap(p)); }   // no window frames here: only clouds, leaves or smoke break the light
+` : OUTDOOR ? /* glsl */`${GAP}// Free-standing window frames on the plane z = ATM_WZ: stone stops the light, stained glass colours it. a = 1 where there is no frame.
 vec4 fieldFrame(vec3 p) {
   float t = (ATM_WZ - p.z) / min(uSunDir.z, -0.05);
   if (t <= 0.0) return vec4(1.0);
@@ -66,7 +74,36 @@ vec3 atmWindow(vec3 p) {
   return c + vec3(0.050, 0.042, 0.040);                  // stray light, so no black holes
 }
 `;
-const SKY = FIELDS ? /* glsl */`// Morning sky without clouds.
+// New worlds. skyGrad = air only (soft reflections), skyCol = the same with the sun or moon disc: what a dome, ice or water shows.
+function worldSky() {
+  // dark sky = moon disc, bright sky = sun disc; no air at all (gap 0) = a naked sun. sky.disc 'sun' | 'moon' in the record overrules.
+  const { sky: S, sunCol, refl, gap, fogDen } = WORLD, top = Math.max(...sunCol);
+  const moon = S.disc ? S.disc === 'moon' : lumOf(S.mid) < 0.2 && gap > 0, air = Math.min(1, Math.max(0.25, fogDen / 0.003));      // thin air: hardly a halo
+  const face = sunCol.map((c) => (c / top) * (moon ? 2.4 * (1 - 0.6 * gap) : 11));
+  return /* glsl */`vec3 skyGrad(vec3 d) {
+  float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+  vec3 c = mix(${vec(S.hor)}, ${vec(S.mid)}, smoothstep(0.0, 0.32, h));
+  c = mix(c, ${vec(S.zen)}, smoothstep(0.20, 0.90, h));
+  c += ${vec(S.glow)} * (${num(0.22 * air)} * pow(s, 7.0) * smoothstep(0.75, 0.0, h) + ${num((moon ? 0.14 : 0.10) * air)} * pow(s, 24.0) + ${num((moon ? 0.35 : 0.5) * air)} * pow(s, ${moon ? '220.0' : '420.0'}));
+  return c;
+}
+vec3 skyDisc(vec3 d) {
+  vec3 q = d - uSunDir; float r = length(q) / ${moon ? '0.052' : '0.034'};       // disc radius in radians
+  if (r > 1.1 || dot(d, uSunDir) < 0.0) return vec3(0.0);
+  float k = 1.0 - smoothstep(0.94, 1.03, r);
+${moon ? `  vec2 m = vec2(dot(q, normalize(vec3(uSunDir.z, 0.0, -uSunDir.x))), q.y) / 0.052;   // dark seas of the moon
+  k *= 0.80 + 0.13 * sin(m.x * 3.1 + 1.7 * sin(m.y * 2.6 + 0.8)) + 0.07 * sin(m.y * 6.3 + m.x * 4.1 + 2.0);
+` : ''}  return ${vec(face)} * k;
+}
+vec3 skyCol(vec3 d) {
+  vec3 u = vec3(d.x, abs(d.y), d.z);
+  return mix(skyGrad(u) + skyDisc(d), ${vec(refl)}, smoothstep(0.02, -0.12, d.y));
+}
+vec3 skySoft(vec3 d) { return mix(skyGrad(vec3(d.x, abs(d.y), d.z)), ${vec(refl)}, smoothstep(0.02, -0.12, d.y)); }   // no disc: the sun light has its own highlight
+`;
+}
+const SOFT = NEW_WORLD ? 'skySoft' : 'skyCol';
+const SKY = NEW_WORLD ? worldSky() : OUTDOOR ? /* glsl */`// Morning sky without clouds.
 vec3 skyGrad(vec3 d) {
   float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
   vec3 c = mix(vec3(.42, .58, .68), vec3(.12, .31, .64), smoothstep(0., .34, h));
@@ -102,6 +139,10 @@ vec3 skyCol(vec3 d) {
 }
 `;
 
+// Disc pictures on the ground: the push undoes the tint of the light. For the fields' sun the rule gives the hand-tuned numbers.
+const PUSH = NEW_WORLD ? vec(WORLD.sunCol.map((c) => Math.min(2.6, Math.max(0.5, 1.17 * lumOf(WORLD.sunCol) / c)))) : 'vec3(0.92, 1.25, 2.1)';
+const FOG_SUN = NEW_WORLD ? `${vec(WORLD.sky.hor.map((c, i) => c * 0.9 + WORLD.sky.glow[i] * 0.2))}, 0.65` : OUTDOOR ? 'vec3(0.85, 0.70, 0.44), 0.7' : 'vec3(1.15, 0.52, 0.24), 0.75';
+
 const FUNCS = /* glsl */`
 #ifndef ATMOS_FUNCS
 #define ATMOS_FUNCS
@@ -133,9 +174,9 @@ vec3 sunAt(vec3 p) {
     // the glass gathers light: a disc in the shade of the wall still throws its picture
     // deep colours are lifted, pale ones kept, so every design paints a clear picture
     // (blue and green get a push: the low sun is so amber that they would die on the stone)
-    vec3 tint = g.rgb * vec3(0.92, 1.25, 2.1) * (2.2 / (0.36 + max(g.r, max(g.g, g.b))));
-    vec3 through = max(c, ${FIELDS ? 'vec3(0.62)' : 'vec3(0.80, 0.76, 0.74)'}) * tint * smoothstep(0.0, 0.9, g.a) * rip;
-    c = mix(c, through, cov * atmSat(lit));
+    vec3 tint = g.rgb * ${PUSH} * (2.2 / (0.36 + max(g.r, max(g.g, g.b))));
+    vec3 through = max(c, ${OUTDOOR ? 'vec3(0.62)' : 'vec3(0.80, 0.76, 0.74)'}) * tint * smoothstep(0.0, 0.9, g.a) * rip;
+    c = mix(c, through, cov * atmSat(lit)${WORLD.pic ? ' * ' + WORLD.pic.toFixed(2) : ''});
   }
   return c;
 }
@@ -176,7 +217,7 @@ float atmFogAmt(vec3 p, vec3 camPos) {
 }
 vec3 atmFogTint(vec3 p, vec3 camPos) {
   float s = max(dot(normalize(p - camPos), uSunDir), 0.0);
-  return mix(uFogCol, ${FIELDS ? 'vec3(0.85, 0.70, 0.44), 0.7' : 'vec3(1.15, 0.52, 0.24), 0.75'} * s * s * s);
+  return mix(uFogCol, ${FOG_SUN} * s * s * s);
 }
 vec3 applyFog(vec3 col, vec3 p, vec3 camPos) { return mix(col, atmFogTint(p, camPos), atmFogAmt(p, camPos)); }
 #endif
@@ -195,7 +236,7 @@ function standInWindow() {
   if (typeof document === 'undefined') return pixelTex(255, 230, 200, 255);
   const c = document.createElement('canvas'); c.width = 1024; c.height = 634;
   const g = c.getContext('2d'); g.scale(1024 / 21, -634 / 13); g.translate(10.5, -13);
-  if (FIELDS) {                                           // white = open air, a frame = stone round tinted glass
+  if (OUTDOOR) {                                           // white = open air, a frame = stone round tinted glass
     g.fillStyle = '#fff'; g.fillRect(-10.5, 0, 21, 13);
     for (const [col, o] of [['#000', 0.35], ['#e8c070', 0]]) for (const w of FRAMES) {
       const r = w.w / 2 + o; g.fillStyle = col; g.beginPath(); g.moveTo(w.x - r, o ? 0 : w.y0); g.lineTo(w.x - r, w.ys);
@@ -222,6 +263,7 @@ export function initAtmos(ctx) {
   }
   for (const k of ['uSunCol', 'uSkyCol', 'uGndCol', 'uFogCol']) U[k].value.copy(DEFAULTS[k]());
   U.uSunDir.value.set(...SUN); U.uFogDen.value = DEFAULTS.uFogDen();
+  if (NEW_WORLD) U.uWinTex.value = pixelTex(255, 255, 255, 255);   // open air: glass.js looks for window frames in it
   if (!U.uWinTex.value) U.uWinTex.value = standInWindow();
   if (!U.uGlassTex.value) U.uGlassTex.value = pixelTex(255, 200, 150, 255);
   return U;
@@ -248,7 +290,7 @@ function inject(shader, o) {
     f = 'varying vec3 vViewPosition;\n' + f;
   }
   // World position from the view position: right for instancing, skinning, batching and displaced vertices alike.
-  const head = `#define ATMOS_PATCH\n${decls(f)}\n${FUNCS}\n`;
+  const head = `${NEW_WORLD ? '\n' : ''}#define ATMOS_PATCH\n${decls(f)}\n${FUNCS}\n`;
   const pos = 'vec3 atmP = cameraPosition - vViewPosition * mat3(viewMatrix);\n';
   f = f.replace(/void\s+main\s*\(\s*(?:void)?\s*\)\s*\{/, (m) => `${head}${m}\n${pos}`);
   if (lit) {
@@ -267,10 +309,10 @@ function inject(shader, o) {
     #ifndef USE_ENVMAP
       vec3 atmAvg = mix(uGndCol, uSkyCol, atmN.y * 0.5 + 0.5) * 0.75;
       vec3 atmR = reflect(-atmV, atmN);
-      reflectedLight.indirectSpecular += atmF * mix(skyCol(atmR), atmAvg, atmRo * atmRo);
+      reflectedLight.indirectSpecular += atmF * mix(${SOFT}(atmR), atmAvg, atmRo * atmRo);
       #ifdef USE_CLEARCOAT
         vec3 atmCN = normalize(clearcoatNormal * mat3(viewMatrix));
-        clearcoatSpecularIndirect += skyCol(reflect(-atmV, atmCN)) * (0.04 + 0.96 * pow(1.0 - atmSat(dot(atmCN, atmV)), 5.0));
+        clearcoatSpecularIndirect += ${SOFT}(reflect(-atmV, atmCN)) * (0.04 + 0.96 * pow(1.0 - atmSat(dot(atmCN, atmV)), 5.0));
       #endif
     #endif
   #else
