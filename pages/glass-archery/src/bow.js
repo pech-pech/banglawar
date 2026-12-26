@@ -207,7 +207,7 @@ const ADD = { transparent: true, depthWrite: false, blending: THREE.CustomBlendi
 /* ---------- module ---------- */
 export function createBow(ctx) {
   const root = new THREE.Group(); root.name = 'bow'; ctx.scene.add(root);
-  const runes = runeAtlas(), uT = { value: 0 }, uPull = { value: 0 }, uDim = { value: 1 }, uWake = { value: 0 }, uRunes = { value: runes };
+  const runes = runeAtlas(), uT = { value: 0 }, uPull = { value: 0 }, uDim = { value: 1 }, uWake = { value: 0 }, uThird = { value: 0 }, uRunes = { value: runes };
   const uBend = { value: Array.from({ length: PTS + 1 }, () => new THREE.Vector4()) };
   const uni = { uT, uPull, uDim, uWake, uRunes, uBend, uSunDirB: ctx.U.uSunDir };
   const noCull = (m, layer = true) => { m.frustumCulled = false; if (layer) m.layers.enable(1); return m; };
@@ -268,9 +268,9 @@ export function createBow(ctx) {
   dg.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3)); dg.setIndex([0, 1, 2, 2, 1, 3]);
   const iA = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DOTS * 4), 4).setUsage(THREE.DynamicDrawUsage), iB = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DOTS * 2), 2).setUsage(THREE.DynamicDrawUsage);
   dg.setAttribute('iA', iA); dg.setAttribute('iB', iB); dg.instanceCount = 0;
-  const line = noCull(new THREE.Mesh(dg, new THREE.ShaderMaterial({ ...ADD, depthTest: false, uniforms: { uT, uRunes },
-    vertexShader: `attribute vec4 iA; attribute vec2 iB; varying vec2 vP; varying vec3 vI;
-      void main() { vP = position.xy; vI = vec3(iA.w, iB); vec4 v = viewMatrix * vec4(iA.x, ${AH.toFixed(3)}, iA.y, 1.); v.xy += position.xy * iA.z; gl_Position = projectionMatrix * v; }`,
+  const line = noCull(new THREE.Mesh(dg, new THREE.ShaderMaterial({ ...ADD, depthTest: false, uniforms: { uT, uRunes, uThird },
+    vertexShader: `uniform float uThird; attribute vec4 iA; attribute vec2 iB; varying vec2 vP; varying vec3 vI;
+      void main() { vP = position.xy; vI = vec3(iA.w, iB); vec4 v = viewMatrix * vec4(iA.x, ${AH.toFixed(3)}, iA.y, 1.); v.xy += position.xy * iA.z * mix(1., .8 * clamp(-v.z / 5.5, 1., 1.9), uThird); gl_Position = projectionMatrix * v; }`,
     fragmentShader: `uniform float uT; uniform sampler2D uRunes; varying vec2 vP; varying vec3 vI;
       void main() { float r = length(vP), c = 0., d = 0.;                 // c = light, d = dark backing so it reads on a bright floor
         if (vI.x < .5) { c = smoothstep(.52, .30, r) * 1.7 + .5 * exp(-r * r * 5.); d = smoothstep(1., .35, r) * .55; }
@@ -282,11 +282,12 @@ export function createBow(ctx) {
 
   /* state */
   const S = { spare: null, auto: true, manual: null, pull: 0, vel: 0, evPull: 0, evAge: 9, aimK: 0, yaw: 0, dim: 1, shake: 9, wake: 0, kick: 0, kickV: 0,
-    nock: 0, mode: 'nock', end: 0, flex: 0, tip0: 0.3, lineK: 0, spin: 0, born: 0, lastS: 0, tier: 2 };
+    third: ctx.view === 'third' ? 1 : 0, nock: 0, mode: 'nock', end: 0, flex: 0, tip0: 0.3, lineK: 0, spin: 0, born: 0, lastS: 0, tier: 2 };
   const left = () => S.spare ?? ctx.tw('arrows') ?? 4;
   const out = { pos: new THREE.Vector3(BOW.x, AH, BOW.z), dir: new THREE.Vector3(0, 0, -1), visible: true }, grip = new THREE.Vector3(BOW.x, AH, BOW.z);
   const fan = Array.from({ length: MAX_ARROWS }, () => ({ k: 0, a: 0 }));
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), eu = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), p2 = new THREE.Vector3(), sc = new THREE.Vector3();
+  const p3 = new THREE.Vector3(), q3 = new THREE.Quaternion(), qUp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2), axZ = new THREE.Vector3(0, 0, 1);
   const last = { path: null, n: 0, x: new Float32Array(MAX_DOTS), z: new Float32Array(MAX_DOTS) }, tp = { x: 0, z: 0, dx: 0, dz: -1, seg: 0 };
   const yawOf = (dx, dz) => Math.atan2(-dx, -dz);
   const wrap = (a) => { a = (a + Math.PI) % (Math.PI * 2); return (a < 0 ? a + Math.PI * 2 : a) - Math.PI; };
@@ -320,10 +321,16 @@ export function createBow(ctx) {
     const g = path.segs; let i = 0; while (i < g.length - 1 && g[i + 1].s0 <= s) i++;
     const k = clamp(s - g[i].s0, 0, g[i].len); o.x = g[i].x + g[i].dx * k; o.z = g[i].z + g[i].dz * k; o.dx = g[i].dx; o.dz = g[i].dz; o.seg = i; return o;
   }
-  function fanPose(i, n, t, o, oq) {                                 // hand of arrows beside the bow, right side
+  function fanPose(i, n, t, o, oq) {                                 // hand of arrows beside the bow, right side; in 3rd person they stand ahead, clear of the lens
     const step = Math.min(0.24, 1.15 / Math.max(1, n)), a = (i - (n - 1) / 2) * step + 0.10, bob = Math.sin(t * 1.3 + i * 1.1) * 0.03 * (ctx.reduced ? 0.3 : 1);
-    o.set(BOW.x + 1.95 + Math.sin(a) * 1.15, AH - 0.05 + i * 0.035 + bob, 6.28 - Math.cos(a) * 1.15);
-    oq.setFromEuler(eu.set(0.10 + bob * 0.6, -a, Math.sin(t * 0.8 + i) * 0.3)); return a;
+    o.set(BOW.x + 1.95 + Math.sin(a) * 1.15, AH - 0.05 + i * 0.035 + bob, BOW.z + 0.95 - Math.cos(a) * 1.15);
+    oq.setFromEuler(eu.set(0.10 + bob * 0.6, -a, Math.sin(t * 0.8 + i) * 0.3));
+    if (S.third > 0.001) {                                            // tips up, vanes by the floor, splayed so each one counts
+      const j = i - (n - 1) / 2, lean = j * Math.min(0.17, 0.9 / Math.max(1, n)) + 0.06, len = 0.93;
+      p3.set(BOW.x + 1.75 + j * Math.min(0.08, 0.4 / Math.max(1, n)) + Math.sin(lean) * len, 0.07 + Math.cos(lean) * len + bob * 0.5, BOW.z - 2.05 - j * 0.02);
+      q3.setFromAxisAngle(axZ, -lean).multiply(qUp);
+      const k = smooth(0, 1, S.third); o.lerp(p3, k); o.y += Math.sin(k * Math.PI) * 0.25; oq.slerp(q3, k);
+    }
   }
   function put(i, pos, quat, s, glow, dis, flex, ph) {
     m4.compose(pos, quat, sc.setScalar(Math.max(s, 1e-4))); arrows.setMatrixAt(i, m4); fx.setXYZW(i, glow, dis, flex, ph);
@@ -336,7 +343,7 @@ export function createBow(ctx) {
     const dot = (x, z, size, type, al, gl) => { if (n >= MAX_DOTS) return; A[n * 4] = x; A[n * 4 + 1] = z; A[n * 4 + 2] = size; A[n * 4 + 3] = type; B[n * 2] = al; B[n * 2 + 1] = gl; n++; };
     if (aim) {
       const pa = aim.path?.segs?.length ? aim.path : straight(aim.angle), segs = pa.segs, start = 0.95 - 0.35 * aim.pull;
-      const end = Math.min(ctx.tw('aimLen') || 8, segs.length > 1 ? segs[1].s0 + segs[1].len : segs[0].len), gap = Math.max(0.30, (end - start) / (MAX_DOTS - 6));
+      const end = Math.min(ctx.tw('aimLen') || 8, segs.length > 1 ? segs[1].s0 + segs[1].len : segs[0].len), gap = Math.max(0.30 * (1 + 0.5 * S.third), (end - start) / (MAX_DOTS - 6));   // spread out for the low eye
       const flow = ctx.reduced ? 0 : (t * 0.55) % (gap * 4);
       for (let k = 0, s = start + flow - gap * 4; s < end; s += gap, k++) {
         if (s < start) continue; at(pa, s, tp);
@@ -359,6 +366,7 @@ export function createBow(ctx) {
 
   function update(dt) {
     const t = ctx.time, aim = ctx.flight ? null : (ctx.aim || S.manual), calm = ctx.reduced ? 0.25 : 1;
+    S.third = damp(S.third, ctx.view === 'third' ? 1 : 0, 6, dt); uThird.value = S.third;
     uT.value = t; S.evAge += dt; S.shake += dt;
     // pull: follows the finger closely, snaps back like a spring
     const want = aim ? clamp(aim.pull, 0, 1) : S.evAge < 0.12 ? S.evPull * 0.6 : 0;
@@ -382,7 +390,7 @@ export function createBow(ctx) {
     if (f && f.path) {
       if (S.mode === 'nock') { S.mode = 'fly'; S.tip0 = 0.25; }
       if (S.mode === 'fly') {
-        live = true; S.spin += dt * 16;
+        live = true; S.spin += dt * (ctx.hold ? 4.5 : 16);   // slow enough to watch the vanes turn from the tail
         const s = Math.min(f.path.len, f.s + S.tip0 * Math.exp(-f.s / 0.9)); at(f.path, s, tp); p.set(tp.x, AH, tp.z);
         let yaw = yawOf(tp.dx, tp.dz); const g = f.path.segs[tp.seg];
         if (tp.seg > 0) { const o = f.path.segs[tp.seg - 1], k = smooth(0, 1.05, s - g.s0), y0 = yawOf(o.dx, o.dz); yaw = y0 + wrap(yaw - y0) * k; }   // tail swings round, stays out of the wall

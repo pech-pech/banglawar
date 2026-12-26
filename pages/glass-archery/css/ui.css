@@ -82,6 +82,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 /* hud */
 #s-hud.on{pointer-events:none;display:block}
 .hudbar{position:absolute;top:var(--st);left:var(--sl);right:var(--sr);height:64px;padding:4px 8px;display:grid;grid-template-columns:1fr auto 1fr auto;align-items:center;gap:8px;
+  column-gap:4px;
   background:linear-gradient(180deg,rgba(14,8,34,.8),rgba(14,8,34,.34) 70%,transparent);transition:opacity .35s}
 .flying .hudbar{opacity:.5}
 .flying .hint{display:none}
@@ -219,3 +220,50 @@ textarea{resize:vertical}
 /* the rose window is bright behind the title: a soft dusk halo keeps the lettering clear */
 #s-menu .masthead{position:relative;isolation:isolate}
 #s-menu .masthead::before{content:"";position:absolute;inset:-24px -60px;z-index:-1;background:radial-gradient(closest-side,rgba(14,8,34,.82),rgba(14,8,34,.55) 55%,transparent)}
+
+/* level cards: two doors above Play */
+.levels{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.level{display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;padding:8px 6px 9px;font:16px/1.25 var(--serif);color:var(--brass-hi);text-align:center;cursor:pointer;
+  background:linear-gradient(180deg,rgba(52,34,100,.6),rgba(17,10,38,.84));border:1px solid var(--brass-lo);border-radius:4px;box-shadow:inset 0 0 0 3px rgba(12,7,30,.55),0 6px 20px rgba(6,2,18,.45);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.level b{font-weight:400;letter-spacing:.06em;white-space:nowrap}
+.level>span{font-size:13px;color:var(--dim);min-height:2.5em;display:flex;align-items:center;justify-content:center;gap:5px;text-wrap:balance}
+.lvart{width:100%;max-width:150px;height:auto;aspect-ratio:2;color:var(--brass)}
+.level.live{border-color:#f7e2ac;box-shadow:inset 0 0 0 3px rgba(12,7,30,.55),inset 0 0 0 4px rgba(247,226,172,.7),0 0 20px rgba(255,190,90,.3)}
+.level.live .lvart{color:var(--brass-hi)}
+.level.live>span{color:var(--teal)}
+.level.locked .lvart{opacity:.3}
+.level.locked>span{color:var(--ink)}
+.padlock{width:20px;height:20px;flex:none;color:var(--brass-hi)}
+.level.shake{animation:nope .45s ease-in-out}
+@keyframes nope{20%,60%{transform:translateX(-5px)}40%,80%{transform:translateX(5px)}}
+/* HUD: view button beside the gear */
+.hudbtns{display:flex}
+.hudbtns .gear{flex:none}
+.hudbar .pips{gap:3px}
+.holding .hudbar,.holding .devbadge,.holding .multchip{opacity:.07;transition:opacity .35s}
+.holding .hudbar .gear{pointer-events:none}
+.ridehint{position:absolute;left:50%;bottom:calc(22px + var(--sb));transform:translateX(-50%);white-space:nowrap;padding:8px 18px;border-radius:40px;
+  font-size:15px;letter-spacing:.08em;color:var(--brass-hi);background:rgba(18,10,40,.6);border:1px solid rgba(217,180,106,.4)}
+.seg.two{grid-template-columns:1fr 1fr}
+.unlocked{text-align:center;font-size:21px;letter-spacing:.1em;color:var(--teal);text-shadow:0 0 14px rgba(111,242,224,.5)}
+@media (max-height:720px){
+  #s-menu{padding-top:calc(10px + var(--st));gap:6px}
+  #s-menu .masthead{gap:3px}#s-menu .masthead .crest{width:70px;height:70px}
+  #s-menu .menunav{row-gap:7px}
+  #s-menu .motto{display:none}
+  .lvart{max-width:104px}
+}
+@media (min-aspect-ratio:1/1) and (max-height:620px){
+  .menunav .levels{grid-column:1/-1;margin-bottom:4px}
+  .level{display:grid;grid-template-columns:auto 1fr;column-gap:8px;align-items:center}
+  .level .lvart{grid-row:1/3;width:96px}
+  .level>span{min-height:0}
+  .endcard .unlocked{grid-column:1/-1;order:1;font-size:18px}
+  .opened .endbtns{order:2}
+  .opened .endbtns>[data-act=newglass]{flex:1.3}
+  .opened .endbtns{flex-wrap:wrap}
+  .opened .endbtns>[data-act=gofields]{flex:1 0 100%}
+}
+/* narrow phones: the four glass stack two by two so the buttons keep their 56 px */
+@media (max-width:420px){.hudbar .pips{display:grid;grid-template-columns:repeat(2,24px);justify-self:start}.hudbar .pips svg{width:24px}}

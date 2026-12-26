@@ -1,14 +1,14 @@
 // Glass Archery fx (owner F): sparks, coloured glass dust, rune light trail, rings, motes, petals.
 // 3 draws: one stateless GPU particle pool (all motion is a closed form of ctx.time, so slow-mo is exact), one trail ribbon, one ring pool.
 import * as THREE from 'three';
-import { YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
+import { FIELDS, YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
 
 const POOL = 3000, MOTES = 300, RINGS = 28, TIER_N = [800, 1700, 3000, 3000], TIER_AMT = [0.34, 0.62, 1, 1.15];
-const NS = 320, SLOTS = 2, FADE = 2.5;                       // trail samples per shot, shots kept, seconds
+const NS = 320, SLOTS = 2, FADE = 3.2;                       // trail samples per shot, shots kept, seconds
 const SPARK = 0, PUFF = 1, GRAIN = 2, NEEDLE = 3, MOTH = 4, PETAL = 5, SPIRAL = 6, MOTE = 7, RUNE = 8, OWN = 16; // OWN: colour comes from the disc's glass
 const R_SHOCK = 0, R_RUNES = 1, R_STAR = 2, R_BOW = 3;
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const TEAL = lin(ARCANE), GOLD = lin(EMBER), HOT = [1, 0.62, 0.24], STONE = [1, 0.84, 0.72], BRASS = [0.95, 0.6, 0.24], ROSE = lin(0xff7f9c), LEAFG = [0.62, 0.86, 0.45];
+const TEAL = lin(ARCANE), GOLD = lin(EMBER), HOT = [1, 0.62, 0.24], STONE = [1, 0.84, 0.72], BRASS = [0.95, 0.6, 0.24], ROSE = lin(0xff7f9c), LEAFG = [0.62, 0.86, 0.45], CHIP = [0.72, 0.68, 0.6], GRASS = [0.42, 0.72, 0.2], POLLEN = [1, 0.82, 0.28];
 
 // ---------- atlas: R = 16 glyphs of our own alphabet (halo + core), G = tiling smoke ----------
 function makeAtlas() {
@@ -58,8 +58,8 @@ void main(){
   }
   float s = aS.x, a = 1., len = 0.; vec2 ax = vec2(1., 0.);
   if (kind == ${MOTE}) {
-    vec3 b = vec3(15., 6.4, 18.), q = aP.xyz*b + vec3(.05, -.018 - .02*r.x, .03)*uFxT + .35*vec3(sin(uFxT*.21 + r.x*40.), sin(uFxT*.17 + r.y*40.), cos(uFxT*.19 + r.z*40.));
-    p = mod(q, b) - vec3(7.5, 0., 9.6); v = vec3(0.); a = uFxMote*smoothstep(0., .4, p.y)*smoothstep(6.4, 5., p.y)*step(r.w, uFxMote);
+    vec3 b = vec3(15., 6.4, 27.), q = aP.xyz*b + vec3(.05, -.018 - .02*r.x, .03)*uFxT + .35*vec3(sin(uFxT*.21 + r.x*40.), sin(uFxT*.17 + r.y*40.), cos(uFxT*.19 + r.z*40.));
+    p = mod(q, b) - vec3(7.5, 0., 8.5); v = vec3(0.); a = uFxMote*smoothstep(0., .4, p.y)*smoothstep(6.4, 5., p.y)*step(r.w, uFxMote);
   } else if (kind == ${SPIRAL}) {                        // aV = radius, angle, rise ; aS.y = turns
     float e = 1. - k, an = aV.y + aS.y*(k*k*.6 + k*.4)*6.2832; p = aP.xyz + vec3(cos(an)*aV.x*(e*.92 + .08), aV.z*e*sin(an*1.5 + r.x*6.), sin(an)*aV.x*(e*.92 + .08)); v = vec3(0.);
   } else {
@@ -82,7 +82,7 @@ void main(){
     float f = (.7 + .3*sin(uFxT*60.*r.x + r.y*50.))*min(1., (1. - k)*4.); vCol = vec4(c*(1.1 + 4.6*heat)*f, .75*f);
   } else if (kind == ${PUFF}) {
     hs = vec2(s*(.35 + 1.15*(1. - exp(-t*2.6)) + .22*t)); float al = aV.w > 0. ? smoothstep(0., .05, t)*pow(1. - k, 1.5) : 0.;
-    al *= (raw >= ${OWN} ? .42 : .6)/(1. + .8*t); al *= smoothstep(.5, 2.4, z);
+    al *= (raw >= ${OWN} ? .42 : .6)/(1. + .8*t); al *= smoothstep(.5, 2.4, z); hs = min(hs, vec2(z*.2));   // never a wall of smoke on the tail lens
     float an = r.x*6.28 + (r.y - .5)*t*.5; ax = vec2(cos(an), sin(an));
     vec3 pc = mix(vec3(dot(col, vec3(.3, .5, .2))), col, .82); vCol = vec4(pc*min(lit*ph*.19 + uFxSky*.5 + glowAt(p, vec3(0., 1., 0.))*.3, vec3(1.7))*al, al*.6);
   } else if (kind == ${GRAIN}) {
@@ -165,9 +165,10 @@ void main(){
   if (kind == ${R_BOW}) { if (uPull.x < .01) return; k = 0.; t = uPull.y; } else if (t < 0. || k >= 1.) return;
   float e = 1. - pow(1. - k, 3.), r = mix(aS.x, aS.y, e); vec3 n = aV.xyz, c = aP.xyz + n*aS.w*(1. - exp(-t*3.))/3.; vX = vec3(k, aS.z, r);
   vec4 mv = viewMatrix*vec4(c, 1.); float z = -mv.z; vX.z = z*uFxPx/r; float near = smoothstep(.5, 2.8, z);
-  if (kind == ${R_STAR}) { r = max(aS.y*(1.15 - .5*k), z*uFxPx*5.); mv.xy += position.xy*r; float a = (1. - k); vCol = vec4(aC.rgb*a*a, 0.); }
+  if (kind == ${R_STAR}) { r = max(min(aS.y*(1.15 - .5*k), z*.13), z*uFxPx*5.); mv.xy += position.xy*r; float a = (1. - k); vCol = vec4(aC.rgb*a*a, 0.); }
   else { vec3 b = normalize(abs(n.y) > .9 ? cross(n, vec3(0., 0., 1.)) : cross(vec3(0., 1., 0.), n)), g = cross(n, b); if (kind == ${R_BOW}) r = mix(1.35, .98, uPull.x);
     mv = viewMatrix*vec4(c + (b*position.x + g*position.y)*r, 1.); vX.z = z*uFxPx/r; vCol = vec4(aC.rgb*(kind == ${R_BOW} ? uPull.x : pow(1. - k, 1.4)), 0.); }
+  if (kind != ${R_BOW} && kind != ${R_STAR}) near *= mix(1., .3, smoothstep(.22, .55, r/max(z, .1)));
   vCol *= near; gl_Position = projectionMatrix*mv; if (kind == ${R_BOW}) vX = vec3(0., uPull.y, vX.z);
 }`;
 const RF = /* glsl */`
@@ -240,7 +241,7 @@ export function createFx(ctx) {
   const heads = Array.from({ length: SLOTS }, () => new THREE.Vector4(0, 24, 0, 0));
   const trail = add(tg, new THREE.ShaderMaterial({ ...blend, vertexShader: TV, fragmentShader: TF, uniforms: { uHead: { value: heads }, uFxT: uT, uFxPx: uPx, uFxAtlas: uA, uCa: { value: new THREE.Vector3(...TEAL) }, uCb: { value: new THREE.Vector3(...GOLD) } } }), 10);
   trail.visible = false;
-  let slot = 0, fl = null, fresh = false, live = false, sRune = 0, sEmber = 0, lastS = 0;
+  let dimK = 1, lastRt = 0, slot = 0, fl = null, fresh = false, live = false, sRune = 0, sEmber = 0, lastS = 0;
   function startTrail(f) {
     slot = (slot + 1) % SLOTS; const segs = f.path.segs, base = slot * NS * 2, ib = slot * (NS - 1) * 6, step = Math.max(0.2, f.path.len / (NS - 3 * segs.length - 2)); let n = 0, q = ib;
     for (let j = 0; j < segs.length; j++) {
@@ -286,14 +287,15 @@ export function createFx(ctx) {
     const p = e.pos, n = e.n, mult = Math.max(1, e.mult || 1), pw = Math.min(1.7, 0.85 + 0.17 * mult), G = ctx.tw('gravity'), block = e.kind === 'block', near = e.kind === 'near'; let rx = n.x, rz = n.z;
     const segs = ctx.flight?.path?.segs; if (segs) for (let j = 1; j < segs.length; j++) if (Math.hypot(segs[j].x - p.x, segs[j].z - p.z) < 0.12) { rx = segs[j].dx; rz = segs[j].dz; }
     const x = p.x + n.x * 0.05, y = p.y, z = p.z + n.z * 0.05, tx = -n.z, tz = n.x;
-    for (let i = count(78 * pw); i--;) {                  // hot sparks: a fan along the reflection, skewed up
+    for (let i = count((FIELDS ? 16 : 78) * pw); i--;) {                  // hot sparks: a fan along the reflection, skewed up
       const s = (2 + 8.5 * rnd() * rnd() + 1.2) * pw, u = ball(), k = 0.38 + 0.4 * rnd();
       emit(SPARK, x, y, z, (rx * 0.8 + n.x * 0.35 + u[0] * k) * s, (0.28 + u[1] * 0.55) * s * 0.85, (rz * 0.8 + n.z * 0.35 + u[2] * k) * s, 0.35 + rnd() * 0.85, HOT[0], HOT[1], HOT[2], 0.004 + 0.005 * rnd(), 1.1, G, 1, rnd() * 0.02);
     }
-    for (let i = count(20); i--;) { const a = rnd() * 6.28, s = 1 + rnd() * 3.4, c = Math.cos(a) * s, h = Math.sin(a) * s; emit(SPARK, x, y, z, tx * c + n.x * 0.5, h, tz * c + n.z * 0.5, 0.25 + rnd() * 0.4, HOT[0], HOT[1], HOT[2], 0.0045, 2, G, 1); } // splash along the plate
-    const dc = block ? LEAFG : near ? BRASS : STONE;
-    for (let i = count(22); i--;) { const s = 0.5 + rnd() * 2.2, u = ball(); emit(PUFF, x, y - 0.05, z, (n.x * 0.75 + rx * 0.4 + u[0] * 0.6) * s, u[1] * 0.5 * s, (n.z * 0.75 + rz * 0.4 + u[2] * 0.6) * s, 1.3 + rnd() * 1.9, dc[0], dc[1], dc[2], 0.24 + 0.2 * rnd(), 2.3, 0.06, 0); }
-    for (let i = count(26); i--;) { const s = 0.6 + rnd() * 2.6, u = ball(), c = rnd() < 0.5 ? BRASS : dc; emit(NEEDLE, x, y, z, (n.x + u[0] * 0.8) * s, (u[1] * 0.7 + 0.5) * s, (n.z + u[2] * 0.8) * s, 1 + rnd() * 1.6, c[0], c[1], c[2], 0.012 + 0.014 * rnd(), 0.6, G, 1); }
+    for (let i = count(FIELDS ? 5 : 20); i--;) { const a = rnd() * 6.28, s = 1 + rnd() * 3.4, c = Math.cos(a) * s, h = Math.sin(a) * s; emit(SPARK, x, y, z, tx * c + n.x * 0.5, h, tz * c + n.z * 0.5, 0.25 + rnd() * 0.4, HOT[0], HOT[1], HOT[2], 0.0045, 2, G, 1); } // splash along the plate
+    const dc = FIELDS ? (block ? LEAFG : CHIP) : block ? LEAFG : near ? BRASS : STONE;
+    for (let i = count(FIELDS ? 10 : 22); i--;) { const s = 0.5 + rnd() * 2.2, u = ball(); emit(PUFF, x, y - 0.05, z, (n.x * 0.75 + rx * 0.4 + u[0] * 0.6) * s, u[1] * 0.5 * s, (n.z * 0.75 + rz * 0.4 + u[2] * 0.6) * s, 1.3 + rnd() * 1.9, dc[0], dc[1], dc[2], 0.24 + 0.2 * rnd(), 2.3, 0.06, 0); }
+    for (let i = count(26); i--;) { const s = 0.6 + rnd() * 2.6, u = ball(), c = FIELDS ? (rnd() < 0.55 ? GRASS : CHIP) : rnd() < 0.5 ? BRASS : dc; emit(NEEDLE, x, y, z, (n.x + u[0] * 0.8) * s, (u[1] * 0.7 + 0.5) * s, (n.z + u[2] * 0.8) * s, 1 + rnd() * 1.6, c[0], c[1], c[2], 0.012 + 0.014 * rnd(), 0.6, G, 1); }
+    if (FIELDS) for (let i = count(34); i--;) { const s = 0.4 + rnd() * 1.6, u = ball(); emit(GRAIN, x, y, z, (n.x * 0.6 + u[0]) * s, (u[1] * 0.6 + 0.6) * s, (n.z * 0.6 + u[2]) * s, 1.4 + rnd() * 2, POLLEN[0], POLLEN[1], POLLEN[2], 0.008 + 0.008 * rnd(), 2.2, 0.25, 0); }
     for (let i = 7; i--;) { const a = rnd() * 6.28, s = 0.9 + rnd() * 1.5, c = Math.cos(a) * s, w = rnd() * 0.6; emit(RUNE, x + n.x * 0.1, y, z + n.z * 0.1, tx * c + n.x * 0.9, Math.sin(a) * s * 0.7 + 0.35, tz * c + n.z * 0.9, 1.1 + rnd() * 0.9, TEAL[0] + (GOLD[0] - TEAL[0]) * w, TEAL[1] + (GOLD[1] - TEAL[1]) * w, TEAL[2] + (GOLD[2] - TEAL[2]) * w, 0.1 + 0.05 * rnd(), 2.4, -0.1, 0); }
     ring(R_RUNES, x, y, z, n.x, 0, n.z, 1.15, TEAL, 2.6 * pw, 0.12, 0.62 + 0.08 * mult, 0.12); ring(R_SHOCK, x, y, z, n.x, 0, n.z, 0.38, GOLD, 4.5 * pw, 0.05, 0.95, 0.3); ring(R_STAR, x, y, z, 0, 1, 0, 0.16, HOT, ctx.reduced ? 2.5 : 8, 0.1, 0.55 * pw);
     ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), EMBER, 2.4 * pw, 3, 0.4);
@@ -325,7 +327,7 @@ export function createFx(ctx) {
   });
   on('end', (e) => {
     if (!e?.win) return;
-    for (let k = count(230); k--;) { const c = [GOLD, ROSE, GOLD, TEAL, ROSE][(rnd() * 5) | 0]; emit(PETAL, rs() * 6.6, 4.2 + rnd() * 3.6, YARD.z0 - 0.5 + rnd() * 13, 0.15, -0.5, 0.12, 7.5 + rnd() * 3.5, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, 0.95, 1, rnd() * 6); }
+    for (let k = count(230); k--;) { const c = [GOLD, ROSE, GOLD, TEAL, ROSE][(rnd() * 5) | 0]; emit(PETAL, rs() * 6.6, 4.2 + rnd() * 3.6, YARD.z0 - 0.5 + rnd() * 18, 0.15, -0.5, 0.12, 7.5 + rnd() * 3.5, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, 0.95, 1, rnd() * 6); }
   });
   on('stage', () => {                                       // dust gathers where the new glass will knit
     const T = ctx.tw('regrow'); (ctx.stage?.discs || []).forEach((d, i) => { for (let k = count(46); k--;) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.95; emit(SPIRAL + OWN, d.x, AH, d.z, 0.5 + rnd() * 1.5, rnd() * 6.28, 0.7 * rs(), T * 0.55, Math.cos(a) * r, Math.sin(a) * r, i, 0.009 + 0.006 * rnd(), 0.8 + rnd(), 0, 0, rnd() * T * 0.45); } });
@@ -338,6 +340,9 @@ export function createFx(ctx) {
       acc = Math.min(4, acc + dt * (14 + 50 * pull) * amt * ctx.tw('dust'));
       while (acc >= 1) { acc--; const c = rnd() < 0.3 ? GOLD : TEAL; emit(SPIRAL, BOW.x, AH, BOW.z, 0.8 + rnd() * 0.7, rnd() * 6.2832, 0.5 * rs(), 1.1 - 0.4 * pull, c[0], c[1], c[2], 0.009, 0.7 + pull, 0, 0); }
     }
+    const rdt = Math.min(0.1, Math.max(0, (ctx.rt ?? 0) - lastRt)) || dt; lastRt = ctx.rt ?? 0;   // real time: the hold also slows the game clock
+    dimK += ((ctx.hold ? ctx.tw('trailDim') ?? 0.13 : 1) - dimK) * Math.min(1, rdt * 14);
+    trail.material.uniforms.uCa.value.fromArray(TEAL).multiplyScalar(dimK); trail.material.uniforms.uCb.value.fromArray(GOLD).multiplyScalar(dimK);
     const f = ctx.flight;
     if (f && f.path && (f !== fl || fresh || f.s < lastS - 0.5)) { fl = f; fresh = false; startTrail(f); }
     if (live) {

@@ -1,6 +1,7 @@
 // Post processing (owner O). Scene -> HalfFloat target (MSAA, resolved depth) -> light shafts (api.vol) -> bloom -> one film pass.
 // Every step is optional: no vol, no half-float, no MSAA, tier 0 all end in the same film pass.
 import * as THREE from 'three';
+import { FIELDS } from './layout.js';
 
 const MIPS = 5;
 const VERT = `in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
@@ -93,13 +94,13 @@ void main(){
     }
   }
   if (uBloomK > 0.) c += safe(textureLod(uBloom, vUv, 0.).rgb) * uBloomK * (1. - .5 * disc);
-  c *= uExp * (1. - .34 * smoothstep(.25, 1.7, r2));
+  c *= uExp * (1. - ${FIELDS ? '.24 * smoothstep(.35' : '.34 * smoothstep(.25'}, 1.7, r2));
   // low and into the sun: deepen round a mid pivot, so dusk stone stays dark behind the glass
-  if (uLow > 0.) c *= pow(max(lum(c), 1e-4) / .5, uLow * .32) * (1. - .08 * uLow);
+  if (uLow > 0.) c *= pow(max(lum(c), 1e-4) / .5, uLow * ${FIELDS ? '.18' : '.32'}) * (1. - .08 * uLow);
   // grade: teal-violet shade, amber light
   float l = lum(c), sh = 1. - smoothstep(0., .42, l), hl = smoothstep(.45, 1.8, l);
-  c *= mix(vec3(1.), vec3(.66, .72, .98), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(1.05, 1.0, .92), hl);
-  c = max(mix(vec3(lum(c)), c, 1.08), 0.);
+  c *= mix(vec3(1.), vec3(${FIELDS ? '.88, .98, 1.04' : '.66, .72, .98'}), sh); c += vec3(.0008, .0008, .003) * sh; c *= mix(vec3(1.), vec3(${FIELDS ? '1.03, 1.0, .95' : '1.05, 1.0, .92'}), hl);
+  c = max(mix(vec3(lum(c)), c, ${FIELDS ? '1.14' : '1.08'}), 0.);
   c = film(c);
   c = mix(c * 12.92, 1.055 * pow(max(c, vec3(1e-6)), vec3(1. / 2.4)) - .055, step(.0031308, c));
   float n = hash(gl_FragCoord.xy + uSeed) + hash(gl_FragCoord.xy + uSeed + 71.3) - 1.;
@@ -149,7 +150,7 @@ function probe(renderer) {
 export function createPost(ctx) {
   const { renderer, scene, U } = ctx, caps = probe(renderer);
   const tw = (k, d) => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : d; };
-  let tier = ctx.tier ?? 2, main = null, W = 0, H = 0, slow = 0, deep = 0, dof = 0, focusZ = 12, volBad = false, frame = 0;
+  let tier = ctx.tier ?? 2, main = null, W = 0, H = 0, slow = 0, deep = 0, dof = 0, tail = 0, focusZ = 12, volBad = false, frame = 0;
   const V2 = () => new THREE.Vector2(), size = V2(), v3 = new THREE.Vector3(), zero = () => ({ value: null });
 
   const tri = new THREE.BufferGeometry();
@@ -222,7 +223,8 @@ export function createPost(ctx) {
         const k = 1 - Math.exp(-d * 7), ts = ctx.timeScale ?? 1;
         slow += ((tier > 0 && !ctx.reduced && ts < 0.4 ? 1 : 0) - slow) * k;
         deep += ((ts < 0.4 ? 1 : ctx.state === 'end' ? -0.8 : 0) - deep) * (1 - Math.exp(-d * (ts < 0.4 ? 14 : 2.5)));   // the last break: dusk drops so the coloured shards carry the picture
-        dof += ((tier >= 3 && caps.depth && (ctx.state === 'menu' || ts < 0.3) ? 1 : 0) - dof) * k * 0.6;
+        dof += ((tier >= 3 && caps.depth && !ctx.hold && (ctx.state === 'menu' || ts < 0.3) ? 1 : 0) - dof) * k * 0.6;
+        tail += ((ctx.hold ? 1 : 0) - tail) * (1 - Math.exp(-d * 12));                   // tail camera: the arrow is metres away, not twenty: less glow, no zoom blur
         if (ctx.focus) { v3.copy(ctx.focus).applyMatrix4(cam.matrixWorldInverse); if (v3.z < -0.3) focusZ += (-v3.z - focusZ) * k; }
 
         const f = film.uniforms, depth = main.depthTexture || null;
@@ -234,12 +236,13 @@ export function createPost(ctx) {
         uVol.value = vol?.texture || black; uVolOn.value = vol ? 1 : 0; if (vol) f.uVolRes.value.set(vol.w, vol.h);
 
         const bk = tier > 0 ? tw('bloom', 1) : 0;
-        f.uBloom.value = bk > 0.001 ? bloom(main.texture) : black; f.uBloomK.value = bk * 0.2;
+        pre.uniforms.uThr.value = (caps.hdr ? 1.05 : 0.8) + tail * (caps.hdr ? 0.55 : 0.1);
+        f.uBloom.value = bk > 0.001 ? bloom(main.texture) : black; f.uBloomK.value = bk * 0.2 * (1 - 0.5 * tail);
 
         uFocus.value.set(focusZ, depth && dof > 0.02 ? dof : 0);
         if (uFocus.value.y > 0) { const r = 0.009; dofM.uniforms.uTex.value = main.texture; dofM.uniforms.uPx.value.set(r * Math.min(1, H / W), r * Math.min(1, W / H)); draw(dofM, dofT); f.uDof.value = dofT.texture; }
 
-        f.uTex.value = main.texture; f.uSlow.value = slow > 0.01 ? slow : 0;
+        f.uTex.value = main.texture; f.uSlow.value = !ctx.hold && slow > 0.01 ? slow : 0;
         if (f.uSlow.value && ctx.focus) { v3.copy(ctx.focus).project(cam); if (v3.z < 1) f.uCtr.value.set(THREE.MathUtils.clamp(v3.x * 0.5 + 0.5, 0.2, 0.8), THREE.MathUtils.clamp(v3.y * 0.5 + 0.5, 0.2, 0.8)); }
         frame = (frame + 1) % 64; f.uSeed.value = ctx.reduced ? 0 : frame * 5.17;
         draw(film, null);

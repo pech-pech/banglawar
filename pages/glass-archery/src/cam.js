@@ -7,17 +7,23 @@
 //   flight   always faces the far window (backlight). It leans up to 40 deg toward where the arrow is going and
 //            never whips round: an arrow that comes back flies at the lens while the camera backs off.
 //   shatter  low, opposite the sun, slow arc round the disc
+//   tail     (finger held in flight) chase lens behind the arrow, laid over whatever mode runs below: weight w 0..1
+//   third    rest pose of ctx.view 'third': low behind the bow, turns with the aim
 //   home     one curve that keeps the speed the lens already had, .6 s
-import { YARD, BOW, AH, WALL_H, BLOCK_H, SUN, clamp, smooth } from './layout.js';
+import { ROOM, YARD, BOW, AH, WALL_H, BLOCK_H, SUN, clamp, smooth } from './layout.js';
 
 const RAD = Math.PI / 180, EYE = 0, LOOK = 3, FOV = 6, ROLL = 7, N = 8;   // pose = [ex,ey,ez, lx,ly,lz, fov, roll]
-// The contract keeps x -5.3..5.3, z -7..14 above y 1.8 empty: the free air of the yard.
-const AIR = { x: 4.75, z0: -5.9, z1: 13.6, y: 2.25 };
+// The contract keeps the yard above y 1.8 empty, and the near side is open: the free air for the lens.
+const AIR = { x: 4.75, z0: -5.9, z1: 22.6, y: 2.25 };
+const BOX = { x: 4.7, z0: -6.2, z1: 15.2, y: 1.2 };                          // tail camera stays in here
+const TURN = 345 * RAD, BEAT = 0.28, NEAR = 0.05;                           // admin default: fastest swing rad/s, still beat at the arrow's end s
 const HOME_T = 0.58, VMAX = 58;                                             // admin default: s, m/s
 const MODES = ['aim', 'home', 'regrow', 'flight', 'shatter', 'menu', 'end'];
 
 /** Ease 0..1: speeds up, cruises, slows down. Lower top speed than a smoothstep. */
 const cruise = (u) => { const a = 0.24, p = 1 / (1 - a); return u < a ? p * u * u / (2 * a) : u > 1 - a ? 1 - p * (1 - u) * (1 - u) / (2 * a) : p * (u - a / 2); };
+
+const wrap = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 
 /** Path point at length s, written to out (x, z). */
 function pathAt(path, s, out) {
@@ -49,6 +55,7 @@ function fitEye(yaw, pitch, tL, tR, tT, tB, pts, n, k, out) {
   return mean - d;
 }
 
+const FAR_Y = 2;                                                            // admin default: far wall seen at least up to here, m
 /** Rest pose for a screen. inset = {top,right,bottom,left} safe area in px. Returns {pose, pitch}. */
 export function solveRest(w, h, tiltDeg, inset) {
   const aspect = w / h, fov = 38 + 18 * smooth(1.05, 0.4, aspect), t = Math.tan(fov * RAD / 2);
@@ -58,10 +65,15 @@ export function solveRest(w, h, tiltDeg, inset) {
   const pts = [];
   for (const x of [YARD.x0, YARD.x1]) for (const z of [YARD.z0, YARD.z1]) pts.push(x, 0, z, x, WALL_H, z);
   // tilt = angle of the ray to the yard's middle; the lens itself points higher when the yard sits low in the frame
-  const e = [0, 0, 0]; let lo = 8 * RAD, hi = 89 * RAD, pitch = 0, depth = 0;
-  for (let i = 0; i < 40; i++) {
-    pitch = (lo + hi) / 2; depth = fitEye(0, pitch, tL, tR, tT, tB, pts, 8, 0.75, e);
-    if (Math.atan2(e[1] - AH, Math.hypot(e[0], e[2])) > tiltDeg * RAD) hi = pitch; else lo = pitch;
+  const e = [0, 0, 0]; let pitch = 0, depth = 0;
+  for (let more = 0; more < 24; more++) {     // give the yard a little less height until the foot of the far wall shows too
+    const top = tT - more * 0.01 * t; let lo = 8 * RAD, hi = 89 * RAD;
+    for (let i = 0; i < 40; i++) {
+      pitch = (lo + hi) / 2; depth = fitEye(0, pitch, tL, tR, top, tB, pts, 8, 0.75, e);
+      if (Math.atan2(e[1] - AH, Math.hypot(e[0], e[2])) > tiltDeg * RAD) hi = pitch; else lo = pitch;
+    }
+    const dy = FAR_Y - e[1], dz = e[2] - ROOM.z0, sp = Math.sin(pitch), cp = Math.cos(pitch);
+    if (dy * cp + dz * sp < t * (dz * cp - dy * sp)) break;
   }
   return { pitch, pose: [e[0], e[1], e[2], e[0], e[1] - Math.sin(pitch) * depth, e[2] - Math.cos(pitch) * depth, fov, 0] };
 }
@@ -83,9 +95,12 @@ export function createCam(ctx) {
   let rest = new Float64Array(N), W = 0, H = 0, tilt = 0, mode = 'aim', t = 0, dur = HOME_T, lastRt = NaN;
   let sway = 0, dragging = false, trauma = 0, shakeT = 0, shown = 0, clock = 0, bow = [0, 0, 0, 0];
   let plan = null, won = false, reach = 8, dive = 1, probe = null;
+  const base = new Float64Array(N), tail = new Float64Array(N);             // base = where the lens rests in this view
+  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0;
+  const near0 = cam.near || 0.1;
   const shot = { disc: -1, x: 0, z: 0, az: 0, side: 1, r: 5, y: 2, t: 0 };
-  const api = { update, setTier() {}, set, screenToYard, shake, isHome: () => mode === 'aim', restMatrix: null,
-    get mode() { return mode; }, pose: cur, restPose: rest };
+  const api = { update, setTier() {}, set, screenToYard, shake, isHome: () => mode === 'aim' && w === 0, restMatrix: null,
+    get mode() { return mode; }, get tail() { return w; }, pose: cur, restPose: rest };
   if (cam.matrixWorld) api.restMatrix = new cam.matrixWorld.constructor();
 
   const tw = (k, d) => { const v = ctx.tw ? ctx.tw(k) : d; return Number.isFinite(v) ? v : d; };
@@ -128,6 +143,116 @@ export function createCam(ctx) {
     return { x, z, angle: Math.atan2(z, x) };
   }
 
+  /* ---------- 3rd person rest pose: low behind the bow, no roll ---------- */
+  function restPose(dt) {
+    if (ctx.view !== 'third') { base.set(rest); aimYaw = 0; return; }
+    const a = ctx.aim ? wrap(ctx.aim.angle + Math.PI / 2) : 0;              // 0 = straight up the yard
+    aimYaw = wrap(aimYaw + wrap(a - aimYaw) * (1 - Math.exp(-dt / 0.12)));
+    // a narrow screen needs a wider lens and a step back, or the bow's tips leave the frame
+    const as = W / H, want = 0.42, fov = tw('thirdFov', 66), t0 = Math.tan(fov * RAD / 2);
+    const k = Math.max(t0, Math.min(want / as, Math.tan(39 * RAD))), far = tw('thirdBack', 2.7) * Math.max(1, Math.min(1.4, want / (k * as)));
+    const dx = Math.sin(aimYaw), dz = -Math.cos(aimYaw);
+    base[0] = clamp(BOW.x - dx * far, -4.9, 4.9); base[2] = clamp(BOW.z - dz * far, BOX.z0, 18.9);
+    base[1] = Math.max(tw('thirdUp', 2.05), overBlocks(base[0], base[2]));
+    base[3] = BOW.x + dx * 7; base[4] = 0.75; base[5] = BOW.z + dz * 7;
+    base[FOV] = 2 * Math.atan(k) / RAD; base[ROLL] = 0;
+  }
+  /** Lowest height for a low lens: clears a blocker's top when it stands over one. */
+  function overBlocks(x, z) {
+    let g = 9; const bl = (ctx.stage && ctx.stage.blocks) || [];
+    for (let i = 0; i < bl.length; i++) { const b = bl[i]; g = Math.min(g, Math.hypot(Math.max(b.x - x, 0, x - b.x - b.w), Math.max(b.z - z, 0, z - b.z - b.h))); }
+    return BOX.y + (BLOCK_H + 0.17 - BOX.y) * smooth(0.75, 0.12, g);
+  }
+
+  /* ---------- tail camera ---------- */
+  /** Heading of the chase lens at path length s: swings through each bounce, starting a hair before the wall. */
+  function headingAt(f, s, v) {
+    const g = f.path.segs; let yaw = Math.atan2(g[0].dx, -g[0].dz);
+    for (let i = 1; i < g.length; i++) {
+      let d = wrap(Math.atan2(g[i].dx, -g[i].dz) - Math.atan2(g[i - 1].dx, -g[i - 1].dz));
+      if (Math.abs(d) > 2.88) {               // straight back: swing through the open side of the yard
+        const m = Math.atan2(g[i - 1].dx, -g[i - 1].dz) + d / 2;
+        if (Math.sin(m) * g[i].x < 0) d -= Math.sign(d) * 2 * Math.PI;
+      }
+      const win = v * Math.max(0.35, Math.abs(d) * 1.316 / TURN);
+      yaw += d * cruise(clamp((s - g[i].s0) / win + 0.12, 0, 1));
+    }
+    return yaw;
+  }
+  /** Free distance behind the arrow before a blocker stands between it and the lens. */
+  function roomBehind(x, z, dx, dz, want) {
+    const bl = ctx.stage.blocks || [];
+    for (let i = 0; i < bl.length; i++) {
+      const b = bl[i]; let a = -1e9, e = 1e9;
+      if (Math.abs(dx) < 1e-6) { if (x <= b.x || x >= b.x + b.w) continue; }
+      else { const p = (b.x - x) / dx, q2 = (b.x + b.w - x) / dx; a = Math.min(p, q2); e = Math.max(p, q2); }
+      if (Math.abs(dz) < 1e-6) { if (z <= b.z || z >= b.z + b.h) continue; }
+      else { const p = (b.z - z) / dz, q2 = (b.z + b.h - z) / dz; a = Math.max(a, Math.min(p, q2)); e = Math.min(e, Math.max(p, q2)); }
+      if (e > Math.max(a, 1e-4) && a > -1e-3) want = Math.min(want, Math.max(0, a - 0.15));
+    }
+    return want;
+  }
+  function tailPose(f, dt) {
+    const v = f.speed * (ctx.hold ? clamp(tw('holdSlow', 0.5), 0.1, 1) : 1), want = headingAt(f, f.s, v), back = tw('tailBack', 2.05);
+    if (w === 0) chaseYaw = want; else chaseYaw += clamp(wrap(want - chaseYaw), -TURN * 1.03 * dt, TURN * 1.03 * dt);
+    const dx = Math.sin(chaseYaw), dz = -Math.cos(chaseYaw);
+    pathAt(f.path, f.s, a2); const x = a2[0], z = a2[1], room = roomBehind(x, z, -dx, -dz, back);
+    if (w === 0) chaseD = room; else chaseD += clamp((room - chaseD) * (1 - Math.exp(-dt * (room < chaseD ? 25 : 7))), -22 * dt, 22 * dt);
+    const ex = clamp(x - dx * chaseD, -BOX.x, BOX.x), ez = clamp(z - dz * chaseD, BOX.z0, BOX.z1);
+    // pressed against a wall: a bit higher and looking down, so the arrow stays in the picture
+    const k = smooth(0.1, 0.8, ((x - ex) * dx + (z - ez) * dz) / back), ahead = 2.4 + 2.6 * k;
+    tail[0] = ex; tail[1] = Math.max(AH + tw('tailUp', 0.5) + 0.35 * (1 - k), overBlocks(ex, ez)); tail[2] = ez;
+    // aim at the point ahead of the arrow; never closer than 4 m to the lens, or a corner would whip the view round
+    const lx = x + dx * ahead - ex, lz = z + dz * ahead - ez, fore = Math.max(lx * dx + lz * dz, 4), side = lz * dx - lx * dz;
+    const see = chaseYaw + Math.atan2(side, fore), cap = 380 * RAD * dt, far = Math.hypot(fore, side);
+    if (w === 0) viewYaw = see; else viewYaw += clamp(wrap(see - viewYaw), -cap, cap);
+    tail[3] = ex + Math.sin(viewYaw) * far; tail[5] = ez - Math.cos(viewYaw) * far;
+    tail[4] = tail[1] - (tail[1] - AH - 0.12) * fore / Math.max(ahead + 2 * k, 2.4); tail[FOV] = tw('tailFov', 68); tail[ROLL] = 0;
+  }
+  const yawOf = (p) => Math.atan2(p[3] - p[0], p[2] - p[5]);
+  const pitchOf = (p) => Math.atan2(p[4] - p[1], Math.hypot(p[3] - p[0], p[5] - p[2]));
+  /** Lays the tail camera over the running mode. Reads cur, writes out. */
+  function overlay(dt) {
+    const f = ctx.flight, want = !!(f && ctx.hold);
+    out.set(cur);
+    if (f && f !== chased) {                  // new arrow while the last swing home still runs: go on from what is seen
+      if (w > 0) { cur.set(old); vel.fill(0); out.set(cur); w = wRaw = 0; wUp = false; }
+      chased = f;
+    }
+    if (f) { if (want || w > 0) tailPose(f, dt); beat = BEAT; }
+    else if (w > 0 && beat > 0 && wUp) beat -= dt;
+    if (!want && w === 0) { wUp = false; return; }
+    const up = want || (!f && wUp && beat > 0), yb = yawOf(cur), dy = yawOf(tail) - yb;
+    if (w === 0) twist = wrap(dy);
+    twist = dy + 2 * Math.PI * Math.round((twist - dy) / (2 * Math.PI));   // no flip of the short way round
+    if (w === 1) twist = wrap(twist);
+    if (up !== wUp) {
+      wUp = up;
+      const run = Math.hypot(tail[0] - cur[0], tail[1] - cur[1], tail[2] - cur[2]);
+      wDur = Math.max(up ? 0.3 : 0.4, 1.316 * run / (f ? 26 : 34), 1.316 * Math.abs(twist) / (f ? 330 * RAD : 400 * RAD));
+    }
+    // no faster than ~33 m/s and ~380 deg/s: a long way takes longer
+    const r0 = wRaw, was = w; let step = (up ? dt : -dt) / wDur;
+    for (let i = 0; i < 16; i++, step *= 0.82) {
+      wRaw = clamp(r0 + step, 0, 1); w = wRaw >= 1 ? 1 : wRaw <= 0 ? 0 : cruise(wRaw);
+      mix(yb, w);
+      if (was === 0 || was === 1 && w === 1) break;
+      const yo = yawOf(old), po = pitchOf(old), ya = yawOf(out), pa = pitchOf(out);
+      const turn = Math.acos(clamp(Math.sin(po) * Math.sin(pa) + Math.cos(po) * Math.cos(pa) * Math.cos(ya - yo), -1, 1));
+      if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < 33 * dt && turn < 380 * RAD * dt) break;
+    }
+    old.set(out);
+  }
+  function mix(yb, w) {
+    if (w <= 0) { out.set(cur); return; }
+    const pb = pitchOf(cur), yaw = yb + twist * w, pit = pb + (pitchOf(tail) - pb) * w;
+    const lb = Math.hypot(cur[3] - cur[0], cur[4] - cur[1], cur[5] - cur[2]), l = lb + (5 - lb) * w, c = Math.cos(pit) * l;
+    for (let i = 0; i < 3; i++) out[i] = cur[i] + (tail[i] - cur[i]) * w;
+    out[1] = Math.max(out[1], overBlocks(out[0], out[2]));
+    out[3] = out[0] + Math.sin(yaw) * c; out[4] = out[1] + Math.sin(pit) * l; out[5] = out[2] - Math.cos(yaw) * c;
+    out[FOV] = cur[FOV] + (tail[FOV] - cur[FOV]) * w; out[ROLL] = cur[ROLL] * (1 - w);
+  }
+
   /* ---------- modes ---------- */
   function set(m, data) {
     if (m === 'home' && (mode === 'aim' || mode === 'home')) return;
@@ -139,7 +264,8 @@ export function createCam(ctx) {
     if (m === 'flight') { plan = null; won = false; reach = 8; dive = high(); shot.disc = -1; }
     if (m === 'shatter' && data && data.disc >= 0) stageShot(data.disc);
     mode = m; t = 0;
-    dur = m === 'home' ? HOME_T : m === 'regrow' ? clamp(tw('regrow', 2.2) * 0.7, 0.5, 1.6) : 2.4;
+    const way = Math.hypot(cur[0] - base[0], cur[1] - base[1], cur[2] - base[2]);
+    dur = m === 'home' ? Math.max(HOME_T, 1.316 * way / 32) : m === 'regrow' ? clamp(tw('regrow', 2.2) * 0.7, 0.5, 1.6) : 2.4;
     if (ctx.reduced && m !== 'home') dur = 0.01;   // calm motion: cut instead of a sweep
     // a flight that ends in the first menu or a reload has no speed worth keeping
     if (m === 'menu' || m === 'end') for (let i = 0; i < N; i++) fromV[i] *= 0.4;
@@ -235,23 +361,23 @@ export function createCam(ctx) {
   /* ---------- slow beauty shots ---------- */
   function menuPose(c) {
     if (ctx.reduced) c = 0;
-    tgt[0] = 1.5 + 1.5 * Math.sin(c * 0.11); tgt[1] = 2.9 - 0.95 * Math.cos(c * 0.13); tgt[2] = 9.4 - 1.5 * Math.sin(c * 0.09 + 0.6);
+    tgt[0] = 1.5 + 1.5 * Math.sin(c * 0.11); tgt[1] = 2.9 - 0.95 * Math.cos(c * 0.13); tgt[2] = 18.4 - 1.5 * Math.sin(c * 0.09 + 0.6);
     tgt[3] = -0.7 + 0.9 * Math.sin(c * 0.08 + 1); tgt[4] = 3.5 - 0.35 * Math.cos(c * 0.13); tgt[5] = -8.5;
     tgt[FOV] = 46 + 8 * smooth(0.9, 0.45, W / H); tgt[ROLL] = 0.012 * Math.sin(c * 0.1);
   }
   function endPose(c) {                       // looks below the shards: they lie in the upper half, the card sits low
-    if (ctx.reduced) { tgt.set(rest); return; }
-    const x = 2.3 * Math.sin(c * 0.13 + 0.5), z = 9.2 + 0.7 * Math.cos(c * 0.1);
+    if (ctx.reduced) { tgt.set(base); return; }
+    const x = 2.3 * Math.sin(c * 0.13 + 0.5), z = 18.2 + 0.7 * Math.cos(c * 0.1);
     tgt[0] = x; tgt[1] = 2.75 + 0.35 * Math.sin(c * 0.16); tgt[2] = z;
-    tgt[3] = x * 0.25; tgt[4] = -0.75; tgt[5] = 0.6; tgt[FOV] = 50 + 6 * smooth(0.9, 0.45, W / H); tgt[ROLL] = 0;
+    tgt[3] = x * 0.25; tgt[4] = -0.75; tgt[5] = 9.6; tgt[FOV] = 50 + 6 * smooth(0.9, 0.45, W / H); tgt[ROLL] = 0;
   }
 
   /* ---------- movers ---------- */
   function spring(T, dt) {                    // critically damped, with a speed limit: soft start, no overshoot
-    const w = 2 / T, e = Math.exp(-w * dt);
+    const w = 2 / T, e = Math.exp(-w * dt), vmax = clamp(2.8 * (plan ? plan.speed : 12), 33, VMAX);   // slow arrows, slow lens
     for (let o = 0; o < N; o += 3) {
       const m = o === FOV ? 2 : 3; let k = 1;
-      if (o < FOV) { const l = Math.hypot(cur[o] - tgt[o], cur[o + 1] - tgt[o + 1], cur[o + 2] - tgt[o + 2]); k = Math.min(1, VMAX * T / Math.max(l, 1e-6)); }
+      if (o < FOV) { const l = Math.hypot(cur[o] - tgt[o], cur[o + 1] - tgt[o + 1], cur[o + 2] - tgt[o + 2]); k = Math.min(1, vmax * T / Math.max(l, 1e-6)); }
       for (let i = o; i < o + m; i++) {
         const d = (cur[i] - tgt[i]) * k, goal = cur[i] - d, h = (vel[i] + w * d) * dt;
         vel[i] = (vel[i] - w * h) * e; cur[i] = goal + (d + h) * e;
@@ -275,7 +401,7 @@ export function createCam(ctx) {
     let real = ctx.rt - lastRt; lastRt = ctx.rt;
     if (!(real > 0)) real = dt;
     real = Math.min(real, 0.05); t += real; clock += real;
-    resize();
+    resize(); restPose(real);
 
     const f = ctx.flight;
     if ((mode === 'flight' || mode === 'shatter') && !f && !won && t > 0.1) set('home');
@@ -289,23 +415,24 @@ export function createCam(ctx) {
 
     if (mode === 'flight' || mode === 'shatter') {
       if (mode === 'shatter') shatterPose(real); else if (f) flightPose(f, real);
-      if (!f && mode === 'flight') tgt.set(rest);
-      if (dive < 1) for (let i = 0; i < N; i++) tgt[i] = rest[i] + (tgt[i] - rest[i]) * dive;
+      if (!f && mode === 'flight') tgt.set(base);
+      if (dive < 1) for (let i = 0; i < N; i++) tgt[i] = base[i] + (tgt[i] - base[i]) * dive;
       spring(mode === 'shatter' ? 0.34 : 0.14, real);
       if (dive === 1 && cur[1] < 3) cur[1] = Math.max(cur[1], floorAt(cur[0], cur[2]));
     } else if (mode === 'aim') {
-      cur.set(rest); vel.fill(0);
+      cur.set(base); vel.fill(0);
     } else {
-      if (mode === 'menu') menuPose(clock); else if (mode === 'end') endPose(clock); else tgt.set(rest);
+      if (mode === 'menu') menuPose(clock); else if (mode === 'end') endPose(clock); else tgt.set(base);
       const done = glide(real);
-      if (done && (mode === 'home' || mode === 'regrow')) { mode = 'aim'; cur.set(rest); vel.fill(0); }
+      if (ctx.view === 'third') cur[1] = Math.max(cur[1], overBlocks(cur[0], cur[2]));
+      if (done && (mode === 'home' || mode === 'regrow')) { mode = 'aim'; cur.set(base); vel.fill(0); }
     }
 
-    /* what the lens shows = pose + breath + shake */
-    out.set(cur);
-    if (mode === 'aim' && !ctx.reduced) {
+    /* what the lens shows = pose, tail camera over it, breath, shake */
+    overlay(real);
+    if (mode === 'aim' && w === 0 && !ctx.reduced) {
       if (!dragging && !ctx.aim) sway += real;
-      const k = 0.003 * Math.hypot(rest[0] - rest[3], rest[1] - rest[4], rest[2] - rest[5]) * smooth(0, 1.5, sway);
+      const k = 0.003 * Math.hypot(base[0] - base[3], base[1] - base[4], base[2] - base[5]) * smooth(0, 1.5, sway);
       out[0] += k * Math.sin(sway * 0.5); out[1] += k * 0.6 * Math.sin(sway * 0.37);
     } else if (mode !== 'aim') sway = 0;
     trauma = Math.max(0, trauma - real * 1.9);
@@ -319,6 +446,8 @@ export function createCam(ctx) {
     }
     quatOf(out, q);
     cam.position.set(out[0], out[1], out[2]); cam.quaternion.set(q[0], q[1], q[2], q[3]);
+    const nr = w > 0 || ctx.view === 'third' ? NEAR : near0;
+    if (cam.near !== nr) { cam.near = nr; shown = 0; }
     if (Math.abs(out[FOV] - shown) > 1e-4) { shown = cam.fov = out[FOV]; cam.updateProjectionMatrix && cam.updateProjectionMatrix(); }
     cam.updateMatrixWorld && cam.updateMatrixWorld();
     // focal point for depth of field in the beauty shots (play owns it the rest of the time)
@@ -332,7 +461,14 @@ export function createCam(ctx) {
   on('release', () => { dragging = false; set('flight'); });
   on('bounce', (e) => shake(0.3 + 0.05 * Math.min(3, (e && e.mult) || 1)));
   on('break', (e) => { if (e && e.last) won = true; shake(e && e.last ? 0.75 : 0.45); });
-  on('arrowend', () => { if (!won) set('home'); });
+  on('arrowend', () => {
+    if (won) return;
+    if (w === 1) { mode = 'aim'; cur.set(base); vel.fill(0); } else set('home');   // behind the tail camera nobody sees the cut: one clean way home
+  });
+  on('view', () => {                          // .6 s glide between the two rest poses
+    if (mode !== 'aim' && mode !== 'home' && mode !== 'regrow') return;
+    from.set(cur); fromV.set(vel); mode = 'home'; t = 0; dur = 0.6;
+  });
   on('shotdone', () => { if (!won) set('home'); });
   on('stage', () => { won = false; dragging = false; plan = null; shot.disc = -1; if (mode !== 'aim') set('regrow'); });
   on('state', (e) => {
@@ -341,7 +477,7 @@ export function createCam(ctx) {
     else if (s === 'aim') { won = false; set('home'); }
   });
 
-  resize(); tgt.set(rest); cut();
+  resize(); restPose(0); tgt.set(base); cut();
   if (ctx.state === 'menu') { mode = 'menu'; menuPose(0); cut(); }
   update(0);
   return api;

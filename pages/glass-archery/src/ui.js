@@ -1,9 +1,13 @@
 // UI (owner U): load bar, menu, how, HUD, end card, settings, tweak menu. DOM only, all inside #ui.
 import * as cfg from './config.js';
 import { save, parseCode } from './save.js';
+import { DISC_COUNT } from './layout.js';
 
 const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['max', 'Max']];
 const IN_GAME = new Set(['regrow', 'aim', 'flight']);
+const LEVELS = [['hall', 'Glass hall', 'dusk class'], ['fields', 'Green fields', 'morning class']];
+const LOCK_HINT = `Break all ${DISC_COUNT} glass in the hall`;
+const RIDE_HINTS = 4;   // "Hold to ride the arrow" is shown at most this often
 
 const svg = (body, box = '0 0 24 24', cls = '') => `<svg class="${cls}" viewBox="${box}" aria-hidden="true">${body}</svg>`;
 const ICON = {
@@ -11,6 +15,18 @@ const ICON = {
   arrow: svg('<path d="M6 1l4 7H7v20l3 6H7.5L6 31l-1.5 3H2l3-6V8H2z" fill="currentColor"/>', '0 0 12 36', 'arrowmark'),
   pip: svg('<g class="glass"><circle cx="12" cy="12" r="10"/></g><g fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4.2 4.2M14.8 14.8L19 19M19 5l-4.2 4.2M9.2 14.8L5 19"/></g><path class="crack" d="M5 3l7 8-3 2 8 8" fill="none" stroke="currentColor" stroke-width="1.4"/>'),
   star: svg('<path d="M20 2l4.6 12.2L38 15l-10.4 8.4L31 36l-11-7-11 7 3.400-12.600L2 15l13.400-.8z"/><path class="facet" d="M20 2v27M38 15L9 36M2 15l29 21M15.4 14.2L20 29l4.600-14.800" />', '0 0 40 38'),
+};
+// level card pictures, in the same engraved line as the crest
+const art = (body) => `<svg class="lvart" viewBox="0 0 120 60" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`;
+const LEVEL_ART = {
+  hall: art('<path d="M10 56V26L60 4l50 22v30M4 56h112"/><path d="M16 29L60 10l44 19" stroke-width=".6"/><circle cx="60" cy="27" r="9"/><circle cx="60" cy="27" r="3"/><path d="M60 18v18M51 27h18M54 21l12 12M66 21L54 33" stroke-width=".6"/><path d="M22 52V37q6-9 12 0v15zM86 52V37q6-9 12 0v15zM28 31v21M92 31v21M46 52v-7q4-6 8 0v7M66 52v-7q4-6 8 0v7"/>'),
+  fields: art('<circle cx="30" cy="17" r="7"/><path d="M30 4v3M17 17h3M21 8l2 2M39 8l-2 2M36 25l10 16M28 28l3 17M41 21l18 10" stroke-width=".6"/><path d="M4 42q26-16 52-5t60-6"/><path d="M76 45V21q9-15 18 0v24M80 45V23q5-9 10 0v22M85 14v31M72 45h26" /><path d="M4 56h112M12 56q0-7-4-11M14 56q1-9 6-13M30 56q-1-6-5-9M33 56q1-8 5-10M54 56q0-7-4-10M57 56q2-7 6-9M102 56q-1-7-5-11M106 56q1-8 6-12"/>'),
+};
+const PADLOCK = svg('<path d="M7 11V8a5 5 0 0 1 10 0v3" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4.5" y="11" width="15" height="11" rx="2" fill="#1c1138" stroke="currentColor" stroke-width="1.4"/><path d="M12 15v3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>', '0 0 24 24', 'padlock');
+// the view button shows where it takes you
+const VIEW_ICON = {
+  top: svg('<g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="1"/><circle cx="9.5" cy="7" r="2"/><circle cx="14.5" cy="9.5" r="2"/><path d="M8 18q4-3.500 8 0M8 18h8M12 19.500V13.500M10.500 15l1.500-1.500 1.500 1.500"/></g>'),
+  third: svg('<g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M2 22L8.500 9h7L22 22" stroke-width=".8"/><circle cx="12" cy="5.500" r="3"/><circle cx="12" cy="5.500" r=".6"/><path d="M5 18q7-7 14 0M5 18l7 1.500 7-1.500M12 22.500V11M10.500 12.500L12 11l1.500 1.500"/></g>'),
 };
 const HOW_ART = `<svg class="howart" viewBox="0 0 280 190" role="img" aria-label="Drag back and let go. The arrow bounces off the wall into a glass disc.">
 <g fill="none" stroke="#d9b46a" stroke-linecap="round" stroke-linejoin="round">
@@ -37,6 +53,7 @@ export function createUI(ctx) {
   const menu = el(`<section id="s-menu" class="screen" aria-label="Menu">
     <header class="masthead">${crest}<h1>Glass Archery</h1><p class="school"><span>Wrenlight School</span><i></i><span>dusk class</span></p></header>
     <nav class="menunav">
+      <div class="levels">${LEVELS.map(([id, name]) => `<button type="button" class="level" data-act="level" data-v="${id}">${LEVEL_ART[id]}<b>${name}</b><span></span></button>`).join('')}</div>
       <button type="button" class="btn primary" data-act="play">Play</button>
       <div class="pair"><button type="button" class="btn" data-act="how">How to play</button><button type="button" class="btn" data-act="settings">Settings</button></div>
       <p class="motto">Mend what you break</p>
@@ -51,6 +68,9 @@ export function createUI(ctx) {
         <li>Drag back anywhere, then let go. The rune line shows your first bounce.</li>
         <li>Every bounce off a wall or screen raises the multiplier.</li>
         <li>Break all the glass. Each spare arrow earns a bonus.</li>
+        <li>Hold in flight to ride behind the arrow.</li>
+        <li>Tap in flight to skip ahead.</li>
+        <li>The view button swaps: from above, or behind the bow.</li>
       </ol>
       <button type="button" class="btn primary" data-act="back">Got it</button>
     </div>
@@ -60,10 +80,12 @@ export function createUI(ctx) {
       <div class="pips" role="img"></div>
       <div class="score"><b id="hScore">0</b><span>score</span></div>
       <div class="quiver" role="img">${ICON.arrow}<b id="hArrows">4</b></div>
-      <button type="button" class="gear" data-act="settings" aria-label="Settings">${ICON.gear}</button>
+      <div class="hudbtns"><button type="button" class="gear viewbtn" data-act="view"></button>
+      <button type="button" class="gear" data-act="settings" aria-label="Settings">${ICON.gear}</button></div>
     </div>
     <span class="devbadge" hidden>DEV</span>
     <div class="multchip" aria-hidden="true" hidden></div>
+    <p class="ridehint" hidden>Hold to ride the arrow</p>
     <div class="hint" hidden>
       <svg viewBox="0 0 44 64" aria-hidden="true"><path d="M22 14v34" fill="none" stroke="#d9b46a" stroke-width="1.2" stroke-dasharray="2 5"/><circle cx="22" cy="14" r="9" fill="none" stroke="#d9b46a" stroke-width="1"/><g class="finger"><circle cx="22" cy="14" r="7" fill="#f4e4bd"/></g></svg>
       <p>Drag back, then let go</p>
@@ -74,8 +96,9 @@ export function createUI(ctx) {
       <h2 id="endTitle"></h2>
       <div class="stars" role="img">${ICON.star}${ICON.star}${ICON.star}</div>
       <p class="bigscore" id="endScore">0</p>
+      <p class="unlocked" role="status" hidden>Green fields open</p>
       <dl><div><dt>Best</dt><dd id="endBest">0</dd></div><div><dt id="endSpareL">Spare bonus</dt><dd id="endSpare">0</dd></div></dl>
-      <div class="endbtns"><button type="button" class="btn primary" data-act="newglass">New glass</button>
+      <div class="endbtns"><button type="button" class="btn primary" data-act="gofields" hidden>Go to green fields</button><button type="button" class="btn primary" data-act="newglass">New glass</button>
       <div class="pair"><button type="button" class="btn" data-act="sameglass">Same glass</button><button type="button" class="btn" data-act="menu">Menu</button></div></div>
     </div>
   </section>`);
@@ -84,6 +107,8 @@ export function createUI(ctx) {
     <div class="scroll"><div class="column">
       <h3>Picture</h3>
       <div class="seg" role="group" aria-label="Quality">${QUALITY.map(([v, l]) => `<button type="button" data-act="quality" data-v="${v}">${l}</button>`).join('')}</div>
+      <h3>View</h3>
+      <div class="seg two" role="group" aria-label="View"><button type="button" data-act="setview" data-v="top">From above</button><button type="button" data-act="setview" data-v="third">Behind bow</button></div>
       <h3>Sound and feel</h3>
       <button type="button" class="btn toggle" data-act="sound" aria-pressed="true"><span>Sound</span><i></i></button>
       <label class="slide"><span>Volume</span><input type="range" id="volume" min="0" max="1" step="0.05"></label>
@@ -178,6 +203,8 @@ export function createUI(ctx) {
     const shots = session?.shots || [];
     return JSON.stringify({
       game: 'glass-archery', build: window.PGS_BUILD || 'dev', seed: ctx.stage?.seed ?? ctx.seed ?? null,
+      level: ctx.level || 'hall', view: ctx.view || 'top', unlocked: save.get('unlocked', {}),
+      best: Object.fromEntries(LEVELS.map(([id]) => [id, save.best(id)])),
       stats: { fps: s.fps, p50: s.p50, p95: s.p95, tier: s.tier ?? ctx.tier, pr: s.pr, gpu: s.gpu, calls: s.calls, tris: s.tris,
         screen: innerWidth + 'x' + innerHeight, dpr: window.devicePixelRatio || 1 },
       session: session ? { ...session, shots: undefined } : null,
@@ -226,6 +253,29 @@ export function createUI(ctx) {
   document.documentElement.classList.toggle('calm', !!(ctx.reduced ?? pref.reduced));
   const buzz = (p) => { if (pref.haptics && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(p); } catch (_) {} };
 
+  // ---- levels and view ----
+  const level = ctx.level === 'fields' ? 'fields' : 'hall';
+  const cls = LEVELS.find(([id]) => id === level)[2];
+  for (const s of root.querySelectorAll('.school span:last-child')) s.textContent = cls;
+  function paintLevels() {
+    for (const b of menu.querySelectorAll('.level')) {
+      const id = b.dataset.v, open = save.isOpen(id) || id === level;
+      b.classList.toggle('locked', !open);
+      b.classList.toggle('live', id === level);
+      if (id === level) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current');
+      const n = save.best(id);
+      $('span', b).innerHTML = open ? (n ? `Best ${n}` : 'No score yet') : PADLOCK + LOCK_HINT;
+    }
+  }
+  function paintView() {
+    const third = ctx.view === 'third', to = third ? 'top' : 'third';
+    const b = $('.viewbtn', hud);
+    b.innerHTML = VIEW_ICON[to];
+    b.setAttribute('aria-label', third ? 'View: from above' : 'View: behind bow');
+    for (const s of settings.querySelectorAll('[data-act=setview]')) s.setAttribute('aria-pressed', String(s.dataset.v === (third ? 'third' : 'top')));
+  }
+  const setView = (v) => { ctx.setView?.(v); paintView(); };
+
   // ---- screens ----
   let current = 'load', back = 'menu', endData = null, endAt = 0, pendingEnd = null;
   function show(name, data) {
@@ -239,6 +289,8 @@ export function createUI(ctx) {
       paintEnd();
       if (current !== 'end') endAt = performance.now();
     }
+    if (name === 'menu') paintLevels();
+    if (name === 'hud' || name === 'settings') paintView();
     if (name === 'settings') { paintPrefs(); paintTweaks(); paintPresets(); $('#note', settings).textContent = ''; $('#setMenu', settings).hidden = back === 'menu'; }
     if (name === 'menu') { back = 'menu'; pendingEnd = null; }
     const changed = current !== name;
@@ -360,7 +412,13 @@ export function createUI(ctx) {
   function paintEnd() {
     const d = endData || {};
     const win = !!d.win, stars = d.stars || 0, score = d.score ?? h.score;
-    const best = d.best ?? Math.max(score, save.get('best', 0));
+    const lv = d.level || level;
+    const best = d.best ?? Math.max(score, save.best(lv));
+    const opened = !!d.unlocked;
+    $('.unlocked', end).hidden = !opened;
+    $('[data-act=gofields]', end).hidden = !opened;
+    $('[data-act=newglass]', end).classList.toggle('primary', !opened);
+    end.classList.toggle('opened', opened);
     const per = cfg.get('spareBonus'), spare = win ? h.arrows : 0;
     $('#endTitle', end).textContent = win ? 'Every glass broken' : 'The quiver is empty';
     end.classList.toggle('lost', !win);
@@ -382,6 +440,16 @@ export function createUI(ctx) {
   }
   const acts = {
     play: startPlay,
+    level: (b) => {
+      const id = b.dataset.v;
+      if (id === level) return;
+      if (save.isOpen(id)) { ctx.goLevel?.(id, 'menu'); return; }
+      b.classList.remove('shake'); void b.offsetWidth; b.classList.add('shake');
+      buzz(30);
+    },
+    gofields: () => ctx.goLevel?.('fields', 'aim'),
+    view: () => setView(ctx.view === 'third' ? 'top' : 'third'),
+    setview: (b) => setView(b.dataset.v),
     how: () => show('how'),
     settings: () => show('settings'),
     back: goBack,
@@ -432,7 +500,26 @@ export function createUI(ctx) {
   bus?.on('bounce', () => buzz(7));
   bus?.on('arrowmove', (e) => follow(e.pos, e.mult));
   bus?.on('arrowend', () => follow(null, 1));
+  // hold = the tail camera: the HUD steps back; the hint teaches it in the first flights only
+  const ride = $('.ridehint', hud);
+  const rideOff = () => { ride.hidden = true; };
+  const holdOff = () => { rideOff(); hud.classList.remove('holding'); };
+  bus?.on('release', () => {
+    const n = Number(save.get('rideShown', 0)) || 0;
+    if (save.get('rideDone') || n >= RIDE_HINTS) return;
+    save.set('rideShown', n + 1);
+    ride.hidden = false;
+  });
+  bus?.on('hold', (e) => {
+    const on = !!e?.on;
+    hud.classList.toggle('holding', on);
+    if (on) { rideOff(); save.set('rideDone', true); }
+  });
+  bus?.on('arrowend', holdOff);
+  bus?.on('state', ({ s }) => { if (s === 'aim' || s === 'menu' || s === 'end' || s === 'regrow') holdOff(); });
+  bus?.on('view', paintView);
   bus?.on('end', (d) => {
+    if (d?.unlocked) save.unlock('fields');
     endData = { ...d };
     if (current === 'settings' || current === 'how') pendingEnd = endData; else show('end', endData);
   });
@@ -448,6 +535,8 @@ export function createUI(ctx) {
   fromStage();
   paintTweaks();
   paintPrefs();
+  paintLevels();
+  paintView();
   show('load');
 
   return {

@@ -1,7 +1,8 @@
 // Live tweaks (owner E). Pure: no DOM, no THREE. Saving and named presets belong to ui.js / save.js.
 const t = (key, label, group, min, max, step, def) => ({ key, label, group, min, max, step, def });
 export const TWEAKS = [
-  t('speed', 'Arrow speed (m/s)', 'Shot', 8, 45, 1, 24),
+  t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 12),
+  t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.5),
   t('bounces', 'Bounces', 'Shot', 0, 5, 1, 2),
   t('flightLen', 'Flight length (yards)', 'Shot', 1, 4, 0.1, 2.2),
   t('aimLen', 'Aim line (m)', 'Shot', 1, 20, 0.5, 8),
@@ -14,6 +15,14 @@ export const TWEAKS = [
   t('spareBonus', 'Spare arrow bonus', 'Score', 0, 50, 1, 15),
   t('tilt', 'Camera tilt (deg)', 'Camera', 35, 80, 1, 53),
   t('dive', 'Camera dive', 'Camera', 0, 1, 0.05, 1),
+  t('holdMs', 'Hold time for tail camera (ms)', 'Camera', 80, 500, 10, 180),
+  t('tailBack', 'Tail camera distance (m)', 'Camera', 1, 5, 0.05, 2.05),
+  t('tailUp', 'Tail camera height (m)', 'Camera', 0.2, 2, 0.05, 0.5),
+  t('tailFov', 'Tail camera width (deg)', 'Camera', 45, 95, 1, 68),
+  t('trailDim', 'Trail light in tail camera', 'Camera', 0, 1, 0.01, 0.13),
+  t('thirdBack', '3rd person distance (m)', 'Camera', 1.5, 6, 0.1, 2.7),
+  t('thirdUp', '3rd person height (m)', 'Camera', 1.3, 5, 0.05, 2.05),
+  t('thirdFov', '3rd person width (deg)', 'Camera', 45, 95, 1, 66),
   t('slowmo', 'Slow motion speed', 'Camera', 0.05, 1, 0.01, 0.16),
   t('shake', 'Camera shake', 'Camera', 0, 2, 0.05, 1),
   t('shards', 'Shards', 'Glass', 0.3, 2, 0.05, 1),
@@ -23,6 +32,9 @@ export const TWEAKS = [
   t('bloom', 'Glow', 'Light', 0, 2, 0.05, 1),
   t('rays', 'Light shafts', 'Light', 0, 2, 0.05, 1),
   t('wet', 'Wet floor', 'Light', 0, 1.5, 0.05, 1),
+  t('grass', 'Grass amount', 'Fields', 0.2, 1.5, 0.05, 1),
+  t('wind', 'Wind in the grass', 'Fields', 0, 2.5, 0.05, 1),
+  t('beams', 'Field light beams', 'Fields', 0, 2, 0.05, 1),
   t('watch', 'Plants watch', 'Light', 0, 2, 0.05, 1),
 ];
 const defs = new Map(TWEAKS.map((d) => [d.key, d]));

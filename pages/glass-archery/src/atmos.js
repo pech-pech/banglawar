@@ -1,7 +1,7 @@
 // Shared light model (owner L): sunlight that is coloured by the far-wall windows and by the discs, magic glows, fog, dusk sky.
 // Everything is linear HDR. Albedo x light convention: lit = albedo * (uSunCol * NdotL * sunAt + ambient + glowAt).
 import * as THREE from 'three';
-import { SUN, WIN, ROOM } from './layout.js';
+import { SUN, WIN, ROOM, FRAMES, FIELDS } from './layout.js';
 
 let U = null;
 const UNIFORMS = {   // name: GLSL declaration
@@ -10,26 +10,45 @@ const UNIFORMS = {   // name: GLSL declaration
   uDisc: 'vec4 uDisc[4]', uDiscX: 'vec4 uDiscX[4]', uDiscY: 'vec4 uDiscY[4]', uGlow: 'vec4 uGlow[8]', uGlowCol: 'vec3 uGlowCol[8]',
 };
 const v4s = (n) => Array.from({ length: n }, () => new THREE.Vector4());
+const rgb = (hall, fields) => new THREE.Color().setRGB(...(FIELDS ? fields : hall));
 const DEFAULTS = {
-  uTime: () => 0, uSunDir: () => new THREE.Vector3(...SUN), uSunCol: () => new THREE.Color().setRGB(6, 3.4, 1.7),
-  uSkyCol: () => new THREE.Color().setRGB(0.26, 0.27, 0.52), uGndCol: () => new THREE.Color().setRGB(0.20, 0.13, 0.13),
-  uFogCol: () => new THREE.Color().setRGB(0.20, 0.14, 0.26), uFogDen: () => 0.0045,
+  uTime: () => 0, uSunDir: () => new THREE.Vector3(...SUN), uSunCol: () => rgb([6, 3.4, 1.7], [5.6, 4.25, 2.45]),
+  uSkyCol: () => rgb([0.26, 0.27, 0.52], [0.40, 0.58, 0.84]), uGndCol: () => rgb([0.20, 0.13, 0.13], [0.17, 0.22, 0.08]),
+  uFogCol: () => rgb([0.20, 0.14, 0.26], [0.36, 0.52, 0.60]), uFogDen: () => (FIELDS ? 0.0016 : 0.0045),
   uWinTex: () => null, uGlassTex: () => null, uDisc: () => v4s(4), uDiscX: () => v4s(4), uDiscY: () => v4s(4),
   uGlow: () => v4s(8), uGlowCol: () => Array.from({ length: 8 }, () => new THREE.Vector3()),
 };
 
-const FUNCS = /* glsl */`
-#ifndef ATMOS_FUNCS
-#define ATMOS_FUNCS
-const float ATM_WZ = ${ROOM.z0.toFixed(2)};   // far wall plane
-float atmSat(float x) { return clamp(x, 0.0, 1.0); }
-
-// What the building lets through on the way to the sun, for a ray from p.
+// Only the level's own half is baked in: the hall shaders carry no field code and the other way round.
+const WINDOW = FIELDS ? /* glsl */`// FIELD: gaps in the clouds. q = where the ray meets the ground, so a gap is a straight shaft along the sun.
+float fieldGap(vec3 p) {
+  vec2 q = p.xz - uSunDir.xz * (p.y / uSunDir.y), a = normalize(uSunDir.xz);
+  float u = q.x * a.y - q.y * a.x + uTime * .10, v = dot(q, a);         // u across the beams, v along them
+  u += 1.1 * sin(v * .085 + 1.3) + .5 * sin(v * .21);
+  float g = .5 + .36 * sin(u * .62 + .9) + .20 * sin(u * 1.27 + 2.1 + v * .03) + .11 * sin(u * 2.9 + 1. - v * .05);
+  g += .20 * sin(v * .16 + u * .22 + 2.6);
+  return smoothstep(.34, .86, g);
+}
+// Free-standing window frames on the plane z = ATM_WZ: stone stops the light, stained glass colours it. a = 1 where there is no frame.
+vec4 fieldFrame(vec3 p) {
+  float t = (ATM_WZ - p.z) / min(uSunDir.z, -0.05);
+  if (t <= 0.0) return vec4(1.0);
+  vec3 q = p + uSunDir * t;
+  if (abs(q.x) > 10.4 || q.y > 12.9) return vec4(1.0);
+  float lod = log2(max(1.0, t * 0.006 * float(textureSize(uWinTex, 0).x) / 21.0));
+  return textureLod(uWinTex, vec2((q.x + 10.5) / 21.0, q.y / 13.0), lod);
+}
+vec3 atmWindow(vec3 p) {
+  vec4 w = fieldFrame(p); float s = max(w.r, max(w.g, w.b)) - min(w.r, min(w.g, w.b));
+  vec3 c = w.rgb * w.a * (1.0 + 1.1 * s);
+  return c * mix(.30, 1.0, fieldGap(p)) + vec3(0.03, 0.04, 0.045);
+}
+` : /* glsl */`// What the building lets through on the way to the sun, for a ray from p.
 vec3 atmWindow(vec3 p) {
   float t = (ATM_WZ - p.z) / min(uSunDir.z, -0.05);
   if (t <= 0.0) return vec3(1.0);                        // already outside
   vec3 q = p + uSunDir * t;
-  float side = max(abs(q.x) - 10.5, q.y - 13.0);
+  float side = max(abs(q.x) - 10.5, (q.y - 13.0 + 0.381 * abs(q.x)) * 0.93);   // > 0: the ray left through side wall or roof slope
   vec3 c = vec3(0.0);
   if (side < 0.3) {
     vec2 uv = vec2((q.x + 10.5) / 21.0, q.y / 13.0);
@@ -46,7 +65,50 @@ vec3 atmWindow(vec3 p) {
   }
   return c + vec3(0.050, 0.042, 0.040);                  // stray light, so no black holes
 }
+`;
+const SKY = FIELDS ? /* glsl */`// Morning sky without clouds.
+vec3 skyGrad(vec3 d) {
+  float h = max(d.y, 0.0), s = max(dot(d, uSunDir), 0.0);
+  vec3 c = mix(vec3(.42, .58, .68), vec3(.12, .31, .64), smoothstep(0., .34, h));
+  c = mix(c, vec3(.05, .16, .46), smoothstep(.25, .95, h));
+  c = mix(c, vec3(.98, .78, .48), (.40 * pow(s, 9.) + .05) * smoothstep(.55, .0, h));
+  return c + vec3(1.2, .85, .45) * (.10 * pow(s, 16.) + .7 * pow(s, 90.));
+}
+vec3 skyCol(vec3 d) {
+  vec3 g = skyGrad(vec3(d.x, abs(d.y), d.z));
+  return mix(g, vec3(.10, .16, .05), smoothstep(.02, -.12, d.y));
+}
+` : /* glsl */`// Open dusk sky, no clouds, no buildings.
+vec3 skyGrad(vec3 d) {
+  float h = max(d.y, 0.0);
+  float az = dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5;
+  float a2 = az * az, a4 = a2 * a2 * a2 * a2;   // the glow stays near the sun, dusk is deep to the sides
+  vec3 hor = mix(vec3(0.17, 0.12, 0.30), vec3(1.70, 0.70, 0.24), a4);
+  vec3 mid = mix(vec3(0.085, 0.075, 0.23), vec3(0.33, 0.13, 0.25), a4);
+  vec3 zen = vec3(0.028, 0.036, 0.125);
+  vec3 c = mix(hor, mid, smoothstep(0.0, 0.30, h));
+  c = mix(c, zen, smoothstep(0.16, 0.80, h));
+  float s = max(dot(d, uSunDir), 0.0);
+  return c + vec3(1.0, 0.45, 0.16) * (0.38 * pow(s, 14.0) + 0.9 * pow(s, 90.0));
+}
+// The same sky seen from inside the hall, for reflections: iron, stone and floor take part of it.
+vec3 skyCol(vec3 d) {
+  vec3 g = skyGrad(vec3(d.x, abs(d.y), d.z));
+  vec3 wall = uGndCol * 0.55 + vec3(0.02, 0.012, 0.02);
+  float up = smoothstep(0.05, 0.75, d.y);
+  float glass = mix(0.42, 0.75, up);
+  vec3 c = mix(wall, g, glass);
+  return mix(c, uGndCol * 0.6, smoothstep(0.0, -0.35, d.y));
+}
+`;
 
+const FUNCS = /* glsl */`
+#ifndef ATMOS_FUNCS
+#define ATMOS_FUNCS
+const float ATM_WZ = ${ROOM.z0.toFixed(2)};   // far wall plane
+float atmSat(float x) { return clamp(x, 0.0, 1.0); }
+
+${WINDOW}
 // Sunlight colour that reaches p: window tint x stained disc tint. 1 = free sun.
 vec3 sunAt(vec3 p) {
   vec3 c = atmWindow(p);
@@ -72,7 +134,7 @@ vec3 sunAt(vec3 p) {
     // deep colours are lifted, pale ones kept, so every design paints a clear picture
     // (blue and green get a push: the low sun is so amber that they would die on the stone)
     vec3 tint = g.rgb * vec3(0.92, 1.25, 2.1) * (2.2 / (0.36 + max(g.r, max(g.g, g.b))));
-    vec3 through = max(c, vec3(0.80, 0.76, 0.74)) * tint * smoothstep(0.0, 0.9, g.a) * rip;
+    vec3 through = max(c, ${FIELDS ? 'vec3(0.62)' : 'vec3(0.80, 0.76, 0.74)'}) * tint * smoothstep(0.0, 0.9, g.a) * rip;
     c = mix(c, through, cov * atmSat(lit));
   }
   return c;
@@ -107,36 +169,14 @@ vec3 glowSpec(vec3 p, vec3 n, vec3 v, float pw) {
   return c * (pw + 8.0) * 0.06;
 }
 
-// Open dusk sky, no clouds, no buildings.
-vec3 skyGrad(vec3 d) {
-  float h = max(d.y, 0.0);
-  float az = dot(normalize(d.xz + vec2(1e-5)), normalize(uSunDir.xz)) * 0.5 + 0.5;
-  float a2 = az * az, a4 = a2 * a2 * a2 * a2;   // the glow stays near the sun, dusk is deep to the sides
-  vec3 hor = mix(vec3(0.17, 0.12, 0.30), vec3(1.70, 0.70, 0.24), a4);
-  vec3 mid = mix(vec3(0.085, 0.075, 0.23), vec3(0.33, 0.13, 0.25), a4);
-  vec3 zen = vec3(0.028, 0.036, 0.125);
-  vec3 c = mix(hor, mid, smoothstep(0.0, 0.30, h));
-  c = mix(c, zen, smoothstep(0.16, 0.80, h));
-  float s = max(dot(d, uSunDir), 0.0);
-  return c + vec3(1.0, 0.45, 0.16) * (0.38 * pow(s, 14.0) + 0.9 * pow(s, 90.0));
-}
-// The same sky seen from inside the hall, for reflections: iron, stone and floor take part of it.
-vec3 skyCol(vec3 d) {
-  vec3 g = skyGrad(vec3(d.x, abs(d.y), d.z));
-  vec3 wall = uGndCol * 0.55 + vec3(0.02, 0.012, 0.02);
-  float up = smoothstep(0.05, 0.75, d.y);
-  float glass = mix(0.42, 0.75, up);
-  vec3 c = mix(wall, g, glass);
-  return mix(c, uGndCol * 0.6, smoothstep(0.0, -0.35, d.y));
-}
-
+${SKY}
 float atmFogAmt(vec3 p, vec3 camPos) {
   float d = length(p - camPos);
   return 1.0 - exp(-max(d - 2.0, 0.0) * uFogDen * (1.0 + 0.8 * exp(-max(p.y, 0.0) * 0.5)));
 }
 vec3 atmFogTint(vec3 p, vec3 camPos) {
   float s = max(dot(normalize(p - camPos), uSunDir), 0.0);
-  return mix(uFogCol, vec3(1.15, 0.52, 0.24), 0.75 * s * s * s);
+  return mix(uFogCol, ${FIELDS ? 'vec3(0.85, 0.70, 0.44), 0.7' : 'vec3(1.15, 0.52, 0.24), 0.75'} * s * s * s);
 }
 vec3 applyFog(vec3 col, vec3 p, vec3 camPos) { return mix(col, atmFogTint(p, camPos), atmFogAmt(p, camPos)); }
 #endif
@@ -155,6 +195,14 @@ function standInWindow() {
   if (typeof document === 'undefined') return pixelTex(255, 230, 200, 255);
   const c = document.createElement('canvas'); c.width = 1024; c.height = 634;
   const g = c.getContext('2d'); g.scale(1024 / 21, -634 / 13); g.translate(10.5, -13);
+  if (FIELDS) {                                           // white = open air, a frame = stone round tinted glass
+    g.fillStyle = '#fff'; g.fillRect(-10.5, 0, 21, 13);
+    for (const [col, o] of [['#000', 0.35], ['#e8c070', 0]]) for (const w of FRAMES) {
+      const r = w.w / 2 + o; g.fillStyle = col; g.beginPath(); g.moveTo(w.x - r, o ? 0 : w.y0); g.lineTo(w.x - r, w.ys);
+      g.quadraticCurveTo(w.x - r * 0.8, w.ys + r * 1.2, w.x, w.ys + r * 1.71); g.quadraticCurveTo(w.x + r * 0.8, w.ys + r * 1.2, w.x + r, w.ys); g.lineTo(w.x + r, o ? 0 : w.y0); g.fill();
+    }
+    return new THREE.CanvasTexture(c);
+  }
   g.fillStyle = '#ffe9cc';
   const arch = (w) => { const r = w.w / 2; g.beginPath(); g.moveTo(w.x - r, w.y0); g.lineTo(w.x - r, w.y1 - r); g.quadraticCurveTo(w.x - r, w.y1 - r * 0.3, w.x, w.y1); g.quadraticCurveTo(w.x + r, w.y1 - r * 0.3, w.x + r, w.y1 - r); g.lineTo(w.x + r, w.y0); g.fill(); };
   WIN.lancets.forEach(arch); WIN.low.forEach(arch);

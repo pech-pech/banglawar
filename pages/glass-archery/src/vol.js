@@ -1,9 +1,10 @@
 // Volumetric light (owner O). Two ways to draw the same light:
 //  1. raymarch: low-res march against post's resolved depth, called by post.render -> api.vol.render(). Tier >= 1.
 //  2. beams: 12 sheared cylinders in the scene with a closed-form thickness. Tier 0, or when post / half-float is missing.
-// Self-contained on purpose: no import from atmos.js, so a broken neighbour cannot take the god rays away.
+// Fields: the march follows the cloud gaps (fieldGap) and the coloured fans of the window frames, both from atmos.js.
 import * as THREE from 'three';
-import { ROOM, WIN, RING_COLORS, mulberry32 } from './layout.js';
+import { ROOM, WIN, FRAMES, FIELDS, RING_COLORS, mulberry32 } from './layout.js';
+import { ATMOS_GLSL } from './atmos.js';
 
 const f = (v) => { const s = String(+v.toFixed(5)); return /[.e]/.test(s) ? s : s + '.0'; };
 const R = WIN.rose;
@@ -13,6 +14,8 @@ const WB = { // box round all windows, in far-wall coords
   y0: Math.min(...WIN.lancets.concat(WIN.low).map((l) => l.y0)) - 0.1,
   y1: Math.max(R.y + R.r, ...WIN.lancets.map((l) => l.y1)) + 0.1,
 };
+
+const GAP = FIELDS ? `#define ATM_WZ ZW\n${ATMOS_GLSL.slice(ATMOS_GLSL.indexOf('float fieldGap'), ATMOS_GLSL.indexOf('vec3 atmWindow'))}` : '';
 
 // ---------- shared GLSL ----------
 const COMMON = /* glsl */`
@@ -45,12 +48,54 @@ vec4 winAt(vec2 w){ return textureLod(uWinTex, vec2((w.x - ${f(-10.5)}) / 21., w
 
 const VERT = `in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
 
+const SHAFTS = FIELDS ? /* glsl */`  // 1. FIELD: shafts from the cloud gaps, and the coloured fan of the free-standing windows
+  vec2 k = L.xy / min(L.z, -.05);
+  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = min(tm, mix(62., 60., hi));
+  clipSlab(ro.y, rd.y, 0., mix(24., 11., hi), t0, t1);
+  if (t1 > t0) {
+    vec3 acc = vec3(0.), aw = vec3(0.); float dt = (t1 - t0) / float(uSteps);
+    for (int i = 0; i < uSteps; i++) {
+      float x = (float(i) + jit) / float(uSteps), t = t0 + (t1 - t0) * x; vec3 p = ro + rd * t;
+      vec4 w = fieldFrame(p); float dust = texture(uNoise, p * .05 + drift).r;
+      float g = fieldGap(p), den = (.35 + 1.1 * dust) * exp(-max(p.y, 0.) * .06);
+      float sat = max(w.r, max(w.g, w.b)) - min(w.r, min(w.g, w.b));
+      acc += w.rgb * w.a * (g * g * g - .20) * den;
+      aw += vivid(w.rgb, 2.2) * w.a * smoothstep(.04, .2, sat) * (.4 + .6 * g) * den * exp((ZW - p.z) * .05);
+    }
+    acc = max(acc, 0.); sum += (acc * mix(.0026, .0046, hi) + aw * mix(.0060, .013, hi)) * dt * mix(min(ph, 1.), 1.1, hi) * uSunCol;
+  }
+` : /* glsl */`  // 1. window shafts: march only the slab of air the windows can light
+  vec2 k = L.xy / min(L.z, -.05), w0 = ro.xy + k * (ZW - ro.z), dw = rd.xy - k * rd.z;
+  float t0 = .05, t1 = min(tm, 60.);
+  clipSlab(w0.x, dw.x, ${f(WB.x0)}, ${f(WB.x1)}, t0, t1); clipSlab(w0.y, dw.y, ${f(WB.y0)}, ${f(WB.y1)}, t0, t1);
+  clipSlab(ro.z, rd.z, ZW, ${f(ROOM.z1)}, t0, t1); clipSlab(ro.y, rd.y, 0., ${f(ROOM.ridge)}, t0, t1);
+  clipSlab(ro.x, rd.x, ${f(ROOM.x0)}, ${f(ROOM.x1)}, t0, t1);
+  if (t1 > t0) {
+    float dt = (t1 - t0) / float(uSteps); vec3 acc = vec3(0.);
+    for (int i = 0; i < uSteps; i++) {
+      float t = t0 + (float(i) + jit) * dt; vec3 p = ro + rd * t; vec2 w = w0 + dw * t;
+      vec4 s = winAt(w); if (s.a < .02) continue;
+      // streaks are fixed in the window plane, so they run exactly along the light
+      float st = texture(uNoise, vec3(w * vec2(.25, .035), uTime * .006)).r;
+      float dust = texture(uNoise, p * .085 + drift).r;
+      float den = pow(smoothstep(.34, .74, st), 1.8) * 2.1 + .015;
+      den *= (.45 + 1.1 * dust) * exp(-max(p.y, 0.) * .07) * exp((ZW - p.z) * .028) * smoothstep(${f(ROOM.z1)}, 11., p.z);
+      vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
+      acc += vivid(s.rgb, 2.9) * s.a * den;
+    }
+    acc *= dt * .0165 * ph * mix(.55, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
+    float la = lum(acc * sunW);
+    sum += acc * sunW * la / (la + mix(.3, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
+  }
+`;
+
 const MARCH = /* glsl */`precision highp float; precision highp int; precision highp sampler2D; precision highp sampler3D;
 in vec2 vUv; out vec4 o;
 ${COMMON}
 uniform sampler2D uDepth; uniform sampler3D uNoise;
 uniform mat4 uProjInv, uCamW; uniform vec3 uCam; uniform vec2 uRes;
 uniform float uTime, uRays, uDust; uniform int uSteps, uDSteps;
+${GAP}
 uniform vec4 uHit, uPuff[4], uGlow[8]; uniform vec3 uPuffCol[4], uGlowCol[8];
 float viewZ(vec2 ndc, float d){ vec4 p = uProjInv * vec4(ndc, d * 2. - 1., 1.); return -p.z / p.w; }
 float blob(vec3 ro, vec3 rd, vec3 c, float r, float tm, float cut){  // line integral of a gaussian ball, cut at the surface
@@ -73,30 +118,7 @@ void main(){
   vec3 sunW = mix(uSunCol, vec3(lum(uSunCol)), .22), sunD = mix(uSunCol, vec3(lum(uSunCol)), .72);
   vec3 drift = vec3(.012, -.006, .017) * uTime, sum = vec3(0.);
 
-  // 1. window shafts: march only the slab of air the windows can light
-  vec2 k = L.xy / min(L.z, -.05), w0 = ro.xy + k * (ZW - ro.z), dw = rd.xy - k * rd.z;
-  float t0 = .05, t1 = min(tm, 60.);
-  clipSlab(w0.x, dw.x, ${f(WB.x0)}, ${f(WB.x1)}, t0, t1); clipSlab(w0.y, dw.y, ${f(WB.y0)}, ${f(WB.y1)}, t0, t1);
-  clipSlab(ro.z, rd.z, ZW, ${f(ROOM.z1)}, t0, t1); clipSlab(ro.y, rd.y, 0., ${f(ROOM.ridge)}, t0, t1);
-  clipSlab(ro.x, rd.x, ${f(ROOM.x0)}, ${f(ROOM.x1)}, t0, t1);
-  if (t1 > t0) {
-    float dt = (t1 - t0) / float(uSteps); vec3 acc = vec3(0.);
-    for (int i = 0; i < uSteps; i++) {
-      float t = t0 + (float(i) + jit) * dt; vec3 p = ro + rd * t; vec2 w = w0 + dw * t;
-      vec4 s = winAt(w); if (s.a < .02) continue;
-      // streaks are fixed in the window plane, so they run exactly along the light
-      float st = texture(uNoise, vec3(w * vec2(.25, .035), uTime * .006)).r;
-      float dust = texture(uNoise, p * .085 + drift).r;
-      float den = pow(smoothstep(.34, .74, st), 1.8) * 2.1 + .015;
-      den *= (.45 + 1.1 * dust) * exp(-max(p.y, 0.) * .07) * exp((ZW - p.z) * .035) * smoothstep(${f(ROOM.z1)}, 7., p.z);
-      vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
-      acc += vivid(s.rgb, 2.9) * s.a * den;
-    }
-    acc *= dt * .0165 * ph * mix(.55, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
-    float la = lum(acc * sunW);
-    sum += acc * sunW * la / (la + mix(.3, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
-  }
-
+${SHAFTS}
   // 2. one coloured beam per standing disc: exact interval, so thin beams never fall between march steps
   for (int i = 0; i < 4; i++) {
     float on = uDiscY[i].w; if (on < .01) continue;
@@ -113,9 +135,9 @@ void main(){
       vec4 g = glassTile(q, uDiscX[i].w);
       acc += vivid(g.rgb, 1.25) * g.a * exp(-s * .22) * (.55 + .9 * texture(uNoise, p * .22 + drift * 2.).r) * smoothstep(1., .86, length(q));
     }
-    vec2 wc = C.xy + k * (ZW - C.z); vec4 wl = winAt(wc);
+    vec2 wc = C.xy + k * (ZW - C.z); vec4 wl = ${FIELDS ? 'vec4(1.)' : 'winAt(wc)'};
     // admin default: a disc standing between two window shafts still gets a beam, only a softer one
-    sum += acc * dt * sunD * on * (.62 + .38 * wl.a) * .24 * ph;
+    sum += acc * dt * sunD * on * (.62 + .38 * wl.a) * ${FIELDS ? '.13' : '.24'} * ph;
   }
 
   // 3. glass dust of fresh breaks, and the magic glows, light the air round them
@@ -126,7 +148,7 @@ void main(){
   for (int i = 0; i < 8; i++) { float r = uGlow[i].w * .22; if (uGlow[i].y < -50. || r <= 0.) continue;
     sum += uGlowCol[i] * blob(ro, rd, uGlow[i].xyz, r, tm, 1.) * .012; }
 
-  sum *= uRays; sum = sum / (1. + lum(sum) * 1.4);              // soft shoulder, long low rays must not white out
+  sum *= uRays; sum = max(sum, 0.); sum = sum / (1. + lum(sum) * 1.4);              // soft shoulder, long low rays must not white out
   if (!(lum(sum) >= 0. && lum(sum) < 1e3)) sum = vec3(0.);
   o = vec4(sum, min(z, 500.));
 }`;
@@ -175,10 +197,10 @@ void main(){
     float t = ta + len * (float(j) + .5) / 3.; vec2 q = a0 + da * t; float e = 1. - dot(q, q);
     if (disc) { vec4 g = glassTile(q, uDiscX[i].w); c += vivid(g.rgb, 1.25) * g.a * exp(-(s0 + ds * t) * .22) * smoothstep(0., .3, e); }
     else { vec2 w = C.xy + q * R; vec4 s = winAt(w); float st = texture(uNoise, vec3(w * vec2(.21, .13), uTime * .006)).r;
-      c += vivid(s.rgb, 1.7) * s.a * (pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03) * smoothstep(0., .25, e) * exp((ZW - (ro + rd * t).z) * .035); }
+      c += vivid(s.rgb, 1.7) * s.a${FIELDS ? ' * smoothstep(.04, .2, max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b)))' : ''} * (pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03) * smoothstep(0., .25, e) * exp((ZW - (ro + rd * t).z) * .035); }
   }
   c *= len / 3. * ph * on * uRays;
-  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * .008;
+  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * ${FIELDS ? '.0035' : '.008'};
   // readability: shafts step back in front of a standing disc
   float m = 0.;
   for (int k = 0; k < 4; k++) { if (uDiscY[k].w < .01) continue; vec3 n = cross(uDiscY[k].xyz, uDiscX[k].xyz); float dn = dot(rd, n);
@@ -235,12 +257,13 @@ export function createVol(ctx) {
   // fallback beams. Without post they are added after sRGB encoding, where light counts far more: dim them
   const uDirect = { value: 1 };
   const cyl = new THREE.CylinderGeometry(1, 1, 1, 28, 1, false), g = new THREE.InstancedBufferGeometry();
-  g.index = cyl.index; g.setAttribute('position', cyl.attributes.position); g.instanceCount = 12;
-  const winB = [new THREE.Vector4(R.x, R.y, R.r, R.r)];
+  g.index = cyl.index; g.setAttribute('position', cyl.attributes.position); g.instanceCount = FIELDS ? 4 + FRAMES.length : 12;
+  const winB = FIELDS ? [] : [new THREE.Vector4(R.x, R.y, R.r, R.r)];
   // a rectangle inside its ellipse: sqrt2 wider, the window texture then trims it to the true shape
-  for (const l of WIN.lancets.concat(WIN.low)) winB.push(new THREE.Vector4(l.x, (l.y0 + l.y1) / 2, l.w * 0.71, (l.y1 - l.y0) * 0.71));
+  for (const l of FIELDS ? FRAMES.map((w) => ({ ...w, y1: w.ys + w.w * 0.854 })) : WIN.lancets.concat(WIN.low)) winB.push(new THREE.Vector4(l.x, (l.y0 + l.y1) / 2, l.w * 0.71, (l.y1 - l.y0) * 0.71));
   const beams = new THREE.Mesh(g, new THREE.ShaderMaterial({ vertexShader: BEAM_V, fragmentShader: BEAM_F, uniforms: { ...world, ...own, uWinB: { value: winB }, uDirect },
     transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }));
+  while (winB.length < 8) winB.push(new THREE.Vector4());
   beams.name = 'vol-beams'; beams.frustumCulled = false; beams.renderOrder = 8; beams.visible = false; scene.add(beams);
 
   // glass dust: one slot per disc
@@ -264,7 +287,7 @@ export function createVol(ctx) {
       uDirect.value = ctx.api?.post?.render ? 1 : 0.22;
       beams.visible = own.uRays.value > 0.001 && !useMarch();
     },
-    setTier(t) { tier = t; march.uniforms.uSteps.value = [8, 8, 12, 20][t] ?? 12; march.uniforms.uDSteps.value = [2, 2, 3, 5][t] ?? 3; },
+    setTier(t) { tier = t; march.uniforms.uSteps.value = (FIELDS ? [8, 8, 14, 22] : [8, 8, 12, 20])[t] ?? 12; march.uniforms.uDSteps.value = [2, 2, 3, 5][t] ?? 3; },
     // Called by post after the scene pass. depth = resolved depth texture, w/h = full size in pixels.
     // Returns {texture (rgb light, a view depth), w, h} or null. Leaves the render target to the caller.
     render(depth, w, h) {

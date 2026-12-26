@@ -2,7 +2,7 @@
 //   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--only name]
 // Software GL is slow and shared: take a GL slot around the whole run, e.g.
 //   flock /tmp/ga/gl0.lock env NODE_PATH=$(npm root -g) node tests/e2e.cjs
-// Names: files boot states drag cancel flight end determinism pause sound tweaks preset report reduced tier2 offline
+// Names: files boot states drag cancel flight end determinism pause sound tweaks preset report reduced hold third unlock fields tier2 offline
 // Game time is driven with __test.step(n) (60 Hz frames), so results do not depend on frame rate.
 'use strict';
 const fs = require('fs');
@@ -13,11 +13,13 @@ const { execFileSync } = require('child_process');
 
 const GAME = path.resolve(__dirname, '..');
 const PAGES = path.resolve(GAME, '..');
-const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'pause', 'sound', 'tweaks', 'preset', 'report', 'reduced', 'tier2', 'offline'];
-const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
+const NAMES = ['files', 'boot', 'states', 'drag', 'cancel', 'flight', 'end', 'determinism', 'pause', 'sound', 'tweaks', 'preset', 'report', 'reduced', 'hold', 'third', 'unlock', 'fields', 'tier2', 'offline'];
+const MODULES = ['atmos', 'ui', 'light', 'sky', 'room', 'floor', 'glass', 'plants', 'props', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];   // hall
+const FIELD_MODULES = ['atmos', 'ui', 'light', 'field', 'fieldset', 'glass', 'bow', 'cam', 'fx', 'vol', 'post', 'audio', 'play'];
+const HALL_ONLY = ['sky', 'room', 'floor', 'plants', 'props'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 const VIEW = { width: 475, height: 638 };
-const SEED = 7, BUDGET_MS = 420000, T0 = Date.now();
+const SEED = 7, BUDGET_MS = 1500000, T0 = Date.now();
 
 const oi = process.argv.indexOf('--only');
 const ONLY = oi > 0 ? process.argv[oi + 1] : null;
@@ -76,10 +78,11 @@ async function hook() {
     window.__ev = [];
     const c = window.__test.ctx;
     const r = (v) => Math.round(v * 100) / 100;
-    for (const n of ['stage', 'ready', 'cancel', 'release', 'bounce', 'break', 'shotdone', 'end']) {
+    c.bus.on('arrowmove', (e) => { window.__arrow = { x: e.pos.x, y: e.pos.y, z: e.pos.z, dx: e.dir.x, dz: e.dir.z }; });
+    for (const n of ['stage', 'ready', 'cancel', 'release', 'bounce', 'break', 'shotdone', 'end', 'hold', 'view']) {
       c.bus.on(n, (d = {}) => {
         const o = { n };
-        for (const k of ['seed', 'angle', 'pull', 'kind', 'mult', 'disc', 'ring', 'pts', 'last', 'knocks', 'bounces', 'hits', 'win', 'stars', 'score', 'idx', 'wall', 'block']) {
+        for (const k of ['seed', 'angle', 'pull', 'kind', 'mult', 'disc', 'ring', 'pts', 'last', 'knocks', 'bounces', 'hits', 'win', 'stars', 'score', 'idx', 'wall', 'block', 'level', 'unlocked', 'isBest', 'on', 'v']) {
           if (d[k] !== undefined && typeof d[k] !== 'object') o[k] = d[k];
         }
         if (d.pos) o.pos = [r(d.pos.x), r(d.pos.z)];
@@ -107,7 +110,7 @@ const step = (n) => limit(page.evaluate(async (n) => {
   if (window.__test.step) await window.__test.step(n);
   else await new Promise((r) => setTimeout(r, n * 17));
 }, n), 40000, 'step(' + n + ')');
-const goto = (name) => limit(page.evaluate(async (n) => { await window.__test.goto(n); }, name), 60000, 'goto ' + name);
+const goto = (name) => limit(page.evaluate(async (n) => { await window.__test.goto(n); }, name), 90000, 'goto ' + name);
 const events = (name) => page.evaluate((n) => window.__ev.filter((e) => !n || e.n === n), name || null);
 const clearEvents = () => page.evaluate(() => { window.__ev.length = 0; });
 
@@ -138,7 +141,7 @@ async function shoot(angle, onSample) {
 }
 async function finishShot(onSample) {
   let s = await S();
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 600; i++) {   // 12 m/s over 22 m: a full path is about 4 s of game time, more when held
     if (onSample) onSample(s);
     const over = !s.flight && (s.state === 'aim' || s.state === 'end') && (await events('shotdone')).length > 0;
     if (over) return s;
@@ -149,14 +152,14 @@ async function finishShot(onSample) {
 }
 
 // Rough node-side ray sim, only used to pick useful angles; assertions use the game's own events.
-function sim(stage, angle, bounces = 2, len = 2.2 * 13) {
-  let x = 0, z = 5.33, dx = Math.cos(angle), dz = Math.sin(angle), left = len, nb = 0;
+function sim(stage, angle, bounces = 2, len = 2.2 * 22) {
+  let x = 0, z = 14.33, dx = Math.cos(angle), dz = Math.sin(angle), left = len, nb = 0;
   const hit = new Set();
   while (left > 0.001) {
     let t = left, n = null;
     const test = (tt, nx, nz) => { if (tt > 1e-4 && tt < t) { t = tt; n = [nx, nz]; } };
     if (dx > 0) test((5 - x) / dx, 1, 0); if (dx < 0) test((-5 - x) / dx, 1, 0);
-    if (dz > 0) test((6.5 - z) / dz, 0, 1); if (dz < 0) test((-6.5 - z) / dz, 0, 1);
+    if (dz > 0) test((15.5 - z) / dz, 0, 1); if (dz < 0) test((-6.5 - z) / dz, 0, 1);
     for (const b of stage.blocks) {
       for (const [face, nx] of [[b.x, 1], [b.x + b.w, -1]]) {
         if (dx * nx > 0) { const tt = (face - x) / dx, cz = z + dz * tt; if (cz >= b.z && cz <= b.z + b.h) test(tt, 1, 0); }
@@ -277,6 +280,81 @@ const pipSnapshot = () => page.evaluate(() => {
   if (els.length === 1 && els[0].children.length === 4) els = [...els[0].children];
   return els.map((e) => e.outerHTML + '|' + getComputedStyle(e).opacity + getComputedStyle(e).backgroundColor);
 });
+
+// ---------- slice 2 helpers ----------
+const PRESS = { x: 238, y: 420 };
+/** A real finger on the canvas, kept down past holdMs (game frames and wall clock, so either timer counts). */
+async function press() {
+  await page.mouse.move(PRESS.x, PRESS.y);
+  await page.mouse.down();
+  await step(8);
+  await sleep(250);
+  await step(16);
+}
+const holding = () => page.evaluate(() => window.__test.ctx.hold === true);
+/** The angle whose first leg is longest, so the arrow flies straight long enough to look at. */
+const longAngle = () => page.evaluate(() => {
+  const c = window.__test.ctx, o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen') };
+  let best = -Math.PI / 2, val = -1;
+  for (let i = 0; i <= 240; i++) {
+    const a = -Math.PI * (0.2 + 0.6 * i / 240), p = c.api.rules.planShot(c.stage, a, o).path;
+    const v = (p.bounces.length ? p.bounces[0].s : p.len) - Math.abs(a + Math.PI / 2);
+    if (v > val) { val = v; best = a; }
+  }
+  return best;
+});
+const release = async (a) => { await clearEvents(); await page.evaluate((a) => window.__test.ctx.api.play.shoot(a), a); await step(2); };
+const outcome = async () => JSON.stringify((await events()).filter((e) => ['bounce', 'break', 'shotdone'].includes(e.n)));
+const viewNow = () => page.evaluate(() => window.__test.ctx.view);
+/** The HUD view button (markup is ui.js's own: data-act, aria-label or words). */
+async function tapView() {
+  let b = page.locator('#ui [data-act*="view" i], #ui [aria-label*="view" i]').filter({ visible: true }).and(page.locator('button, [role="button"]')).first();
+  if (!(await b.count())) b = button(/view|3rd|third/i);
+  if (!(await b.count())) throw new Error('no visible view button on the HUD');
+  await b.click({ timeout: 8000 });
+  await step(2);
+}
+async function frameBudget(label) {
+  const st = await page.evaluate(() => { const s = window.__test.ctx.stats || {}; return { calls: s.calls, tris: s.tris, tier: s.tier }; });
+  ok(st.tier === 2 && st.calls > 0 && st.calls < 250, `${label} draw calls ${st.calls} < 250`, JSON.stringify(st));
+  ok(st.tris > 0 && st.tris < 400000, `${label} triangles ${st.tris} < 400000`, JSON.stringify(st));
+}
+/** Frames in flight, tail camera and 3rd person view (tier 2 page, already loaded). */
+async function budgetViews(prefix, flight) {
+  await fresh();
+  await release(await longAngle());
+  if (flight) { await step(30); await frameBudget(`${prefix}: flight`); await finishShot(); await fresh(); await release(await longAngle()); }
+  await press();
+  await step(30);
+  if (ok(await holding(), `${prefix}: held in flight for the tail frame`)) await frameBudget(`${prefix}: tail`);
+  await page.mouse.up();
+  await finishShot();
+  await page.evaluate(() => window.__test.ctx.setView('third'));
+  try { await fresh(); await step(2); await frameBudget(`${prefix}: third`); }
+  finally { await page.evaluate(() => window.__test.ctx.setView('top')); }
+}
+/** Shots that clear a yard, planned with the game's own rules (planShot never changes a stage). */
+const winningPlan = () => page.evaluate((first) => {
+  const c = window.__test.ctx, R = c.api.rules;
+  const o = { bounces: c.tw('bounces'), flightLen: c.tw('flightLen'), bounceMult: c.tw('bounceMult'), hitMult: c.tw('hitMult') };
+  for (let seed = first; seed < first + 40; seed++) {
+    const st = R.makeStage(seed, { discR: c.tw('discR'), blockers: c.tw('blockers') }), angles = [];
+    while (angles.length < c.tw('arrows') && st.discs.some((d) => d.up)) {
+      let best = null;
+      for (let i = 0; i <= 720; i++) {
+        const a = -Math.PI * (0.03 + 0.94 * i / 720), p = R.planShot(st, a, o);
+        if (p.hits.length && (!best || p.hits.length > best.hits.length)) best = p;
+      }
+      if (!best) break;
+      for (const h of best.hits) st.discs[h.disc].up = false;
+      angles.push(best.angle);
+    }
+    if (st.discs.every((d) => !d.up)) return { seed, angles };
+  }
+  return null;
+}, SEED);
+const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('glass-archery-v1') || '{}'));
+const wipe = () => page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
 
 // ---------- checks ----------
 const checks = {
@@ -401,7 +479,7 @@ const checks = {
     await step(10);
     const at = () => page.evaluate(() => ({ s: window.__test.ctx.flight?.s ?? null, t: window.__test.ctx.time, state: window.__test.ctx.state }));
     const a = await at();
-    await page.locator('#ui .gear').click({ timeout: 8000 });
+    await page.locator('#ui .gear[data-act="settings"]').click({ timeout: 8000 });
     await step(120);
     const b = await at();
     ok(a.s !== null && b.s === a.s && b.t === a.t, 'pause: gear stops a flying arrow', JSON.stringify([a, b]));
@@ -460,7 +538,7 @@ const checks = {
     await page.locator('#ui #presetName').fill('Fast');
     await page.locator('#ui [data-act=presetsave]').click();
     await click(/reset all/i);
-    ok((await tw('speed')) === 24 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
+    ok((await tw('speed')) === 12 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
     const box = page.locator('#ui textarea, #ui input[type="text"][id*="code" i], #ui input[type="text"][name*="code" i], #ui input[placeholder*="code" i]').filter({ visible: true }).last();
     if (!(await box.count())) await click(/^\s*paste/i);
     await box.fill(code, { timeout: 8000 });
@@ -509,15 +587,179 @@ const checks = {
     await load();
   },
 
+  async hold() {
+    try {
+      let s = await fresh();
+      const angle = await longAngle();
+      // not held
+      await release(angle);
+      await finishShot();
+      const free = await outcome();
+      // held all the way
+      await fresh(SEED + 1);
+      s = await fresh();
+      await release(angle);
+      ok(!(await holding()), 'hold: off before the finger is down');
+      await press();
+      ok((await holding()) && (await events('hold')).some((e) => e.on === true), 'hold: a press longer than holdMs sets ctx.hold', JSON.stringify(await events('hold')));
+      await step(45);
+      const at = await page.evaluate(() => {
+        const c = window.__test.ctx, p = c.camera.position, a = window.__arrow;
+        return { flying: !!c.flight, dist: Math.hypot(p.x - a.x, p.y - a.y, p.z - a.z), along: (p.x - a.x) * a.dx + (p.z - a.z) * a.dz };
+      });
+      ok(at.flying && at.dist < 3 && at.along < 0, 'hold: camera within 3 m of the arrow and behind it', JSON.stringify(at));
+      await finishShot();
+      const held = await outcome();
+      ok(free === held && free.includes('shotdone'), 'hold: same angle held or not = same events and score', `${free.slice(-180)} VS ${held.slice(-180)}`);
+      // the finger stays down into the next aim, pulls and lifts: nothing may fire
+      await until((x) => x.state === 'aim' || x.state === 'end', 12, 40);
+      await clearEvents();
+      await page.mouse.move(PRESS.x, PRESS.y + 110, { steps: 4 });
+      await step(2);
+      await sleep(150);
+      await page.mouse.up();
+      await step(4);
+      ok((await events('release')).length === 0 && !(await S()).flight, 'hold: a held press never fires the next arrow', JSON.stringify(await events()));
+      ok(!(await holding()), 'hold: ctx.hold is off after the lift');
+      // lift in flight
+      await fresh();
+      await release(angle);
+      await press();
+      const was = await holding();
+      await page.mouse.up();
+      await step(2);
+      ok(was && !(await holding()) && (await events('release')).length === 1, 'hold: lift in flight clears it', `was ${was} ${JSON.stringify(await events('hold'))}`);
+      await finishShot();
+      // short tap
+      await fresh();
+      await release(angle);
+      await step(6);
+      await page.mouse.click(PRESS.x, PRESS.y);
+      await step(6);
+      const run = () => page.evaluate(() => { const f = window.__test.ctx.flight; return f ? { s: f.s, speed: f.speed } : null; });
+      const a = await run();
+      await step(12);
+      const b = await run();
+      ok(!(await holding()) && (!a || !b || b.s - a.s > a.speed * 0.2 * 2), 'hold: a short tap still skips', JSON.stringify([a, b]));
+      await finishShot();
+    } finally {
+      await page.mouse.up().catch(() => {});
+    }
+  },
+
+  async third() {
+    const want = -Math.PI / 2 - 0.35;
+    const dragged = async () => {
+      await fresh();
+      await drag(want, 100);
+      const rel = (await events('release'))[0];
+      if (rel) await finishShot();
+      return rel ? rel.angle : null;
+    };
+    await wipe(); await load();
+    const top = await dragged();
+    ok((await viewNow()) === 'top', 'third: a fresh save starts in top view', await viewNow());
+    await fresh();
+    await tapView();
+    ok((await viewNow()) === 'third' && (await events('view')).some((e) => e.v === 'third'), 'third: view button switches ctx.view', await viewNow());
+    await load();
+    ok((await viewNow()) === 'third', 'third: the view is saved over reload', await viewNow());
+    const low = await dragged();
+    ok(top !== null && low !== null && Math.abs(top - low) < 0.03, 'third: the same drag shoots the same angle as in top view', `top ${top} third ${low}`);
+    await fresh();
+    await tapView();
+    ok((await viewNow()) === 'top', 'third: view button switches back', await viewNow());
+    await wipe(); await load();
+  },
+
+  async unlock() {
+    await wipe(); await load();
+    const n0 = errors.length;
+    await goto('menu');
+    await page.evaluate(() => { window.__old = 1; });
+    let card = page.locator('#ui #s-menu [data-level="fields"], #ui #s-menu [data-v="fields"], #ui #s-menu [data-id="fields"]').filter({ visible: true }).first();
+    if (!(await card.count())) card = button(/field/i);
+    if (ok(await card.count(), 'unlock: the menu has a fields card')) {
+      await card.click({ force: true, timeout: 8000 });
+      await sleep(1200);
+      const at = await page.evaluate(() => ({ same: window.__old === 1, level: window.__test && window.__test.ctx.level }));
+      const sv = await stored();
+      ok(at.same && at.level === 'hall' && sv.level !== 'fields' && !(sv.unlocked && sv.unlocked.fields), 'unlock: fields card is locked on a fresh save', JSON.stringify([at, sv]));
+      if (!at.same) { await wipe(); await load(); }
+    }
+    const plan = await winningPlan();
+    if (!ok(plan, 'unlock: rules.planShot finds a yard that can be cleared')) return;
+    await fresh(plan.seed);
+    const all = [];
+    for (const a of plan.angles) {
+      const s = await shoot(a);
+      all.push(...await events());
+      if (s.state === 'end') break;
+      await step(6);
+    }
+    const end = all.filter((e) => e.n === 'end').pop();
+    if (!ok(end && end.win && end.level === 'hall' && end.unlocked === true, 'unlock: a hall win opens the fields', JSON.stringify(end))) return;
+    ok(((await stored()).unlocked || {}).fields === true, 'unlock: the opening is saved', JSON.stringify(await stored()));
+    await step(90); await sleep(1300);
+    let offer = page.locator('#ui #s-end [data-level="fields"], #ui #s-end [data-v="fields"]').or(page.locator('#ui #s-end button, #ui #s-end a').filter({ hasText: /field/i })).filter({ visible: true }).first();
+    const offered = await offer.count();
+    ok(offered, 'unlock: the end card offers the fields');
+    await page.evaluate(() => { window.__old = 1; });
+    if (offered) await offer.click({ timeout: 8000 });
+    else await page.evaluate(() => { setTimeout(() => window.__test.ctx.goLevel('fields'), 0); });
+    await page.waitForFunction(() => !window.__old && window.__test && window.__test.booted, null, { timeout: 120000, polling: 100 });
+    await hook();
+    await step(10);
+    const got = await page.evaluate(() => ({ level: window.__test.ctx.level, state: window.__test.ctx.state, enter: sessionStorage.getItem('ga-enter') }));
+    ok(got.level === 'fields' && ['aim', 'regrow'].includes(got.state) && got.enter === null, 'unlock: goLevel reloads into the fields, ready to aim', JSON.stringify(got));
+    ok(errors.length === n0, 'unlock: zero console errors', errors.slice(n0, n0 + 4).join(' ; '));
+    await wipe(); await load();
+  },
+
+  async fields() {
+    const n0 = errors.length, q = 'level=fields&tier=0&seed=' + SEED;
+    await wipe();
+    await page.evaluate(() => localStorage.setItem('glass-archery-v1', JSON.stringify({ best22: { hall: 99999 } })));
+    try {
+      await load(q, 120000);
+      const have = await page.evaluate(() => ({ level: window.__test.ctx.level, api: Object.keys(window.__test.ctx.api).filter((k) => window.__test.ctx.api[k]) }));
+      ok(have.level === 'fields', 'fields: boots with ctx.level fields', have.level);
+      const gone = FIELD_MODULES.filter((m) => !have.api.includes(m)), extra = HALL_ONLY.filter((m) => have.api.includes(m));
+      ok(!gone.length && !extra.length, 'fields: its own modules, none of the hall ones', `missing ${gone.join(',')} extra ${extra.join(',')}`);
+      for (const name of STATES) {
+        try {
+          await goto(name);
+          const p = await pixels();
+          ok(p.sd > 6 && p.colours > 24, `fields: ${name} renders non-blank`, JSON.stringify(p));
+        } catch (e) { ok(false, `fields: ${name} renders non-blank`, e.message.split('\n')[0]); }
+      }
+      await fresh();
+      const run = await playOut(bestAngle);
+      const end = run.all.filter((e) => e.n === 'end').pop();
+      ok(run.s.state === 'end' && end && end.level === 'fields', 'fields: a full round reaches the end card', `state ${run.s.state} ${JSON.stringify(end)}`);
+      const best = (await stored()).best22 || {};
+      ok(end && best.hall === 99999 && best.fields === end.score, 'fields: best score is its own', `${JSON.stringify(best)} score ${end && end.score}`);
+      await load('level=fields&tier=2&still&seed=' + SEED, 150000);
+      await goto('aim'); await step(1);
+      await frameBudget('fields: aim');
+      await budgetViews('fields', true);
+      ok(errors.length === n0, 'fields: zero console errors', errors.slice(n0, n0 + 4).join(' ; '));
+    } finally {
+      await page.mouse.up().catch(() => {});
+      await wipe().catch(() => {});
+    }
+    await load();
+  },
+
   async tier2() {
     await load('tier=2&still&seed=' + SEED, 90000);
     for (const name of ['aim', 'shatter']) {
       await goto(name);
       await step(1);
-      const st = await page.evaluate(() => { const s = window.__test.ctx.stats || {}; return { calls: s.calls, tris: s.tris, tier: s.tier }; });
-      ok(st.tier === 2 && st.calls > 0 && st.calls < 250, `tier2: ${name} draw calls ${st.calls} < 250`, JSON.stringify(st));
-      ok(st.tris > 0 && st.tris < 400000, `tier2: ${name} triangles ${st.tris} < 400000`, JSON.stringify(st));
+      await frameBudget(`tier2: ${name}`);
     }
+    await budgetViews('tier2', false);
+    await wipe(); await load();
   },
 };
 
@@ -534,18 +776,23 @@ async function offline(browser, srv) {
   await new Promise((r) => srv.server.close(r));
   await c.setOffline(true);
   errors.length = 0;
-  try {
-    await load();
-    const have = await page.evaluate(() => Object.keys(window.__test.ctx.api));
-    const gone = MODULES.filter((m) => !have.includes(m));
-    ok(!gone.length, 'offline: second load works with every module', 'missing ' + gone.join(','));
-  } catch (e) { ok(false, 'offline: second load works', e.message.split('\n')[0]); }
+  for (const [level, mods] of [['hall', MODULES], ['fields', FIELD_MODULES]]) {   // fields was never visited online: the precache must hold it
+    try {
+      await load(`level=${level}&tier=0&seed=${SEED}`, 90000);
+      const have = await page.evaluate(() => Object.keys(window.__test.ctx.api).filter((k) => window.__test.ctx.api[k]));
+      const gone = mods.filter((m) => !have.includes(m));
+      // The shared updater probes version.json on the network and never caches it (_shared/CONTRACT-pwa-update.md), so the browser
+      // must log that one request offline. Every other error still fails.
+      const bad = errors.filter((e) => !/^Failed to load resource: net::ERR_\w+ @ \S+\/glass-archery\/version\.json$/.test(e));
+      ok(!gone.length && bad.length === 0, `offline: ${level} second load works with every module`, `missing ${gone.join(',')} ${bad.slice(0, 3).join(' ; ')}`);
+    } catch (e) { ok(false, `offline: ${level} second load works`, e.message.split('\n')[0]); }
+  }
 }
 
 (async () => {
   const want = (n) => !ONLY || ONLY === n;
   const files = ['index.html', 'sw.js', 'manifest.webmanifest', 'css/ui.css', 'vendor/three.module.js', 'src/main.js', 'src/engine.js', 'src/config.js', 'src/layout.js', 'src/rules.js', 'src/save.js',
-    ...MODULES.map((m) => `src/${m}.js`)];
+    'src/field-land.js', ...[...new Set([...MODULES, ...FIELD_MODULES])].map((m) => `src/${m}.js`)];
   const absent = files.filter((f) => !fs.existsSync(path.join(GAME, f)));
   if (want('files')) ok(!absent.length, 'files: all contract files exist', 'missing ' + absent.join(' '));
   if (ONLY === 'files') done();

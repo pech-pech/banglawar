@@ -1,14 +1,15 @@
 // Input, round flow, time. What an arrow does is decided whole by rules.planShot at release; this file only
 // plays that plan back in path order, so frame rate, slow motion and skipping can never change a result.
-import { BOW, AH, clamp } from './layout.js';
+import { BOW, AH, LEVEL, clamp } from './layout.js';
 import { makeStage, planShot, trace, at, standing, starsFor, dragAngle } from './rules.js';
 
 const LAG_MS = 60;                    // the shot uses the finger this long before lift, so lift jitter is ignored
 const PULL_PX = 130;                  // finger travel past the cancel zone for a full draw (look only, not speed)
-const MAX_FLIGHT_S = 5.5;
+const MAX_FLIGHT_S = 14;                // only a guard for very long tweaked flights
+const HOLD_EASE = 0.25;               // real s in and out of the held (tail camera) speed
 const SLOW_BEFORE = 0.18, SLOW_AFTER = 0.9, SLOW_MAX = 1.6;   // sim s before the last break, real s after, real s cap before
 const DIP = 0.45, DIP_S = 0.25;
-const HOME_MIN = 0.12, HOME_MAX = 0.45;                       // real s from arrowend to the next aim
+const HOME_MIN = 0.12, HOME_MAX = 2.5;                        // real s from arrowend to the next aim: when the lens is home, HOME_MAX = safety net
 const END_AFTER = 0.8, WIN_AFTER = 1.7;                       // real s: after arrowend, and after the last break
 const SKIP_SCALE = 3, SKIP_SPEED = 2, SKIP_REGROW = 0.35;
 
@@ -20,14 +21,16 @@ export function createPlay(ctx) {
 
   const move = { pos: new V3(), dir: new V3(), s: 0, mult: 1 };
   const drawEv = { pull: 0 }, spot = {};
-  const session = { fired: 0, breaks: 0, bestMult: 1, bestArrow: 0, rounds: 0, wins: 0, shots: [] };
+  const session = { fired: 0, breaks: 0, bestMult: 1, bestArrow: 0, rounds: 0, wins: 0, shots: [], view: ctx.view || 'top' };
 
   let drag = null, pointer = null, dirty = false;
-  let arrows = 0, score = 0, fired = 0, best = 0;
+  let arrows = 0, score = 0, fired = 0;
   let plan = null, nextEv = 0;
   let growing = 0, growReal = 0, skipping = false;   // regrow time left
   let homing = -1, ending = -1;                      // real s since arrowend, -1 = off
   let win = false, sinceLast = -1, slowFor = 0, dip = 0, lastRt = ctx.rt || 0;
+  let holding = false, holdK = 0, heldS = 0, base = 1;   // base = time scale without the hold
+  let cruise = 0, shotView = 'top';                       // cruise = this arrow's m/s before any hold
   let stageR = 0, stageB = 0, seenR = 0, seenB = 0, restFor = 0, wasArrows = 0;
 
   const ruleOpts = () => ({ bounces: tw('bounces'), flightLen: tw('flightLen'), bounceMult: tw('bounceMult'), hitMult: tw('hitMult') });
@@ -40,11 +43,39 @@ export function createPlay(ctx) {
   }
   function hud() { ui()?.setHud?.({ arrows, score, discs: ctx.stage.discs }); ctx.api.bow?.setSpare?.(arrows); }
 
+  // ---- hold: a long press in flight asks for the tail camera and a slower arrow ----
+  function startHold() {
+    const id = pointer;
+    pointer = null;
+    dropDrag(false);                     // silent: this press never aims, fires or skips
+    pointer = id;                        // still ours until the finger lifts
+    if (id !== null) { try { el.setPointerCapture?.(id); } catch (_) { /* synthetic event */ } }
+    holding = true; skipping = false;
+    ctx.hold = true;
+    bus.emit('hold', { on: true });
+  }
+  function holdOff() {
+    if (!holding) return;
+    holding = false;
+    ctx.hold = false;
+    bus.emit('hold', { on: false });
+  }
+  /** Same path as a finger held down (tests, buttons). Only a flying arrow can be held. */
+  function hold(on) {
+    if (!on) holdOff();
+    else if (!holding && ctx.flight) startHold();
+    return holding;
+  }
+  /* a press that began in flight turns into a hold once it has lasted longer than holdMs */
+  const longPress = (ms) => { if (drag?.inFlight && ctx.flight && ms > tw('holdMs')) startHold(); };
+  const holdScale = () => 1 + (tw('holdSlow') - 1) * holdK;
+  const calm = () => { base = ctx.timeScale = 1; holdK = 0; };
+
   // ---- rounds ----
   function build(seed) {
     dropDrag();
     endFlight();
-    ctx.timeScale = 1;
+    calm();
     stageR = tw('discR'); stageB = tw('blockers');
     ctx.seed = seed >>> 0;
     ctx.stage = makeStage(ctx.seed, { discR: stageR, blockers: stageB });
@@ -77,7 +108,7 @@ export function createPlay(ctx) {
     /* a round left half way is closed: arrow gone, time normal */
     endFlight();
     homing = ending = -1; skipping = false;
-    ctx.timeScale = 1;
+    calm();
     setState('menu');
   }
   function toAim() {
@@ -87,7 +118,7 @@ export function createPlay(ctx) {
   }
   function grown() {
     growing = 0; skipping = false;
-    ctx.timeScale = 1;
+    base = ctx.timeScale = 1;
     bus.emit('ready', {});
     if (ctx.state === 'regrow') setState('aim');
   }
@@ -118,7 +149,8 @@ export function createPlay(ctx) {
   function refreshAim() {
     dirty = false;
     const angle = drag ? angleOf(drag.x, drag.y) : null;
-    ui()?.drag?.(drag ? { sx: drag.sx, sy: drag.sy, x: drag.x, y: drag.y, ok: angle !== null } : null);
+    /* no drag marks over a flight: that press is a tap or a hold until the arrow lands */
+    ui()?.drag?.(drag && !ctx.flight ? { sx: drag.sx, sy: drag.sy, x: drag.x, y: drag.y, ok: angle !== null } : null);
     if (angle === null || !canAim()) { ctx.aim = null; return; }
     if (!ctx.aim) ctx.aim = { angle, pull: 0, path: null };
     ctx.aim.angle = angle;
@@ -126,6 +158,7 @@ export function createPlay(ctx) {
     ctx.aim.path = trace(BOW.x, BOW.z, angle, Math.min(1, tw('bounces')), tw('aimLen'), ctx.stage.blocks);
   }
   function dropDrag(tell = true) {
+    holdOff();
     if (pointer !== null) { try { el.releasePointerCapture?.(pointer); } catch (_) { /* already gone */ } }
     pointer = null;
     if (!drag) return;
@@ -141,16 +174,20 @@ export function createPlay(ctx) {
     e.preventDefault?.();
     pointer = e.pointerId;
     try { el.setPointerCapture?.(e.pointerId); } catch (_) { /* synthetic event */ }
-    drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, hist: [], far: 0 };
+    drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, hist: [], far: 0, inFlight: !!ctx.flight, t0: e.timeStamp, age: 0 };
     dirty = true;
   }
   function onMove(e) {
     if (!drag || e.pointerId !== pointer) return;
+    longPress(e.timeStamp - drag.t0);
+    if (!drag) return;
     sample(e);
     if (e.cancelable) e.preventDefault?.();
   }
   function onUp(e) {
-    if (!drag || e.pointerId !== pointer) return;
+    if (e.pointerId !== pointer) return;
+    if (drag) longPress(e.timeStamp - drag.t0);
+    if (!drag) { dropDrag(false); return; }     // the lift that ends a hold (or follows one)
     drag.x = e.clientX; drag.y = e.clientY;
     drag.far = Math.max(drag.far, Math.hypot(drag.x - drag.sx, drag.y - drag.sy));
     const far = drag.far, pull = pullOf();
@@ -183,7 +220,9 @@ export function createPlay(ctx) {
     plan = planShot(ctx.stage, angle, ruleOpts());
     nextEv = 0; sinceLast = -1; slowFor = 0; dip = 0; skipping = false;
     arrows--; fired++; session.fired++;
-    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: Math.max(tw('speed'), plan.path.len / MAX_FLIGHT_S), mult: 1, lastAt: plan.lastAt };
+    heldS = 0; shotView = session.view = ctx.view || 'top';
+    cruise = Math.max(tw('speed'), plan.path.len / MAX_FLIGHT_S);
+    ctx.flight = { path: plan.path, hits: plan.hits, s: 0, speed: cruise, mult: 1, lastAt: plan.lastAt };
     pose(0);
     setState('flight');
     bus.emit('release', { angle, pull });
@@ -219,6 +258,8 @@ export function createPlay(ctx) {
   }
   function fly(dt) {
     const f = ctx.flight;
+    /* reduced motion has no slow time (the engine ignores a scale under 1), so there the arrow itself slows */
+    f.speed = cruise * (ctx.reduced ? holdScale() : 1);
     const to = Math.min(plan.path.len, f.s + f.speed * (skipping ? SKIP_SPEED : 1) * dt), end = to >= plan.path.len - 1e-6;
     while (nextEv < plan.events.length && (end || plan.events[nextEv].at <= to)) {
       play(plan.events[nextEv++]);
@@ -228,10 +269,12 @@ export function createPlay(ctx) {
     pose(to);
     bus.emit('arrowmove', move);
     if (!end || ctx.flight !== f) return;
-    const p = plan, log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: p.pts, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left };
+    const p = plan, log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: p.pts, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
     session.shots.push(log);
     if (session.shots.length > 40) session.shots.shift();
     session.bestArrow = Math.max(session.bestArrow, p.pts);
+    holdOff();                            // the finger must lift and press again to aim
+    if (ctx.flight !== f) return;
     bus.emit('arrowend', { pos: move.pos.clone?.() ?? new V3(spot.x, AH, spot.z), dir: move.dir.clone?.() ?? new V3(spot.dx, 0, spot.dz) });
     if (ctx.flight !== f) return;
     ctx.flight = null; plan = null;
@@ -242,30 +285,39 @@ export function createPlay(ctx) {
 
   function nextArrow() {
     homing = -1;
-    ctx.timeScale = 1;
+    calm();
     setState('aim');
     dirty = true;                         // a finger already down starts aiming here
   }
   function finish() {
     ending = -1; skipping = false;
-    ctx.timeScale = 1;
+    calm();
     const spare = win ? arrows : 0, spareBonus = spare * tw('spareBonus'), stars = starsFor(win, spare);
     score += spareBonus;
     session.rounds++;
     if (win) session.wins++;
-    const store = ui()?.save, old = Math.max(best, Number(store?.get?.('best', 0)) || 0);
+    const store = ui()?.save, level = levelNow();
+    const old = Math.max(0, Number(store?.best ? store.best(level) : store?.get?.('best22')?.[level]) || 0);
     const isBest = score > old;
-    best = Math.max(old, score);
-    if (isBest) store?.set?.('best', best);
+    const best = Math.max(old, score);
+    if (isBest) {
+      if (store?.setBest) store.setBest(level, best);
+      else store?.set?.('best22', { ...store.get?.('best22'), [level]: best });
+    }
+    /* the first hall win opens the fields */
+    let unlocked = false;
+    const open = store?.get?.('unlocked');
+    if (win && level === 'hall' && store?.set && !open?.fields) { store.set('unlocked', { ...open, fields: true }); unlocked = true; }
     dropDrag(false);
     hud();
     /* data first, so the card is right the moment the state changes */
-    bus.emit('end', { win, stars, score, best, isBest, spare, spareBonus, left: standing(ctx.stage), seed: ctx.seed });
+    bus.emit('end', { win, stars, score, best, isBest, spare, spareBonus, left: standing(ctx.stage), seed: ctx.seed, level, unlocked });
     setState('end');
   }
 
   /** Fast-forward the flight, the last shatter or the regrow. Same results, less waiting. */
   function skip() {
+    if (holding) return false;             // hold wins over fast-forward
     if (ctx.state === 'regrow' || ctx.flight || ending >= 0) { skipping = true; growReal = 0; return true; }
     if (homing >= 0) { nextArrow(); return true; }
     return false;
@@ -299,22 +351,27 @@ export function createPlay(ctx) {
   function update(dt) {
     const real = clamp((ctx.rt || 0) - lastRt, 0, 0.25) || (ctx.rt === undefined ? dt : 0);
     lastRt = ctx.rt || 0;
+    if (drag) { drag.age += real; longPress(drag.age * 1000); }
+    if (holding && ctx.flight) heldS += real;
+    holdK = clamp(holdK + (holding ? real : -real) / HOLD_EASE, 0, 1);
     if (growing > 0) {
       growing -= dt; growReal += real;
       if (growing <= 0 || (skipping && growReal >= SKIP_REGROW)) grown();
-      else ctx.timeScale = pace(real);
+      else base = pace(real);
     } else if (ctx.flight) {
       fly(dt);
-      if (ctx.flight || ending >= 0) ctx.timeScale = pace(real);
-      else if (homing >= 0) ctx.timeScale = 1;
+      if (ctx.flight || ending >= 0) base = pace(real);
+      else if (homing >= 0) base = 1;
     } else if (ending >= 0) {
       ending += real;
-      ctx.timeScale = pace(real);
+      base = pace(real);
       if (ending >= (skipping ? 0.3 : END_AFTER) && (!win || skipping || sinceLast >= WIN_AFTER)) finish();
     } else if (homing >= 0) {
       homing += real;
-      if (homing >= HOME_MAX || (homing >= HOME_MIN && cam()?.isHome?.() === true)) nextArrow();
+      if (homing >= HOME_MAX || (homing >= HOME_MIN && (cam()?.isHome?.() ?? true))) nextArrow();
     } else if (ctx.state === 'aim') watchTweaks(real);
+    /* with the last-break slow motion the slower of the two wins, never both; reduced motion asks for none */
+    if (ctx.state !== 'menu' && ctx.state !== 'end') ctx.timeScale = ctx.reduced || !holdK ? base : Math.min(base, holdScale());
     if (dirty) refreshAim();
     if (ctx.aim) { drawEv.pull = ctx.aim.pull; bus.emit('draw', drawEv); }
   }
@@ -330,12 +387,15 @@ export function createPlay(ctx) {
     document.addEventListener('visibilitychange', () => { if (document.hidden) dropDrag(); });
   }
 
+  bus.on?.('view', (d) => { session.view = d.v; });
+  const levelNow = () => ctx.level || LEVEL;
+  ctx.hold = false;
   if (!ctx.state) ctx.state = 'menu';
   ctx.flight = ctx.aim = null;
   build(ctx.seed == null ? parseSeed() : ctx.seed);
 
   return {
-    update, setTier() {}, newStage, retry: () => newStage(ctx.seed), shoot, skip, toMenu, toAim, cancelDrag: dropDrag, session,
+    update, setTier() {}, newStage, retry: () => newStage(ctx.seed), shoot, skip, hold, toMenu, toAim, cancelDrag: dropDrag, session,
     get arrows() { return arrows; }, get score() { return score; }, get spare() { return arrows; }, get dragging() { return !!drag; },
   };
 }

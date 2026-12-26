@@ -1,6 +1,6 @@
 // Sun, sky light and the live light uniforms (owner L). The only two lights of the scene.
 import * as THREE from 'three';
-import { SUN, YARD, WALL_H, mulberry32, clamp } from './layout.js';
+import { SUN, YARD, WALL_H, BLOCK_H, FIELDS, mulberry32, clamp } from './layout.js';
 
 export function createLight(ctx) {
   const { scene, U } = ctx;
@@ -20,7 +20,7 @@ export function createLight(ctx) {
   sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
   const view = new THREE.Matrix4().lookAt(sun.position, centre, sc.up).setPosition(sun.position).invert();
   const box = new THREE.Box3(), p = new THREE.Vector3(), m = 2;
-  for (const x of [YARD.x0 - m, YARD.x1 + m]) for (const z of [YARD.z0 - m, YARD.z1 + m]) for (const y of [0, WALL_H + 0.3])
+  for (const x of [YARD.x0 - m, YARD.x1 + m]) for (const z of [YARD.z0 - m, YARD.z1 + m]) for (const y of [0, Math.max(WALL_H, BLOCK_H) + 0.3])
     box.expandByPoint(p.set(x, y, z).applyMatrix4(view));
   sc.left = box.min.x; sc.right = box.max.x; sc.bottom = box.min.y; sc.top = box.max.y;
   sc.near = Math.max(0.5, Math.min(-box.max.z, 24 - 9.4)); sc.far = -box.min.z + 0.5;
@@ -60,7 +60,8 @@ export function createLight(ctx) {
   }
 
   function setTier(tier) {
-    const size = [1024, 1024, 1536, 2048][clamp(tier | 0, 0, 3)];
+    // fields: grass and ground shade themselves in closed form (field-land.js), only stones and discs read the map
+    const size = (FIELDS ? [512, 1024, 1024, 1536] : [1024, 1024, 1536, 2048])[clamp(tier | 0, 0, 3)];
     if (size === mapSize) return;
     mapSize = size;
     sun.shadow.mapSize.set(size, size);

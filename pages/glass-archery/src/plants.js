@@ -1,7 +1,7 @@
-// plants.js (owner V): the living greenhouse. Beds of foliage, 14 "moonbell" watchers that follow the arrow,
+// plants.js (owner V): the living greenhouse. Beds of foliage, 18 "moonbell" watchers that follow the arrow,
 // ivy, glowing tendrils that regrow the glass, moths, dandelion seeds. All raw shaders, output linear HDR.
 import * as THREE from 'three';
-import { AH, BOW, DISC_TILT, ROOM, ARCANE, mulberry32, noise2, clamp, smooth } from './layout.js';
+import { AH, BOW, YARD, DISC_TILT, ROOM, ARCANE, mulberry32, noise2, clamp, smooth } from './layout.js';
 
 const TAU = Math.PI * 2;
 
@@ -122,17 +122,17 @@ export async function createPlants(ctx) {
   }
   const tint = (warm = 0) => { const l = .75 + rnd() * .55, k = rnd() * .35 + warm; return [l * (1 + k * .7), l * (1 + k * .15), l * (1 - k * .25)]; };
 
-  // fern: arching fronds made of folded leaflets
+  // fern: arching fronds made of folded leaflets (segment counts are lean: the whole frame has a triangle budget)
   const fern = builder();
-  for (let f = 0; f < 10; f++) {
-    const an = f / 10 * TAU + rnd() * .4, len = .85 + rnd() * .35, lift = .75 + rnd() * .5, ca = Math.cos(an), sa = Math.sin(an);
+  for (let f = 0; f < 8; f++) {
+    const an = f / 8 * TAU + rnd() * .4, len = .85 + rnd() * .35, lift = .75 + rnd() * .5, ca = Math.cos(an), sa = Math.sin(an);
     const at = (u) => [len * (u * .95), lift * (u * 1.25 - u * u * 1.15) + .08, 0];
     const rot = (o, x, y, z) => { o[0] = x * ca - z * sa; o[1] = y; o[2] = x * sa + z * ca; };
-    sheet(fern, 5, 1, (u, v, o) => { const q = at(u); rot(o, q[0], q[1], v * .016 * (1.2 - u)); setCol(o, BARK, MID, u, .1, u * u); });
-    for (let k = 1; k <= 11; k++) for (const s of [-1, 1]) {
-      const u0 = k / 11.6, q = at(u0), w = .27 * Math.sin(Math.PI * Math.pow(u0, .62)) + .03;
+    sheet(fern, 4, 1, (u, v, o) => { const q = at(u); rot(o, q[0], q[1], v * .016 * (1.2 - u)); setCol(o, BARK, MID, u, .1, u * u); });
+    for (let k = 1; k <= 9; k++) for (const s of [-1, 1]) {
+      const u0 = k / 9.6, q = at(u0), w = .29 * Math.sin(Math.PI * Math.pow(u0, .62)) + .03;
       sheet(fern, 1, 1, (u, v, o) => {
-        const wd = (u === 0 ? 1 : .1) * .05;
+        const wd = (u === 0 ? 1 : .1) * .063;
         rot(o, q[0] + v * wd + u * w * .42, q[1] - u * u * w * .4 + u * .02, s * u * w); setCol(o, MID, LIME, u0 * .6 + u * .3, .9, u0 * u0 + u * .06);
       });
     }
@@ -142,8 +142,8 @@ export async function createPlants(ctx) {
   for (let f = 0; f < 8; f++) {
     const an = f / 8 * TAU + rnd() * .5, h = .45 + rnd() * .6, reach = .22 + rnd() * .3, L = .55 + rnd() * .22, ca = Math.cos(an), sa = Math.sin(an), plum = f % 3 === 0;
     const rot = (o, x, y, z) => { o[0] = x * ca - z * sa; o[1] = y; o[2] = x * sa + z * ca; };
-    sheet(broad, 3, 1, (u, v, o) => { rot(o, reach * u * u, h * u, v * .02); setCol(o, BARK, plum ? PLUM : MID, u, 0, u * u * .7); });
-    sheet(broad, 6, 2, (u, v, o) => {
+    sheet(broad, 2, 1, (u, v, o) => { rot(o, reach * u * u, h * u, v * .02); setCol(o, BARK, plum ? PLUM : MID, u, 0, u * u * .7); });
+    sheet(broad, 5, 2, (u, v, o) => {
       const w = Math.pow(Math.sin(Math.PI * Math.pow(u, .62)), .8) * .235 * (1 - u * .15) + .002;
       const x = reach + L * (u * .92 - .06 * (1 - u) * Math.abs(v)), y = h + L * (.38 * u - .62 * u * u) + v * v * .07 + Math.sin(u * 15 + v * 2) * .008;
       rot(o, x, y, v * w); setCol(o, plum ? PLUM : TEAL, plum ? MID : LIME, .15 + .5 * v * v + u * .2, .8, .7 + u * .4);
@@ -151,24 +151,25 @@ export async function createPlants(ctx) {
   }
   // iris blades with small dim lantern buds
   const blade = builder();
-  for (let f = 0; f < 15; f++) {
+  for (let f = 0; f < 14; f++) {
     const an = rnd() * TAU, h = .8 + rnd() * .75, r = .1 + rnd() * .4, ca = Math.cos(an), sa = Math.sin(an);
-    sheet(blade, 5, 1, (u, v, o) => {
-      const x = .05 + r * u * u * 1.1, y = h * (u - .22 * u * u * r * 2), w = .034 * (1 - Math.pow(u, 2.2)) + .001;
+    sheet(blade, 4, 1, (u, v, o) => {
+      const x = .05 + r * u * u * 1.1, y = h * (u - .22 * u * u * r * 2), w = .037 * (1 - Math.pow(u, 2.2)) + .001;
       o[0] = x * ca - v * w * sa; o[1] = y; o[2] = x * sa + v * w * ca; setCol(o, DEEP, LIME, u * .8, .85, u * u);
     });
   }
   // ivy leaf, five lobes, lies in xz, grows along +z
   const ivy = builder();
-  { const lob = [[.36, -.06], [.27, .36], [.52, .5], [0, 1]];
-    sheet(ivy, 3, 2, (u, v, o) => { const k = lob[Math.round(u * 3)]; o[0] = v * k[0]; o[1] = Math.abs(v) * .1 - u * u * .18; o[2] = v ? k[1] : u; setCol(o, DEEP, MID, .35 + .4 * u, .85, .25); }); }
+  { const lob = [[.36, -.06], [.5, .46], [0, 1]], along = [0, .42, 1];
+    sheet(ivy, 2, 2, (u, v, o) => { const n = Math.round(u * 2), k = lob[n]; u = along[n]; o[0] = v * k[0]; o[1] = Math.abs(v) * .1 - u * u * .18; o[2] = v ? k[1] : u; setCol(o, DEEP, MID, .35 + .4 * u, .85, .25); }); }
 
-  // ---------------------------------------------------------------- planting plan (beds: |x| 5.5..7.5, far z -7..-8.6)
+  // ---------------------------------------------------------------- planting plan (beds: |x| 5.5..7.5 along the whole yard, far z -7..-8.6)
+  const BED_Z1 = YARD.z1 - .3, SIDE = BED_Z1 + 7; // side plants from z -7 to here
   const spots = (n, front, back, fn) => { // stratified round the U of beds; d 0 = by the balustrade, 1 = at the back
-    const Ls = 13.2, Lf = 15, tot = Ls * 2 + Lf, r = [];
+    const Ls = SIDE, Lf = 15, tot = Ls * 2 + Lf, r = [];
     for (let i = 0; i < n; i++) {
       const s = (i + .15 + rnd() * .7) / n * tot, d = mix(front, back, rnd()); let x, z;
-      if (s < Ls) { x = -5.62 - d * 1.75; z = 6.2 - s; } else if (s < Ls + Lf) { x = -7.5 + (s - Ls); z = -7.15 - d * 1.35; } else { x = 5.62 + d * 1.75; z = -7 + (s - Ls - Lf); }
+      if (s < Ls) { x = -5.62 - d * 1.75; z = BED_Z1 - s; } else if (s < Ls + Lf) { x = -7.5 + (s - Ls); z = -7.15 - d * 1.35; } else { x = 5.62 + d * 1.75; z = -7 + (s - Ls - Lf); }
       r.push(fn(x, z, d));
     }
     for (let i = n - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)), t = r[i]; r[i] = r[j]; r[j] = t; } // shuffled so a tier can cut evenly
@@ -176,18 +177,18 @@ export async function createPlants(ctx) {
   };
   const ground = (x, z) => .16 + .2 * noise2(x * 1.3, z * 1.3, 5);
   const plant = (s0, s1, lean) => (x, z, d) => ({ bed: true, x, y: ground(x, z), z, s: mix(s0, s1, rnd()) * (1 + d * .25), ry: rnd() * TAU, rx: (rnd() - .5) * lean, t: tint() });
-  const ferns = instanced(build(fern), spots(34, 0, .9, plant(1, 1.5, .2)));
-  const broads = instanced(build(broad), spots(34, 0, 1, plant(1.1, 1.65, .15)));
-  const blades = instanced(build(blade), spots(42, .2, 1, plant(1, 1.5, .15)));
+  const ferns = instanced(build(fern), spots(50, 0, .9, plant(1, 1.5, .2)));
+  const broads = instanced(build(broad), spots(50, 0, 1, plant(1.3, 1.85, .15)));
+  const blades = instanced(build(blade), spots(60, .2, 1, plant(1, 1.5, .15)));
 
   // moss mounds and soil
   const moss = builder();
-  const strip = (nu, x0, x1, z0, z1) => sheet(moss, nu, 6, (u, v, o) => {
+  const strip = (nu, x0, x1, z0, z1) => sheet(moss, nu, 4, (u, v, o) => {
     const x = nu > 0 && x1 - x0 > z1 - z0 ? mix(x0, x1, u) : mix(x0, x1, v * .5 + .5), z = x1 - x0 > z1 - z0 ? mix(z0, z1, v * .5 + .5) : mix(z0, z1, u);
     const n = noise2(x * 2.6, z * 2.6, 9); o[0] = x; o[2] = z; o[1] = (1 - Math.pow(Math.abs(v), 6)) * (ground(x, z) + n * .1) + .01;
     setCol(o, BARK, MID, smooth(.3, .75, n) * .8, 0, 0);
   });
-  strip(54, -7.55, -5.45, -8.6, 6.4); strip(54, 5.45, 7.55, -8.6, 6.4); strip(44, -5.5, 5.5, -8.65, -6.95);
+  strip(64, -7.55, -5.45, -8.6, YARD.z1 - .1); strip(64, 5.45, 7.55, -8.6, YARD.z1 - .1); strip(36, -5.5, 5.5, -8.65, -6.95);
   instanced(build(moss), [{ x: 0, y: 0, z: 0, s: 1, t: [1, 1, 1] }]);
 
   // ---------------------------------------------------------------- ivy: stems (merged) + leaves (instanced)
@@ -216,25 +217,25 @@ export async function createPlants(ctx) {
   for (const sx of [-1, 1]) {
     for (let k = 0; k < 2; k++) strand(18, (u) => { const a = u * 9 + k * Math.PI; return [sx * 5.13 + Math.cos(a) * .17, u * 1.72, -6.63 + Math.sin(a) * .17]; }, .11, .17, ivyList, [0, .6, .5], 0);
     strand(14, (u) => [sx * (5.12 - u * 2.1), 1.74 - Math.sin(u * 9) * .05 - u * .05, -6.68 - Math.sin(u * 14) * .06], .09, .19, ivyList, [0, .9, -.1], 0);
-    for (const [z, l] of [[-6.6, 2.4], [-1.9, 1.7], [3.1, 2.2]]) strand(12, (u) => [sx * (5.18 + Math.sin(u * 13) * .05), 1.74 - Math.abs(Math.sin(u * 8)) * .09, z + u * l], .1, .18, ivyList, [sx * .15, .9, 0], 0);
+    for (const [z, l] of [[-6.6, 2.4], [-1.9, 1.7], [3.1, 2.2], [7.9, 1.8], [12.3, 2.5]]) strand(12, (u) => [sx * (5.18 + Math.sin(u * 13) * .05), 1.74 - Math.abs(Math.sin(u * 8)) * .09, z + u * l], .1, .18, ivyList, [sx * .15, .9, 0], 0);
   }
   strand(12, (u) => [-1.1 + u * 2, 1.74 - Math.abs(Math.sin(u * 7)) * .08, -6.7], .1, .17, ivyList, [0, .9, -.1], 0);
   // curtains against the side glass
-  for (const sx of [-1, 1]) for (let i = 0; i < 9; i++) {
+  for (const sx of [-1, 1]) for (let i = 0; i < 13; i++) {
     const z = -9 + i * 1.95 + rnd() * .8, x = sx * (9.5 + rnd() * .6), top = 8.7, l = 1.4 + rnd() * 3.4, ph = rnd() * 6;
     strand(8, (u) => [x + Math.sin(u * 4 + ph) * .1, top - l * u, z + Math.sin(u * 5 + ph) * .14], .17, .27, ivyList, [-sx, 0, .1], .9);
   }
   stemSplit = stems.i.length;
   // from the roof ribs, only seen from low cameras (hidden when the camera is above the eaves)
-  for (const sx of [-1, 1]) for (let i = 0; i < 9; i++) {
-    const x = sx * (4.4 + rnd() * 3.6), z = -8.8 + i * 1.75 + rnd(), top = ROOM.eaves + (ROOM.ridge - ROOM.eaves) * (1 - Math.abs(x) / 10.5) - .15, l = 1.5 + rnd() * 2.6, ph = rnd() * 6;
+  for (const sx of [-1, 1]) for (let i = 0; i < 13; i++) {
+    const x = sx * (5.3 + rnd() * 2.8), z = -8.8 + i * 1.8 + rnd(), top = ROOM.eaves + (ROOM.ridge - ROOM.eaves) * (1 - Math.abs(x) / 10.5) - .15, l = 1.5 + rnd() * 2.6, ph = rnd() * 6;
     strand(8, (u) => [x + Math.sin(u * 4 + ph) * .13, top - l * u, z + Math.cos(u * 5 + ph) * .13], .19, .28, ivyTop, [0, 0, 1], 1.1);
   }
   const stemMesh = instanced(build(stems), [{ x: 0, y: 0, z: 0, s: 1, t: [1, 1, 1] }]);
   const nWall = ivyList.length, ivyMesh = instanced(build(ivy), ivyList.concat(ivyTop));
 
-  // ---------------------------------------------------------------- watchers: 14 moonbells, one draw
-  const N = 14, wat = [];
+  // ---------------------------------------------------------------- watchers: 18 moonbells, one draw
+  const N = 18, wat = [];
   const kinds = { stem: 0, leaf: 1, rigid: 2, petal: 3, eye: 4, pistil: 5 };
   const wg = { p: [], k: [], i: [] };
   const grid = (kind, nu, nv, fn) => {
@@ -242,14 +243,14 @@ export async function createPlants(ctx) {
     for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const q = fn(i / nu, j / nv); wg.p.push(q[0], q[1], q[2]); wg.k.push(kinds[kind], q[3] || 0); }
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = o + i * (nv + 1) + j; wg.i.push(a, a + nv + 1, a + 1, a + 1, a + nv + 1, a + nv + 2); }
   };
-  grid('stem', 12, 5, (u, v) => [u, v * TAU, 0]);
-  for (let k = 0; k < 4; k++) grid('leaf', 5, 2, (u, v) => [u, v * 2 - 1, 0, k]);
-  grid('rigid', 4, 9, (u, v) => { const r = .29 * Math.sin(Math.PI * (.04 + u * .6)), a = v * TAU; return [Math.cos(a) * r, Math.sin(a) * r, -.5 + u * .55, 0]; });
+  grid('stem', 8, 4, (u, v) => [u, v * TAU, 0]);
+  for (let k = 0; k < 4; k++) grid('leaf', 4, 2, (u, v) => [u, v * 2 - 1, 0, k]);
+  grid('rigid', 3, 8, (u, v) => { const r = .29 * Math.sin(Math.PI * (.04 + u * .6)), a = v * TAU; return [Math.cos(a) * r, Math.sin(a) * r, -.5 + u * .55, 0]; });
   for (let k = 0; k < 6; k++) { const a = (k + .5) / 6 * TAU, ca = Math.cos(a), sa = Math.sin(a);
-    grid('rigid', 3, 2, (u, v) => { const r = .24 + u * .3, w = (v * 2 - 1) * .13 * (1 - u * u) * 1.1, z = -.12 - .16 * u + .25 * u * u; return [ca * r - sa * w, sa * r + ca * w, z, 1]; }); }
-  for (let k = 0; k < 7; k++) grid('petal', 7, 4, (u, v) => [u, v * 2 - 1, 0, k / 7 * TAU]);
-  grid('eye', 3, 14, (u, v) => { const a = v * TAU, r = u * .3; return [Math.cos(a) * r, Math.sin(a) * r, .1 + .07 * (1 - u * u), 0]; });
-  for (let k = 0; k < 4; k++) grid('pistil', 6, 3, (u, v) => [u, v * TAU, 0, k]);
+    grid('rigid', 2, 2, (u, v) => { const r = .24 + u * .3, w = (v * 2 - 1) * .13 * (1 - u * u) * 1.1, z = -.12 - .16 * u + .25 * u * u; return [ca * r - sa * w, sa * r + ca * w, z, 1]; }); }
+  for (let k = 0; k < 7; k++) grid('petal', 6, 4, (u, v) => [u, v * 2 - 1, 0, k / 7 * TAU]);
+  grid('eye', 2, 12, (u, v) => { const a = v * TAU, r = u * .3; return [Math.cos(a) * r, Math.sin(a) * r, .1 + .07 * (1 - u * u), 0]; });
+  for (let k = 0; k < 4; k++) grid('pistil', 5, 3, (u, v) => [u, v * TAU, 0, k]);
   const wgeo = new THREE.InstancedBufferGeometry(); wgeo.instanceCount = N;
   wgeo.setAttribute('position', new THREE.Float32BufferAttribute(wg.p, 3)); wgeo.setAttribute('aK', new THREE.Float32BufferAttribute(wg.k, 2)); wgeo.setIndex(wg.i);
   const dyn = (n, c) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * c), c); a.setUsage(THREE.DynamicDrawUsage); return a; };
@@ -314,7 +315,7 @@ export async function createPlants(ctx) {
   const watchers = add(new THREE.Mesh(wgeo, wmat));
   const place = [];
   for (const x of [-5, -3, -1.05, 1.05, 3, 5]) place.push([x, -7.45, 0, 1]);
-  for (const z of [-4.9, -2.5, .2, 3.4]) for (const s of [-1, 1]) place.push([s * 6.2, z, -s, 0]);
+  for (let z = -4.9; z < 13; z += 3.5) for (const s of [-1, 1]) place.push([s * 6.2, z, -s, 0]);
   place.forEach(([x, z, nx, nz], i) => {
     const h = 2.15 + rnd() * .5 + (Math.abs(nz) ? (i % 2) * .35 : 0), S = .84 + rnd() * .12;
     x += (rnd() - .5) * .3; z += (rnd() - .5) * .25;
@@ -391,8 +392,8 @@ export async function createPlants(ctx) {
         for (let i = 0; i < PTS; i++) { const u = i / (PTS - 1), a = a0 + k * Math.PI + u * tr * TAU, r = .085 + .035 * Math.sin(u * 5 + a0) + .05 * (1 - u) * (1 - u); put(d * 2 + k, i, D.x + Math.cos(a) * r, .03 + u * (AH - .22), D.z + Math.sin(a) * r); } }
       const base = 8 + d * PER, sx = D.x < 0 ? -1 : 1;
       for (let k = 0; k < 3; k++) { // runners race over the floor from the beds, then climb the stand
-        let x0, z0; if (k === 0) { x0 = sx * 4.95; z0 = D.z + (r2() - .5) * 3; } else if (k === 1) { x0 = D.x + (r2() - .5) * 3.4; z0 = -6.4; } else { x0 = sx * 4.95; z0 = D.z + (r2() < .5 ? -1 : 1) * (2 + r2() * 1.5); }
-        x0 = clamp(x0, -4.95, 4.95); z0 = clamp(z0, -6.4, 6.2);
+        let x0, z0; if (k === 0) { x0 = sx * (YARD.x1 - .05); z0 = D.z + (r2() - .5) * 3; } else if (k === 1) { x0 = D.x + (r2() - .5) * 3.4; z0 = YARD.z0 + .1; } else { x0 = sx * (YARD.x1 - .05); z0 = D.z + (r2() < .5 ? -1 : 1) * (2 + r2() * 1.5); }
+        x0 = clamp(x0, YARD.x0 + .05, YARD.x1 - .05); z0 = clamp(z0, YARD.z0 + .1, YARD.z1 - .3);
         const dx = D.x - x0, dz = D.z - z0, l = Math.hypot(dx, dz) || 1, px = -dz / l, pz = dx / l, am = Math.min(.55, l * .13), ph = r2() * TAU, a1 = Math.atan2(-dz, -dx), sg = k % 2 ? 1 : -1;
         for (let i = 0; i < PTS; i++) { const u = i / (PTS - 1);
           if (u < .66) { const s = u / .66, e = 1 - .12 / l * s, w = Math.sin(s * 8.5 + ph) * am * Math.sin(Math.PI * Math.pow(s, .8)); put(base + k, i, x0 + dx * s * e + px * w, .06 + .03 * Math.sin(s * 20 + ph), z0 + dz * s * e + pz * w); }
@@ -435,7 +436,7 @@ export async function createPlants(ctx) {
     }`, { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation });
   const mothMesh = add(new THREE.Mesh(mgeo, mothMat)); mothMesh.renderOrder = 6;
   for (let i = 0; i < NM; i++) { // homes: loose groups above the beds and aisles, three belong to the bow
-    const s = i % 2 ? 1 : -1, far = i % 4 === 0, m = { bow: i < 3, hx: far ? (rnd() * 2 - 1) * 7 : s * (5.9 + rnd() * 2.6), hy: 2.1 + rnd() * 1.9, hz: far ? -8.2 + rnd() * .7 : -6 + rnd() * 11.5, r: .5 + rnd() * .8, sp: .5 + rnd() * .7, ph: rnd() * TAU, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, sz: .13 + rnd() * .06, sd: rnd(), fr: 0 };
+    const s = i % 2 ? 1 : -1, far = i % 4 === 0, m = { bow: i < 3, hx: far ? (rnd() * 2 - 1) * 7 : s * (5.9 + rnd() * 2.6), hy: 2.1 + rnd() * 1.9, hz: far ? -8.2 + rnd() * .7 : -6 + rnd() * (YARD.z1 + 5), r: .5 + rnd() * .8, sp: .5 + rnd() * .7, ph: rnd() * TAU, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, sz: .13 + rnd() * .06, sd: rnd(), fr: 0 };
     if (m.bow) { m.hx = BOW.x; m.hy = AH + .45; m.hz = BOW.z; m.r = .85; m.sp = 1.1; m.ph = i / 3 * TAU; m.sz = .11; }
     m.x = m.hx; m.y = m.hy; m.z = m.hz; moths.push(m);
   }
@@ -447,7 +448,7 @@ export async function createPlants(ctx) {
   const seedMat = mat('plants-seeds', `
     attribute vec4 iS; varying vec2 vQ; varying vec3 vP; varying float vA;
     void main(){
-      float t=vgTime*(.02+.02*iS.w)+iS.y; float y=fract(t); vec3 p=vec3(mix(-9.,9.,iS.x),.6+y*4.6,mix(-9.,7.,iS.z));
+      float t=vgTime*(.02+.02*iS.w)+iS.y; float y=fract(t); vec3 p=vec3(mix(-9.,9.,iS.x),.6+y*4.6,mix(-9.,${(YARD.z1 - 3).toFixed(1)},iS.z));
       p.x+=sin(vgTime*.35+iS.w*20.)*.9; p.z+=cos(vgTime*.28+iS.x*20.)*.7+y*1.5;
       vec3 h=p-vgHit.xyz; float l=length(h)+.01; p+=h/l*2.4*exp(-l*.45)*smoothstep(0.,.35,vgHit.w)*exp(-vgHit.w*.7);
       vA=smoothstep(0.,.12,y)*smoothstep(1.,.85,y); float a=sin(vgTime*.8+iS.w*30.)*.5, c=cos(a), s=sin(a); vQ=position.xy; vec2 q=mat2(c,s,-s,c)*position.xy*.075;
@@ -544,8 +545,8 @@ export async function createPlants(ctx) {
       const r = m.r, wx = m.hx + Math.cos(a) * r + Math.sin(a * 2.7) * .2, wy = m.hy + Math.sin(a * 1.7) * .28 + Math.sin(a * 6.1) * .07, wz = m.hz + Math.sin(a) * r + Math.cos(a * 3.1) * .2;
       const k = m.fr > 0 ? 1.2 : 9, c = m.fr > 0 ? 1.7 : 4.6, dn = 1 / (1 + dt * c + dt * dt * k);
       m.vx = (m.vx + dt * k * (wx - m.x)) * dn; m.vy = (m.vy + dt * k * (wy - m.y)) * dn; m.vz = (m.vz + dt * k * (wz - m.z)) * dn;
-      m.x = clamp(m.x + m.vx * dt, -10, 10); m.y = clamp(m.y + m.vy * dt, .3, 8); m.z = clamp(m.z + m.vz * dt, -10, 9);
-      iM.setXYZW(i, m.x, m.y, m.z, m.sz); iMd.setXYZW(i, m.vx, m.vy * .4, m.vz, m.sd);
+      m.x = clamp(m.x + m.vx * dt, -10, 10); m.y = clamp(m.y + m.vy * dt, .3, 8); m.z = clamp(m.z + m.vz * dt, -10, YARD.z1 + .8);
+      iM.setXYZW(i, m.x, m.y, m.z, m.bow && (ctx.view === 'third' || ctx.hold) ? 0 : m.sz); iMd.setXYZW(i, m.vx, m.vy * .4, m.vz, m.sd);
     }
     iM.needsUpdate = iMd.needsUpdate = true;
   }
