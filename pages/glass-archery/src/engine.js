@@ -370,12 +370,12 @@ export function createEngine(THREE, canvas, query, host = null) {
     scene.traverse((o) => { if (!o.material || !o.layers.mask) return; const m = Array.isArray(o.material) ? o.material[0] : o.material; if (!byMat.has(m)) byMat.set(m, []); byMat.get(m).push(o); });
     const groups = [...byMat.values()], all = groups.flat(), masks = all.map((o) => o.layers.mask);
     for (let i = 0; i < groups.length && more() && !dropped; ) {
-      await gate(); if (dropped) return;
+      await gate('warm' + i); if (dropped) return;
       const t = performance.now();
       const on = new Set(groups.slice(i, i + per).flat());
       all.forEach((o, k) => { o.layers.mask = on.has(o) ? masks[k] : 0; });
       try { draw(F); } finally { all.forEach((o, k) => { o.layers.mask = masks[k]; }); }
-      i += per; if (performance.now() - t < 40) per *= 2;           // a quick chip gets through in a few steps
+      i += per; if (performance.now() - t < 40) per = Math.min(16, per * 2);   // a quick chip gets through in a few steps, none of them huge
     }
   }
 

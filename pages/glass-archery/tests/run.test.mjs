@@ -154,8 +154,8 @@ test('summary numbers and shot log', () => {
   r.shot(); r.plants();
   r.shot(); r.miss();
   r.shot(); r.hit({ size: 'medium', bull: false, moving: true, disc: 2 });
-  for (let i = 0; i < 45; i++) r.log({ i });
-  assert.equal(r.logs.length, 40);
+  for (let i = 0; i < 65; i++) r.log({ i });
+  assert.equal(r.logs.length, 60);
   assert.equal(r.logs[0].i, 5);
   r.finish();
   assert.deepEqual(over, { score: 10 + 120 + 40, stages: 0, hits: { big: 1, medium: 1, small: 1 }, bulls: 1, movers: 2, plants: 1, shots: 4, misses: 1, late: 0, accuracy: 0.5, seed: 9, length: 180 });

@@ -13,7 +13,7 @@ const HOME_MIN = 0.12, HOME_MAX = 2.5;                        // real s from arr
 const END_AFTER = 0.8, WIN_AFTER = 1.7;                       // real s: after arrowend, and after the last break
 const SKIP_SCALE = 3, SKIP_SPEED = 2, SKIP_REGROW = 0.35;
 /* score mode (slice 5): real s from the clearing hit to host.cleared(), real s of the slow dip on a late hit */
-const CLEAR_WAIT = 1.1, END_DIP_S = 0.5, LAST_S = 5;
+const CLEAR_WAIT = 1.1, END_DIP_S = 0.5, LAST_S = 5, CLEAR_SEEN = 0.6;   // CLEAR_SEEN: the clearing burst has had its moment
 const SHAPE = ['sizeBig', 'sizeMed', 'sizeSmall', 'movers', 'moveSpeed', 'moveSpan'];   // score sliders that shape a stage
 
 export function createPlay(ctx) {
@@ -31,7 +31,7 @@ export function createPlay(ctx) {
   let drag = null, pointer = null, dirty = false;
   let lastFx = 0, stageC = 0, seenC = 0;
   let arrows = 0, score = 0, fired = 0;
-  let plan = null, nextEv = 0;
+  let plan = null, nextEv = 0, logged = true;
   let growing = 0, growReal = 0, skipping = false;   // regrow time left
   let homing = -1, ending = -1;                      // real s since arrowend, -1 = off
   let win = false, sinceLast = -1, slowFor = 0, dip = 0, lastRt = ctx.rt || 0;
@@ -175,6 +175,7 @@ export function createPlay(ctx) {
   function handOver() {
     if (handed) return;
     handed = true;
+    logShot();                            // the clearing arrow is still in the air, and nobody waits for its end
     unhookRun();                          // this realm is about to be removed
     ctx.host.cleared();
   }
@@ -309,7 +310,7 @@ export function createPlay(ctx) {
     dropDrag(false);
     plan = planShot(ctx.stage, angle, ruleOpts());
     nextEv = 0; sinceLast = -1; slowFor = 0; dip = 0; skipping = false;
-    endDip = 0; arrowPts = 0;
+    endDip = 0; arrowPts = 0; logged = false;
     arrows--; fired++; session.fired++;
     run()?.shot();
     heldS = 0; shotView = session.view = ctx.view || 'top';
@@ -398,12 +399,7 @@ export function createPlay(ctx) {
     bus.emit('arrowmove', move);
     if (!end || ctx.flight !== f) return;
     const p = plan, won = attack ? arrowPts : p.pts;
-    const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
-    if (p.stop) log.cover = 1;
-    session.shots.push(log);
-    if (session.shots.length > 40) session.shots.shift();
-    session.bestArrow = Math.max(session.bestArrow, won);
-    run()?.log?.(log);
+    logShot();
     holdOff();                            // the finger must lift and press again to aim
     if (ctx.flight !== f) return;
     bus.emit('arrowend', { pos: move.pos.clone?.() ?? new V3(spot.x, AH, spot.z), dir: move.dir.clone?.() ?? new V3(spot.dx, 0, spot.dz) });
@@ -418,6 +414,18 @@ export function createPlay(ctx) {
     } else if (p.left === 0 || arrows <= 0) { win = p.left === 0; ending = 0; } else { homing = 0; skipping = false; }
     bus.emit('shotdone', { pts: won, bounces: p.path.bounces.length, hits: p.hits.length, covers: p.stop ? 1 : 0 });
     if (attack) zero();
+  }
+  /** One line per arrow in the Copy report: when it ends, or when the stage is handed over before that. */
+  function logShot() {
+    if (logged || !plan) return;
+    logged = true;
+    const p = plan, won = attack ? arrowPts : p.pts;
+    const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
+    if (p.stop) log.cover = 1;
+    session.shots.push(log);
+    if (session.shots.length > 40) session.shots.shift();
+    session.bestArrow = Math.max(session.bestArrow, won);
+    run()?.log?.(log);
   }
   function endFlight() { ctx.flight = null; plan = null; nextEv = 0; skipping = false; sinceLast = -1; }
 
@@ -463,6 +471,8 @@ export function createPlay(ctx) {
   }
 
   // ---- time ----
+  /* a hit in the last 5 s dips at least to endSlow, also when it clears the stage and slowmo is set near 1 */
+  const lastSlow = () => (endDip > 0 ? Math.min(tw('slowmo'), tw('endSlow')) : tw('slowmo'));
   function pace(real) {
     const f = ctx.flight;
     if (dip > 0) dip -= real;
@@ -470,10 +480,10 @@ export function createPlay(ctx) {
     if (sinceLast >= 0) sinceLast += real;
     if (skipping) return ctx.reduced ? 1 : SKIP_SCALE;
     if (ctx.reduced) return 1;
-    if (sinceLast >= 0) return sinceLast < SLOW_AFTER ? tw('slowmo') : 1;
+    if (sinceLast >= 0) return sinceLast < SLOW_AFTER ? lastSlow() : 1;
     if (f && f.lastAt >= 0 && f.s >= f.lastAt - SLOW_BEFORE * f.speed) {
       slowFor += real;
-      return slowFor < SLOW_MAX ? tw('slowmo') : 1;
+      return slowFor < SLOW_MAX ? lastSlow() : 1;
     }
     if (endDip > 0) return tw('endSlow');
     return dip > 0 ? DIP : 1;
@@ -558,6 +568,8 @@ export function createPlay(ctx) {
   return {
     update, setTier() {}, newStage, startStage, retry: () => newStage(ctx.seed), shoot, skip, hold, toMenu, toAim, cancelDrag: dropDrag, session,
     get arrows() { return arrows; }, get score() { return attack ? ctx.host.run?.score ?? score : score; }, get spare() { return arrows; }, get dragging() { return !!drag; },
+    /** The arrow is down and the camera goes home, or the clearing burst has been seen: a short hitch hurts nothing. */
+    get resting() { return homing >= 0 || (clearT >= CLEAR_SEEN && !handed); },
   };
 }
 export default createPlay;

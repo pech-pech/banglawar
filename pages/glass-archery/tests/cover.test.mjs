@@ -21,7 +21,7 @@ function find(st, ok, n = 2000, opts) {
 test('data: cover per world in menu order, four tweaks', () => {
   assert.deepEqual(LEVEL_IDS.map((id) => WORLDS[id].cover), [0.5, 0.56, 0.62, 0.68, 0.74, 0.8, 0.86, 0.92, 0.96, 1]);
   const t = C.TWEAKS.filter((d) => d.group === 'Plants');
-  assert.deepEqual(t.map((d) => [d.key, d.def, d.min, d.max]), [['plantCover', 1, 0, 1.5], ['plantFx', 0, 0, 4], ['plantArrows', 1, 0, 2], ['glint', 1, 0, 2]]);
+  assert.deepEqual(t.map((d) => [d.key, d.def, d.min, d.max]), [['plantCover', 1, 0, 1.5], ['plantFx', 0, 0, 4], ['plantArrows', 2, 0, 2], ['glint', 1, 0, 2]]);
   assert.equal(t[1].names.length, 5);
 });
 

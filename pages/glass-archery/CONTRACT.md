@@ -327,7 +327,7 @@ createRun({ seed, cfg:(key)=>number }) -> run {
   shot()    one arrow left the bow
   hit({size, bull, moving, disc}) -> {pts, clear}   pts = size points x bull x moving x lateMult when phase 'late'. 4th hit: clear true, + clearBonus, timer stops
   miss()    - missCost (never under 0; reaching 0 this way also emits 'sec' for no skipped seconds and then 'zero')
-  plants()  counted, nothing else       log(entry) last 40 shots
+  plants()  counted, nothing else       log(entry) last 60 shots
   finish()  phase 'over', emits 'over' {summary}      summary() {score, stages (cleared), hits {big, medium, small}, bulls, movers, plants, shots, misses, late, accuracy 0..1, seed, length}
   on(name, fn) -> off      events: 'time' (each tick, {t}), 'sec', 'zero', 'hit' {pts, total, size, bull, moving, late, clear, bonus}, 'miss' {cost}, 'begin' {n}, 'over'
 }
@@ -363,3 +363,10 @@ audio.js: 'lastsec' = deep heartbeat (lub-dub), stronger each second; 'late' = h
 Zero waits: a neighbour's file may be old or absent; code against this contract, stub in your scratch /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/ (D only), no installs, no network. No Math.random/Date for anything that shapes a stage. Smallest change that does the job; no rewrites. Classic mode must stay exactly as it is. No new triangles (hall 3rd person is at 395k of 400k). No per-frame allocation.
 Pictures: `node /tmp/ga/shot.cjs` (read its header; 2 slots shared by all). `export NODE_PATH=$(npm root -g)`.
 Self-test, then return: paths + max 3 lines.
+
+# SLICE 5b (2026-12-26): after M's first phone run
+- Next world: its build starts as soon as the curtain is open (stage 1: 0.3 s after Play), not 1 s after the first aim. Steps run while the glass grows, while the camera goes home (`play.resting`) and in quiet aim. Never with a finger down, never while the curtain moves, never in a flight that still counts (from 0.6 s after the clearing hit it may: that stage is over and its timer stands).
+- `gate(realm, name)`: each step has a name. Copy report: `slowSteps` = the six dearest {name, level, ms}.
+- Shot log: one line per arrow, also for the arrow that clears the stage (`logShot` in play.js, called at arrowend or at handOver).
+- Defaults from M's phone: speed 9, holdSlow .6, bounces 4, flightLen 3.1, aimLen 5, tailUp 1.45, trailDim 0, thirdFov 45, slowmo .9, shake .75, plantArrows 2. `RULES` in rules.js stays as it was: it shapes the layouts.
+- A hit in the last 5 s dips to endSlow also when it clears the stage (slowmo .9 alone would hide it).

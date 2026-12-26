@@ -562,7 +562,7 @@ const checks = {
     await page.locator('#ui #presetName').fill('Fast');
     await page.locator('#ui [data-act=presetsave]').click();
     await click(/reset all/i);
-    ok((await tw('speed')) === 12 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
+    ok((await tw('speed')) === 9 && (await tw('spareBonus')) === 15, 'preset: Reset all restores defaults', `${await tw('speed')} ${await tw('spareBonus')}`);
     const box = page.locator('#ui textarea, #ui input[type="text"][id*="code" i], #ui input[type="text"][name*="code" i], #ui input[placeholder*="code" i]').filter({ visible: true }).last();
     if (!(await box.count())) await click(/^\s*paste/i);
     await box.fill(code, { timeout: 8000 });

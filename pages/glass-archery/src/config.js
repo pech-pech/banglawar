@@ -1,6 +1,8 @@
 // Live tweaks (owner E). Pure: no DOM, no THREE. Saving and named presets belong to ui.js / save.js.
 import { WORLDS } from './worlds.js';
 const t = (key, label, group, min, max, step, def) => ({ key, label, group, min, max, step, def });
+// Shot, camera and plantArrows defaults: M's own values from the phone run of 2026-12-26. rules.js RULES keeps the
+// numbers the yards are laid out with, so the same seed still gives the same yard.
 export const TWEAKS = [
   // Slice 5: score attack. Read by play.js, run.js and (through play.js) rules.js.
   { ...t('classic', 'Classic levels', 'Score attack', 0, 1, 1, 0), names: ['Off', 'On'] },
@@ -21,11 +23,11 @@ export const TWEAKS = [
   t('moveSpeed', 'Moving speed (x)', 'Score attack', 0.3, 2, 0.05, 1),
   t('moveSpan', 'Moving distance (m each way)', 'Score attack', 0.3, 2, 0.1, 1.2),
   t('endSlow', 'Last 5 s slow-mo on hits', 'Score attack', 0.3, 1, 0.05, 0.6),
-  t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 12),
-  t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.5),
-  t('bounces', 'Bounces', 'Shot', 0, 5, 1, 2),
-  t('flightLen', 'Flight length (yards)', 'Shot', 1, 4, 0.1, 2.2),
-  t('aimLen', 'Aim line (m)', 'Shot', 1, 20, 0.5, 8),
+  t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 9),
+  t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.6),
+  t('bounces', 'Bounces', 'Shot', 0, 5, 1, 4),
+  t('flightLen', 'Flight length (yards)', 'Shot', 1, 4, 0.1, 3.1),
+  t('aimLen', 'Aim line (m)', 'Shot', 1, 20, 0.5, 5),
   t('pullMin', 'Shortest pull (px)', 'Shot', 10, 80, 1, 40),
   t('arrows', 'Arrows', 'Yard', 1, 9, 1, 4),
   t('blockers', 'Most blockers', 'Yard', 0, 3, 1, 2),
@@ -37,14 +39,14 @@ export const TWEAKS = [
   t('dive', 'Camera dive', 'Camera', 0, 1, 0.05, 1),
   t('holdMs', 'Hold time for tail camera (ms)', 'Camera', 80, 500, 10, 180),
   t('tailBack', 'Tail camera distance (m)', 'Camera', 1, 5, 0.05, 2.05),
-  t('tailUp', 'Tail camera height (m)', 'Camera', 0.2, 2, 0.05, 0.5),
+  t('tailUp', 'Tail camera height (m)', 'Camera', 0.2, 2, 0.05, 1.45),
   t('tailFov', 'Tail camera width (deg)', 'Camera', 45, 95, 1, 68),
-  t('trailDim', 'Trail light in tail camera', 'Camera', 0, 1, 0.01, 0.13),
+  t('trailDim', 'Trail light in tail camera', 'Camera', 0, 1, 0.01, 0),
   t('thirdBack', '3rd person distance (m)', 'Camera', 1.5, 6, 0.1, 2.7),
   t('thirdUp', '3rd person height (m)', 'Camera', 1.3, 5, 0.05, 2.05),
-  t('thirdFov', '3rd person width (deg)', 'Camera', 45, 95, 1, 66),
-  t('slowmo', 'Slow motion speed', 'Camera', 0.05, 1, 0.01, 0.16),
-  t('shake', 'Camera shake', 'Camera', 0, 2, 0.05, 1),
+  t('thirdFov', '3rd person width (deg)', 'Camera', 45, 95, 1, 45),
+  t('slowmo', 'Slow motion speed', 'Camera', 0.05, 1, 0.01, 0.9),
+  t('shake', 'Camera shake', 'Camera', 0, 2, 0.05, 0.75),
   t('shards', 'Shards', 'Glass', 0.3, 2, 0.05, 1),
   t('dust', 'Dust and sparks', 'Glass', 0, 2, 0.05, 1),
   t('gravity', 'Gravity (m/s²)', 'Glass', 2, 20, 0.1, 9.8),
@@ -58,7 +60,7 @@ export const TWEAKS = [
   t('watch', 'Plants watch', 'Light', 0, 2, 0.05, 1),
   t('plantCover', 'Plant thickness (x)', 'Plants', 0, 1.5, 0.05, 1),
   { ...t('plantFx', 'Break effect', 'Plants', 0, 4, 1, 0), names: ['Random', 'Leaf burst', 'Petal swirl', 'Burn to ash', 'Wither to dust'] },
-  t('plantArrows', 'Extra arrows per hidden target', 'Plants', 0, 2, 1, 1),
+  t('plantArrows', 'Extra arrows per hidden target', 'Plants', 0, 2, 1, 2),
   t('glint', 'Glass glint', 'Plants', 0, 2, 0.05, 1),
   // Slice 3. Two worlds drift with their own numbers, so those two are factors; the rest is one world's own value.
   t('driftAmp', 'Drift swing: clouds, river (x)', 'World twists', 0, 1.5, 0.05, 1),

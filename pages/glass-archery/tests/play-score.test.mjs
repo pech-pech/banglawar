@@ -52,7 +52,7 @@ const copy = (st) => Object.defineProperty({ ...st, discs: st.discs.map((d) => (
 /** An aim angle whose plan passes the test, found on a copy of the stage as it stands. */
 function angleFor(g, want) {
   for (let i = 0; i < 1440; i++) {
-    const a = -Math.PI * (i + 0.5) / 1440, p = R.planShot(copy(g.ctx.stage), a, { bullZone: cfg.get('bullZone') });
+    const a = -Math.PI * (i + 0.5) / 1440, p = R.planShot(copy(g.ctx.stage), a, { bullZone: cfg.get('bullZone'), bounces: cfg.get('bounces'), flightLen: cfg.get('flightLen'), speed: cfg.get('speed') });
     if (want(p)) return a;
   }
   return null;
@@ -150,6 +150,67 @@ test('a tap after the clearing hit hands over at once', () => {
   g.until(() => g.run.hits === 4);
   g.play.skip();
   assert.equal(g.calls.cleared, 1);
+});
+
+test('every arrow is in the shot log, and the log adds up to the score', () => {
+  const g = rig(); g.start();
+  for (let n = 1; n <= 3; n++) {
+    shot(g, isMiss);
+    clearStage(g);
+    if (n === 2) { g.play.skip(); }                      // a tap hands over at once
+    g.until(() => g.calls.cleared === n);
+    g.step(60, 600);                                     // the arrow may fly on while the curtain closes: still one line
+    g.start(n + 1);
+  }
+  g.play.shoot(angleFor(g, isMiss));
+  burnTo(g, 0.02);
+  g.until(() => g.calls.over === 1);
+  const sum = g.run.summary(), logs = g.run.logs;
+  assert.equal(sum.stages, 3);
+  assert.equal(logs.length, sum.shots);
+  assert.equal(logs.reduce((n, l) => n + l.pts, 0) + 20 * sum.stages, sum.score);
+  assert.equal(logs.filter((l) => l.left === 0).length, 3);
+});
+
+test('resting: only between arrows and once the clearing burst was seen, never in aim or flight', () => {
+  const g = rig(); g.start();
+  assert.equal(g.play.resting, false);
+  g.s.home = false;
+  assert.ok(g.play.shoot(angleFor(g, isPlant)));
+  g.step(60, 2);
+  assert.ok(g.ctx.flight && !g.play.resting);
+  g.until(() => !g.ctx.flight);
+  assert.equal(g.play.resting, true);
+  g.s.home = true;
+  g.until(() => g.ctx.state === 'aim');
+  assert.equal(g.play.resting, false);
+  for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
+  uncover(g);
+  g.play.shoot(angleFor(g, isHit));
+  g.until(() => g.run.hits === 4);
+  g.step(60, 20);
+  assert.equal(g.play.resting, false);
+  g.step(60, 30);
+  assert.equal(g.play.resting, true);
+  g.until(() => g.calls.cleared === 1);
+  assert.equal(g.play.resting, false);
+});
+
+test('a hit in the last 5 s is slow also when it clears the stage and slowmo is near 1', () => {
+  const slowest = (left) => {
+    const g = rig(); g.start();
+    for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
+    uncover(g);
+    g.play.shoot(angleFor(g, isHit));
+    g.until(() => g.ctx.flight.s > g.ctx.flight.lastAt - 0.5);
+    burnTo(g, left);
+    g.until(() => g.run.hits === 4);
+    let low = 1;
+    for (let i = 0; i < 20; i++) { g.step(); low = Math.min(low, g.ctx.timeScale); }
+    return low;
+  };
+  assert.equal(slowest(60), cfg.get('slowmo'));
+  assert.equal(slowest(4), cfg.get('endSlow'));
 });
 
 test('next stage in the same realm starts clean', () => {
