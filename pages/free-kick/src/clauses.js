@@ -5,7 +5,7 @@ const match = (ev) => ev.type === 'kick' && ev.node?.type !== 'train'; // traini
 const goal = (ev) => match(ev) && ev.result?.outcome === 'goal';
 const ON_TARGET = ['goal', 'saved', 'post'];
 const WILD = ['wide', 'over', 'short'];
-const TRICKS = ['knuckle', 'dip', 'banana', 'driver'];
+const TRICKS = ['knuckle', 'dip', 'banana', 'driver', 'chip', 'signature'];
 const BOSS_NAMES = { 1: 'The Octopus', 2: 'The Reader', 3: 'The Twins' };
 const many = (n, one, more) => (n === 1 ? one : more);
 const def = (id, name, mode, targets, pay, text, test) => ({ id, name, mode, targets, pay, text, test });
@@ -19,7 +19,7 @@ export const CLAUSES = [
   def('curl', 'Bend Merchant', 'count', [1, 2, 3], [900, 1000, 1300],
     (t) => `Score ${t} curled ${many(t, 'kick', 'kicks')}`, (ev) => (goal(ev) && Math.abs(ev.result.side) > 0.35 ? 1 : 0)),
   def('trick', 'Party Piece', 'count', [1, 2, 3], [1800, 3000, 4700],
-    (t) => `Put ${t} knuckle, dip, banana or driver ${many(t, 'kick', 'kicks')} on target`,
+    (t) => `Put ${t} knuckle, dip, banana, chip, power or signature ${many(t, 'kick', 'kicks')} on target`,
     (ev) => (match(ev) && TRICKS.includes(ev.result.shot) && ON_TARGET.includes(ev.result.outcome) ? 1 : 0)),
   def('long', 'Long Service', 'count', [1, 2, 3], [1300, 3100, 6000],
     (t) => `Score ${t} from 25 m or more`, (ev) => (goal(ev) && ev.result.dist >= 25 ? 1 : 0)),
@@ -64,7 +64,7 @@ export function makeClause(defId, tier = 1, season = 1, T) {
     bonus: Math.round((d.pay[tier - 1] * (1 + 0.25 * (season - 1))) / 5) * 5,
     done: d.mode === 'limit', failed: false,
   };
-  if (d.id === 'boss') c.boss = BOSS_NAMES[season] || 'the season boss';
+  if (d.id === 'boss') c.boss = BOSS_NAMES[((season - 1) % 3) + 1] || 'the season boss';
   return c;
 }
 

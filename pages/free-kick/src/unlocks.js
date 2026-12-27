@@ -1,6 +1,7 @@
 // PURE. Unlocks bought with legacy stars, kept between careers.
 import { CARDS, MENTOR_ID } from './cards.js';
 import { PERKS, offerPerks } from './perks.js';
+import { rankAt, rankStars } from './rules-ranks.js';
 
 const U = (id, name, cost, kind, text) => ({ id, name, cost, kind, text });
 export const UNLOCKS = [
@@ -8,13 +9,13 @@ export const UNLOCKS = [
   U('start_knuckle', 'Knuckle From Day One', 14, 'shot', 'Every season starts with the Knuckleball'),
   U('rare_pick', 'Signing Present', 9, 'perk', 'Career opens with 1 pick from 3 rare perks'),
   U('extra_form', 'Thick Skin', 13, 'form', '+1 max form for the whole career'),
-  U('agent', 'A Better Agent', 18, 'club', 'Season 1 offers come from 1 tier higher'),
+  U('agent', 'A Better Agent', 18, 'club', 'First free agent offers come from 1 tier higher'),
   U('clean_deck', 'Quiet Summer', 10, 'deck', 'Start deck: 2 fewer Trouble, 1 extra Mentor'),
   U('wild_pool', 'Postage Stamp', 22, 'perk', 'Adds 1 new wild perk to the perk offers'),
 ];
 export const unlockById = (id) => UNLOCKS.find((u) => u.id === id) || null;
 
-export const newMeta = () => ({ v: 1, stars: 0, owned: [], careers: 0, best: { goals: 0, seasons: 0, fame: 0 } });
+export const newMeta = () => ({ v: 1, stars: 0, owned: [], careers: 0, best: { goals: 0, seasons: 0, fame: 0, rank: 0, score: 0 } });
 
 export function buyUnlock(meta, id) {
   const u = unlockById(id);
@@ -26,8 +27,21 @@ export function buyUnlock(meta, id) {
   return { ok: true, msg: `${u.name} unlocked.` };
 }
 
-// Reads state.careerStats {goals, bosses, clauses}, state.history (one per finished season), state.fame.
+const starWord = (n) => (n === 1 ? 'star' : 'stars');
+
+// Reads state.topRank and state.careerStats.goalsMet.
 export function starsFor(state) {
+  const top = rankAt(state?.topRank || state?.rank || 1);
+  const reached = rankStars(top.n);
+  const met = Math.floor(Number(state?.careerStats?.goalsMet) || 0);
+  const lines = [`Reached ${top.name}: +${reached} ${starWord(reached)}`];
+  if (met > 0) lines.push(`${met} rank ${met === 1 ? 'goal' : 'goals'} met: +${met} ${starWord(met)}`);
+  return { stars: reached + Math.max(0, met), lines };
+}
+
+// Pre-rank careers, used once to retire an old save.
+// Reads state.careerStats {goals, bosses, clauses}, state.history (one per finished season), state.fame.
+export function starsForV1(state) {
   const cs = state?.careerStats || {};
   const count = (v) => (Array.isArray(v) ? v.length : Number(v) || 0);
   const rows = [ // [amount, amount per star, label]

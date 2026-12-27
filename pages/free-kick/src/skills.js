@@ -8,7 +8,7 @@ export const SKILLS = [
   K('power', 'Power', 'football', 'Hit it harder.', 'Kicks over 95 km/h on target.'),
   K('placement', 'Placement', 'football', 'Put it where the gloves are not.', 'Corner goals and clean strikes.'),
   K('nerve', 'Nerve', 'football', 'Stay calm when it matters.', 'Kicks at danger 4+, last tries, bosses.'),
-  K('trick', 'Trick', 'football', 'Make the ball misbehave.', 'Knuckle, dip, banana or driver on target.'),
+  K('trick', 'Trick', 'football', 'Make the ball misbehave.', 'Knuckle, dip, banana, chip, power or signature on target.'),
   K('charm', 'Charm', 'life', 'Ask nicely, get more.', 'Asking and bargaining, win or lose.'),
   K('discipline', 'Discipline', 'life', 'Early nights, extra reps.', 'Training, rest, turning down Trouble.'),
   K('wit', 'Wit', 'life', 'Read the room, then the small print.', 'Keeping life cards, above all Mind cards.'),
@@ -45,7 +45,7 @@ export function addLevel(skills, id) {
   return report(s, up);
 }
 
-const TRICK = ['knuckle', 'dip', 'banana', 'driver'];
+const TRICK = ['knuckle', 'dip', 'banana', 'driver', 'chip', 'signature'];
 
 export function kickXp(result, node, tryNo) {
   const goal = result.outcome === 'goal';

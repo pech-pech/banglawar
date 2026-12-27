@@ -24,12 +24,16 @@ export const CLUBS = [
     'Hover, wait, regret.', 'M2 7l7 3l3-6l3 6l7-3l-6 8l-4 6l-4-6z'),
 ];
 
-export const clubById = (id) => CLUBS.find((c) => c.id === id) || null;
+// The academy club for ranks 1 to 3. Not one of the nine.
+export const HOME = club('lantern', 'Lantern Town', 'LTN', 1, 'home', 2, 40, 0, ['#f6c453', '#173049'], '#173049',
+  'Somebody left a light on.', 'M9 3h6M12 3v3M7 9l5-3l5 3v9l-5 3l-5-3zM10 10v8M14 10v8');
 
-/** 3 club ids of one tier: tier follows reputation; the 'agent' unlock lifts season 1 by one. */
-export function offerClubs(r, rep = 0, season = 1, owned = []) {
+export const clubById = (id) => (id === HOME.id ? HOME : CLUBS.find((c) => c.id === id) || null);
+
+/** 3 club ids of one tier: tier follows reputation; the 'agent' unlock lifts the first free agent season by one. */
+export function offerClubs(r, rep = 0, first = false, owned = []) {
   let tier = rep >= 66 ? 3 : rep >= 33 ? 2 : 1; // admin default
-  if (season === 1 && owned.includes('agent')) tier = Math.min(3, tier + 1);
+  if (first && owned.includes('agent')) tier = Math.min(3, tier + 1);
   const ids = CLUBS.filter((c) => c.tier === tier).map((c) => c.id);
   for (let i = ids.length - 1; i > 0; i--) {
     const j = Math.floor(r() * (i + 1));

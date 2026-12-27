@@ -190,3 +190,33 @@
 .cr-guide { padding: 8px 12px; border-left: 3px solid var(--teal); background: rgba(25,195,177,.1); border-radius: 0 6px 6px 0; font-size: 14px; }
 .cr-stakes { text-align: center; }
 @media (min-width: 700px) { .cr-clubs { grid-template-rows: repeat(5, auto); } .cr-clubs .cr-club { grid-row: span 5; } .cr-terms-head { margin-bottom: 0 !important; } }
+
+/* rank, trial, Legend offers */
+.cr-rankbadge svg { display: block; }
+.cr-rankrow { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.cr-rankrow-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.cr-rankpanel { border-top: 2px solid var(--gold); }
+.cr-trial-won { background: linear-gradient(120deg, rgba(242,184,75,.22), rgba(14,25,43,.94)) !important; }
+.cr-trial-lost .cr-verdict { color: #ff93a1; }
+.cr-trial { border: 1px solid var(--gold) !important; background: linear-gradient(120deg, rgba(242,184,75,.2), rgba(14,25,43,.94)); }
+.cr .cr-pay.cr-wrap { white-space: normal; }
+.cr-trial .cr-lines li { margin-bottom: 2px; padding-top: 3px; padding-bottom: 3px; }
+.cr-armband { border-left-color: var(--gold); background: rgba(242,184,75,.1); }
+.cr-terms-head:empty { display: none; }
+.cr-terms:empty { display: none; }
+.cr-final { align-items: center; text-align: center; gap: 4px; }
+.cr-final .cr-title { color: var(--gold); }
+.cr-score { display: block; font: 800 72px/1.2 var(--cond); margin: 4px 0; }
+.cr-free { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; }
+.cr-free .cr-club-mid { gap: 3px; padding-top: 8px; }
+.cr-free .cr-motto, .cr-free .cr-club-mid > .cr-note:not(.cr-gold) { display: none; }
+.cr-free .cr-terms-head { margin-top: 0 !important; }
+/* subgrid rows must keep their place when a part is empty */
+@media (min-width: 700px) { .cr-clubs .cr-terms-head:empty, .cr-clubs .cr-terms:empty { display: block; border: 0; } }
+
+/* narrow bargain banner: the wage sits under the club name, not beside it */
+@media (max-width: 479px) {
+  .cr-bargain .cr-banner { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; }
+  .cr-bargain .cr-banner .cr-crest { grid-row: span 2; }
+  .cr-bargain .cr-banner .cr-wage { grid-column: 2; margin: 0; }
+}

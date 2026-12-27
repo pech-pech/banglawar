@@ -65,8 +65,10 @@ function serve(root) {
   const server = http.createServer((q, r) => {
     let p = decodeURIComponent(q.url.split('?')[0]);
     if (p.endsWith('/')) p += 'index.html';
-    const f = path.join(root, p);
-    fs.readFile(f.startsWith(root + path.sep) ? f : '', (e, body) => {
+    let f = path.join(root, p);
+    f = f.startsWith(root + path.sep) ? f : '';
+    if (process.env.FK_DIST && p === '/free-kick/dist/main.js') f = path.resolve(process.env.FK_DIST);   // test a scratch bundle
+    fs.readFile(f, (e, body) => {
       if (e) { r.writeHead(404); return r.end(); }
       r.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' });
       r.end(body);
@@ -206,7 +208,7 @@ const setRange = (key, words, value) => page.evaluate(({ key, words, value }) =>
 
 // ---------- run ----------
 async function main() {
-  if (!fs.existsSync(path.join(GAME, 'dist', 'main.js'))) { console.log('FAIL dist :: dist/main.js missing, run tools/bundle_game.mjs free-kick'); process.exit(1); }
+  if (!process.env.FK_DIST && !fs.existsSync(path.join(GAME, 'dist', 'main.js'))) { console.log('FAIL dist :: dist/main.js missing, run tools/bundle_game.mjs free-kick'); process.exit(1); }
   const server = await serve(makeSite());
   base = `http://127.0.0.1:${server.address().port}/free-kick/`;
   const args = GL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
@@ -261,18 +263,12 @@ async function flow() {
     const n = await page.evaluate(async () => (await window.__test.states()).length);
     must(n >= 24, 'only ' + n); return n + ' states';
   });
-  await step('new career opens offers', 10000, async () => {
+  await step('new career opens home', 10000, async () => {
     await tap('^new career');
     await tryTap('^(start|confirm|begin|yes)');   // only if a confirm or name step is shown
-    await phaseIn(['offers'], 5000);
+    await phaseIn(['home'], 5000);
   });
-  await step('offers to bargain', 8000, async () => {
-    const v = await view();
-    await tap(esc(v.clubs[0].name));
-    await tryTap('^(pick|talk|choose|bargain)', 500);
-    await phaseIn(['bargain'], 4000);
-  });
-  await step('reload resumes: bargain', 25000, resumes);
+  await step('reload resumes: home', 25000, resumes);
   await step('sign to map', 8000, async () => { await tap('^sign'); await phaseIn(['map'], 4000); });
   await step('reload resumes: map', 25000, resumes);
   await step('map to kick', 15000, async () => {

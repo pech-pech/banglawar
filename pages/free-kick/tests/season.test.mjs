@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rng } from '../src/rng.js';
 import { makeSeason, trainNode, reachable, nodeInfo, KICK_TYPES } from '../src/map.js';
-import { CLUBS, offerClubs, strengthEffect, opponentFor } from '../src/clubs.js';
+import { CLUBS, HOME, clubById, offerClubs, strengthEffect, opponentFor } from '../src/clubs.js';
 import { CLAUSES, offerClauses, makeClause, feedClauses, clauseText } from '../src/clauses.js';
 
 const SEEDS = 500;
@@ -57,7 +57,7 @@ for (let n = 5; n <= 12; n++) {
       assert.equal(rows[n - 1].length, 1);
       assert.equal(rows[n - 1][0].type, 'boss');
       assert.ok(all.filter((q) => q.type === 'boss').length === 1);
-      if (season <= 3) assert.equal(rows[n - 1][0].bossId, ['octopus', 'reader', 'twins'][season - 1]);
+      assert.equal(rows[n - 1][0].bossId, ['octopus', 'reader', 'twins'][(season - 1) % 3]);
       assert.ok(rows[Math.floor(n / 2)].some((q) => q.type === 'talk'));
 
       rows.forEach((row, y) => {
@@ -118,7 +118,7 @@ test('train node and node info', () => {
     assert.ok(t.zone.startsWith('top-'));
     within(Math.hypot(t.ball.x, t.ball.z), 18, 23, 'train dist');
   }
-  for (const type of [...KICK_TYPES, 'train', 'life', 'talk', 'shop', 'rest']) {
+  for (const type of [...KICK_TYPES, 'train', 'life', 'talk', 'shop', 'rest', 'trial']) {
     const i = nodeInfo(type);
     assert.ok(i.name && i.icon && i.text && i.colour);
   }
@@ -134,11 +134,15 @@ test('clubs', () => {
     assert.ok(c.name && c.short && c.motto && c.wage > 0 && c.colors.length === 2 && c.shorts);
     assert.match(c.crest, /^M[\d\s.\-MmLlHhVvCcSsQqTtAaZz]+$/);
   }
-  for (const [rep, season, owned, tier] of [[0, 1, [], 1], [40, 2, [], 2], [80, 3, [], 3], [0, 1, ['agent'], 2], [0, 2, ['agent'], 1]]) {
-    const ids = offerClubs(rng(4), rep, season, owned);
+  for (const [rep, first, owned, tier] of [[0, true, [], 1], [40, false, [], 2], [80, false, [], 3], [0, true, ['agent'], 2], [0, false, ['agent'], 1]]) {
+    const ids = offerClubs(rng(4), rep, first, owned);
     assert.equal(new Set(ids).size, 3);
     assert.ok(ids.every((id) => CLUBS.find((c) => c.id === id).tier === tier));
   }
+  assert.ok(!CLUBS.some((c) => c.id === HOME.id));
+  assert.equal(clubById('lantern'), HOME);
+  assert.deepEqual([HOME.name, HOME.short, HOME.tier, HOME.strength, HOME.wage, HOME.patience], ['Lantern Town', 'LTN', 1, 2, 40, 0]);
+  assert.match(HOME.crest, /^M[\d\s.\-MmLlHhVvCcSsQqTtAaZz]+$/);
   assert.ok(strengthEffect(5).closer > strengthEffect(1).closer);
   for (let s = 1; s <= 100; s++) assert.notEqual(opponentFor(rng(s), 'harbour'), 'Harbour Lights FC');
 });
@@ -199,6 +203,56 @@ test('10-row season: 2..4 life nodes per path, about 6 kicks, 4 reachable', () =
     assert.ok(best(rows, (q) => +isKick(q), Math.min) >= 5 && best(rows, (q) => +isKick(q)) === 6, `kicks, seed ${seed}`);
     for (const y of [1, 3, 5, 7]) assert.ok(rows[y].some((q) => q.type === 'life'), `life offered in row ${y}`);
   }
+});
+
+for (let n = 5; n <= 12; n++) {
+  test(`gates off, rows=${n}: no storm, shop or talk; structure holds`, () => {
+    const gates = { storm: false, shop: false, talk: false };
+    for (let seed = 1; seed <= SEEDS; seed++) {
+      const { rows } = makeSeason({ r: rng(seed), season: 1 + (seed % 5), T: { rows: n }, level: 0.2, gates });
+      const all = rows.flat();
+      assert.equal(rows.length, n);
+      assert.ok(all.every((q) => !['storm', 'shop', 'talk'].includes(q.type)), `gated type, seed ${seed}`);
+      assert.ok(rows[0].every(isKick));
+      assert.equal(rows[n - 1].length, 1);
+      assert.equal(rows[n - 1][0].type, 'boss');
+      rows.forEach((row, y) => {
+        if (y < n - 1) within(row.length, 2, 3, 'row size');
+        if (y > 0) assert.ok(row.some(isKick) || rows[y - 1].some(isKick), `two non-kick rows at ${y} seed ${seed}`);
+        row.forEach((q) => { within(q.danger, 1, 5, 'danger'); if (isKick(q)) checkKick(q); });
+        if (y === n - 1) return;
+        const edges = row.flatMap((q) => q.next.map((id) => [q.col, rows[y + 1].findIndex((t) => t.id === id)]));
+        for (const [a, b] of edges) for (const [c, d] of edges) if (a < c) assert.ok(b <= d, `crossing seed ${seed}`);
+        for (let j = 0; j < rows[y + 1].length; j++) assert.ok(edges.some((e) => e[1] === j), 'orphan');
+      });
+      const life = (q) => +(q.type === 'life');
+      assert.ok(best(rows, life, Math.min) >= 2, `life on every path, seed ${seed}`);
+      if (n === 10) {
+        assert.equal(best(rows, life), 4);
+        assert.ok(best(rows, (q) => +isKick(q), Math.min) >= 5 && best(rows, (q) => +isKick(q)) === 6);
+      }
+    }
+  });
+}
+
+test('level: default equals season, gates default on, below 1 eases keepers', () => {
+  let easy = 0, normal = 0;
+  for (let seed = 1; seed <= SEEDS; seed++) {
+    const season = 1 + (seed % 5);
+    const gates = { storm: true, shop: true, talk: true };
+    assert.deepEqual(makeSeason({ r: rng(seed), season }), makeSeason({ r: rng(seed), season, level: season, gates }));
+    const a = makeSeason({ r: rng(seed), level: 0.2 }).rows.flat();
+    const b = makeSeason({ r: rng(seed), level: 1 }).rows.flat();
+    a.forEach((q, i) => {
+      if (!isKick(q)) return;
+      assert.ok(q.keeper.skill <= b[i].keeper.skill && q.danger <= b[i].danger && q.danger >= 1);
+      within(q.keeper.skill, 0.12, 0.95, 'skill');
+      easy += q.keeper.skill;
+      normal += b[i].keeper.skill;
+    });
+  }
+  assert.ok(easy < normal);
+  assert.equal(makeClause('boss', 1, 5).boss, 'The Reader');
 });
 
 test('storm clause pay is flattened', () => {

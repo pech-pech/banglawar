@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PERKS, LOCKED_PERKS, perkById, perkMods, mergeMods, newMods, offerPerks, rarityWeights } from '../src/perks.js';
+import { PERKS, LOCKED_PERKS, CAREER_PERKS, CAREER_POOL, perkById, perkMods, mergeMods, newMods, offerPerks, rarityWeights } from '../src/perks.js';
 import * as S from '../src/skills.js';
 import * as U from '../src/unlocks.js';
 import { CARDS, MENTOR_ID } from '../src/cards.js';
@@ -23,7 +23,7 @@ test('14 perks, mix and texts', () => {
   assert.equal(PERKS.length, 14);
   const by = (k) => PERKS.filter((p) => p.kind === k).length;
   assert.deepEqual([by('shot'), by('stat'), by('wild')], [4, 6, 4]);
-  for (const p of [...PERKS, ...LOCKED_PERKS]) {
+  for (const p of [...PERKS, ...LOCKED_PERKS, ...CAREER_PERKS]) {
     assert.ok(p.text.length <= 70, p.id);
     assert.ok(ICONS.includes(p.icon), p.id);
     for (const k of Object.keys(p.mods)) assert.ok(k in newMods(), k);
@@ -108,7 +108,26 @@ test('unlock buying and stars', () => {
   assert.equal(U.buyUnlock(meta, 'start_dip').ok, false);
   assert.equal(U.buyUnlock(meta, 'nope').ok, false);
   assert.deepEqual(meta.owned, ['start_dip']);
-  assert.equal(U.starsFor({ careerStats: { goals: 9 }, history: [{}], fame: 50 }).stars, 5);
+  assert.equal(U.starsForV1({ careerStats: { goals: 9 }, history: [{}], fame: 50 }).stars, 5);
+});
+
+test('rank stars lines', () => {
+  assert.deepEqual(U.starsFor({ topRank: 1, careerStats: {} }), { stars: 1, lines: ['Reached Trialist: +1 star'] });
+  assert.deepEqual(U.starsFor({ topRank: 3, careerStats: { goalsMet: 5 } }),
+    { stars: 12, lines: ['Reached First Team: +7 stars', '5 rank goals met: +5 stars'] });
+  assert.equal(U.starsFor({ topRank: 6 }).stars, 35);
+  assert.deepEqual([U.newMeta().best.rank, U.newMeta().best.score], [0, 0]);
+});
+
+test('career perks are never offered', () => {
+  assert.equal(CAREER_PERKS.length, 5);
+  assert.ok(CAREER_PERKS.every((p) => p.career && p.kind === 'stat' && p.rarity === 'rare' && perkById(p.id) === p));
+  assert.equal(CAREER_POOL.length, 7);
+  assert.ok(CAREER_POOL.every((id) => perkById(id)));
+  const r = seeded(11), ids = new Set(CAREER_PERKS.map((p) => p.id));
+  for (let i = 0; i < 3000; i++) assert.ok(offerPerks(r, [], r(), { rareOdds: 4 }, ['wild_pool']).every((id) => !ids.has(id)));
+  assert.deepEqual(offerPerks(r, [...PERKS, ...LOCKED_PERKS].map((p) => p.id), 0, {}, ['wild_pool']), []);
+  assert.equal(perkById('driver').name, 'Power Shot');
 });
 
 test('applyStart', () => {

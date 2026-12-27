@@ -104,6 +104,21 @@ test('under-bar: last button stays under a fixed bottom bar at max scroll; scrol
   assert.ok(!issues.some((i) => i.check === 'tap-covered' || i.check === 'text-overlap'), 'bar pairs are skipped, not tap-covered');
 });
 
+test('inner scroller: text scrolled out of it is not flagged, text a bar covers inside it still is', async () => {
+  const ctx = await browser.newContext({ viewport: { width: 344, height: 600 }, isMobile: true, hasTouch: true });
+  const html = (top) => `<!doctype html><meta name=viewport content="width=device-width"><body style="margin:0"><div style="position:fixed;z-index:2;left:0;right:0;top:0;height:80px;background:#222"></div><div style="position:absolute;left:0;right:0;top:${top}px;bottom:0;overflow-y:auto">${Array.from({ length: 40 }, (_, i) => `<p style="margin:0;height:30px;font-size:16px">Row number ${i}</p>`).join('')}</div></body>`;
+  try {
+    const page = await ctx.newPage();
+    const count = async (top) => {
+      await page.setContent(html(top));
+      await page.addScriptTag({ path: PROBE });
+      return page.evaluate(() => window.__pgsLayoutProbe({}).filter((i) => i.check === 'under-bar' || i.check === 'text-overlap').length);
+    };
+    assert.equal(await count(80), 0, 'scroller starts below the bar');
+    assert.ok(await count(0) > 0, 'scroller runs under the bar');
+  } finally { await ctx.close(); }
+});
+
 test('under-bar: scrolls then restores scroll position; a padded page is clean', async () => {
   const ctx = await browser.newContext({ viewport: { width: 344, height: 600 }, isMobile: true, hasTouch: true });
   try {

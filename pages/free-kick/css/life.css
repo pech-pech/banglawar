@@ -46,6 +46,27 @@
 .lf .lf-you{position:absolute;top:-6px;left:72px;background:var(--cream);color:var(--navy);font:800 13px/1.4 var(--cond);text-transform:uppercase;padding:0 6px;border-radius:4px}
 .lf .lf-start{position:absolute;left:50%;transform:translateX(-50%);height:36px;padding:0 16px;display:grid;place-items:center;border:1px solid var(--line);border-radius:18px;background:var(--navy);font:700 14px var(--cond);text-transform:uppercase;letter-spacing:.1em;white-space:nowrap}
 
+/* rank button in the map head (the head itself passes taps through, so switch them back on) */
+.lf-map .lf-head{align-items:center}
+.lf .lf-rankbar{flex:0 1 auto;max-width:60%;min-height:56px;margin:0;display:flex;align-items:center;gap:8px;padding:5px 10px 5px 8px;text-align:left;pointer-events:auto;
+  border:1px solid var(--line);border-top-color:var(--gold);border-radius:3px 12px 3px 12px;background:#121d31}
+.lf .lf-rankbadge{display:inline-flex;flex:none;line-height:0}
+.lf .lf-ranktext{display:flex;flex-direction:column;min-width:0;line-height:1.15}
+.lf .lf-ranktext b{font:800 18px/1.1 var(--cond);text-transform:uppercase;letter-spacing:.03em;overflow-wrap:anywhere}
+.lf .lf-ranktext>span{font-size:13px;color:var(--gold);white-space:nowrap}
+.lf .lf-rankbar.ready{border-color:var(--gold);box-shadow:0 0 14px rgba(242,184,75,.55)}
+
+/* trial kick node */
+.lf .lf-node.lf-t-trial{width:170px;min-height:118px}
+.lf .lf-t-trial .lf-disc{position:relative;width:72px;height:72px;border-width:4px;border-color:var(--gold);color:var(--gold);background:#2a2111}
+.lf .lf-lock{position:absolute;right:-8px;bottom:-4px;width:28px;height:28px;display:grid;place-items:center;border-radius:50%;background:var(--navy);border:2px solid var(--cream);color:var(--cream)}
+.lf .lf-trialsub{font-size:13px;line-height:1.2;background:var(--navy);border-radius:6px;padding:1px 6px;color:var(--gold);white-space:nowrap}
+.lf div.lf-node.lf-t-trial.locked .lf-disc{opacity:1;color:#9c8454;border-color:#7d6a45;background:#171b24}
+.lf .lf-node.lf-t-trial.locked .lf-word{opacity:.72}
+.lf .lf-node.lf-t-trial.lit .lf-disc{background:linear-gradient(160deg,#ffe0a0,var(--gold) 55%,#c98a1e);color:var(--navy);border-color:#ffe6b0;box-shadow:0 0 0 4px rgba(242,234,216,.85),0 0 24px 10px rgba(242,184,75,.8);opacity:1;animation:lf-trial 1.3s ease-in-out infinite}
+.lf .lf-node.lf-t-trial.lit .lf-word{background:var(--gold);color:var(--navy)}
+.lf .lf-t-trial .lf-you{left:118px}
+
 /* ---- cards ---- */
 .lf .lf-hand{display:flex;flex-direction:column;gap:12px;width:100%;max-width:460px;margin:10px auto 0}
 .lf .lf-card{position:relative;display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-areas:"top top" "art name" "art text" "set set" "cta cta";column-gap:10px;row-gap:4px;align-content:start;
@@ -164,9 +185,12 @@
 
 @keyframes lf-deal{from{opacity:0;transform:translateY(-36px) rotate(-5deg) scale(.92)}to{opacity:1;transform:none}}
 @keyframes lf-rise{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes lf-trial{50%{transform:scale(1.08);box-shadow:0 0 0 4px rgba(242,234,216,.6),0 0 12px 4px rgba(242,184,75,.7)}}
 @keyframes lf-march{to{stroke-dashoffset:-15}}
 @keyframes lf-glow{50%{box-shadow:0 0 0 4px rgba(242,234,216,.6),0 0 10px 3px var(--c)}}
 .lf.lf-still *{animation:none!important;transition:none!important}
 @media (prefers-reduced-motion:reduce){.lf *{animation:none!important;transition:none!important}}
 
 .lf .lf-guide{max-width:460px;margin:8px auto 0;text-align:center;font-size:13px;opacity:.85}
+
+.lf div.lf-node.lf-t-trial.waiting .lf-disc{opacity:1}
