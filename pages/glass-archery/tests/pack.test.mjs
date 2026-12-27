@@ -18,6 +18,19 @@ test('main.js names every module and world file', () => {
   const listed = [...m.matchAll(/\['(\w+)', '/g)].map((x) => x[1]).filter((n) => n !== 'world');
   for (const n of ['ui', ...listed]) assert.ok(m.includes(`${n}: () => import('./${n}.js')`), n);
 });
+test('looks: the module loads right after bow, and every look file is reached by a literal import', () => {
+  const m = read('src/main.js');
+  const lists = m.slice(m.indexOf('const MODULES'), m.indexOf('const FILES'));
+  const names = [...lists.matchAll(/\['(\w+)', '/g)].map((x) => x[1]);
+  const bows = names.flatMap((n, k) => (n === 'bow' ? [names[k + 1]] : []));
+  assert.ok(bows.length >= 3, 'three module lists');
+  assert.deepEqual(bows, bows.map(() => 'looks'));
+  assert.ok(m.includes("looks: () => import('./looks.js')"));
+  const sw = read('src/looks.js');
+  for (const f of readdirSync(path.join(ROOT, 'src/looks'))) assert.match(sw, new RegExp(`(import\\(\\s*|from\\s+)['"]\\./looks/${f.replace('.', '\\.')}['"]`), 'src/looks.js imports ' + f);
+  const all = readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => read('src/' + f)).join('\n');
+  for (const f of ['look-list', 'look-kit']) assert.match(all, new RegExp(`(import\\(\\s*|from\\s+)['"]\\./${f}\\.js['"]`), f + '.js is imported');
+});
 test('the page loads the pack only, and every offline file exists', () => {
   for (const [page, pack] of [['index.html', 'shell'], ['realm.html', 'main']]) {   // the shell on top, one world per realm
     const html = read(page);

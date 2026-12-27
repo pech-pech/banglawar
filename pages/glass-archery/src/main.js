@@ -15,18 +15,18 @@ const THREE = {
 
 const MODULES = NEW_WORLD ? [
   ['light', 'Lighting the sky', 1], ['world', 'Building the world', 11],
-  ['glass', 'Cutting the glass', 4], ['cover', 'Growing the hiding plants', 2], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['glass', 'Cutting the glass', 4], ['cover', 'Growing the hiding plants', 2], ['bow', 'Stringing the bow', 2], ['looks', 'Stringing the bow', 1], ['cam', 'Stringing the bow', 1],
   ['fx', 'Lighting the runes', 2], ['vol', 'Opening the sky', 1], ['post', 'Opening the sky', 2],
   ['audio', 'Tuning the wind', 1], ['play', 'Setting the class', 1],
 ] : FIELDS ? [   // name, load bar label, share of the bar
   ['light', 'Lowering the sun', 1], ['field', 'Growing the grass', 6], ['fieldset', 'Stacking the stones', 5],
-  ['glass', 'Cutting the glass', 4], ['cover', 'Growing the hiding plants', 2], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['glass', 'Cutting the glass', 4], ['cover', 'Growing the hiding plants', 2], ['bow', 'Stringing the bow', 2], ['looks', 'Stringing the bow', 1], ['cam', 'Stringing the bow', 1],
   ['fx', 'Lighting the runes', 2], ['vol', 'Opening the sky', 1], ['post', 'Opening the sky', 2],
   ['audio', 'Tuning the wind', 1], ['play', 'Setting the class', 1],
 ] : [
   ['light', 'Lowering the sun', 1], ['sky', 'Painting the dusk', 2], ['room', 'Raising the glasshouse', 5],
   ['floor', 'Wetting the stone', 3], ['glass', 'Cutting the glass', 4], ['cover', 'Growing the hiding plants', 2], ['plants', 'Waking the plants', 4],
-  ['props', 'Opening the books', 4], ['bow', 'Stringing the bow', 2], ['cam', 'Stringing the bow', 1],
+  ['props', 'Opening the books', 4], ['bow', 'Stringing the bow', 2], ['looks', 'Stringing the bow', 1], ['cam', 'Stringing the bow', 1],
   ['fx', 'Lighting the runes', 2], ['vol', 'Letting the light in', 1], ['post', 'Letting the light in', 2],
   ['audio', 'Tuning the glass', 1], ['play', 'Setting the class', 1],
 ];
@@ -34,7 +34,7 @@ const MODULES = NEW_WORLD ? [
 const FILES = {
   ui: () => import('./ui.js'), light: () => import('./light.js'), sky: () => import('./sky.js'), room: () => import('./room.js'),
   floor: () => import('./floor.js'), plants: () => import('./plants.js'), props: () => import('./props.js'),
-  field: () => import('./field.js'), fieldset: () => import('./fieldset.js'), glass: () => import('./glass.js'), cover: () => import('./cover.js'), bow: () => import('./bow.js'),
+  field: () => import('./field.js'), fieldset: () => import('./fieldset.js'), glass: () => import('./glass.js'), cover: () => import('./cover.js'), bow: () => import('./bow.js'), looks: () => import('./looks.js'),
   cam: () => import('./cam.js'), fx: () => import('./fx.js'), vol: () => import('./vol.js'), post: () => import('./post.js'),
   audio: () => import('./audio.js'), play: () => import('./play.js'),
 };

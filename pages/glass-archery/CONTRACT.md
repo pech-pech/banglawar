@@ -378,3 +378,74 @@ Self-test, then return: paths + max 3 lines.
 - Waiting sliding glass starts at the moment its plants go, also in the middle of the flight: planShot plans its later passes with that start.
 - Still so: plants pay 0, are not one of the four hits, and an arrow that cleared plants is no miss. `shotdone.covers` and the shot log's `cover` = how many. An arrow that clears plants and then breaks glass counts as a good arrow in the accuracy.
 - cam.js: the mode `linger` (watching where plants stopped the arrow) is gone.
+
+# SLICE 6 (2026-12-27): projectile looks. Adds to all slices above; outranks them where they differ.
+M's words (the spec): "Want to change projectile visuals. Want a button that cycles through the following- Swarm of wasps,  fire arrow, stream of water, string of butterflies, snowflake"
+Must-haves: 1 projectile visuals change, 2 a button that cycles the looks, 3 swarm of wasps, 4 fire arrow, 5 stream of water, 6 string of butterflies, 7 snowflake.
+LOOKS ONLY: rules.js, run.js, flight path, speed, bounces, hit size, scoring, layouts, bots untouched. Admin defaults: first look on a fresh install = wasps; old arrow = 'classic', only in the settings picker; tap while an arrow flies = the next shot changes, never the one in the air; choice saved (`look`); not a tweak, no DEV badge.
+
+## src/look-list.js (pure, owner U)
+`export const LOOKS = [{ id, name, color }]` in this exact order: wasps 'Wasps' 0xffb01f | fire 'Fire arrow' 0xff7a24 | water 'Water' 0x4fc3ff | butterflies 'Butterflies' 0xff8fd0 | snowflake 'Snowflake' 0xbfeaff | classic 'Classic arrow' 0x6ff2e0. `CYCLE` = the first five ids. `nextLook(id)`: next in CYCLE, classic or unknown -> 'wasps'. `cleanLook(id)`: a known id or 'wasps'.
+
+## src/looks.js, the switch (owner I). Module 'looks', loaded in main.js right after 'bow'
+`createLooks(ctx) -> { update(dt), setTier(t), pick(id), next(), get id (picked), get shot (the look on the bow or in the air now), color (hex of `shot`), stats }`. Listens itself to release/bounce/break/cover/arrowend/stage. Reads the first id from save `look`.
+- pick(id) saves it and emits bus 'look' {id}. Nothing in the air: `shot` changes now (nocked thing swaps with a short grow-in); in flight: after the shot has ended.
+- One look object is made at first use (dynamic hitch rule: build, `renderer.compileAsync`, then swap in; the old one stays until then), kept for the page's life, invisible when not in use. Only the picked look exists when a world is built.
+- 'classic' = no look object, bow.js and fx.js exactly as before slice 6.
+Other modules read only `ctx.api.looks?.shot` ('classic' when absent).
+bow.js (I): with a look, instance 0 (nocked, flying, ending), its halo and the hand of spare arrows are not drawn; `arrow {pos, dir, visible}`, timing, bow, string, aim line stay; glowHold slot 0 takes the look's colour. The forge twist's flames stay (they are a rule signal).
+fx.js (I): with a look, these stop: trail ribbon, runes and embers of shed(), teal rings/grains of 'release', sparks/runes/rings/star of 'bounce', moths/grains/ring of 'arrowend'. These stay: everything the world does (WAKE, HIT, SMASH), wall dust and chips, glass dust, bullseye and last-hit gold, plants, bow swirl while drawing.
+play.js (I): logShot adds `look`.
+
+## A look file: src/looks/<id>.js, one owner each
+`export function createLook(ctx, kit) -> { root: THREE.Object3D, update(dt, S), start(S), bounce(e, S), hit(e, S), cover(e, S), end(e, S), setTier(t) }`. looks.js adds root to the scene and sets root.visible. e = the bus event (see "Bus events"). S = one reused object:
+```
+mode 'nock' | 'fly' | 'end' | 'idle'     nock = on the string, end = .5 s after the flight, idle = nothing to show but old trail and bursts
+k      0..1 progress inside nock (grow-in) and end (go away)          pull 0..1 string
+pos    Vector3 tip    dir Vector3 unit heading    yaw    s path length flown    t seconds in this mode    speed m/s now
+at(d, o) -> o {x, y, z, dx, dz}     the point d metres BEHIND the tip on the path flown (through the bounces, y = AH). Before the start it runs straight back from the bow. Works in nock too (straight back along dir)
+path   the flight's path {segs, len} or null        burn bool (forge twist)
+hold   0..1 tail camera weight, eased    third 0..1 (behind-bow view)    calm bool (reduced motion)    seed uint32, new per shot, same on replay
+```
+Trail and bursts must live on after 'end' until faded, also when the next shot is nocked at once. Time = ctx.time (scaled, slow motion is exact); motion must be smooth at any dt, no pops at start, bounce, end.
+
+## src/look-kit.js (owner K): `makeKit(ctx) -> kit`, one per page
+- `kit.U` = { uT, uPx (world size of one pixel at 1 m), uHold } + sun and sky uniforms of ctx.U, shared objects, spread them into your uniforms. `kit.update(dt, S)` is called by looks.js before the look.
+- `kit.blend` = premultiplied material settings (One, OneMinusSrcAlpha, no depth write, alpha kept as in fx.js). `kit.mesh(geo, mat, order = 10, mirror = true)` = Mesh without culling, layer 1 on. `kit.quads(n, {name: itemSize})` = instanced quad geometry with those DynamicDraw instance attributes. `kit.rng(seed)` = mulberry32.
+- `kit.lathe/merge` not offered: build body geometry yourself with plain THREE (r187; three/addons are not in vendor).
+- `kit.emit(kind, x, y, z, vx, vy, vz, life, color3, size, opt)`: one particle in the shared pool (one draw, stateless shader, closed form motion with drag, gravity and one floor bounce, 1400 at tier 2). opt {drag 1.5, grav 0, delay 0, spin 0, floor true}. kind = `kit.K.`: DOT soft glow, SPARK velocity streak, DROP lit water drop with a dark rim, SHARD thin ice splinter that glints, EMBER flickering, FLAME licking tongue, MIST soft puff, WING a small flapping two-wing insect (color3 = wing), CRYSTAL small six-arm flake.
+- `kit.ring(x, y, z, nx, ny, nz, life, color3, r0, r1, style)`: style 'splash' | 'frost' | 'shock'.
+- `kit.count(n)` scales by tier, tweak 'dust' and calm. `kit.ball()` = reused [x,y,z] unit vector. `kit.glow(pos, hex, i, r, s)` = ctx.glow.
+- `kit.clear()`.
+
+## Look bar (each look: body, trail, launch, bounce, target hit, plant hit, miss fade)
+Readable in 3 cameras: from above the yard is about 40 px/m near and 22 px/m far on a 344 px screen: body at least 0.6 m across or long, never under 14 px. 3rd person: starts 3 m from the lens, filling at most a third of the width. Tail camera: 2 m behind and 1.4 m above the tip, looking forward: nothing opaque higher than AH + .45 behind the tip, and trail nearer than 1.2 m to the lens fades out (use uHold and view depth).
+Readable on every world: snow white, cloud white, black lava, green grass, dusk hall. So a light look needs a darker rim or backing, a dark look a light edge. Premultiplied alpha does both.
+Budget: < 3000 triangles, 1 to 2 draws of your own + the shared pool. No per-frame allocation, no textures over 256 px, no lights. Linear HDR out (over 1 blooms, keep big areas under 1.5). WebGL2.
+- wasps: 14 to 22 wasps, each a real wasp at 0.14 to 0.2 m (striped yellow and black abdomen, waist, blurred wings), a tight buzzing cluster 0.6 m across with its own jitter, 5 or 6 stragglers strung out 1 to 2 m behind; scatter on a bounce and regroup in .35 s; nocked: they hover crowded at the string; hit: burst away in all directions and fade; miss: wander off upward.
+- fire: a real arrow (own geometry: wood shaft, dark iron head, dark feathers) whose head and front third burn, long flame tongues licking back, ember trail that cools yellow to dark red, thin smoke, sparks on a bounce, a flame burst on a hit; nocked: a small flame that grows with pull. Glass-shimmer is optional and must not read the frame buffer.
+- water: a continuous jet, not dots: a round head bulge and a ribbon of 3 to 4 m along the path (S.at), wobbling width, moving highlights, foam lines, dark blue edge; droplets shed under gravity; splash crown + ring on bounce and hit; nocked: a wobbling water ball that stretches with pull; end: the tail runs into the point and splashes.
+- butterflies: a string of 8 to 10 butterflies following the path like beads, 0.3 to 0.38 m apart, wingspan 0.3 to 0.4 m, first the largest; real flapping wings (two hinged quads each, wing shape and spots in the shader), colours from the seed, small own weave, glitter dust; bounce: the string bends through the corner one after the other; hit: flutter apart and up; nocked: folded close, slowly fanning.
+- snowflake: ONE large spinning six-arm crystal flake 0.7 m across (real dendrite arms, bevelled glassy shading, blue rim), tilted so it reads from above and from behind, spin speeds up on release, frost sparkle trail and small crystals; bounce: ring of frost + shards; hit: ice shards; nocked: grows from the centre as the string is pulled; end: melts into sparkles.
+
+## Sound (src/audio.js + new src/look-audio.js, owner A)
+Per look one launch, one hit, one bounce accent, and for wasps a soft buzz loop while flying (fire: soft crackle, water: soft rush; others none). Procedural, through play() so mute, volume and the voice cap hold. Samples of a look are made on first use, not at load (< 25 ms). With a look the old bow twang stays quieter, bell notes of bounces and the glass break stay. 'classic' sounds as before.
+
+## HUD (src/ui.js, css/ui.css, src/save.js, owner U)
+Button `.lookbtn` data-act="look" in #s-hud: icon (drawn svg per look) + name, 56 px high, lower left inside thumb reach, clear of `.hint`, `.ridehint`, bow, view and settings buttons at 344x882, 475x638, 624x912, 704x783, 816x568. Works in both modes and also in flight. aria-label "Projectile: <name>. Tap for <next>". Tap: ctx.api.looks.next(), button shows the new name at once, small icon bump; in flight a little "next shot" mark until it is in use. It must never start an aim or a skip, and an aim drag that began elsewhere passes over it.
+Settings: h3 "Projectile look" segment with all six at the top of the Tweak menu (`data-act="setlook" data-v=id`). Follows bus 'look'. syncSaved() also picks up `look`. Report gets `look` (picked); a preset does not carry it.
+
+## Slices, one owner per file
+| Maker | Files |
+|---|---|
+| K kit | src/look-kit.js |
+| I integrator | src/looks.js, src/bow.js, src/fx.js, src/play.js, src/main.js, src/engine.js, sw.js, dist/ |
+| W, F, H, B, S | src/looks/wasps.js, fire.js, water.js, butterflies.js, snowflake.js |
+| U ui | src/look-list.js, src/ui.js, css/ui.css, src/save.js |
+| A audio | src/look-audio.js, src/audio.js |
+| V viewer | tests/look-view.cjs, tests/look-view.html |
+| T tests | tests/looks.test.mjs, tests/e2e-looks.cjs, tests/pack.test.mjs |
+Viewer: `node tests/look-view.cjs --look wasps --out <dir> [--bg dark|snow|grass] [--cam top|third|tail|side]`: one look alone with the kit on a made-up path with one bounce, real camera numbers, writes contact sheets (nock, launch, fly, just before / after bounce, hit, end) and prints triangles, draws, console errors.
+
+## Rules for all
+Zero waits: a neighbour's file may be absent; code against this contract, stub in /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/ (I only), no installs, no network, no subagents. Seeded RNG only. `export NODE_PATH=$(npm root -g)`; anything that opens a browser runs under `flock /tmp/ga/gl0.lock` or `gl1.lock` (4 cores for everybody), always with a time limit. LOOK at your pictures and fix what is weak before you return. Return: paths + max 3 lines.

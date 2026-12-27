@@ -120,7 +120,7 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'cover', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'cover', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'looks', 'fx', 'vol', 'audio', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 
 const VIEWS = ['top', 'third'];
@@ -351,17 +351,20 @@ export function createEngine(THREE, canvas, query, host = null) {
     canvas.width = canvas.height = 1;
   }
 
-  /** Compile every program for the kind of target post.js draws into, so nothing hitches on first sight. */
-  async function precompile() {
+  /** Compile every program for the kind of target post.js draws into, so nothing hitches on first sight.
+   *  With an object: only its own programs, lit by the scene (a look built during play). */
+  async function precompile(obj = scene) {
     scene.traverse((o) => { if (o.isLight) o.layers.enable(1); });   // lights must also reach the mirror pass
     const rt = api.post ? new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }) : null;
     renderer.setRenderTarget(rt);
     try {
-      const p = renderer.compileAsync(scene, camera); renderer.setRenderTarget(null);
+      const p = renderer.compileAsync(obj, camera, scene); renderer.setRenderTarget(null);
       await Promise.race([p, new Promise((r) => setTimeout(r, 30000))]);
     } catch (e) { logOnce('precompile', e); }
     renderer.setRenderTarget(null); rt?.dispose();
   }
+
+  ctx.precompile = precompile;
 
   /** The first draw makes the driver build every pipeline at once: seconds on a weak chip. While another realm is being
    *  played the scene is drawn a few materials at a time, with a gate() before each. more() false = nobody waits: stop. */

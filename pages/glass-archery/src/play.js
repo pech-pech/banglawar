@@ -420,7 +420,7 @@ export function createPlay(ctx) {
     if (logged || !plan) return;
     logged = true;
     const p = plan, won = attack ? arrowPts : p.pts;
-    const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2) };
+    const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2), look: ctx.api.looks?.shot ?? 'classic' };
     if (p.covers) log.cover = p.covers.length;
     session.shots.push(log);
     if (session.shots.length > 40) session.shots.shift();

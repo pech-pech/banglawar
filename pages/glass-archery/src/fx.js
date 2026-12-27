@@ -244,6 +244,7 @@ export function createFx(ctx) {
   const uT = { value: ctx.time }, uPx = { value: 0.002 }, uA = { value: atlas }, uMote = { value: 1 }, uPull = { value: new THREE.Vector2() };
   const uDiscs = { value: Array.from({ length: 4 }, () => new THREE.Vector2()) }, uTail = { value: 0 }, uHot = { value: new THREE.Vector2(1e6, 1e6) }, uDimW = { value: 1 };
   let amt = 1, poolN = POOL;
+  const looks = () => (ctx.api.looks && ctx.api.looks.shot !== 'classic' ? ctx.api.looks : null);   // a projectile look brings its own trail, launch, bounce and end
   const blend = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, glslVersion: THREE.GLSL3, fog: false };
   const add = (geo, mat, order) => { const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; m.renderOrder = order; m.layers.enable(1); m.matrixAutoUpdate = false; group.add(m); return m; };
   const quad = (buf, n) => {
@@ -312,6 +313,7 @@ export function createFx(ctx) {
   const RUNE_GAP = LEVEL === 'autumn' ? 1.24 : 0.62;
   function shed(f, s) {                                    // runes and embers left behind, placed exactly on the path whatever the frame time
     const sp = heads[slot].y, thin = NEW_WORLD && ctx.reduced ? 2 : 1;
+    if (looks()) sRune = sEmber = s + 1e-3;                  // only the world's own wake
     for (let n = 0; sRune <= s && n < 80; sRune += RUNE_GAP * thin, n++) {
       const g = along(f, sRune), d = sRune - g.s0, j = f.path.segs.indexOf(g), h = Math.min(0.85, j * 0.38), ca = NEW_WORLD && f.burn ? FIRE : TEAL, side = (n + Math.round(sRune / RUNE_GAP)) & 1 ? 0.13 : -0.13;
       emit(RUNE, g.x + g.dx * d - g.dz * side, AH + 0.2 + rnd() * 0.05, g.z + g.dz * d + g.dx * side, g.dx * 0.25, 0.1 + rnd() * 0.08, g.dz * 0.25, FADE * (0.85 + 0.3 * rnd()), ca[0] + (GOLD[0] - ca[0]) * h, ca[1] + (GOLD[1] - ca[1]) * h, ca[2] + (GOLD[2] - ca[2]) * h, 0.17 + 0.04 * rnd(), 0.8, 0, 0, -(s - sRune) / sp);
@@ -397,6 +399,7 @@ export function createFx(ctx) {
   on('cancel', () => { pullTo = 0; });
   on('release', (e) => {
     const a = e?.angle ?? -Math.PI / 2, dx = Math.cos(a), dz = Math.sin(a), pw = 0.6 + 0.4 * (e?.pull ?? 1); pullTo = 0; pull *= 0.5; fresh = true;
+    const lk = looks(); if (lk) { ctx.glow?.(tmp.set(BOW.x, AH, BOW.z), lk.color, 2.2 * pw, 3, 0.45); return; }
     ring(R_RUNES, BOW.x + dx * 0.4, AH, BOW.z + dz * 0.4, dx, 0, dz, 0.75, TEAL, 2.4 * pw, 0.18, 0.72, 3.2); ring(R_SHOCK, BOW.x + dx * 0.5, AH, BOW.z + dz * 0.5, dx, 0, dz, 0.45, TEAL, 3.4 * pw, 0.1, 1.05, 5.5);
     ring(R_SHOCK, BOW.x, AH - 0.1, BOW.z, 0, 1, 0, 0.45, TEAL, 0.8 * pw, 0.3, 1.25);
     for (let i = count(46); i--;) { const s = 1.5 + rnd() * 5, u = ball(), c = rnd() < 0.35 ? GOLD : TEAL; emit(GRAIN, BOW.x + dx * 0.3, AH, BOW.z + dz * 0.3, dx * s + u[0] * 1.1, u[1] * 0.9 + 0.3, dz * s + u[2] * 1.1, 0.5 + rnd() * 1.1, c[0], c[1], c[2], 0.008, 2.6, 0.6, 1); }
@@ -407,17 +410,18 @@ export function createFx(ctx) {
   on('bounce', (e) => {
     const p = e.pos, n = e.n, mult = Math.max(1, e.mult || 1), pw = Math.min(1.7, 0.85 + 0.17 * mult), G = ctx.tw('gravity') * W_G, block = e.kind === 'block', near = e.kind === 'near'; let rx = n.x, rz = n.z;
     const segs = ctx.flight?.path?.segs; if (segs) for (let j = 1; j < segs.length; j++) if (Math.hypot(segs[j].x - p.x, segs[j].z - p.z) < 0.12) { rx = segs[j].dx; rz = segs[j].dz; }
-    const x = p.x + n.x * 0.05, y = p.y, z = p.z + n.z * 0.05, tx = -n.z, tz = n.x;
-    for (let i = count((OUTDOOR ? 16 : 78) * pw); i--;) {                  // hot sparks: a fan along the reflection, skewed up
+    const x = p.x + n.x * 0.05, y = p.y, z = p.z + n.z * 0.05, tx = -n.z, tz = n.x, lk = looks();
+    if (!lk) for (let i = count((OUTDOOR ? 16 : 78) * pw); i--;) {                  // hot sparks: a fan along the reflection, skewed up
       const s = (2 + 8.5 * rnd() * rnd() + 1.2) * pw, u = ball(), k = 0.38 + 0.4 * rnd();
       emit(SPARK, x, y, z, (rx * 0.8 + n.x * 0.35 + u[0] * k) * s, (0.28 + u[1] * 0.55) * s * 0.85, (rz * 0.8 + n.z * 0.35 + u[2] * k) * s, 0.35 + rnd() * 0.85, HOT[0], HOT[1], HOT[2], 0.004 + 0.005 * rnd(), 1.1, G, 1, rnd() * 0.02);
     }
-    for (let i = count(OUTDOOR ? 5 : 20); i--;) { const a = rnd() * 6.28, s = 1 + rnd() * 3.4, c = Math.cos(a) * s, h = Math.sin(a) * s; emit(SPARK, x, y, z, tx * c + n.x * 0.5, h, tz * c + n.z * 0.5, 0.25 + rnd() * 0.4, HOT[0], HOT[1], HOT[2], 0.0045, 2, G, 1); } // splash along the plate
+    if (!lk) for (let i = count(OUTDOOR ? 5 : 20); i--;) { const a = rnd() * 6.28, s = 1 + rnd() * 3.4, c = Math.cos(a) * s, h = Math.sin(a) * s; emit(SPARK, x, y, z, tx * c + n.x * 0.5, h, tz * c + n.z * 0.5, 0.25 + rnd() * 0.4, HOT[0], HOT[1], HOT[2], 0.0045, 2, G, 1); } // splash along the plate
     const dc = NEW_WORLD ? W_DUST : OUTDOOR ? (block ? LEAFG : CHIP) : block ? LEAFG : near ? BRASS : STONE;
     for (let i = count(NEW_WORLD ? 6 : OUTDOOR ? 10 : 22); i--;) { const s = 0.5 + rnd() * 2.2, u = ball(); emit(PUFF, x, y - 0.05, z, (n.x * 0.75 + rx * 0.4 + u[0] * 0.6) * s, u[1] * 0.5 * s, (n.z * 0.75 + rz * 0.4 + u[2] * 0.6) * s, 1.3 + rnd() * 1.9, dc[0], dc[1], dc[2], 0.24 + 0.2 * rnd(), 2.3, 0.06, 0); }
     for (let i = count(26); i--;) { const s = 0.6 + rnd() * 2.6, u = ball(), c = NEW_WORLD ? (rnd() < 0.65 ? W_CHIP : W_DUST) : OUTDOOR ? (rnd() < 0.55 ? GRASS : CHIP) : rnd() < 0.5 ? BRASS : dc; emit(NEEDLE, x, y, z, (n.x + u[0] * 0.8) * s, (u[1] * 0.7 + 0.5) * s, (n.z + u[2] * 0.8) * s, 1 + rnd() * 1.6, c[0], c[1], c[2], 0.012 + 0.014 * rnd(), 0.6, G, 1); }
     if (NEW_WORLD) HIT?.(x, y, z, n, rx, rz, pw);
     else if (OUTDOOR) for (let i = count(34); i--;) { const s = 0.4 + rnd() * 1.6, u = ball(); emit(GRAIN, x, y, z, (n.x * 0.6 + u[0]) * s, (u[1] * 0.6 + 0.6) * s, (n.z * 0.6 + u[2]) * s, 1.4 + rnd() * 2, POLLEN[0], POLLEN[1], POLLEN[2], 0.008 + 0.008 * rnd(), 2.2, 0.25, 0); }
+    if (lk) { ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), lk.color, 2.4 * pw, 3, 0.4); return; }
     for (let i = 7; i--;) { const a = rnd() * 6.28, s = 0.9 + rnd() * 1.5, c = Math.cos(a) * s, w = rnd() * 0.6; emit(RUNE, x + n.x * 0.1, y, z + n.z * 0.1, tx * c + n.x * 0.9, Math.sin(a) * s * 0.7 + 0.35, tz * c + n.z * 0.9, 1.1 + rnd() * 0.9, TEAL[0] + (GOLD[0] - TEAL[0]) * w, TEAL[1] + (GOLD[1] - TEAL[1]) * w, TEAL[2] + (GOLD[2] - TEAL[2]) * w, 0.1 + 0.05 * rnd(), 2.4, -0.1, 0); }
     ring(R_RUNES, x, y, z, n.x, 0, n.z, 1.15, TEAL, 2.6 * pw, 0.12, 0.62 + 0.08 * mult, 0.12); ring(R_SHOCK, x, y, z, n.x, 0, n.z, 0.38, GOLD, 4.5 * pw, 0.05, 0.95, 0.3); ring(R_STAR, x, y, z, 0, 1, 0, 0.16, HOT, ctx.reduced ? 2.5 : 8, 0.1, 0.55 * pw);
     ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), EMBER, 2.4 * pw, 3, 0.4);
@@ -500,7 +504,8 @@ export function createFx(ctx) {
   });
 
   on('arrowend', (e) => {
-    const p = e.pos, d = e.dir || { x: 0, z: 0 };
+    const p = e.pos, d = e.dir || { x: 0, z: 0 }, lk = looks();
+    if (lk) { ctx.glow?.(tmp.copy(p), lk.color, 2, 2.6, 0.6); return; }
     for (let k = Math.max(9, count(24)); k--;) { const u = ball(), c = rnd() < 0.4 ? GOLD : TEAL, b = -rnd() * 0.8; emit(MOTH, p.x + d.x * b, p.y + rs() * 0.05, p.z + d.z * b, u[0] * 0.9 + d.x * 0.9, 0.5 + rnd() * 0.8, u[2] * 0.9 + d.z * 0.9, 1.8 + rnd() * 2, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, -0.28, 0, rnd() * 0.25); }
     for (let k = count(46); k--;) { const u = ball(), b = -rnd() * 0.9; emit(GRAIN, p.x + d.x * b, p.y, p.z + d.z * b, u[0] * 0.7 + d.x, u[1] * 0.6 + 0.2, u[2] * 0.7 + d.z, 0.8 + rnd() * 1.6, TEAL[0], TEAL[1], TEAL[2], 0.009, 1.8, 0.1, 0); }
     ring(R_RUNES, p.x, p.y, p.z, 0, 1, 0, 0.9, TEAL, 1.5, 0.1, 0.55, 0.3); ctx.glow?.(tmp.copy(p), ARCANE, 2, 2.6, 0.6);
@@ -527,7 +532,7 @@ export function createFx(ctx) {
     dimK += ((ctx.hold ? ctx.tw('trailDim') ?? 0.13 : 1) - dimK) * Math.min(1, rdt * 14);
     trail.material.uniforms.uCa.value.fromArray(TR_A).multiplyScalar(dimK); trail.material.uniforms.uCb.value.fromArray(TR_B).multiplyScalar(dimK); uDimW.value = dimK; uTail.value += ((ctx.hold ? 1 : 0) - uTail.value) * Math.min(1, rdt * 8);
     const f = ctx.flight;
-    if (f && f.path && (f !== fl || fresh || f.s < lastS - 0.5)) { fl = f; fresh = false; startTrail(f); }
+    if (f && f.path && (f !== fl || fresh || f.s < lastS - 0.5)) { fl = f; fresh = false; startTrail(f); if (looks()) heads[slot].z = 0; }
     if (NEW_WORLD && live && f && f.burn && (slot ? uHot.value.y : uHot.value.x) > 1e5) hot(fireAt >= 0 ? fireAt : f.s);
     if (!f || !f.burn) fireAt = -1;
     if (live) {

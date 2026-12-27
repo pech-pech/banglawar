@@ -2,6 +2,7 @@
 import * as cfg from './config.js';
 import { save, parseCode } from './save.js';
 import { DISC_COUNT, WORLDS, LEVEL_IDS, BOW, AH } from './layout.js';
+import { LOOKS, nextLook, cleanLook } from './look-list.js';
 
 const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['max', 'Max']];
 const IN_GAME = new Set(['regrow', 'aim', 'flight']);
@@ -20,6 +21,18 @@ const ICON = {
   pip: svg('<g class="glass"><circle cx="12" cy="12" r="10"/></g><g fill="none" stroke="currentColor" stroke-width="1.1"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="4"/><path d="M12 2v6M12 16v6M2 12h6M16 12h6M5 5l4.2 4.2M14.8 14.8L19 19M19 5l-4.2 4.2M9.2 14.8L5 19"/></g><path class="crack" d="M5 3l7 8-3 2 8 8" fill="none" stroke="currentColor" stroke-width="1.4"/><g class="leaf"><path d="M11 23q-1-10 12-11 0 12-12 11z"/><path class="vein" d="M11 23l8-7"/></g>'),
   star: svg('<path d="M20 2l4.6 12.2L38 15l-10.4 8.4L31 36l-11-7-11 7 3.400-12.600L2 15l13.400-.8z"/><path class="facet" d="M20 2v27M38 15L9 36M2 15l29 21M15.4 14.2L20 29l4.600-14.800" />', '0 0 40 38'),
 };
+// projectile looks: brass lines with a touch of each look's own colour
+const lookArt = (body) => svg(`<g stroke="#f4e4bd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none">${body}</g>`, '0 0 32 32', 'lkart');
+const LOOK_ICON = {
+  wasps: lookArt('<path d="M14 12C9 5 2 5 2 9s6 6 12 5zM18 12c5-7 12-7 12-3s-6 6-12 5z" fill="#c3b6da" fill-opacity=".35" stroke-width="1.2"/><path d="M16 16c6 2 6 9 0 15-6-6-6-13 0-15z" fill="#ffb01f"/><path d="M11.800 21h8.400M12.600 25.500h6.800" stroke="#1c1030" stroke-width="2.600"/><circle cx="16" cy="13" r="3.200" fill="#8d6a34"/><circle cx="16" cy="7.500" r="2.800" fill="#ffb01f"/><path d="M14.500 5L11 1.500M17.500 5L21 1.500"/>'),
+  fire: lookArt('<path d="M31 1c0 7 0 14-6 17s-12 0-10-6c1 1 2 2 3 1-1-5 3-7 6-8 0 2 0 3 1 3 2-1 3-5 6-7z" fill="#ff7a24" stroke="#ffe2a0" stroke-width="1.200"/><path d="M3 29L22 10" stroke-width="2.200"/><path d="M26 6l-2 9-7-7z" fill="#fff0b8" stroke="#8d3a10" stroke-width="1.200"/><path d="M8 24l-7 0M8 24l0 7M12 20l-7 0M12 20l0 7"/>'),
+  water: lookArt('<path d="M2 30c6-2 6-6 6-9 0-4 3-5 6-6s3-5 6-8c4-4 11-2 10 4s-7 6-10 8-1 5-5 7-4 1-7 3-4 2-6 1z" fill="#4fc3ff" stroke="#e4f8ff"/><path d="M7 26c4-3 2-8 7-9s4-6 8-9" stroke="#1b5e9e" stroke-width="1.500"/><circle cx="25" cy="10" r="1.800" fill="#fff" stroke="none"/><path d="M6 9c2 3 3 4 3 5a3 3 0 0 1-6 0c0-1 1-2 3-5zM25 22c1.500 2.500 2.500 3 2.500 4a2.500 2.500 0 0 1-5 0c0-1 1-1.500 2.500-4z" fill="#4fc3ff" stroke-width="1"/>'),
+  butterflies: lookArt('<path d="M15 14C11 4 1 2 2 9s5 9 13 8zM17 14c4-10 14-12 13-5s-5 9-13 8z" fill="#ff8fd0"/><path d="M15 18c-8-1-11 4-8 8s7 1 8-4zM17 18c8-1 11 4 8 8s-7 1-8-4z" fill="#c25ca8"/><path d="M16 12v14" stroke-width="2.600"/><path d="M15.500 11L12 4M16.500 11L20 4"/><g fill="#fff6da" stroke="none"><circle cx="7" cy="9" r="1.800"/><circle cx="25" cy="9" r="1.800"/></g>'),
+  snowflake: lookArt('<g stroke="#bfeaff" stroke-width="1.800"><path d="M16 2v28M3.900 9l24.200 14M28.100 9L3.900 23M12.500 4l3.500 3.500L19.500 4M12.500 28l3.500-3.500 3.500 3.500M3.600 13.800l4.800-1.200-1.300-4.800M28.400 13.800l-4.800-1.200 1.300-4.800M3.600 18.200l4.800 1.200-1.300 4.800M28.400 18.200l-4.800 1.200 1.300 4.800"/></g><path d="M16 11l4.300 2.500v5L16 21l-4.300-2.500v-5z" fill="#1c1138" stroke-width="1.300"/>'),
+  classic: lookArt('<path d="M3 29L22 10" stroke-width="2.200"/><path d="M29 3l-4 12-8-8z" fill="#6ff2e0"/><path d="M9 23H2M9 23v7M13 19H6M13 19v7"/>'),
+};
+const lookOf = (id) => LOOKS.find((l) => l.id === id);
+const hex = (n) => '#' + n.toString(16).padStart(6, '0');
 // level card pictures, in the same engraved line as the crest
 const art = (body) => `<svg class="lvart" viewBox="0 0 120 60" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">${body}</g></svg>`;   // class ac = the world's one light colour (ui.css)
 const LEVEL_ART = {
@@ -108,6 +121,7 @@ export function createUI(ctx) {
     <p class="say" role="status" hidden></p>
     <div class="multchip" aria-hidden="true" hidden></div>
     <div class="flame" aria-hidden="true" hidden>${FLAME}</div>
+    <button type="button" class="lookbtn" data-act="look"><span class="lkicon"></span><span class="lkname"></span><em class="lknext" hidden>next shot</em></button>
     <p class="ridehint" hidden>Hold to ride the arrow</p>
     <div class="hint" hidden>
       <svg viewBox="0 0 44 64" aria-hidden="true"><path d="M22 14v34" fill="none" stroke="#d9b46a" stroke-width="1.2" stroke-dasharray="2 5"/><circle cx="22" cy="14" r="9" fill="none" stroke="#d9b46a" stroke-width="1"/><g class="finger"><circle cx="22" cy="14" r="7" fill="#f4e4bd"/></g></svg>
@@ -140,6 +154,8 @@ export function createUI(ctx) {
       <h3>Choose a glass</h3>
       <div class="pair seedrow"><input type="text" id="seed" inputmode="numeric" autocomplete="off" maxlength="10" aria-label="Seed" placeholder="Seed number"><button type="button" class="btn" data-act="playseed">Play seed</button></div>
       <h3>Tweak menu</h3>
+      <h3>Projectile look</h3>
+      <div class="seg looks" role="group" aria-label="Projectile look">${LOOKS.map((l) => `<button type="button" data-act="setlook" data-v="${l.id}">${LOOK_ICON[l.id]}<span>${l.name}</span></button>`).join('')}</div>
       <div id="tweaks"></div>
       <button type="button" class="btn" data-act="resetall">Reset all</button>
       <h3>Presets</h3>
@@ -269,7 +285,7 @@ export function createUI(ctx) {
       game: 'glass-archery', build: window.PGS_BUILD || 'dev', seed: ctx.stage?.seed ?? ctx.seed ?? null,
       level: ctx.level || 'hall', levelName: WORLDS[ctx.level]?.name, view: ctx.view || 'top', unlocked: save.get('unlocked', {}),
       best: Object.fromEntries(LEVEL_IDS.map((id) => [id, save.best(id)])),
-      stars: save.get('stars', {}),
+      stars: save.get('stars', {}), look: lookId(),
       stats: { fps: s.fps, p50: s.p50, p95: s.p95, tier: s.tier ?? ctx.tier, pr: s.pr, gpu: s.gpu, calls: s.calls, tris: s.tris,
         screen: innerWidth + 'x' + innerHeight, dpr: window.devicePixelRatio || 1 },
       session: session ? { ...session, shots: undefined } : null,
@@ -318,6 +334,32 @@ export function createUI(ctx) {
   document.documentElement.classList.toggle('calm', !!(ctx.reduced ?? pref.reduced));
   const buzz = (p) => { if (pref.haptics && navigator.userActivation?.hasBeenActive !== false) try { navigator.vibrate?.(p); } catch (_) {} };
 
+  // ---- projectile look: ctx.api.looks switches; this side shows the choice, also before that module stands
+  const lookBtn = $('.lookbtn', hud);
+  const lookId = () => api().looks?.id ?? cleanLook(save.get('look'));
+  let lookNext = false, lookSeen = null;   // picked while an arrow flies and not in use yet
+  function paintLook() {
+    const l = lookOf(lookId()) || LOOKS[0];
+    if (lookBtn.dataset.look !== l.id) {
+      lookBtn.dataset.look = l.id;
+      lookBtn.style.setProperty('--lc', hex(l.color));
+      $('.lkicon', lookBtn).innerHTML = LOOK_ICON[l.id];
+      $('.lkname', lookBtn).textContent = l.name;
+      lookBtn.setAttribute('aria-label', `Projectile: ${l.name}. Tap for ${lookOf(nextLook(l.id)).name}`);
+    }
+    $('.lknext', lookBtn).hidden = !lookNext;
+    for (const b of settings.querySelectorAll('[data-act=setlook]')) b.setAttribute('aria-pressed', String(b.dataset.v === l.id));
+  }
+  const waiting = () => { const a = api().looks; return !!a && a.shot !== a.id; };
+  function pickLook(id) {
+    const a = api().looks;
+    if (id === undefined) a?.next?.();
+    else if (a) a.pick?.(id);
+    else save.set('look', id);
+    lookNext = !!(ctx.flight || ctx.state === 'flight') && waiting();
+    paintLook();
+  }
+
   // a realm is built ahead of time: what was changed since then is read again when it comes on
   function syncSaved() {
     if (save.isBlocked()) return;
@@ -328,6 +370,9 @@ export function createUI(ctx) {
       if (v !== pref[k]) { pref[k] = v; applyPref(k); }
     }
     applyAudio();
+    const look = save.get('look');
+    if (look !== undefined && api().looks && cleanLook(look) !== api().looks.id) api().looks.pick?.(cleanLook(look));
+    paintLook();
     const view = save.get('view');
     if ((view === 'top' || view === 'third') && view !== ctx.view && !new URLSearchParams(location.search).has('view')) ctx.setView?.(view);
   }
@@ -385,7 +430,7 @@ export function createUI(ctx) {
       if (current !== 'end') endAt = performance.now();
     }
     if (name === 'hud' || name === 'settings') paintView();
-    if (name === 'settings') { paintPrefs(); paintTweaks(); paintPresets(); $('#note', settings).textContent = ''; $('#setMenu', settings).hidden = back === 'menu'; }
+    if (name === 'settings') { paintPrefs(); paintLook(); paintTweaks(); paintPresets(); $('#note', settings).textContent = ''; $('#setMenu', settings).hidden = back === 'menu'; }
     if (name === 'menu') { back = 'menu'; pendingEnd = null; }
     const changed = current !== name;
     current = name;
@@ -601,6 +646,11 @@ export function createUI(ctx) {
     },
     pick: () => { picked = nextOf(level); acts.menu(); },
     next: (b) => { if (ctx.goLevel?.(b.dataset.v, 'aim') === false) acts.menu(); },
+    look: () => {
+      pickLook();
+      lookBtn.classList.remove('bump'); void lookBtn.offsetWidth; lookBtn.classList.add('bump');
+    },
+    setlook: (b) => pickLook(b.dataset.v),
     view: () => setView(ctx.view === 'third' ? 'top' : 'third'),
     setview: (b) => setView(b.dataset.v),
     how: () => show('how'),
@@ -680,6 +730,7 @@ export function createUI(ctx) {
   bus?.on('arrowend', holdOff);
   bus?.on('state', ({ s }) => { if (s === 'aim' || s === 'menu' || s === 'end' || s === 'regrow') holdOff(); });
   bus?.on('view', paintView);
+  bus?.on('look', paintLook);
   bus?.on('end', (d) => {
     if (host) return;   // score mode writes no best, stars or unlock
     if (d?.unlocked) save.unlock('fields');
@@ -702,6 +753,7 @@ export function createUI(ctx) {
   paintPrefs();
   paintLevels();
   paintView();
+  paintLook();
   show('load');
 
   return {
@@ -720,6 +772,8 @@ export function createUI(ctx) {
           if (d[i].cover === false) h.cover[i] = false;
         }
       }
+      if (!lookSeen && api().looks) { lookSeen = api().looks; paintLook(); }
+      if (lookNext && !waiting()) { lookNext = false; paintLook(); }
       if (current === 'hud') { paintHud(); placeHint(); }
     },
     setTier() {},
