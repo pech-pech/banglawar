@@ -1,5 +1,7 @@
 // Whole-career bots for Floodlight Free Kick (pure modules only).
-//   node tests/bots.mjs [careers=40] [skill ...]        default skills 0.25 0.55 0.85, one worker per skill, plus 0.55r
+//   node tests/bots.mjs [careers=40] [skill ...]        default skills 0.25 0.55 0.85 0.55r; or SKILLS='0.55,0.85'
+//   Careers are handed one at a time to one worker per CPU core (WORKERS=n overrides); every career finishes and the
+//   numbers depend on the seeds only, not on the worker count. AIM=0 turns the aim cache off.
 //   PAIR=1 node tests/bots.mjs      same seeds, season 1 at the rich club and at the strong club (startRank 4): who ends richer.
 //   TW='goalMul=0.8,trialEase=1.2' overrides tweaks. SEED0=50000 runs a fresh seed block.
 //   Career rows: ranks reached, seasons per rank, trial pass %, rank goals, end reasons, score; pacing bands with PASS/MISS.
@@ -8,10 +10,18 @@
 //   A skill ending in "r" is the random keeper (life branch whenever offered, random card); the others hunt suit sets.
 // Prints goal rate per node type (per try) and per rank, form left, clauses met, money, first perk, points placed, sets fired.
 // Exit 1 only if a career got stuck (a phase no act can leave) or a module threw. A band MISS does not fail the run.
-import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
+import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { availableParallelism } from 'node:os';
 
-const BUDGET_MS = Number(process.env.BUDGET_MS) || 57000;
-const SOURCES = ['wage', 'fee', 'clause', 'card', 'talk', 'skip', 'spent'];               // per skill; fewer careers are reported if the sim is too slow
+const BUDGET_MS = Number(process.env.BUDGET_MS) || Infinity; // opt-in cap: no new careers after it (biases long careers out)
+const SOURCES = ['wage', 'fee', 'clause', 'card', 'talk', 'skip', 'spent'];
+// physics.js SHOTS, copied so the bot can aim any shot (autoInput only aims some of them); checked against launch() at start
+const SHOT_ROWS = {
+  curl: { speed: 1, side: 1, base: 0, gain: 0.8, lean: 0.3 }, banana: { speed: 0.9, side: 1.6, base: 0, gain: 0.7, lean: 0.3 },
+  dip: { speed: 1, side: 0.45, base: 0.75, gain: 0.45, lean: 0 }, knuckle: { speed: 1, side: 0.04, base: 0, gain: 0.05, lean: 0 },
+  driver: { speed: 1.12, side: 0.3, base: 0.1, gain: 0.35, lean: 0 },
+};
+const SHOT_USE = 0.5; // share of match kicks struck with the shot an open shot goal asks for
 const SEC_PER_KICK = 20, SEC_MENUS = 40; // admin default: rough hand time, for "first perk" in seconds
 const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'train', 'trial'];
 const MATCH = ['league', 'keeper', 'storm', 'long', 'boss'];
@@ -27,8 +37,7 @@ function tweakOverrides() {
   });
 }
 
-async function play(who, careers) {
-  const skill = parseFloat(who), hunt = !String(who).endsWith('r');
+async function setup() {
   const src = (f) => import(new URL('../src/' + f, import.meta.url));
   const [{ createCareer }, { createKickSim, autoInput }, { createKeepers, createWall }, { rng }, cfg] =
     await Promise.all([src('career.js'), src('kicksim.js'), src('keeper.js'), src('rng.js'), src('config.js')]);
@@ -38,13 +47,69 @@ async function play(who, careers) {
   for (const [k, v] of tweakOverrides()) { if (!(k in T)) throw new Error(`TW: unknown tweak ${k}`); T[k] = v; }
   if (process.env.PAIR) T.startRank = 4;
   const SEED0 = Number(process.env.SEED0) || 1000;
+  const pair = !!process.env.PAIR;
+
+  // Aim solving is the hot spot and a retried kick solves the same aim again. The solved aim (no hand error) is kept
+  // per node, mods and keeper side; the hand error is then added exactly as autoInput does it. The first kicks of each
+  // worker are checked against autoInput itself: if src ever changes the error formula, the cache switches off.
+  const aims = new Map();
+  let cacheOn = process.env.AIM !== '0', checks = 25;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  function aim(node, mods, fork, skill) {
+    if (!cacheOn) return autoInput(node, mods, T, fork(), skill);
+    const rr = fork(), n = Array.from({ length: 6 }, () => rr() * 2 - 1);
+    const key = JSON.stringify([node, mods, n[0] < 0]);
+    let best = aims.get(key);
+    if (!best) {
+      const draws = [n[0] < 0 ? 0.25 : 0.75, 0.5, 0.5, 0.5, 0.5, 0.5];
+      let i = 0;
+      best = autoInput(node, mods, T, () => draws[i++], skill);
+      if (aims.size > 4000) aims.clear();
+      aims.set(key, best);
+    }
+    const e = 0.18 + 0.55 * (1 - clamp(skill, 0, 1));
+    const input = {
+      yaw: best.yaw + n[1] * 0.17 * e,
+      pitch: clamp(best.pitch + n[2] * 0.11 * e, 0.03, 0.55),
+      power: clamp(best.power + n[3] * 0.15 * e, 0, 1),
+      side: clamp(best.side + n[4] * 0.35 * e, -1, 1),
+      top: clamp(best.top + n[5] * 0.3 * e, -1, 1),
+      shot: best.shot,
+      quality: clamp(1 - e * 0.95, 0, 1),
+    };
+    if (checks > 0) {
+      checks--;
+      const real = autoInput(node, mods, T, fork(), skill);
+      if (JSON.stringify(real) !== JSON.stringify(input)) {
+        cacheOn = false;
+        console.log('note: aim cache off, autoInput no longer matches the bot copy of its error formula');
+        return real;
+      }
+    }
+    return input;
+  }
+
+  const { launch } = await src('physics.js');
+  const probe = { ball: { x: 2, z: 20 }, seed: 7 }, flat = (b) => JSON.stringify({ ...b, shot: '' });
+  for (const [id, row] of Object.entries(SHOT_ROWS)) {
+    const hit = (shot, mods) => flat(launch({ shot, side: 0.6, top: 0.4, power: 0.7, pitch: 0.2 }, probe, mods, T, null));
+    if (hit(id, {}) !== hit('curl', { shotDefs: { curl: { ...row, flight: [id] } } })) throw new Error(`bot copy of shot ${id} no longer matches physics.js`);
+  }
+  // aim a chosen shot: hand autoInput that shot's flight under the name curl, then name it back
+  function aimShot(shot, node, mods, fork, skill) {
+    const def = mods.shotDefs?.[shot] || (SHOT_ROWS[shot] && { ...SHOT_ROWS[shot], flight: [shot] });
+    if (!def) return aim(node, mods, fork, skill);
+    return { ...aim(node, { ...mods, shots: ['curl'], shotDefs: { ...mods.shotDefs, curl: def } }, fork, skill), shot };
+  }
+
+  // one career index for one skill (PAIR: both clubs on that seed), as a tally of its own
+  return function play(who, n) {
+  const skill = parseFloat(who), hunt = !String(who).endsWith('r');
   const t0 = Date.now();
-  const out = { skill: who, src: Object.fromEntries(SOURCES.map((k) => [k, 0])), ended: 0, played: 0, withSet: 0, buys: 0, life: 0, careers: 0, tries: {}, goals: {}, s1: 0, s1Form: 0, s1Money: 0, met: 0, clauses: 0, money: 0, seasons: 0,
+  const out = { src: Object.fromEntries(SOURCES.map((k) => [k, 0])), ended: 0, played: 0, withSet: 0, buys: 0, life: 0, careers: 0, tries: {}, goals: {}, s1: 0, s1Form: 0, s1Money: 0, met: 0, clauses: 0, money: 0, seasons: 0,
     perkN: 0, perkKick: 0, tierSum: [0, 0, 0], tierHit: [0, 0, 0], def: {}, tierN: 0, shops: 0, tempt: 0, stars: 0, pairs: 0, richMore: 0, strongMore: 0, role: { rich: [0, 0, 0], strong: [0, 0, 0] }, points: 0, sets: 0, kicks: 0, stuck: [],
     reach: [0, 0, 0, 0, 0, 0, 0], by: { r2s1: 0, r3s3: 0, r4s4: 0 }, atRank: [0, 0, 0, 0, 0, 0, 0], promoted: [0, 0, 0, 0, 0, 0, 0], trials: [0, 0, 0, 0, 0, 0, 0], passed: [0, 0, 0, 0, 0, 0, 0], trialKicks: [0, 0, 0, 0, 0, 0, 0],
     goalIds: {}, goalsDone: 0, ftKicks: 0, ftN: 0, ends: {}, score: 0, rankTries: {}, rankGoalsIn: {} };
-  const pair = !!process.env.PAIR;
-  for (let n = 0; n < careers && Date.now() - t0 < BUDGET_MS; n++) {
     const seed = SEED0 + n * 7919;
     try {
       if (!pair) career(seed);
@@ -58,8 +123,6 @@ async function play(who, careers) {
       }
     } catch (e) { out.stuck.push(`seed ${seed}: ${String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')}`); }
     out.careers++;
-    if (out.stuck.length >= 5) break;
-  }
   out.ms = Date.now() - t0;
   return out;
 
@@ -181,9 +244,13 @@ async function play(who, careers) {
           break;
         case 'kick': {
           const k = c.kickSetup(), kr = rng((seed + ++kickNo * 2654435761) >>> 0);
-          const input = autoInput(k.node, k.mods, T, kr.fork('aim'), skill);
-          const sim = createKickSim({ node: k.node, input, mods: k.mods, T, r: kr.fork('sim'),
-            keepers: createKeepers(k.node, T, kr.fork('keeper')), wall: createWall(k.node, T, kr.fork('wall'), k.mods) });
+          // an open shot goal: a real player uses that shot for some of the match kicks
+          const need = !k.node.trial && k.node.type !== 'train' && (c.state.rankGoals || []).find((g) => g.id === 'shot' && !g.done);
+          const chosen = need && k.mods.shots.includes(need.shot) && kr.fork('shot')() < SHOT_USE && need.shot;
+          const input = chosen ? aimShot(chosen, k.node, c.kickSetup(chosen).mods, () => kr.fork('aim'), skill) : aim(k.node, k.mods, () => kr.fork('aim'), skill);
+          const mods = c.kickSetup(input.shot).mods; // as play.js: skills that only help the struck shot
+          const sim = createKickSim({ node: k.node, input, mods, T, r: kr.fork('sim'),
+            keepers: createKeepers(k.node, T, kr.fork('keeper')), wall: createWall(k.node, T, kr.fork('wall'), mods) });
           for (let i = 0; i < 1500 && !sim.done; i++) sim.step();
           const res = sim.result(), isTrial = !!k.node.trial, type = isTrial ? 'trial' : k.node.type, rank = c.state.rank || 1;
           if (isTrial) {
@@ -299,6 +366,44 @@ async function play(who, careers) {
     }
     stuck('4000 acts without careerEnd');
   }
+  };
+}
+
+// adds one career's tally into a skill column: numbers add, lists of numbers add by place, stuck messages append
+function add(into, from) {
+  for (const [k, v] of Object.entries(from)) {
+    if (k === 'stuck') into.stuck = (into.stuck || []).concat(v);
+    else if (typeof v === 'number') into[k] = (into[k] || 0) + v;
+    else add((into[k] ||= Array.isArray(v) ? [] : {}), v);
+  }
+  return into;
+}
+
+// work queue: each worker takes the next career when it is free; tallies are merged in career order
+function runAll(skills, careers) {
+  const jobs = [];
+  for (let n = 0; n < careers; n++) for (let s = 0; s < skills.length; s++) jobs.push({ s, n, who: skills[s] });
+  const got = skills.map(() => []);
+  const size = Math.max(1, Math.min(jobs.length, Number(process.env.WORKERS) || availableParallelism()));
+  let next = 0, done = 0, sent = 0;
+  const start = Date.now();
+  return new Promise((res, rej) => {
+    const workers = Array.from({ length: size }, () => new Worker(new URL(import.meta.url)));
+    const fail = (e) => { workers.forEach((w) => w.terminate()); rej(e); };
+    const feed = (w) => { if (next < jobs.length && Date.now() - start < BUDGET_MS) { sent++; w.postMessage(jobs[next++]); } };
+    for (const w of workers) {
+      w.on('error', fail);
+      w.on('exit', (code) => { if (code && done < sent) fail(new Error(`worker exit ${code}`)); });
+      w.on('message', ({ s, n, out }) => {
+        got[s][n] = out;
+        done++; feed(w);
+        if (done < sent) return;
+        workers.forEach((x) => x.terminate());
+        res(skills.map((skill, i) => ({ ...got[i].reduce(add, {}), skill })));
+      });
+      feed(w);
+    }
+  });
 }
 
 // careers needed to buy the cheapest unlock and all of them, at a steady star rate
@@ -355,7 +460,7 @@ async function report(all) {
     ['points placed', (o) => avg(o.points, o.careers)],
     ['life draws /season', (o) => avg(o.life, o.played)],
     ['seasons with a set', (o) => pct(o.withSet, o.ended)],
-    ['run time s', (o) => (o.ms / 1000).toFixed(1)],
+    ['cpu time s', (o) => (o.ms / 1000).toFixed(1)],
   ];
   if (process.env.DEFS) for (const d of Object.keys(all[0].def)) rows.push([`met% ${d}`, (o) => (o.def[d] || [0, 0, 0]).map((n) => pct(n, o.tierN / 36)).join(' ')]);
   for (const [name, f] of rows) console.log(name.padEnd(20) + all.map((o) => String(f(o)).padStart(18)).join(''));
@@ -384,19 +489,21 @@ function bands(all) {
     const o = at(skill);
     if (!o || !o.careers) continue;
     const x = f(o), ok = x >= lo && x <= hi;
-    console.log(`  ${ok ? 'PASS' : 'MISS'}  skill ${skill}  ${name}: ${Number.isFinite(x) ? Math.round(x) : '-'} (target ${target}, pass ${lo}..${Math.round(hi)})`);
+    console.log(`  ${ok ? 'PASS' : 'MISS'}  skill ${skill}  ${name}: ${Number.isFinite(x) ? Math.round(x) : '-'} (target ${target}, pass ${lo}..${Math.round(hi)}, n=${o.careers})`);
   }
 }
 
 if (!isMainThread) {
-  play(workerData.skill, workerData.careers).then((o) => parentPort.postMessage(o));
+  const ready = setup();
+  ready.catch((e) => { throw e; });
+  parentPort.on('message', async ({ s, n, who }) => parentPort.postMessage({ s, n, out: (await ready)(who, n) }));
 } else {
   const careers = Number(process.argv[2]) || 40;
-  const skills = process.argv.length > 3 ? process.argv.slice(3) : ['0.25', '0.55', '0.85', '0.55r'];
-  Promise.all(skills.map((skill) => new Promise((res, rej) => {
-    const w = new Worker(new URL(import.meta.url), { workerData: { skill, careers } });
-    w.once('message', res);
-    w.once('error', rej);
-  }))).then(async (all) => { process.exitCode = (await report(all)) ? 1 : 0; })
-    .catch((e) => { console.log('bots failed: ' + (e && e.stack || e)); process.exitCode = 1; });
+  const env = String(process.env.SKILLS || '').split(/[\s,]+/).filter(Boolean);
+  const skills = process.argv.length > 3 ? process.argv.slice(3) : env.length ? env : ['0.25', '0.55', '0.85', '0.55r'];
+  const t0 = Date.now();
+  runAll(skills, careers).then(async (all) => {
+    process.exitCode = (await report(all)) ? 1 : 0;
+    console.log(`wall time s ${((Date.now() - t0) / 1000).toFixed(1)}`);
+  }).catch((e) => { console.log('bots failed: ' + (e && e.stack || e)); process.exitCode = 1; });
 }

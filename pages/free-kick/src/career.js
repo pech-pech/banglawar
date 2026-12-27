@@ -10,7 +10,7 @@ import { offerClauses, makeClause, feedClauses, clauseText, clauseById } from '.
 import { CARDS, START_DECK, SETS, checkSet, draw, keep, applyDeck, cardById, optionChips, deckNotes } from './cards.js';
 import { makeSeason, nodeInfo, trainNode } from './map.js';
 import {
-  rankAt, shotsForRank, SHOT_ORDER, SHOT_NAMES, offerGoals, feedGoals, goalText, goalVM, goalsNeeded, goalsMet, trialTries, trialNode,
+  rankAt, shotsForRank, SHOT_ORDER, SHOT_NAMES, offerGoals, feedGoals, goalText, goalVM, goalsNeeded, goalsMet, goalStatus, money, trialTries, trialNode,
   WALL_TRAITS, applyWallTrait, SIG_TRAITS, SIG_DEFAULT_NAME, cleanSigName, shotDefs, rankRewards, careerScore, rankVM,
 } from './rules-ranks.js';
 
@@ -66,7 +66,6 @@ const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 const step5 = (n) => Math.round(n / 5) * 5; // wages, fees and prices stay in whole steps
-const money = (n) => `£${Math.round(n).toLocaleString('en-GB')}`;
 const idOf = (x) => (typeof x === 'string' ? x : x && x.id);
 const skillDef = (id) => SKILLS.find((s) => s.id === id);
 const perkVM = (id) => {
@@ -762,10 +761,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   const roomForPoints = () => SKILLS.some((k) => lv(k.id) < MAX_LV);
 
   // ---------- views ----------
-  const trialVM = (n, info, reach) => ({
-    id: n.id, row: n.row, col: n.col, type: 'trial', name: 'Trial Kick', icon: 'trophy', colour: info.colour, danger: n.danger, next: [], done: s.map.done.includes(n.id),
-    reachable: reach.includes(n.id), locked: !!n.locked, sub: n.locked ? `${goalsMet(s.rankGoals)} of ${goalsNeeded(T)} goals` : 'Open. Take the kick',
-  });
+  const trialVM = (n, info, reach) => {
+    const st = goalStatus(s, T);
+    const done = s.map.done.includes(n.id);
+    return {
+      id: n.id, row: n.row, col: n.col, type: 'trial', name: 'Trial Kick', icon: 'trophy', colour: info.colour, danger: n.danger, next: [], done,
+      reachable: reach.includes(n.id), locked: !!n.locked, ready: st.ready, open: !n.locked && !done, sub: st.trialStatus,
+    };
+  };
 
   const nodeVM = (n, reach) => {
     const info = nodeInfo(n.type);
@@ -816,7 +819,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const now = rank();
       return {
         from: { n: was.n, name: was.name }, to: { n: now.n, name: now.name, where: now.where }, season: s.season,
-        headline: RANK_UP[s.rank][0], sub: RANK_UP[s.rank][1], opens: now.opens, cards: s.rewards.map(perkVM), goals: s.rankGoals.map(goalVM),
+        headline: RANK_UP[s.rank][0], sub: RANK_UP[s.rank][1], opens: now.opens, cards: s.rewards.map(perkVM), goals: s.rankGoals.map(goalVM), goalsHint: goalStatus(s, T).goalsHint,
       };
     },
     wallTrait: () => ({ title: 'Name their problem', text: 'Every wall you face from now on has one flaw. You choose it.', options: WALL_TRAITS }),
@@ -1310,12 +1313,11 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const cl = club() || (isHome() ? HOME : null);
       const n = findNode(s.map?.pos);
       const rows = seasonRows();
-      const done = goalsMet(s.rankGoals);
-      const need = goalsNeeded(T);
+      const { met: metNow, metAll, need, ready, open, metText } = goalStatus(s, T);
       return {
         club: cl ? cl.short || cl.name : '', colors: cl ? cl.colors : ['#19c3b1', '#f2ead8'], season: s.season, row: n ? Math.min(rows, n.row + 1) : 0, rows,
         form: s.form, formMax: s.formMax, money: s.money, fame: s.fame, wage: s.contract?.wage || 0, points: s.points,
-        rank: { n: s.rank, name: rank().name, met: done, need, ready: done >= need },
+        rank: { n: s.rank, name: rank().name, met: metNow, metAll, need, ready, open, metText, last: s.rank === TOP },
       };
     },
     rankCard: () => clone({ season: s.season, ...rankVM(s, T) }),
@@ -1348,7 +1350,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         `Skills ${Object.entries(s.skills).map(([k, v]) => `${k}:${v.lv}`).join(' ')}`,
         `Perks ${s.perks.join(',') || 'none'} sets ${s.sets.join(',') || 'none'} deck ${s.deck.length}`,
         `Kicks ${s.careerStats.kicks} goals ${s.careerStats.goals} clauses ${s.careerStats.clauses}/${s.careerStats.clauses + s.careerStats.clausesMissed}`,
-        `Rank ${s.rank} ${rank().name} season-in-rank ${s.rankSeason} goals ${goalsMet(s.rankGoals)}/${goalsNeeded(T)}: ${s.rankGoals.map((g) => `${g.id} ${g.progress}/${g.target}`).join(', ')} fails ${s.trialFails} tries ${s.rank < TOP ? trialTries(s.rank, s.trialFails, T) : 0}`,
+        `Rank ${s.rank} ${rank().name} season-in-rank ${s.rankSeason} ${s.rank < TOP ? `goals ${goalStatus(s, T).met}/${goalsNeeded(T)}` : `goals met ${goalsMet(s.rankGoals)}`}: ${s.rankGoals.map((g) => `${g.id} ${g.progress}/${g.target}`).join(', ')} fails ${s.trialFails} tries ${s.rank < TOP ? trialTries(s.rank, s.trialFails, T) : 0}`,
       ];
     },
   };

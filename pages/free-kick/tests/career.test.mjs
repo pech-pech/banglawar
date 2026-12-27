@@ -557,3 +557,34 @@ test('nerve and danger shape the error', () => {
   assert.ok(Math.abs(at(4, 0) / one - 1.3) < 1e-9);
   assert.ok(at(4, 5) < at(4, 0) && at(4, 5) > at(1, 5));
 });
+
+test('goal counts cap at the need and the trial node says what it waits for', () => {
+  const T = tweak({ startRank: 2, form: 9 });
+  const c = createCareer({ seed: 4, T, meta: newMeta() });
+  const r = rng(4);
+  until(c, T, r, (x) => x.phase === 'map', 0);
+  const node = () => c.view().rows.flat().find((n) => n.id === 'trial');
+  const goals = c.state.rankGoals;
+  goals.forEach((g) => { g.done = false; g.progress = 0; });
+  assert.deepEqual([node().sub, node().locked, node().ready, node().open], ['0 of 3 goals', true, false, false]);
+  assert.equal(c.rankCard().goalsHint, 'Meet 3 to open the trial kick');
+  goals.forEach((g) => { g.done = true; });
+  assert.deepEqual([node().sub, node().locked, node().ready, node().open], ['Open after the boss', true, true, false]);
+  for (const v of [c.rankCard(), c.strip().rank]) assert.deepEqual([v.met, v.metAll, v.need, v.metText], [3, 5, 3, '3 of 3 goals']);
+  until(c, T, r, (x) => x.phase === 'map' && x.state.trialOpen, 0);
+  assert.deepEqual([node().sub, node().locked, node().ready, node().open], ['Open. Take the kick', false, true, true]);
+  assert.match(c.report().join(' '), /goals 3\/3/);
+
+  const top = start(4, { startRank: 6 });
+  top.state.rankGoals.forEach((g) => { g.done = true; });
+  const vm = top.rankCard();
+  assert.deepEqual([vm.metText, vm.ready, vm.open, vm.trialStatus], ['5 goals met', false, false, '']);
+  assert.doesNotMatch(vm.goalsHint, /need|open|of \d/);
+});
+
+test('the rank card lists season perk shots apart from rank shots', () => {
+  const c = start(4, { startRank: 2 });
+  c.state.perks.push('banana', 'driver');
+  assert.deepEqual(c.rankCard().shotList.map((x) => [x.id, x.season]), [['curl', false], ['driver', false], ['banana', true]]);
+  assert.deepEqual(c.rankCard().shots, ['Curl', 'Power', 'Banana (this season)']);
+});
