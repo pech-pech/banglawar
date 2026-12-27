@@ -14,7 +14,7 @@ const GAME = process.env.FK_GAME || path.resolve(__dirname, '..'), PAGES = path.
 const OUT = process.env.FK_OUT || '/tmp/fk/out/qa';
 const arg = (k) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=')[1];
 const SIZES = [[344, 882], [475, 638], [624, 912], [704, 783]].filter(([w]) => !arg('size') || String(w) === arg('size'));
-const ONLY_ARG = arg('only'), ALL = 'screens,strike,keeper,wall,late,net', FULL = [344, 475]; // the wide sizes get the screens only
+const ONLY_ARG = arg('only'), ALL = 'screens,strike,keeper,wall,late,net,outcomes,variety', FULL = [344, 475]; // the wide sizes get the screens only
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
 let failed = 0;
@@ -40,6 +40,41 @@ function serve(root) {
   return new Promise((res) => server.listen(0, '127.0.0.1', () => res(server)));
 }
 
+// ---------- the pure sim, in node: which inputs give which outcome ----------
+function kind({ ev, o, caught }) {
+  const first = ev.find((t) => t !== 'ground' && t !== 'net');
+  if (o === 'goal') return 'goal';
+  if (o === 'post') return 'post';
+  if (first === 'keeper') return caught ? 'catch' : 'parry';
+  if (first === 'wall') return 'wall';
+  return first === 'out' ? 'out' : o;
+}
+async function search({ node, mods, T, tryNo, contact }) {
+  const src = (f) => import(require('url').pathToFileURL(path.join(GAME, 'src', f)).href);
+  const [{ createKickSim }, { createKeepers, createWall }, { rng, hash32 }] = await Promise.all([src('kicksim.js'), src('keeper.js'), src('rng.js')]);
+  const found = { over: [], wide: [], catch: [], parry: [], wall: [], post: [] };
+  const roll = rng(99), t0 = Date.now();
+  for (let i = 0; i < 6000 && Date.now() - t0 < 20000 && Object.values(found).some((l) => l.length < 4); i++) {
+    const u = (a, b) => roll.range(a, b);
+    const inp = { yaw: u(-0.35, 0.35), pitch: u(0.06, 0.45), power: u(0.4, 0.95), side: u(-0.6, 0.6), top: u(-0.3, 0.6), shot: 'curl', quality: 1 };
+    const r = rng(hash32(node.seed >>> 0, tryNo, 0));
+    const keepers = createKeepers(node, T, r, mods), wall = createWall(node, T, r, mods);
+    for (let t = 0; t < 1.2 + contact; t += 1 / 60) { for (const k of keepers) k.preKick(1 / 60, t < 1.2 ? null : inp); wall.update(1 / 60, t); }
+    const sim = createKickSim({ node, input: inp, mods, T, r, keepers, wall });
+    let caught = false, out = null;
+    while (!sim.done) for (const e of sim.step()) {
+      if (e.type === 'out') out = e;
+      if (e.type === 'keeper') { const b = sim.ball; caught ||= b.v[2] > -0.5 && Math.hypot(...b.v) < 7 && keepers.some((k) => Math.hypot(...k.state.hands.map((h, j) => h - e.p[j])) < 0.45); }
+    }
+    const res = sim.result();
+    let k = kind({ ev: res.events.map((e) => e.type), o: res.outcome, caught });
+    if (k === 'out' && out) k = out.p[1] > 2.44 ? 'over' : 'wide';
+    if (found[k] && found[k].length < 4) found[k].push({ inp, t: res.flightTime });
+  }
+  console.log('sim search: ' + Object.entries(found).map(([k, l]) => `${k} ${l.length}`).join(', '));
+  return found;
+}
+
 // ---------- in the page: the engine loop is stopped, the game moves only when told ----------
 function installStepper() {
   let time = 100;
@@ -59,7 +94,7 @@ function installStepper() {
 }
 
 async function run(browser, base, W, H) {
-  const ONLY = (ONLY_ARG || (FULL.includes(W) ? ALL : 'screens')).split(',');
+  const ONLY = (ONLY_ARG || (W === 344 ? ALL : FULL.includes(W) ? ALL.replace(',outcomes,variety', '') : 'screens')).split(',');
   const context = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: 1 });
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(`${W}: ${e.message || e}`));
@@ -179,9 +214,63 @@ async function run(browser, base, W, H) {
     for (const [d, a] of [[0, 0], [0.12, 0.12], [0.13, 0.25], [0.45, 0.7], [0.7, 1.4], [0.8, 2.2]]) { await step(d || 0.001); await snap('net', `goal +${a} s`); }
   });
 
+  if (ONLY.includes('outcomes')) {
+    await fresh();
+    const found = await search(await ev(() => { const f = window.__fk, p = f.play; return JSON.parse(JSON.stringify({ node: p.node, mods: p.mods, T: f.T, tryNo: f.career.kickSetup().tryNo || 1, contact: f.world.kickTimeline('curl', 0.75).contactTime })); }));
+    for (const want of ['over', 'wide', 'catch', 'parry', 'wall', 'post']) await scene('outcome ' + want, async () => {
+      if (!found[want].length) throw new Error('the pure sim found no input');
+      let hit = null;
+      for (const c of found[want]) { // the page may differ a little from node: keep the first that shows the same thing
+        await fresh();
+        const got = await ev((inp) => { const f = window.__fk; f.kick(inp); window.__pic.until(['settle', 'replay', 'done']); const r = f.play.result; return r && { o: r.outcome, t: r.flightTime, ev: r.events.map((e) => e.type), caught: f.play.keepers.some((k) => k.state.caught) }; }, c.inp);
+        if (got && (kind(got) === want || (kind(got) === 'out' && (want === 'over' || want === 'wide')))) { hit = { ...c, t: got.t }; break; }
+      }
+      if (!hit) console.log(`note ${W}: "${want}" differs in the page, showing the sim's first input`);
+      const c = hit || found[want][0];
+      await fresh();
+      const contact = await ev((inp) => { const f = window.__fk, tl = f.world.kickTimeline(inp.shot, inp.power); f.kick(inp); return tl.contactTime; }, c.inp);
+      let now = 0;
+      for (const a of [0.3, 0.8, 1.6]) { const t = contact + c.t + a; await step(t - now); now = t; await snap('outcomes', `${want} +${a} s`); }
+      await ev(() => { window.__fk.skip(); window.__pic.until(['done']); });
+      await step(1.5); await sleep(1600); await step(0.05);
+      await snap('outcomes', want + ' card');
+    });
+  }
+  if (ONLY.includes('variety')) {
+    /** The next kick, reshaped: any node type, wall size, weather or shot list without playing a career to it. */
+    const custom = async (node, shots) => {
+      await fresh();
+      await ev(async ({ node, shots }) => {
+        const f = window.__fk, s = f.career.kickSetup();
+        s.node = { ...s.node, ...node, wall: { ...s.node.wall, ...node.wall } };
+        if (shots) s.mods = { ...s.mods, shots };
+        delete s.modsFor;
+        await f.play.begin(s, {});
+        f.hud.setKick({ ...f.career.view(), node: s.node, opponent: s.node.opponent }, { scheme: 'drag', shot: 'curl' });
+        f.hud.setMode('aim'); f.hud.setWind(s.node.wind);
+      }, { node, shots });
+      await step(1.2); await sleep(250);
+    };
+    const flight = async (label, times) => {
+      const contact = await ev(() => { const f = window.__fk, inp = f.auto(0.95, 3), tl = f.world.kickTimeline(inp.shot, inp.power); f.kick(inp); return tl.contactTime; });
+      let now = 0;
+      for (const a of times) { const t = Math.max(0, contact + a); await step(t - now); now = t; await snap('variety', `${label} ${a} s`); }
+    };
+    await scene('boss camera', async () => { await custom({ type: 'boss', danger: 3 }); await snap('variety', 'boss aim'); await flight('boss', [-0.7, -0.3, 0, 0.4]); });
+    await scene('storm', async () => { await custom({ type: 'storm', rain: 1, wet: 1, wind: { x: 8, z: 0.5 } }); await snap('variety', 'storm aim'); await flight('storm', [0.5]); });
+    await scene('5-man wall', async () => { await custom({ wall: { count: 5, jump: true } }); await snap('variety', 'wall 5 aim'); await flight('wall 5', [0.15, 0.4, 0.8]); });
+    await scene('5 shots', async () => { await custom({}, ['curl', 'knuckle', 'dip', 'driver', 'banana']); await snap('variety', 'deck 5 shots'); });
+    await scene('left hand 3 taps', async () => {
+      await fresh(); await click('#fkMore'); await click('#fkHand'); await page.keyboard.press('Escape'); await sleep(300);
+      await fresh('taps');
+      for (let i = 1; i <= 3; i++) { await step(0.4); await snap('variety', 'left taps ' + i); if (i < 3) await click('#fkTap'); }
+      await fresh(); await click('#fkMore'); await click('#fkHand'); await page.keyboard.press('Escape');
+    });
+  }
+
   // one sheet per group
   for (const [sheet, list] of Object.entries(frames)) {
-    const p = await context.newPage(), cols = Math.min(list.length, sheet === 'screens' ? 5 : 4), cw = 320;
+    const p = await context.newPage(), cols = Math.min(list.length, sheet === 'screens' || sheet === 'variety' ? 5 : 4), cw = 320;
     await p.setViewportSize({ width: cols * (cw + 8) + 8, height: 600 });
     await p.setContent(`<body style="margin:0;padding:4px;background:#222;color:#fff;font:14px sans-serif;display:flex;flex-wrap:wrap">${list.map((f) =>
       `<figure style="margin:4px;width:${cw}px"><figcaption>${W}x${H} ${f.label}</figcaption><img style="width:100%" src="data:image/png;base64,${fs.readFileSync(f.file).toString('base64')}"></figure>`).join('')}</body>`);

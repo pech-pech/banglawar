@@ -17,7 +17,7 @@ const button = (cls, label, onClick, attrs = {}) =>
 export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
   const reduced = () => !!(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     || document.documentElement.classList.contains('reduced')); // admin default: app may set html.reduced
-  let raf = 0, flashTimer = 0, scheme = 'drag', mode = 'hidden', kickNo = null;
+  let raf = 0, flashTimer = 0, scheme = 'drag', mode = 'hidden', kickNo = null, resizes = null;
 
   const pad = el('div', { class: 'fkh-pad', attrs: { 'aria-hidden': 'true' } });
   const meters = el('div', { class: 'fkh-meters' });
@@ -78,6 +78,7 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
   }
   function hideResult() {
     cancelAnimationFrame(raf);
+    resizes?.disconnect();
     result.hidden = true;
     result.replaceChildren();
     delete hudEl.dataset.result;
@@ -187,6 +188,14 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
         (vm.lines || []).length ? box('fkh-list', ...vm.lines.map(l => el('p', { class: 'fkh-line', text: l }))) : null));
     result.hidden = false;
     hudEl.dataset.result = '1';
+    // fade the last line while there is more to scroll to
+    const body = result.querySelector('.fkh-result-body');
+    const cue = () => body.classList.toggle('more', body.scrollHeight - body.scrollTop - body.clientHeight > 2);
+    body.addEventListener('scroll', cue, { passive: true });
+    resizes?.disconnect();
+    resizes = globalThis.ResizeObserver ? new ResizeObserver(cue) : null;
+    resizes?.observe(body);
+    cue();
 
     if (!reduced()) {
       let t0 = 0;

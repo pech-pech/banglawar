@@ -34,6 +34,7 @@ const onTarget = c => !c.short && Math.abs(c.x) < HALF - R && c.y < BAR - R;
 const side = v => v < 0 ? 'left' : 'right';
 const cm = v => Math.round(v * 100) / 100;
 const far = m => m < 0.995 ? `${Math.max(1, Math.round(m * 100))} cm` : `${m.toFixed(1)} m`;
+const JUST = 0.05;            // m: under this a distance reads "just", never "1 cm"
 const why = (code, text, dir, amount) => ({ code, text, dir, amount: cm(amount) });
 
 export function kickReason({ node, input, mods = {}, T, outcome, events = [], targetHit = false,
@@ -50,16 +51,17 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
   const over = power - sweetPower(d), pct = Math.round(Math.abs(over) * 100);
 
   // wind: it would have been on target in still air, and the push went the way of the miss
-  const windy = () => {
+  // `axis` is the outcome's own: a WIDE card never speaks of height, an OVER card never of side
+  const windy = axis => {
     if (onTarget(real)) return null;
     const calm = fly({ calm: true });
     if (!onTarget(calm)) return null;
     const dx = real.x - calm.x, dy = real.y - calm.y;
-    if (real.short) return why('wind', `Wind held it up, ${far(real.left)} short`, null, real.left);
-    if (Math.abs(dx) >= PUSH_MIN && Math.abs(real.x) >= HALF - R && Math.sign(dx) === Math.sign(real.x)) {
+    if (real.short) return why('wind', `Wind held it up, ${real.left < JUST ? 'just' : far(real.left)} short`, null, real.left);
+    if (axis !== 'over' && Math.abs(dx) >= PUSH_MIN && Math.abs(real.x) >= HALF - R && Math.sign(dx) === Math.sign(real.x)) {
       return why('wind', `Wind pushed it ${far(Math.abs(dx))} ${side(dx)}`, side(dx), Math.abs(dx));
     }
-    if (dy >= PUSH_MIN && real.y >= BAR - R) return why('wind', `Wind lifted it ${far(dy)} too high`, 'up', dy);
+    if (axis !== 'wide' && dy >= PUSH_MIN && real.y >= BAR - R) return why('wind', `Wind lifted it ${far(dy)} too high`, 'up', dy);
     return null;
   };
 
@@ -80,7 +82,7 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
       if (Math.abs(push) >= 1 && onTarget(calm) && side(push) === dir) {
         return why('wind', `Wind pushed it ${dir} into the wall`, dir, Math.abs(push));
       }
-      return why('wall', `Clipped the wall, ${far(edge)} too far ${dir}`, dir, edge);
+      return why('wall', edge < JUST ? `Just clipped the wall, too far ${dir}` : `Clipped the wall, ${far(edge)} too far ${dir}`, dir, edge);
     }
     if (over <= -0.15 && under > 0.25) return why('power', `Too soft to clear the wall, ${pct}% under`, 'down', pct);
     if (!wallHit) return why('wall', 'Blocked by the wall', null, 0);
@@ -92,13 +94,13 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
   if (first?.type === 'keeper') {
     if (!real.short && !onTarget(real)) {
       const wide = Math.abs(real.x) - HALF, high = real.y - BAR;
-      if (wide > 0) return why('aim', `Saved, but going ${far(wide)} wide ${side(real.x)}`, side(real.x), wide);
-      if (high > 0) return why('height', `Saved, but going ${far(high)} too high`, 'up', high);
+      if (wide > 0) return why('aim', `Saved, but going ${wide < JUST ? 'just' : far(wide)} wide ${side(real.x)}`, side(real.x), wide);
+      if (high > 0) return why('height', `Saved, but going ${high < JUST ? 'just' : far(high)} too high`, 'up', high);
     }
     const x = first.p[0], inside = Math.max(0, HALF - Math.abs(x));
     const gap = keeperX == null ? 9 : Math.abs(x - keeperX);
     if (over <= -0.12) return why('power', `Too soft, ${pct}% under: keeper got it`, null, pct);
-    if (gap < 1.2) return why('keeper', `Too near the keeper, only ${far(gap)} off`, null, gap);
+    if (gap < 1.2) return why('keeper', gap < JUST ? 'Right at the keeper' : `Too near the keeper, only ${far(gap)} off`, null, gap);
     if (first.p[1] < 1.8 && inside > 1.2) return why('keeper', `Keeper got it, ${far(inside)} inside the post`, null, inside);
     return why('keeper', `Keeper stretched ${far(gap)} to stop it`, null, gap);
   }
@@ -108,26 +110,27 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
     if (w) return w;
     if (first.type === 'bar') {
       const high = Math.max(0.01, real.y - (BAR - R));
-      return why('post', `Off the bar, ${far(high)} too high`, 'up', high);
+      return why('post', high < JUST ? 'Just too high, off the bar' : `Off the bar, ${far(high)} too high`, 'up', high);
     }
     const x = first.p[0], wide = Math.max(0.01, Math.abs(real.x) - (HALF - R));
-    return why('post', `Off the ${side(x)} post, ${far(wide)} too wide`, side(x), wide);
+    return why('post', wide < JUST ? `Just too wide, off the ${side(x)} post` : `Off the ${side(x)} post, ${far(wide)} too wide`, side(x), wide);
   }
 
   if (real.short || (!out && outcome === 'short')) {
     const w = windy();
     if (w) return w;
     const left = real.short ? real.left : Math.max(0, events.at(-1)?.p?.[2] ?? 0);
-    return why('power', `Too soft, ${far(left)} short`, null, left);
+    return why('power', left < JUST ? 'Too soft, just short' : `Too soft, ${far(left)} short`, null, left);
   }
 
-  // wide or over
+  // wide or over: the same axis as the outcome title (classify: over only when inside the posts)
   const at = out?.p || [real.x, real.y, 0];
-  const isWide = Math.abs(at[0]) >= HALF - R;
-  const miss = Math.max(0.01, isWide ? Math.abs(at[0]) - HALF : at[1] - BAR);
+  const isWide = outcome !== 'over';
+  const miss = Math.max(0, isWide ? Math.abs(at[0]) - HALF : at[1] - BAR);
   const dir = isWide ? side(at[0]) : 'up';
-  const tail = isWide ? `${far(miss)} wide ${dir}` : `${far(miss)} over`;
-  const w = windy();
+  const tail = miss < JUST ? (isWide ? `just wide ${dir}` : 'just over')
+    : isWide ? `${far(miss)} wide ${dir}` : `${far(miss)} over`;
+  const w = windy(isWide ? 'wide' : 'over');
   if (w) return w;
 
   if (Math.abs(over) > POWER_OFF) {
@@ -146,7 +149,6 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
   if (strike && (input.quality ?? 1) < 0.85 && onTarget(cross(launch({ ...input, quality: 1 }, node, m, T, null), node, m, T))) {
     return why('aim', `Scuffed strike: ${tail}`, dir, miss);
   }
-  return isWide
-    ? why('aim', `${far(miss)} wide of the ${dir} post`, dir, miss)
-    : why('height', `Too much lift: ${far(miss)} over the bar`, 'up', miss);
+  if (isWide) return why('aim', miss < JUST ? `Just wide of the ${dir} post` : `${far(miss)} wide of the ${dir} post`, dir, miss);
+  return why('height', miss < JUST ? 'Just over the bar' : `Too much lift: ${far(miss)} over the bar`, 'up', miss);
 }

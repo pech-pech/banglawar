@@ -82,7 +82,7 @@
 .fkd-ball-mark { fill: none; stroke: rgba(10, 18, 32, .28); stroke-width: 1.6; }
 .fkd-ball-axis { stroke: rgba(10, 18, 32, .22); stroke-dasharray: 3 4; }
 .fkd-dot { fill: var(--red); stroke: #fff; stroke-width: 2.5; }
-.fkd-lift-t { fill: var(--teal); font-size: 13px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: var(--navy); stroke-width: 3px; }
+.fkd-lift-t { fill: var(--teal); font-size: 13px; font-weight: 800; text-anchor: middle; paint-order: stroke; stroke: var(--navy); stroke-width: 3px; transform: translateY(-5px); }
 
 .fkd-read { position: absolute; left: 112px; right: 68px; bottom: 1px; height: 107px; display: flex; flex-direction: column; justify-content: center; gap: 2px; padding: 0 6px; overflow: hidden; }
 .fkd-big { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; }
@@ -161,8 +161,8 @@
   .fkd-more { right: 8px; bottom: 20px; background: var(--glass); }
   .fkd[data-mode=taps] .fkd-more { bottom: 8px; }
   .fkd-strip { right: auto; width: 290px; bottom: 8px; }
-  .fkd-steps { right: auto; width: 250px; bottom: 120px; }
-  .fkd-step { background: rgba(10, 18, 32, .9); }
+  .fkd-steps { right: auto; width: 280px; bottom: 120px; }
+  .fkd-step { background: rgba(10, 18, 32, .9); gap: 4px; }
   .fkd-run { right: auto; width: 250px; bottom: 72px; }
   .fkd-back { bottom: 8px; }
   .fkd-tap { right: auto; bottom: 8px; width: 222px; }

@@ -434,6 +434,32 @@ async function flow() {
     await closeMore();
     return `${d.outcome}: ${d.reason.text}`;
   });
+  await step('over miss: keeper is down 2 s later', 90000, async () => {
+    let overs = 0;
+    for (const pitch of [0.3, 0.34, 0.38, 0.42, 0.48]) {
+      await goto('kick'); await aimReady();
+      const d = await page.evaluate((pitch) => {
+        const f = window.__fk, p = f.play;
+        let time = 100;
+        const step = () => { time += 1 / 60; p.update(1 / 60, time); };
+        f.eng.stop(); // game time by hand: a slow software GPU cannot stretch the 2 s
+        try {
+          p.kick({ yaw: 0, pitch, power: 0.85, side: 0, top: 0, shot: 'curl', quality: 1 });
+          let out = null;
+          for (let i = 0; i < 600 && !out; i++) { step(); out = p.sim && p.sim.events.find((e) => e.type === 'out'); }
+          if (!out || out.p[1] <= 2.44 || p.sim.events.some((e) => ['keeper', 'post', 'bar', 'wall'].includes(e.type))) return null;
+          for (let i = 0; i < 120; i++) step();
+          f.eng.renderOnce();
+          return { state: p.state, y: Math.max(...p.keepers.map((k) => k.state.y)), hips: Math.max(...f.world.keepers.slice(0, p.keepers.length).map((k) => k.player.bones.hips.matrixWorld.elements[13])) };
+        } finally { f.eng.start(); }
+      }, pitch);
+      if (!d) continue;
+      overs++;
+      must(d.y < 0.3 && d.hips < 1.25, `pitch ${pitch}: keeper y ${d.y.toFixed(2)}, hips ${d.hips.toFixed(2)} m, play ${d.state}`);
+    }
+    must(overs > 0, 'no kick went over the bar');
+    return overs + ' over kicks';
+  });
   await step('camera slider moves the camera', 20000, async () => {
     await goto('kick'); await aimReady();
     const a = await camPos();
