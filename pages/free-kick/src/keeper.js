@@ -9,6 +9,10 @@
 //   diveSide  -1 toward -x, +1 toward +x, 0 central (screen sides, not the keeper's own left/right)
 //   diveT     0 until commit, then one ramp to 1 over the expected flight; stays 1 through land/recover
 //   hands     point between the gloves, world
+// Look only (nothing in the sim reads them back):
+//   since     seconds since the strike, 0 before it
+//   tell      0..1 weight loaded to one side before take-off;  tellX = the same, signed toward +x
+//   push      0..1 leg drive: rises at commit, gone once airborne
 // Every continuous field is integrated from a velocity, so nothing jumps between steps.
 
 export const CHEST_Y = 1.2;
@@ -48,6 +52,7 @@ function makeKeeper(node, T, r, mods, cfg) {
   const state = {
     x: home, y: 0, z: KEEPER_Z, lean: 0, phase: 'set', diveSide: 0, diveHeight: 0.45, diveT: 0,
     hands: [home, CHEST_Y - 0.12, KEEPER_Z + 0.25], bodyTilt: 0, lookAt: [ballX, 0.11, ballZ], commit: false,
+    since: 0, tell: 0, tellX: 0, push: 0,
   };
 
   let struck = false, t = 0, shuffleIn = 0.3 + r() * 0.6, shuffleX = 0, clock = 0;
@@ -75,7 +80,7 @@ function makeKeeper(node, T, r, mods, cfg) {
       errX = (r() + r() - 1) * spread * 1.6;
       errY = (r() + r() - 1) * spread;
       readDelay = lerp(0.14, 0.06, clamp(skill, 0, 1)) + r() * 0.04;
-      if (boss === 'reader' && ball && ball.shot === 'dip') readDelay += 0.16;
+      if (boss === 'reader' && ball && ball.late) readDelay += 0.16;
       footed = state.lean;               // where the weight was at strike
       prevV = ball ? ball.v.slice() : null;
     },
@@ -144,7 +149,7 @@ function makeKeeper(node, T, r, mods, cfg) {
     const [px, py, pz] = ball.p, [vx, vy, vz] = ball.v;
     if (vz > -1) return null;
     const know = reads * smooth((t - react * 0.5) / 0.4);
-    const knowY = boss === 'reader' && ball.shot === 'dip' ? know * 0.25 : know;
+    const knowY = boss === 'reader' && ball.late ? know * 0.25 : know;
     const az = acc ? clamp(acc[2], -5, 20) : 0;
     let tl = (KEEPER_Z - pz) / vz;
     const disc = vz * vz + 2 * az * (KEEPER_Z - pz);
@@ -193,6 +198,7 @@ function makeKeeper(node, T, r, mods, cfg) {
     if (!reacted) holdSet(h);
     else if (!state.commit) readStep(h);
     else diveStep(h);
+    look(h, reacted);
     publish();
   }
 
@@ -279,6 +285,16 @@ function makeKeeper(node, T, r, mods, cfg) {
       }
     }
     state.lean += clamp(side - state.lean, -6 * h, 6 * h);
+  }
+
+  // Extra fields for the picture. Reads the brain, never writes to it.
+  function look(h, reacted) {
+    const age = state.commit ? t - commitAt : -1, side = state.diveSide;
+    const want = !reacted ? 0 : age < 0 ? clamp((tx - bx.p) / 0.9, -1, 1) : age < 0.12 ? side : 0;
+    state.since = t;
+    state.tellX += clamp(want - state.tellX, -9 * h, 9 * h);
+    state.tell = Math.abs(state.tellX);
+    state.push = age < 0 ? 0 : smooth(age / 0.12) * (1 - smooth((age - 0.24) / 0.14));
   }
 
   function publish() {

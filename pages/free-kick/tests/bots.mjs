@@ -10,7 +10,7 @@
 // Exit 1 only if a career got stuck (a phase no act can leave) or a module threw. A band MISS does not fail the run.
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
-const BUDGET_MS = 57000;
+const BUDGET_MS = Number(process.env.BUDGET_MS) || 57000;
 const SOURCES = ['wage', 'fee', 'clause', 'card', 'talk', 'skip', 'spent'];               // per skill; fewer careers are reported if the sim is too slow
 const SEC_PER_KICK = 20, SEC_MENUS = 40; // admin default: rough hand time, for "first perk" in seconds
 const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'train', 'trial'];

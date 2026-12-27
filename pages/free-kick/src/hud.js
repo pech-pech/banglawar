@@ -1,5 +1,5 @@
-// hud.js: broadcast overlay for one kick (score bug, shot chips, scheme switch, result panel).
-// controls.js draws inside hud.meters and listens on hud.pad; the lift strip and spin dial zones are never covered.
+// hud.js: top line, tag row and clause pill for one kick, plus the result card. The thumb deck is deck.js.
+// controls.js draws inside hud.meters and listens on hud.pad.
 import { el, btn, svgIcon } from './ui-kit.js';
 import { isDev } from './config.js';
 
@@ -14,65 +14,57 @@ const txt = (cls, text) => el('span', { class: cls, text: String(text) });
 const button = (cls, label, onClick, attrs = {}) =>
   el('button', { class: cls, attrs: { type: 'button', ...attrs }, on: { click: onClick } }, ...(label ? [label] : []));
 
-export function createHud(root, { onUi = () => {}, T = {} } = {}) {
+export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
   const reduced = () => !!(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     || document.documentElement.classList.contains('reduced')); // admin default: app may set html.reduced
-  let raf = 0, flashTimer = 0, scheme = 'drag', shot = 'curl', mode = 'hidden';
+  let raf = 0, flashTimer = 0, scheme = 'drag', mode = 'hidden', kickNo = null;
 
   const pad = el('div', { class: 'fkh-pad', attrs: { 'aria-hidden': 'true' } });
   const meters = el('div', { class: 'fkh-meters' });
 
-  // score bug
-  const oppName = txt('fkh-opp', ''), title = txt('fkh-title', '');
-  const dist = txt('fkh-val', ''), tries = box('fkh-pips'), triesText = txt('fkh-key', 'Try');
-  const arrow = el('span', { class: 'fkh-arrow', html: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 2 20 12h-5v10H9V12H4z" fill="currentColor"/></svg>' });
-  const windText = txt('fkh-val', '');
-  const bug = box('fkh-bug',
-    box('fkh-bug-top', oppName, title),
-    box('fkh-bug-row',
-      box('fkh-cell', txt('fkh-key', 'Distance'), dist),
-      box('fkh-cell', triesText, tries),
-      box('fkh-cell', txt('fkh-key', 'Wind'), box('fkh-wind', arrow, windText))));
+  const arrowSvg = (size) => `<svg viewBox="0 0 30 30" width="${size}" height="${size}" aria-hidden="true"><path d="M2 11h14V4l12 11-12 11v-7H2z" fill="currentColor"/></svg>`;
 
-  // tools
-  const schemeBtns = [['drag', 'Drag'], ['taps', '3 taps']].map(([id, label]) => {
-    const b = button('fkh-seg', label, () => { setScheme(id); onUi('setControl', { scheme: id }); });
-    b.dataset.scheme = id;
-    return b;
-  });
-  const dev = button('fkh-dev', 'DEV', () => onUi('openTweaks', {}), { id: 'devBadge', 'aria-label': 'Tweaks are on. Open tweak menu' });
+  // top line
+  const oppName = txt('fkh-opp-name', '');
+  const dist = txt('fkh-num-t', ''), wallText = txt('fkh-cap', '');
+  const tries = box('fkh-pips');
+  const windArrow = el('span', { class: 'fkh-arrow', html: arrowSvg(23) });
+  const windNum = el('b'), windWord = txt('fkh-wind-word', '');
+  const bar = box('fkh-bar-top',
+    box('fkh-cell fkh-opp', oppName),
+    box('fkh-cell fkh-dist', dist, wallText),
+    box('fkh-cell fkh-kick', tries, txt('fkh-cap', 'Kick')),
+    box('fkh-wind', windArrow, box('fkh-wind-text', windNum, windWord)));
+
+  // tag row + clause pills
+  const nodeTag = txt('fkh-tag fkh-node', ''), formTag = txt('fkh-tag', '');
+  const dev = button('fkh-dev', null, () => onUi('openTweaks', {}), { id: 'devBadge', 'aria-label': 'Tweaks are on. Open tweak menu' });
+  dev.append(txt('fkh-tag', 'DEV'));
   dev.hidden = true;
-  const cam = button('fkh-cam', null, () => onUi('openSettings', {}), { 'aria-label': 'Camera settings' });
-  cam.append(icon('camera', 26));
+  const tags = box('fkh-tags', box('fkh-tags-l', nodeTag, formTag), dev);
+  const live = box('fkh-live');
   const fps = el('div', { class: 'fkh-fps', attrs: { id: 'fps' } });
   fps.hidden = true;
-  const tools = box('fkh-tools', box('fkh-switch', ...schemeBtns), dev, cam);
-  const top = box('fkh-top', bug, tools);
+  const top = box('fkh-top', bar, tags, live, fps);
+  top.hidden = true;
 
-  const shots = el('div', { class: 'fkh-shots', attrs: { role: 'group', 'aria-label': 'Shot type' } });
   const flash = el('div', { class: 'fkh-flash', attrs: { 'aria-live': 'polite' } });
   const replayTag = box('fkh-replaytag', 'Replay');
   const skip = button('fkh-skip', 'Skip', () => onUi('skip', {}));
   const result = box('fkh-result');
   result.hidden = true;
 
-  const hudEl = box('fkh', pad, meters, top, fps, shots, flash, replayTag, skip, result);
+  const hudEl = box('fkh', pad, meters, top, flash, replayTag, skip, result);
   root.append(hudEl);
 
-  function setScheme(s) {
-    scheme = s === 'taps' ? 'taps' : 'drag';
-    for (const b of schemeBtns) b.setAttribute('aria-pressed', String(b.dataset.scheme === scheme));
-  }
-  function setShot(id) {
-    shot = id;
-    for (const b of shots.children) b.setAttribute('aria-pressed', String(b.dataset.shot === shot));
-  }
+  function setScheme(s) { scheme = s === 'taps' ? 'taps' : 'drag'; } // the switch lives in the More sheet
   function setWind(w) {
-    const x = w?.x || 0, z = w?.z || 0, v = Math.hypot(x, z);
-    arrow.hidden = v < 0.3;
-    // screen right = +x, toward goal (-z) = up
-    arrow.style.transform = `rotate(${Math.round(Math.atan2(x, -z) * 180 / Math.PI)}deg)`;
-    windText.textContent = v < 0.3 ? 'Calm' : `${v.toFixed(1)} m/s`;
+    const x = w?.x || 0, z = w?.z || 0, v = Math.hypot(x, z), calm = v < 0.3;
+    windArrow.hidden = calm;
+    // screen right = +x, toward goal (-z) = up; the drawn arrow points right
+    windArrow.style.transform = `rotate(${Math.round(Math.atan2(z, x) * 180 / Math.PI)}deg)`;
+    windNum.textContent = calm ? 'Calm' : `${v.toFixed(1)} m/s`;
+    windWord.textContent = calm ? 'no wind' : Math.abs(x) >= Math.abs(z) ? (x > 0 ? 'cross, L to R' : 'cross, R to L') : z < 0 ? 'tail' : 'head';
   }
   function setDev(on) { dev.hidden = !on; }
   function setFps(text) {
@@ -93,30 +85,31 @@ export function createHud(root, { onUi = () => {}, T = {} } = {}) {
 
   function setKick(vm = {}, opts = {}) {
     const node = vm.node || {};
-    oppName.textContent = node.bossName || node.opponent || vm.opponent || '';
-    title.textContent = vm.title || '';
+    const opp = node.bossName || node.opponent || vm.opponent || '';
+    oppName.textContent = opp;
+    // a boss kick is titled with the boss name, already shown on the line above
+    nodeTag.textContent = node.type === 'boss' && vm.title === opp ? 'Season Boss' : vm.title || '';
+    nodeTag.hidden = !nodeTag.textContent;
+    formTag.textContent = vm.form != null ? `Form ${vm.form}` : '';
+    formTag.hidden = vm.form == null;
     const d = vm.dist ?? (node.ball ? Math.hypot(node.ball.x, node.ball.z) : null);
     dist.textContent = d == null ? '' : `${Math.round(d)} m`;
+    wallText.textContent = node.wall?.count ? `Wall ${node.wall.count}` : 'No wall';
     const total = vm.tries || node.kicks || 1, no = vm.tryNo || 1;
-    tries.replaceChildren(...Array.from({ length: total }, (_, i) =>
-      el('i', { class: i + 1 < no ? 'used' : i + 1 === no ? 'now' : 'left' })));
+    kickNo = { no, total };
+    tries.replaceChildren(...pips(total, i => (i + 1 < no ? 'u' : i + 1 === no ? 'n' : '')));
     tries.setAttribute('role', 'img');
-    tries.setAttribute('aria-label', `Try ${no} of ${total}`);
-    triesText.textContent = `Try ${no} of ${total}`;
+    tries.setAttribute('aria-label', `Kick ${no} of ${total}`);
+    live.replaceChildren(...(vm.live || []).slice(0, 2).map(c => box('fkh-clause-pill', el('i'),
+      el('span', {}, `Clause: ${c.text} `, el('em', { text: `(${c.progress ?? 0} / ${c.target ?? 1})` })))));
     setWind(node.wind);
-    const owned = (vm.shots || [{ id: 'curl', name: 'Curl', owned: true }]).filter(s => s.owned !== false);
-    shots.replaceChildren(...owned.map(s => {
-      const b = button('fkh-shot', s.name || s.id, () => { setShot(s.id); onUi('setShot', { id: s.id }); });
-      b.dataset.shot = s.id;
-      return b;
-    }));
-    const want = opts.shot || shot;
-    setShot(owned.some(s => s.id === want) ? want : owned[0]?.id);
     setScheme(opts.scheme || scheme);
-    hudEl.classList.toggle('fkh-left', !!opts.left); // admin default: mirrors chips when controls mirror for left hand
+    hudEl.classList.toggle('fkh-left', !!opts.left);
     setDev(isDev({ ...T })); // any non-player tweak off default
+    top.hidden = false;
     hideResult();
   }
+  const pips = (total, cls) => Array.from({ length: total }, (_, i) => el('i', { class: cls(i) }));
   function flashText(text, kind = 'info') {
     clearTimeout(flashTimer);
     flash.textContent = text || '';
@@ -161,24 +154,37 @@ export function createHud(root, { onUi = () => {}, T = {} } = {}) {
         box('fkh-bar', bar));
     });
 
-    const cont = btn({ label: vm.label || 'Continue', kind: 'main', id: 'resultContinue',
+    const cont = btn({ label: vm.label || 'Next kick', kind: 'main', id: 'resultContinue',
       onClick: () => { if (cont.disabled) return; cont.disabled = true; hideResult(); onContinue?.(); } });
     cont.classList.add('fkh-continue');
+
+    const more = button('fkh-more', null, () => (onMore ? onMore() : onUi('openMore', {})), { 'aria-label': 'More' });
+    more.append(el('span', { class: 'fkh-ico', html: '<svg viewBox="0 3 24 18" width="26" height="18" aria-hidden="true"><g fill="currentColor"><circle cx="5" cy="12" r="2.4"/><circle cx="12" cy="12" r="2.4"/><circle cx="19" cy="12" r="2.4"/></g></svg>' }), 'More');
 
     const good = vm.outcome === 'goal';
     result.dataset.tone = good ? 'good' : 'bad';
     result.setAttribute('role', 'dialog');
     result.setAttribute('aria-label', 'Kick result');
     const words = { goal: 'Goal', saved: 'Saved', wall: 'Wall', post: 'Post', wide: 'Wide', over: 'Over', short: 'Short' };
+    const word = words[vm.outcome] || vm.title || '';
+    const no = vm.tryNo ?? kickNo?.no, total = vm.tries ?? kickNo?.total;
+    const reason = good ? null : vm.reason;
+    const turn = { right: 0, down: 90, left: 180, up: -90 }[reason?.dir];
+    const why = reason?.text || vm.sub || '';
+    const whyArrow = turn == null ? null : el('span', { class: 'fkh-why-arrow', html: arrowSvg(34), data: { dir: reason.dir }, style: { transform: `rotate(${turn}deg)` } });
+    // the title and the joke go under the buttons when the reason line took their place
+    const note = [String(vm.title || '').toLowerCase() === word.toLowerCase() ? '' : vm.title, reason?.text ? vm.sub : '']
+      .filter(Boolean).join('. ').replace(/([.!?])\./g, '$1');
     add(result,
       box('fkh-result-head',
-        box('fkh-word', words[vm.outcome] || vm.title || ''),
-        box('fkh-sub', [String(vm.title || '').toLowerCase() === String(words[vm.outcome]).toLowerCase() ? '' : vm.title, vm.sub].filter(Boolean).join('. ').replace(/([.!?])\./g, '$1'))),
-      box('fkh-result-body scroll', stats,
+        box('fkh-word', word),
+        no && total ? box('fkh-kickno', box('fkh-pips', ...pips(total, i => (i < no ? 'u' : ''))), txt('fkh-cap', `Kick ${no} of ${total}`)) : null),
+      why ? box('fkh-why', whyArrow, txt('fkh-grow', why)) : null,
+      box('fkh-result-foot', cont, more),
+      box('fkh-result-body scroll', note ? el('p', { class: 'fkh-line fkh-note', text: note }) : null, stats,
         xp.length ? box('fkh-list', ...xp) : null,
         clauses.length ? box('fkh-list', ...clauses) : null,
-        (vm.lines || []).length ? box('fkh-list', ...vm.lines.map(l => el('p', { class: 'fkh-line', text: l }))) : null),
-      box('fkh-result-foot', cont));
+        (vm.lines || []).length ? box('fkh-list', ...vm.lines.map(l => el('p', { class: 'fkh-line', text: l }))) : null));
     result.hidden = false;
     hudEl.dataset.result = '1';
 

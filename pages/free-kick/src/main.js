@@ -4,6 +4,7 @@ import { save, retireOldCareer } from './save.js';
 import { buildReport } from './report.js';
 import { createUI } from './ui.js';
 import { createControls } from './controls.js';
+import { createMore } from './more.js';
 import { createAudio } from './audio.js';
 import { createCareer } from './career.js';
 import { newMeta, buyUnlock, starsForV1, UNLOCKS } from './unlocks.js';
@@ -57,8 +58,11 @@ const controls = createControls({
     },
   }),
   onAim: (p) => play?.onAim(p),
-  onKick: (inp) => play?.kick(inp),
+  onKick: (inp) => { more.close(); return play?.kick(inp); },
+  onShot: (id) => play?.setShot(id),
+  onUi,
 });
+const more = createMore({ root: $('ui'), onUi, T, get: () => ({ scheme: settings.control, left: settings.hand === 'left' }) });
 controls.setScheme(settings.control);
 
 // ---- career <-> screens -------------------------------------------------------------------------------------------------------
@@ -75,7 +79,7 @@ function dressGround() {
 }
 
 function title() {
-  where = 'title'; career = null;
+  where = 'title'; career = null; more.close();
   dressGround();
   hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm());
   if (play) demo();
@@ -107,7 +111,7 @@ function act(name, payload) {
 function render(first) {
   const phase = career.phase;
   where = phase;
-  ui.closeOverlay?.();
+  ui.closeOverlay?.(); more.close();
   dressGround();
   if (phase === 'kick') { ui.setStrip(null); beginKick(); return; }
   if (phase === 'result') { showResult(); return; }
@@ -119,7 +123,9 @@ function render(first) {
 function menuCam(phase) { world?.cam.to(phase === 'map' ? 'map' : 'menu', {}); eng?.post.setGrade?.('menu'); audio.setCrowd(0.15); }
 
 let kickToken = 0;
-const setupKick = () => Object.assign(career.kickSetup(), { modsFor: (shot) => career?.phase === 'kick' && career.kickSetup(shot).mods });
+/** Labels the career gives its shots (custom ones too); a plain id-as-name leaves the deck its own label. */
+const shotNames = () => Object.fromEntries((career.view().shots || []).filter((s) => s.name && s.name.toLowerCase() !== s.id).map((s) => [s.id, s.name]));
+const setupKick = () => Object.assign(career.kickSetup(), { names: shotNames(), modsFor: (shot) => career?.phase === 'kick' && career.kickSetup(shot).mods });
 async function beginKick() {
   const mine = ++kickToken;
   if (!play) { // the stadium is still being built: say so, then go on by itself
@@ -133,12 +139,13 @@ async function beginKick() {
   controls.setScheme(settings.control); // the setting is the one truth, whatever was shown last
   const s = setupKick(), view = career.view();
   ui.show('none');
-  hud.setKick({ ...view, opponent: s.node.opponent }, { scheme: settings.control, shot: play.shot, left: settings.hand === 'left' });
+  hud.setKick({ ...view, opponent: s.node.opponent, form: career.state?.form }, { scheme: settings.control, shot: play.shot, left: settings.hand === 'left' });
   await play.begin(s, { intro: s.tryNo <= 1 });
 }
 function showResult() {
-  const last = play?.result, v = { ...career.view(), ...(last ? { topSpeed: last.topSpeed, bendM: last.bendM } : {}) };
-  ui.setStrip(null);
+  const last = play?.demo ? null : play?.result, was = career.state?.last; // the bot's kick behind the title is not ours
+  const v = { ...career.view(), ...(last ? { topSpeed: last.topSpeed, bendM: last.bendM } : {}), reason: last?.reason ?? was?.reason ?? null, tryNo: career.state?.tryNo, tries: career.kickSetup()?.tries };
+  ui.setStrip(null); more.close();
   ui.show('none');
   hud.setMode('hidden');
   hud.showResult(v, () => act('continue'));
@@ -161,7 +168,8 @@ function onUi(cmd, p = {}) {
     case 'newCareer': kicks = []; return start(null);
     case 'continueCareer': return start(save.get('career', null));
     case 'quitCareer': store(); play?.stop(); return title();
-    case 'openSettings': return ui.openOverlay('settings', settingsVm());
+    case 'openMore': return more.open();
+    case 'openSettings': more.close(); return ui.openOverlay('settings', settingsVm());
     case 'openHowto': return ui.openOverlay('howto', {});
     case 'openUnlocks': return ui.openOverlay('unlocks', { meta, unlocks: UNLOCKS });
     case 'openPause': return ui.openOverlay('pause', { strip: career?.strip() });
@@ -186,6 +194,7 @@ function setSetting(key, value) {
   if (!testing) save.set('settings', settings);
   paintSettings();
   if (key === 'control') { controls.setScheme(value); hud.setScheme(value); }
+  if (key === 'hand') $('ui').classList.toggle('left', value === 'left');
   if (key === 'sound') audio.mute(!value);
   if (key === 'quality') eng?.setQuality(value);
   if (key === 'forceGL' && !testing) { store(); location.reload(); } // the picture engine is chosen once, at the start
@@ -260,7 +269,8 @@ function demo() {
 const PHASES = ['offers', 'bargain', 'home', 'rankUp', 'wallTrait', 'signature', 'map', 'brief', 'perk', 'train', 'life', 'lifeChoice', 'lifeResult', 'points', 'talk', 'shop', 'rest', 'seasonEnd', 'careerEnd'];
 const STATES = ['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks', ...PHASES, 'deck', 'profile', 'rank-card', 'brief-trial', 'kick-drag', 'kick-taps', 'result-goal', 'result-miss'];
 let testSeed = 7;
-const fakeKick = (goal, shot = 'curl', dist = 27) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot, quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist, targetHit: goal });
+const fakeKick = (goal, shot = 'curl', dist = 27) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot, quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist, targetHit: goal,
+  reason: goal ? null : { code: 'wind', text: 'Wind pushed it 1.2 m left', dir: 'left', amount: 1.2 } });
 /** One plausible act for any phase; `want` steers the map. */
 function botAct(c, r, want, lose) {
   const v = c.view(), any = (list) => r.int(0, list.length - 1);
@@ -307,7 +317,7 @@ function careerAt(phase) {
 }
 async function goto(name) {
   testing = true;
-  ui.closeOverlay?.(); kickToken++;
+  ui.closeOverlay?.(); more.close(); kickToken++;
   if (play && !play.demo) play.stop();
   if (['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks'].includes(name)) {
     career = null; where = 'title'; hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm()); dressGround();
@@ -320,7 +330,7 @@ async function goto(name) {
     career = careerAt('kick'); where = 'kick';
     const s = setupKick(), view = career.view();
     ui.setStrip(null); ui.show('none');
-    hud.setKick({ ...view, opponent: s.node.opponent }, { scheme, shot: 'curl', left: settings.hand === 'left' });
+    hud.setKick({ ...view, opponent: s.node.opponent, form: career.state?.form }, { scheme, shot: 'curl', left: settings.hand === 'left' });
     hud.setMode('aim'); hud.setWind(s.node.wind || { x: 0, z: 0 });
     if (play) await play.begin(s, {}); else controls.enable(true);
   } else if (name.startsWith('result-')) { career = careerAt('kick'); career.onKick(fakeKick(name === 'result-goal')); where = 'result'; showResult(); }

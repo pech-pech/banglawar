@@ -131,19 +131,19 @@ export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = a
       if (st) driveKeeper(s.player, s.anim, st, dt);
     }
   }
-  function poseWall(players, dt) {
+  function poseWall(players, dt, ballPos) {
     for (let i = 0; i < wall.length; i++) {
       const s = wall[i], st = players[i];
       s.player.group.visible = !!st;
-      if (st) driveWall(s.player, s.anim, st, dt);
+      if (st) { st.i ??= i; driveWall(s.player, s.anim, st, dt, ballPos); } // same man, same habits, live and in the replay
     }
   }
-  /** Everything that lives without the game: crowd, rain, breathing. */
-  function update(dt, t) {
+  /** Everything that lives without the game: crowd, rain, breathing. playerDt = 0 holds the kicker (hit-stop). */
+  function update(dt, t, playerDt = dt) {
     stadium.update(dt, t, eng.camera);
     weather.update(dt, t, eng.camera);
     fx.update?.(dt, t);
-    if (node) { kicker.anim.update(dt); updateBlobs(); } // the animator also poses the player
+    if (node) { if (playerDt > 0) kicker.anim.update(playerDt); updateBlobs(); } // the animator also poses the player
   }
   const dispose = () => { for (const m of [stadium, weather, ball, fx, cam]) m.dispose?.(); for (const s of slots) s.player.dispose?.(); scene.remove(blobs); blobGeo.dispose(); blobMat.dispose(); blobs.dispose(); };
 

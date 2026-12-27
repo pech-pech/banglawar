@@ -254,3 +254,7 @@ test('level: default equals season, gates default on, below 1 eases keepers', ()
   assert.ok(easy < normal);
   assert.equal(makeClause('boss', 1, 5).boss, 'The Reader');
 });
+
+test('storm clause pay is flattened', () => {
+  assert.deepEqual([1, 2, 3].map((t) => makeClause('storm', t).bonus), [1300, 3000, 6000]);
+});

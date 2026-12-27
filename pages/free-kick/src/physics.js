@@ -4,6 +4,7 @@ const R = 0.11, POST_R = 0.06, HALF = 3.66, BAR = 2.44, NET = 2.0, DT = 1 / 120,
 const DRAG_K = 0.06;      // T.drag 0.22 -> 0.0132 1/m (real football)
 const MAGNUS_K = 0.0045;  // accel = K * magnus * spin(rad/s) * speed
 const TAU = Math.PI * 2;
+const STORM_SLIP = 0.6;    // 0 dry gloves .. 1 no rebound at all
 
 // per shot: speed x, side spin x, top = base + gain*input.top + lean*|side|
 const SHOTS = {
@@ -35,14 +36,17 @@ export function launch(input, node, mods, T, r) {
   const n = [];
   for (let i = 0; i < 7; i++) n.push(r ? r() * 2 - 1 : 0);
   const m = mods || {};
-  const shot = SHOTS[input.shot] ? input.shot : 'curl';
-  const S = SHOTS[shot];
+  // a custom shot (mods.shotDefs) is a SHOTS-shaped row plus `flight`, the built-in behaviours it borrows
+  const D = m.shotDefs?.[input.shot];
+  const shot = D || SHOTS[input.shot] ? input.shot : 'curl';
+  const S = D || SHOTS[shot];
+  const fl = D ? D.flight || [] : [shot];
   const quality = clamp(num(input.quality, 1), 0, 1);
   const e = num(T.inputError, 1) * num(m.errorMul, 1) * (1 - quality);
 
   const yaw = num(input.yaw, 0) + e * 0.07 * n[0];
   let pitch = clamp(num(input.pitch, 0.2) + e * 0.045 * n[1], 0.03, 0.55);
-  if (shot === 'driver') pitch = Math.min(pitch, 0.12);
+  if (fl.includes('driver')) pitch = Math.min(pitch, 0.12);
   const power = clamp(num(input.power, 0.6), 0, 1);
   const speed = (T.minSpeed + (T.maxSpeed - T.minSpeed) * power) * num(m.powerMul, 1) * S.speed * (1 + e * 0.07 * n[2]);
   const side = clamp(num(input.side, 0) + e * 0.3 * n[3], -1, 1);
@@ -66,7 +70,7 @@ export function launch(input, node, mods, T, r) {
 
   return {
     p: [bx, R, bz], v, w, t: 0, shot, alive: true, inGoal: false,
-    z0: bz, dist: d, ph, flipped: false, mag: null, touched: false, cool: {},
+    z0: bz, dist: d, ph, late: fl.includes('dip'), wob: fl.includes('knuckle') ? (D?.wobble ?? 1) : 0, flipped: false, mag: null, touched: false, cool: {},
   };
 }
 
@@ -117,13 +121,13 @@ function substep(s, h, env, T, out) {
   const km = MAGNUS_K * T.magnus;
   const bend = km * num(m.bendMul, 1);
   let dip = km * num(m.dipMul, 1);
-  if (s.shot === 'dip') { const u = clamp((travelled - 0.3) / 0.35, 0, 1); dip *= 0.2 + 1.9 * u * u * (3 - 2 * u); }
+  if (s.late) { const u = clamp((travelled - 0.3) / 0.35, 0, 1); dip *= 0.2 + 1.9 * u * u * (3 - 2 * u); }
   ax += bend * (w[1] * v[2]) - dip * (w[2] * v[1]);
   ay += dip * (w[2] * v[0] - w[0] * v[2]);
   az += -bend * (w[1] * v[0]) + dip * (w[0] * v[1]);
 
-  if (s.shot === 'knuckle' && !s.touched && speed > 8 && p[2] > 0) {
-    const ramp = clamp(travelled * 2.5, 0, 1), A = 16 * T.knuckle * ramp;
+  if (s.wob && !s.touched && speed > 8 && p[2] > 0) {
+    const ramp = clamp(travelled * 2.5, 0, 1), A = 16 * T.knuckle * ramp * s.wob;
     const side = A * (Math.sin(s.t * 10 + s.ph[0]) * 0.8 + Math.sin(s.t * 17 + s.ph[1]) * 0.4);
     const hl = Math.hypot(v[0], v[2]) || 1;
     ax += -v[2] / hl * side; az += v[0] / hl * side;
@@ -189,11 +193,13 @@ function substep(s, h, env, T, out) {
   // keeper
   if (!s.inGoal && c.keeper) {
     for (const k of c.keeper) {
-      const hit = bounceOff(s, segClosest(k.a, k.b, p), k.r + R, k.hands ? 0.45 : 0.2, k.hands ? 0.7 : 0.45);
+      // a storm ball skids off the gloves: less rebound, more of the shot carries on
+      const slip = k.hands ? num(env.slip, 0) : 0;
+      const hit = bounceOff(s, segClosest(k.a, k.b, p), k.r + R, (k.hands ? 0.45 : 0.2) * (1 - slip), k.hands ? 0.7 + 0.3 * slip : 0.45);
       if (hit) {
         s.touched = true; w[0] *= 0.3; w[1] *= 0.3; w[2] *= 0.3;
         // a clean hit goes back out; a fingertip graze may still sneak in
-        if (hit.depth < 0.8 && v[2] < 0) v[2] = Math.abs(v[2]) * 0.3 + 1;
+        if (hit.depth < 0.8 - 0.3 * slip && v[2] < 0) v[2] = Math.abs(v[2]) * 0.3 + 1;
         if (!(s.t < s.cool.keeper)) emit(out, s, 'keeper', speed);
         s.cool.keeper = s.t + 0.3;
       }
@@ -251,7 +257,7 @@ export function step(s, dt, env, T) {
 }
 
 export function envFor(node, mods) {
-  return { wind: [num(node.wind?.x, 0), 0, num(node.wind?.z, 0)], wet: num(node.wet, 0), colliders: { wall: [], keeper: [] }, mods: mods || {} };
+  return { wind: [num(node.wind?.x, 0), 0, num(node.wind?.z, 0)], wet: num(node.wet, 0), slip: node.type === 'storm' ? STORM_SLIP : 0, colliders: { wall: [], keeper: [] }, mods: mods || {} };
 }
 
 /** Error-free flight without wall or keeper. pts every 2nd tick, ends at the goal line. */
@@ -268,6 +274,12 @@ function flight(input, node, mods, T) {
     else if (i % 2 === 0) pts.push([...s.p]);
   }
   return { pts, end, t: s.t };
+}
+
+/** The wind (m/s) that really acts on the ball; steady for the whole kick. */
+export function windNow(node, mods, T) {
+  const k = num(T?.windMul, 1) * num(mods?.windMul, 1);
+  return { x: num(node?.wind?.x, 0) * k, z: num(node?.wind?.z, 0) * k };
 }
 
 export function predict(input, node, mods, T, frac = 1) {
@@ -377,7 +389,7 @@ export function autoInput(node, mods, T, r, skill = 0.7) {
   for (const c of tries) {
     const base = { yaw: Math.atan2(c.tx, node.ball.z) * 0.5, pitch: c.pitch, power: c.power, side: c.side, top: c.top, shot: c.shot, quality: 1 };
     // a knuckle's wobble cannot be foreseen, so it is aimed against some other wobble
-    const s = solve(base, c.shot === 'knuckle' ? { ...node, seed: (num(node.seed, 1) ^ 0x5bd1e995) >>> 0 } : node, m, T, c.tx, c.ty);
+    const s = solve(base, (m.shotDefs?.[c.shot]?.flight || [c.shot]).includes('knuckle') ? { ...node, seed: (num(node.seed, 1) ^ 0x5bd1e995) >>> 0 } : node, m, T, c.tx, c.ty);
     const gap = wall.length && !m.ghostWall ? wallGap(s.fl.pts, wall) : 1;
     const score = -Math.min(s.miss, 8) * 6 + Math.min(gap, 0.3) * 12 - s.fl.t * (far ? 8 : 2) + (c.sx === away ? 1.5 : 0);
     if (score > bestScore) { bestScore = score; best = s.inp; }
