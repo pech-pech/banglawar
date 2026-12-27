@@ -583,57 +583,66 @@ const shrug = { dur: 2.4, fade: 0.3, breathe: 1, keys: [
   react(2.4, -0.035, { ...RELAX, spine: [6, 0, 0], neck: [10, 0, 0] }),
 ] };
 
-/* celebrate_a: turn, three hard strides toward the corner, knee slide, arms wide */
+/* Held goal poses: a bounce on the feet, chest proud, arms alive. First key = last key of the clip before it. */
+const party = (dur, base, feet, rows) => ({ dur, loop: true, breathe: 1, fade: 0.25, keys: rows.map(([t, dx, y, roll, spine, twist, a]) => K(t, {
+  hips: [base[0] + dx, y, base[1]], yaw: base[2], pitch: -3, roll, ...feet, spine: [spine, 0, twist], neck: [-6 - spine * 0.4, 0, -twist * 0.5], ...a })) });
+
+/* celebrate_a: turn, three hard strides toward the corner, stop tall with arms wide open */
+const A_YAW = 58, A_STOP = 3.3;
+const aAt = (d, side = 0) => [-Math.sin(A_YAW * DEG) * d + Math.cos(A_YAW * DEG) * side, Math.cos(A_YAW * DEG) * d + Math.sin(A_YAW * DEG) * side];
+const aFoot = (d, side, up = 0, toe = 0, yaw = 0) => { const p = aAt(d, side); return [p[0], up, p[1], toe, yaw]; };
+const A_FEET = { footL: aFoot(A_STOP + 0.03, -0.18, 0, 0, 8), footR: aFoot(A_STOP - 0.03, 0.18, 0, 0, -8) };
+const WIDE = arms(12, 112, 22, 12, 112, 22);
 const celebrate_a = (() => {
-  const Y = 58, dir = [-Math.sin(Y * DEG), Math.cos(Y * DEG)], rt = [Math.cos(Y * DEG), Math.sin(Y * DEG)];
-  const at = (d, side = 0) => [dir[0] * d + rt[0] * side, dir[1] * d + rt[1] * side];
-  const h = (t, d, y, yaw, pitch, roll = 0) => { const p = at(d); return K(t, { hips: [p[0], y, p[1]], yaw, pitch, roll }); };
-  const f = (side, t, d, up, toe, w = 1, yaw = 0) => { const p = at(d, side === 'L' ? -0.11 : 0.11); return K(t, { ['foot' + side]: [p[0], up, p[1], toe, yaw, w] }); };
-  const fix = (keys, s) => keys.map((k) => { const a = k['foot' + s]; return K(k.t, { ['foot' + s]: a }); });
-  const L0 = rel.L, R0 = rel.R;
-  const u = (t, spine, neck, a, extra) => K(t, { spine: [spine, 0, 0], neck: [neck, 0, 0], ...a, ...extra });
-  const knees = { hipL: [6, 8, 0], hipR: [6, 8, 0], kneeL: 104, kneeR: 104, ankleL: -40, ankleR: -40 };
-  const wide = arms(20, 128, 22, 20, 128, 22), pump = { shoulderL: [20, 100, 88], shoulderR: [20, 100, 88], elbowL: 95, elbowR: 95 };
-  return { dur: 3.4, fade: 0.3, breathe: 0.6, events: { slide: 1.36 }, parts: {
+  const Y = A_YAW, h = (t, d, y, yaw, pitch, roll = 0) => { const p = aAt(d); return K(t, { hips: [p[0], y, p[1]], yaw, pitch, roll }); };
+  const L = (t, f) => K(t, { footL: f }), R = (t, f) => K(t, { footR: f });
+  const u = (t, spine, neck, a) => K(t, { spine: [spine, 0, 0], neck: [neck, 0, 0], ...a });
+  const L0 = [rel.L[0], 0, rel.L[2], 0, -4], R0 = [rel.R[0], 0, rel.R[2], 0, 4], n = -0.11, p = 0.11;
+  return { dur: 2.1, fade: 0.3, breathe: 0.6, next: 'party_a', events: { stop: 1.3 }, parts: {
     root: { keys: [
-      K(0, { hips: [0, -0.035, 0], yaw: END_YAW, pitch: 2 }), h(0.3, 0.18, -0.1, Y * 0.8, 14), h(0.6, 0.92, -0.06, Y, 17), h(0.9, 1.9, -0.06, Y, 14),
-      h(1.14, 2.75, -0.12, Y, 2), h(1.38, 3.45, -0.43, Y, -12), h(1.9, 4.35, -0.43, Y, -18), h(2.5, 4.72, -0.42, Y, -12), h(3.4, 4.78, -0.42, Y, -8),
+      K(0, { hips: [0, -0.035, 0], yaw: END_YAW, pitch: 2 }), h(0.3, 0.18, -0.1, Y * 0.8, 14), h(0.6, 0.92, -0.06, Y, 15), h(0.9, 1.9, -0.06, Y, 11),
+      h(1.14, 2.65, -0.07, Y, 3), h(1.4, 3.18, -0.1, Y, -5), h(1.7, A_STOP, -0.03, Y, -4), h(2.1, A_STOP, -0.035, Y, -3),
     ] },
     upper: { keys: [
-      u(0, 5, -4, RELAX), u(0.3, 14, -6, arms(45, 18, 80, -35, 18, 70)), u(0.6, 16, -8, arms(-40, 18, 70, 60, 18, 90)), u(0.9, 14, -12, arms(62, 24, 90, -38, 24, 70)),
-      u(1.14, 4, -14, arms(-20, 60, 50, -20, 60, 50), knees), u(1.45, -10, -18, wide, knees), u(2.0, -14, -22, wide, knees),
-      u(2.45, -4, -8, pump, knees), u(2.8, 2, -4, arms(20, 108, 95, 20, 108, 95), knees), u(3.4, -6, -14, pump, knees),
+      u(0, 5, -4, RELAX), u(0.3, 14, -6, arms(45, 18, 80, -35, 18, 70)), u(0.6, 14, -8, arms(-40, 18, 70, 60, 18, 90)), u(0.9, 8, -10, arms(50, 40, 70, -20, 40, 60)),
+      u(1.2, -4, -8, arms(12, 90, 30, 12, 90, 30)), u(1.6, -9, -5, arms(12, 124, 16, 12, 124, 16)), u(2.1, -6, -3.6, WIDE),
     ] },
-    footL: { keys: fix([
-      K(0, { footL: [L0[0], 0, L0[2], 0, -4] }), K(0.18, { footL: [L0[0], 0, L0[2], 0, -4] }), f('L', 0.34, 0.45, 0.2, 30), f('L', 0.48, 0.92, 0, 0), f('L', 0.66, 0.92, 0, 0),
-      f('L', 0.84, 1.95, 0.32, 40), f('L', 1.0, 2.6, 0, 0), f('L', 1.1, 2.6, 0, 0), f('L', 1.4, 3.0, 0, 50, 0), f('L', 3.4, 3.0, 0, 50, 0),
-    ], 'L') },
-    footR: { keys: fix([
-      K(0, { footR: [R0[0], 0, R0[2], 0, 4] }), f('R', 0.15, 0.0, 0.08, 20), f('R', 0.3, 0.35, 0, 0), f('R', 0.46, 0.35, 0, 0), f('R', 0.62, 1.0, 0.34, 45), f('R', 0.76, 1.62, 0, 0),
-      f('R', 0.9, 1.62, 0, 0), f('R', 1.12, 2.7, 0.2, 45), f('R', 1.4, 3.0, 0, 50, 0), f('R', 3.4, 3.0, 0, 50, 0),
-    ], 'R') },
+    footL: { keys: [L(0, L0), L(0.18, L0), L(0.34, aFoot(0.45, n, 0.2, 30)), L(0.48, aFoot(0.92, n)), L(0.66, aFoot(0.92, n)), L(0.84, aFoot(1.95, n, 0.32, 40)), L(1.0, aFoot(2.6, n)), L(1.18, aFoot(2.6, n)),
+      L(1.38, aFoot(3.05, -0.15, 0.09, 12, 4)), L(1.54, A_FEET.footL), L(2.1, A_FEET.footL)] },
+    footR: { keys: [R(0, R0), R(0.15, aFoot(0, p, 0.08, 20)), R(0.3, aFoot(0.35, p)), R(0.46, aFoot(0.35, p)), R(0.62, aFoot(1.0, p, 0.34, 45)), R(0.76, aFoot(1.62, p)), R(0.94, aFoot(1.62, p)),
+      R(1.12, aFoot(2.6, 0.14, 0.24, 30)), R(1.28, A_FEET.footR), R(2.1, A_FEET.footR)] },
   } };
 })();
+const party_a = party(2.4, [...aAt(A_STOP), A_YAW], A_FEET, [
+  [0, 0, -0.035, 0, -6, 0, WIDE], [0.3, 0.025, -0.012, 2, -9, 5, arms(16, 124, 16, 8, 116, 24)], [0.6, 0.035, -0.035, 2, -6, 7, arms(12, 114, 22, 12, 108, 28)],
+  [0.9, 0.02, -0.012, 1, -9, 4, arms(10, 122, 18, 14, 122, 18)], [1.2, 0, -0.035, 0, -6, 0, WIDE], [1.5, -0.025, -0.012, -2, -9, -5, arms(8, 116, 24, 16, 124, 16)],
+  [1.8, -0.035, -0.035, -2, -6, -7, arms(12, 108, 28, 12, 114, 22)], [2.1, -0.02, -0.012, -1, -9, -4, arms(14, 122, 18, 10, 122, 18)], [2.4, 0, -0.035, 0, -6, 0, WIDE],
+]);
 
-/* celebrate_b: gather, big jump with a fist pump, land, roar */
+/* celebrate_b: gather, big jump with both arms up, land tall, fist punched to the sky */
+const B_FEET = { footL: [rel.L[0] - 0.05, 0, rel.L[2], 0, 6], footR: [rel.R[0] + 0.05, 0, rel.R[2], 0, -6] };
+const FIST = arms(12, 84, 24, 18, 152, 22), COCK = arms(12, 76, 34, 24, 112, 82);
 const celebrate_b = (() => {
-  const L = rel.L, R = rel.R;
-  const ft = (t, h, toe) => K(t, { footL: [L[0] - 0.03, h, L[2], toe, -4], footR: [R[0] + 0.03, h * 1.25, R[2], toe, 4] });
+  const L = B_FEET.footL, R = B_FEET.footR;
   const h = (t, y, pitch) => K(t, { hips: [0, y, 0], yaw: END_YAW, pitch });
   const u = (t, spine, neck, a) => K(t, { spine: [spine, 0, 0], neck: [neck, 0, 0], ...a });
-  const up = arms(20, 148, 22, 20, 148, 22), punch = arms(25, 142, 30, 20, 30, 105);
-  const roar = arms(40, 58, 108, 40, 58, 108);
-  return { dur: 3.0, fade: 0.3, breathe: 0.6, events: { land: 1.06 }, parts: {
-    root: { keys: [h(0, -0.035, 2), h(0.34, -0.26, 16), h(0.5, -0.02, 2), h(0.74, 0.42, -6), h(1.04, -0.02, 2), h(1.22, -0.22, 14), h(1.6, -0.06, 0), h(2.1, -0.12, -6), h(2.55, -0.07, 0), h(3.0, -0.035, 2)] },
-    upper: { keys: [u(0, 5, -4, RELAX), u(0.34, 18, 6, arms(-35, 20, 60, -35, 20, 60)), u(0.58, -4, -12, punch), u(0.76, -12, -18, punch), u(1.06, 0, -8, up),
-      u(1.24, 14, 4, roar), u(1.65, -2, -12, roar), u(2.1, -12, -22, arms(30, 70, 100, 30, 70, 100)), u(2.6, 0, -8, arms(25, 140, 40, 10, 14, 30)), u(3.0, 3, -6, RELAX)] },
-    footL: { keys: [ft(0, 0, 0), ft(0.44, 0, 0), ft(0.74, 0.3, 40), ft(1.06, 0, 0), ft(3.0, 0, 0)].map((k) => K(k.t, { footL: k.footL })) },
-    footR: { keys: [ft(0, 0, 0), ft(0.44, 0, 0), ft(0.74, 0.3, 40), ft(1.06, 0, 0), ft(3.0, 0, 0)].map((k) => K(k.t, { footR: k.footR })) },
+  const up = arms(16, 146, 18, 16, 146, 18);
+  const L0 = [rel.L[0], 0, rel.L[2], 0, -4], R0 = [rel.R[0], 0, rel.R[2], 0, 4];
+  const fL = (t, f) => K(t, { footL: f }), fR = (t, f) => K(t, { footR: f }), air = (f, y, toe) => [f[0], y, f[2], toe, f[4]];
+  return { dur: 2.0, fade: 0.3, breathe: 0.6, next: 'party_b', events: { land: 1.06 }, parts: {
+    root: { keys: [h(0, -0.035, 2), h(0.32, -0.22, 14), h(0.5, -0.02, 2), h(0.74, 0.4, -5), h(1.04, -0.02, 1), h(1.18, -0.13, 6), h(1.42, -0.03, -3), h(2.0, -0.035, -3)] },
+    upper: { keys: [u(0, 5, -4, RELAX), u(0.32, 16, 4, arms(-35, 22, 50, -35, 22, 50)), u(0.6, -6, -8, up), u(0.8, -10, -8, up), u(1.1, 2, -4, COCK), u(1.36, -9, -6, FIST), u(1.62, -4, -4, COCK), u(2.0, -7, -3.2, FIST)] },
+    footL: { keys: [fL(0, L0), fL(0.46, L0), fL(0.74, air(L, 0.3, 38)), fL(1.06, L), fL(2.0, L)] },
+    footR: { keys: [fR(0, R0), fR(0.46, R0), fR(0.74, air(R, 0.38, 38)), fR(1.06, R), fR(2.0, R)] },
   } };
 })();
+const party_b = party(2.0, [0, 0, END_YAW], B_FEET, [
+  [0, 0, -0.035, 0, -7, 0, FIST], [0.26, 0.015, -0.03, 1, -3, -5, COCK], [0.5, 0.025, -0.012, 2, -10, 5, FIST], [0.76, 0.01, -0.035, 1, -4, -4, COCK],
+  [1.0, 0, -0.02, 0, -9, 4, arms(12, 90, 18, 18, 150, 20)], [1.5, -0.025, -0.032, -2, -6, -3, arms(14, 80, 28, 18, 144, 28)], [2.0, 0, -0.035, 0, -7, 0, FIST],
+]);
 
 export const CLIPS = {
-  idle_ready, step_back, celebrate_a, celebrate_b, despair, shrug, ...WALL_CLIPS,
+  idle_ready, step_back, celebrate_a, celebrate_b, party_a, party_b, despair, shrug, ...WALL_CLIPS,
   runup: (p, d) => kickParts(p, d).runup,
   plant_strike: (p, d) => kickParts(p, d).plant_strike,
   follow_through: (p, d) => kickParts(p, d).follow_through,

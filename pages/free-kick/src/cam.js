@@ -306,13 +306,14 @@ export function createCam(eng, T) {
         solve(0); fromAim();
         if (still) break;
         if ((opts.node || ctx.node)?.type === 'boss' && (T.lowCam ?? 1) > 0) {
-          // boss kick: low, beside and behind the ball; the kicker runs in from the left edge
-          set(spot[0] - dx * 7.6 + rx * 3, 0.55, spot[2] - dz * 7.6 + rz * 3, 0, 1, 0, 50);
           N = 0; addGoal(); addWall(wall, rx, rz); addBall();
+          // boss kick: low over the kicker's right shoulder, running in with him
           let kx = focus[0], kz = focus[2];
           if (Math.hypot(kx - spot[0], kz - spot[2]) > 6) { kx = spot[0]; kz = spot[2]; }
-          for (let i = -1; i <= 1; i += 2) { add(kx + rx * 0.5 * i, 0, kz + rz * 0.5 * i); add(kx + rx * 0.5 * i, 2, kz + rz * 0.5 * i); }
-          useFit(Math.atan2(dx, -dz), 0.2, 0.92, TOPEDGE, 0.7, -0.12);
+          set(kx - dx * 3.5 + rx * 0.8, 0.7, kz - dz * 3.5 + rz * 0.8, 0, 1, 0, 50);
+          const dk = Math.max(2, (kx - cur[0]) * dx + (kz - cur[2]) * dz);
+          for (let i = -1; i <= 1; i += 2) { add(kx + rx * 0.4 * i, 0, kz + rz * 0.4 * i); add(kx + rx * 0.4 * i, 2, kz + rz * 0.4 * i); }
+          useFit(Math.atan2(dx, -dz), (camera.aspect > 0.8 ? 2.8 : 2.5) / dk, 0.94, TOPEDGE, 0.8, -0.1); // he fills about 0.42 of the height
           break;
         }
         const k = 0.07 * smooth(age / 1.2);
@@ -360,11 +361,11 @@ export function createCam(eng, T) {
       }
       case 'result_save': {
         if (keeperObj) read3(keeperObj, keeper);
-        const kx = hasKeeper ? keeper[0] : clamp(ball[0], -3, 3), s = kx >= 0 ? -1 : 1, k = still ? 0 : smooth(age / 4);
+        const kx = hasKeeper ? keeper[0] : clamp(ball[0], -3, 3), s = opts.netSide ??= kx >= 0 ? -1 : 1, k = still ? 0 : smooth(age / 4);
         // stand on the goal side of the wall, never inside it
         let zc = 6.8;
         if (wall) for (let i = 0; i < wall.length; i++) zc = Math.min(zc, wall[i].z - 1.2);
-        set(kx + s * (4.2 - 0.8 * k), 1.7, Math.max(4.6, zc - k), kx * 0.7 + clamp(ball[0], -4, 4) * 0.3, 1.05, 0.5, lens(30));
+        set(kx + s * (4.2 - 0.8 * k), 1.7, Math.max(4.6, zc - k), kx + clamp((ball[0] - kx) * 0.3, -0.7, 0.7), 1.05, 0.5, lens(30));
         break;
       }
       case 'replay': {
@@ -414,14 +415,14 @@ export function createCam(eng, T) {
     },
     to(m, o = {}) {
       if (m === mode && m !== 'replay' && m !== 'intro' && !o.cut) return api;
-      opts = o; if (o.seed != null) seed = o.seed >>> 0;
+      opts = { ...o }; if (o.seed != null) seed = o.seed >>> 0;
       const back = m === 'aim' && (mode === 'replay' || mode.startsWith('result')); // next try: no slow sweep across the ground
       mode = m; age = 0; t0 = 0; orbiting = !!o.celebrate; shot = -1; press = 0;
       for (let i = 0; i < 6; i++) from[i] = cur[i];
       if (m === 'replay') pickAngles();
       else setFocus(0, 0);
       // intro starts on its own path (a new scene); reduced motion always cuts
-      const cut = o.cut || first || reduced() || m === 'intro' || m === 'replay' || m === 'result_goal' || back; // the ball jumps back for a replay, so does the camera; the net view is a cut
+      const cut = o.cut || first || reduced() || m === 'intro' || m === 'replay' || m === 'result_goal' || m === 'result_save' || back; // the ball jumps back for a replay, so does the camera; both result views are cuts: a sweep there shows empty grass
       dur = cut ? 0 : -1; // -1: length is chosen on the first frame, from the distance
       return api;
     },
@@ -466,7 +467,7 @@ export function createCam(eng, T) {
       lastYaw = want[3];
       if (dur < 0) {
         const move = Math.hypot(want[0] - from[0], want[1] - from[1], want[2] - from[2]), turn = Math.hypot(want[3] - from[3], want[4] - from[4]);
-        dur = clamp(Math.max(move / 13, turn / 0.9), 0.55, mode === 'result_save' ? 1.2 : 2.8); // the keeper is on screen while it still matters
+        dur = clamp(Math.max(move / 13, turn / 0.9), 0.55, 2.8);
       }
       const snap = first || (dur === 0 && (fresh || age <= dt + 1e-9));
       // reduced motion: a changed shot inside one mode (net view to scorer) is a cut too

@@ -82,11 +82,32 @@ test('a weak roll is short, a skied one goes up', () => {
   assert.equal(kick(open, { ...base, pitch: 0.45 }, 2).reason.dir, 'up');
 });
 
+test('the reason speaks on the same axis as the outcome title', () => {
+  let over = 0, wide = 0;
+  const check = (outcome, q) => {
+    assert.doesNotMatch(q.text, /\b[1-4] cm\b/, q.text);
+    if (outcome === 'over') { over++; assert.equal(q.dir, 'up', q.text); assert.doesNotMatch(q.text, /wide|left|right|post/, q.text); }
+    if (outcome === 'wide') { wide++; assert.ok(q.dir === 'left' || q.dir === 'right', q.text); assert.doesNotMatch(q.text, /over\b|high|bar/, q.text); }
+  };
+  for (const { res } of misses(600)) check(res.outcome, res.reason);
+  // the corners: a hair over or a hair wide, both axes nearly off
+  for (const x of [-3.659, -3.6, 3.56, 3.659]) for (const wind of [0, 6]) for (const power of [0.4, 0.65, 0.95]) {
+    const node = { ...open, wind: { x: wind, z: 0 } };
+    check('over', ask(node, { ...base, power }, 'over', [{ type: 'out', t: 1, p: [x, 2.45, 0] }]));
+    check('wide', ask(node, { ...base, power }, 'wide', [{ type: 'out', t: 1, p: [Math.sign(x) * 3.67, 3, 0] }]));
+  }
+  assert.ok(over > 30 && wide > 100, `${over} ${wide}`);
+});
+
 test('result() is cheap and the same when asked twice', () => {
-  const r = rng(3);
-  const sim = createKickSim({ node: open, input: { ...base, yaw: 0.3 }, mods: MODS, T, r });
-  while (!sim.done) sim.step();
-  const t0 = performance.now(), a = sim.result(), ms = performance.now() - t0;
-  assert.deepEqual(sim.result().reason, a.reason);
-  assert.ok(ms < 25, `${ms} ms`); // cold start allowance
+  const run = () => {
+    const sim = createKickSim({ node: open, input: { ...base, yaw: 0.3 }, mods: MODS, T, r: rng(3) });
+    while (!sim.done) sim.step();
+    const t0 = performance.now(), a = sim.result(), ms = performance.now() - t0;
+    assert.deepEqual(sim.result().reason, a.reason);
+    return ms;
+  };
+  for (let i = 0; i < 20; i++) run();
+  const ms = Array.from({ length: 21 }, run).sort((a, b) => a - b)[10];
+  assert.ok(ms < 3, `${ms} ms`);
 });

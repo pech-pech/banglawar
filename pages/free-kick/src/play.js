@@ -4,6 +4,7 @@ import { rng, hash32 } from './rng.js';
 import { predict, windNow } from './physics.js';
 import { createKeepers, createWall } from './keeper.js';
 import { createKickSim, autoInput } from './kicksim.js';
+import { createAfter } from './after.js';
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
@@ -38,7 +39,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     r = rng(hash32(node.seed >>> 0, next.tryNo || 1, demo ? run : 0));
     keepers = createKeepers(node, T, r, mods);
     wall = createWall(node, T, r, mods);
-    sim = null; result = null; input = null; aim = null; rp = null; freeze = 0; ctx.press = false; ctx.wall = wall.players;
+    sim = null; result = null; input = null; aim = null; rp = null; after = null; freeze = 0; ctx.press = false; ctx.wall = wall.players;
     shot = opts.shot && mods.shots.includes(opts.shot) ? opts.shot : mods.shots.includes(shot) ? shot : mods.shots[0];
     place(node.ball.x, C.BALL_R, node.ball.z);
     ctx.node = node; ctx.result = null; ctx.power = 0; ctx.aim = null;
@@ -148,6 +149,20 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     vis.t = b.t; vis.shot = b.shot; vis.inGoal = b.inGoal; vis.alive = b.alive;
     if (b.inGoal) rideNet();
   }
+  /** The scene after the strike: the sim while it runs, then the show-only rest (ball drops, keeper lands and gets up). */
+  let after = null;
+  function playOn(dt) {
+    if (!sim.done) stepSim(dt);
+    else {
+      ball.trail.stop?.();
+      after ||= createAfter({ ball: sim.ball, keepers, wall, T, wet: node.wet || 0 });
+      after.step(dt, vis);
+      if (vis.inGoal) rideNet();
+    }
+    hold(kStates(), dt);
+    ball.setState(vis, dt);
+    world.poseKeepers(kStates(), dt); world.poseWall(wall.players, dt, vis.p);
+  }
   /** The sim stops the ball at the net's rest plane: the picture carries it out with the pocket and back. */
   function rideNet() {
     const o = seen.net && stadium.netPocket?.();
@@ -250,6 +265,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
   function end() {
     eng.post.setGrade?.('match'); eng.post.setFocus?.(0, 0);
     if (demo) { to('idle'); begin(setup, { demo: true }); return; }
+    held = 1; // a caught ball is still in the gloves after the replay
     if (rp) { rp = null; cam.to(result.outcome === 'goal' ? 'result_goal' : 'result_save', { node, result, cut: true, celebrate: true }); react(result.outcome === 'goal'); }
     fx.confetti?.(false);
     hud.setMode('hidden');
@@ -293,10 +309,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
         if (!planted && t >= tl.runupTime) { planted = true; world.kicker.anim.play('plant_strike', { fade: 0.12, shot: input.shot, power: input.power }); }
         if (t > tl.contactTime + 0.35) strike(); // the clip lost its event: never hang
       } else if (state === 'flight' || state === 'settle') {
-        if (!sim.done) stepSim(dt); else ball.trail.stop?.();
-        hold(kStates(), dt);
-        ball.setState(vis, dt);
-        world.poseKeepers(kStates(), dt); world.poseWall(wall.players, dt, vis.p);
+        playOn(dt);
         if (state === 'flight') {
           if (decided(dt)) finish();
         } else if (t > (result.outcome === 'goal' ? 2.6 : 1.7)) {
@@ -304,7 +317,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
           if (show) startReplay(); else end();
         }
       } else if (state === 'replay') animDt = stepReplay(dt);
-      else if (state === 'done') { world.poseKeepers(kStates(), dt); world.poseWall(wall.players, dt, vis.p); }
+      else if (state === 'done') playOn(dt);
     }
   }
   function frame(real, dt, time) {

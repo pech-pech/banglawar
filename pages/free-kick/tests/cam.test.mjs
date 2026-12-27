@@ -164,6 +164,35 @@ test('boss: low run-up view with ball and kicker, then back in flight without a 
   assert.ok(low > 1.5);
 });
 
+test('boss run-up fills the screen: kicker 35 to 45 % high, horizon near the middle, ball and goal in frame', () => {
+  for (const [w, h] of [...SCREENS, [882, 344], [1200, 800]]) for (const [x, z] of SPOTS) {
+    let n = 0, lo = 9, hi = 0, hz = 0, bad = 0;
+    play(rig(w, h), node({ type: 'boss', ball: { x, z } }), 'curl', 11, ({ phase, camera, ctx }) => {
+      if (phase !== 'strike' || ++n * FRAME < 0.6) return;
+      const [kx, , kz] = ctx.focus, a = camera.see(kx, 0, kz), b = camera.see(kx, 1.9, kz), k = (b.y - a.y) / 2;
+      lo = Math.min(lo, k); hi = Math.max(hi, k); hz = Math.max(hz, Math.abs(camera.f[1] / Math.hypot(camera.f[0], camera.f[2]) / Math.tan(camera.fov * Math.PI / 360)));
+      bad = Math.max(bad, worst(camera, [ctx.ball, ...goalPts, [kx, 0, kz], [kx, 1.9, kz]]));
+    }, { after: 0 });
+    log('boss fill', w, x, z, 'kicker', lo.toFixed(2), hi.toFixed(2), 'horizon', hz.toFixed(2), 'worst', bad.toFixed(2));
+    assert.ok(lo > 0.33 && hi < 0.49, `${w}x${h} ${x},${z} kicker ${lo}..${hi}`); assert.ok(hz < 0.25, `horizon ${hz}`); assert.ok(bad < 1, `${w} ${x},${z} ${bad}`);
+  }
+});
+
+test('after a miss or a block a whole player is on screen in every frame', () => {
+  let blocks = 0;
+  for (const [w, h] of SCREENS) for (const [nd, shot, seed] of [...flights, ...flights.slice(0, 10).map(([a, , s]) => [a, 'low', s])]) {
+    const low = shot === 'low'; let empty = 0;
+    const { res } = play(rig(w, h), nd, low ? 'driver' : shot, seed, ({ phase, camera, ctx, wall, sim }) => {
+      if (phase !== 'result' || sim.result().outcome === 'goal') return;
+      const men = [[ctx.keeper[0], 1.9, ctx.keeper[2]], ...wall.players.map((q) => [q.x, q.h, q.z])];
+      if (!men.some(([x, y, z]) => worst(camera, [[x, 0, z], [x, y, z]]) < 1)) { if (!empty++) log("empty", ctx.keeper, ctx.ball, camera.position.x, camera.position.z, camera.see(...ctx.keeper), camera.see(ctx.keeper[0],0,.5)); }
+    }, { after: 1.7, input: low ? { yaw: 0.02, pitch: 0.05, power: 0.8, side: 0, top: 0, quality: 1, shot: 'driver' } : undefined });
+    if (res.outcome === 'wall') blocks++;
+    assert.equal(empty, 0, `${w}x${h} ${nd.ball.x},${nd.ball.z} ${res.outcome}`);
+  }
+  assert.ok(blocks > 5, `${blocks} blocks`);
+});
+
 test('result shots: goal starts behind the net; heads keep 0.25 m of air, waist in frame, panel or not', () => {
   const seen = { goal: 0, save: 0 };
   for (const [w, h] of [...SCREENS, [882, 344], [1200, 800]]) for (const [nd, shot, seed] of flights) for (const panel of [false, true]) {
