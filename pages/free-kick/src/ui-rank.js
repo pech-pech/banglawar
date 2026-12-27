@@ -61,7 +61,7 @@ export function goalList(goals) {
     const target = Math.max(1, +g.target || 1);
     const done = !!g.done;
     const at = done ? target : Math.max(0, Math.min(target, +g.progress || 0));
-    const fmt = g.id === 'money' ? money : String;
+    const fmt = g.id === 'money' ? money : String; // progressText wins when the view sends it
     const fill = h('i');
     fill.style.width = (at / target) * 100 + '%';
     const bar = h('span', 'rk-bar', fill);
@@ -70,7 +70,7 @@ export function goalList(goals) {
       icon(done ? 'check' : g.icon || 'target', 22),
       h('span', 'rk-goal-main',
         t('span', 'rk-goal-text', g.text),
-        h('span', 'rk-goal-bot', bar, t('b', 'rk-goal-n', done ? 'Met' : `${fmt(at)} of ${fmt(target)}`))));
+        h('span', 'rk-goal-bot', bar, t('b', 'rk-goal-n', g.progressText || (done ? 'Met' : `${fmt(at)} of ${fmt(target)}`)))));
   }));
 }
 
@@ -134,15 +134,15 @@ function home(vm, ctx) {
   banner.style.setProperty('--club', c1 || '#19c3b1');
   banner.style.setProperty('--trim', c2 || '#f2ead8');
 
-  const goals = panel(`Your goals: meet any ${need}`,
-    t('p', 'cr-note', r.last ? 'All personal. They count towards your career.' : `All personal. ${r.met || 0} of ${need} met so far.`),
+  const goals = panel(r.last ? 'Your goals' : `Your goals: meet any ${need}`,
+    t('p', 'cr-note', r.last ? (r.goalsHint || 'All personal. They count towards your career.') : `All personal. ${r.metText || `${Math.min(r.met || 0, need)} of ${need} goals`} so far.`),
     goalList(r.goals));
-  goals.classList.add('rk-home-goals');
 
   const next = r.next;
   const teaser = next ? h('section', 'cr-panel rk-teaser',
     h('div', 'rk-teaser-top', rankBadge(next.n, 44),
       h('div', 'rk-id-text', t('span', 'rk-kicker', 'Trial kick'), t('strong', 'rk-h', `One kick to ${next.name}`))),
+    t('p', 'cr-pay cr-wrap', r.goalsHint || `Meet ${need} to open the trial kick`),
     r.trialText ? t('p', 'cr-text', r.trialText) : null,
     list(next.opens).length ? bullets(next.opens) : null) : null;
 
@@ -180,11 +180,9 @@ function home(vm, ctx) {
       h('div', 'cr-tab', t('span', '', 'Season ' + vm.season)),
       t('h1', 'cr-title', vm.headline),
       vm.sub ? t('p', 'cr-sub', vm.sub) : null),
-    // one column on phones: rank, club, goals, trial, then the clauses next to Sign
-    h('div', 'rk-split rk-home-split',
-      h('div', 'cr-col rk-col-a', h('div', 'cr-panel rk-me', rankHead(r, 72)), banner, teaser),
-      goals),
-    offer,
+    h('div', 'rk-split', h('div', 'cr-panel rk-me', rankHead(r, 72)), banner),
+    offer, // the one thing to do here, so it comes before the reading
+    h('div', 'rk-split', goals, teaser),
   ], sign);
 }
 
@@ -197,8 +195,8 @@ function rankCard(vm, ctx) {
   let status = null;
   if (!vm.last && n < 6) {
     status = h('section', 'cr-panel rk-trial' + (vm.ready ? ' open' : ''),
-      h('h2', 'cr-h2', icon(vm.ready ? 'trophy' : 'lock', 22), t('span', '', vm.ready ? 'Trial open' : 'Trial locked')),
-      t('p', 'cr-text', vm.ready ? 'You have the goals. The trial kick comes after the boss.' : `Meet ${left} more ${left === 1 ? 'goal' : 'goals'} this season to open it.`),
+      h('h2', 'cr-h2', icon(vm.ready ? 'trophy' : 'lock', 22), t('span', '', vm.open ? 'Trial open' : vm.ready ? 'Trial ready' : 'Trial locked')),
+      t('p', 'cr-text', vm.ready ? (vm.trialStatus || 'Open after the boss') : `Meet ${left} more ${left === 1 ? 'goal' : 'goals'} this season to open it.`),
       vm.trialText ? t('p', 'cr-note', vm.trialText) : null,
       h('p', 'cr-tags',
         vm.tries > 0 ? t('span', 'cr-tier', triesText(vm.tries)) : null,
@@ -229,7 +227,7 @@ function rankCard(vm, ctx) {
       h('div', 'rk-hero', rankHead(vm, 104))),
     ladder,
     h('div', 'rk-split',
-      h('div', 'cr-col', panel(`Goals: ${vm.met || 0} of ${need} needed`, goalList(vm.goals)), status),
+      h('div', 'cr-col', panel(vm.last || n >= 6 ? `Goals: ${vm.metAll ?? vm.met ?? 0} met` : `Goals: ${Math.min(vm.met || 0, need)} of ${need} met`, goalList(vm.goals)), status),
       h('div', 'cr-col', nextPanel, shots)),
   ], crBtn('Close', { kind: 'ghost', onClick: () => ctx.ui('back') }));
   return root;

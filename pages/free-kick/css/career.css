@@ -213,3 +213,10 @@
 .cr-free .cr-terms-head { margin-top: 0 !important; }
 /* subgrid rows must keep their place when a part is empty */
 @media (min-width: 700px) { .cr-clubs .cr-terms-head:empty, .cr-clubs .cr-terms:empty { display: block; border: 0; } }
+
+/* narrow bargain banner: the wage sits under the club name, not beside it */
+@media (max-width: 479px) {
+  .cr-bargain .cr-banner { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 16px; }
+  .cr-bargain .cr-banner .cr-crest { grid-row: span 2; }
+  .cr-bargain .cr-banner .cr-wage { grid-column: 2; margin: 0; }
+}
