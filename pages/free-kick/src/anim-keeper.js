@@ -1,5 +1,6 @@
 // anim-keeper.js — keeper clips + driveKeeper (owner: maker `animkeeper`). Clip format: top of anim.js.
 // No three / anim.js import: plain tables, only player + animator methods are used.
+import { tweaks } from './config.js';
 // _l / _r = the KEEPER's own left / right. The keeper faces +z (the ball), so keeper's right = world -x.
 // The clips only SHAPE the body. Where it is (chest x / lift / tilt) comes from the brain state, so it matches the colliders.
 
@@ -15,6 +16,42 @@ const READY = {
 };
 // same stance with leg angles only (dive / ground clips)
 const { footL: _fl, footR: _fr, ...READY_FK } = READY;
+
+// split step landing: wide, low, on the toes, hands wide and ready
+const LOW = {
+  ...READY, hips: [0, -0.27, 0.03], pitch: 10,
+  footL: [-0.42, 0, 0.02, 6, 13], footR: [0.42, 0, 0.02, 6, -13],
+  hipL: [58, 24, 6], hipR: [58, 24, 6], kneeL: 80, kneeR: 80, ankleL: 24, ankleR: 24,
+  shoulderL: [30, 42, 6], shoulderR: [30, 42, 6], elbowL: 62, elbowR: 62, spine: [20, 0, 0], neck: [-26, 0, 0],
+};
+const { footL: _gl, footR: _gr, ...LOW_FK } = LOW;
+// weight thrown to the keeper's RIGHT: near foot has stepped out and the knee is over it, far leg long, hands lead
+const TELL = {
+  ...LOW, hips: [0.2, -0.36, 0.04], roll: 13, pitch: 12, spine: [18, 5, -6], neck: [-24, -10, 6],
+  footL: [-0.44, 0, 0.02, 14, 6], footR: [0.58, 0, 0.05, 0, -26],
+  hipR: [66, 30, 14], kneeR: 92, ankleR: 28, hipL: [28, 34, 0], kneeL: 36, ankleL: 10,
+  shoulderR: [22, 62, 6], elbowR: 34, shoulderL: [44, 14, 0], elbowL: 72,
+};
+const { footL: _tl, footR: _tr, ...TELL_FK } = TELL;
+// pose k of the way from a to b (k > 1 overshoots)
+const toward = (a, b, k) => Object.fromEntries(Object.keys(b).map((n) => {
+  const p = [a[n] ?? 0].flat(), q = [b[n]].flat(), o = q.map((v, i) => (p[i] ?? 0) + (v - (p[i] ?? 0)) * k);
+  return [n, Array.isArray(b[n]) ? o : o[0]];
+}));
+
+const split = { // time = seconds since the strike: little hop as the boot hits the ball, lands wide and low
+  dur: 0.32, fade: 0.08, breathe: 0,
+  keys: [
+    key(0, READY),
+    key(0.08, READY, {
+      hips: [0, -0.07, 0.02], pitch: 5, footL: [-0.35, 0.075, 0.02, 16, 11], footR: [0.35, 0.075, 0.02, 16, -11],
+      shoulderL: [30, 50, 6], shoulderR: [30, 50, 6], elbowL: 50, elbowR: 50, spine: [12, 0, 0],
+    }),
+    key(0.18, LOW, { hips: [0, -0.3, 0.03] }),
+    key(0.32, LOW),
+  ],
+};
+const still = (pose) => ({ dur: 1, fade: 0.1, breathe: 0, keys: [key(0, pose), key(1, pose)] });
 
 const set = {
   dur: 1.1, loop: true, fade: 0.22, breathe: 1,
@@ -68,18 +105,17 @@ function diveR({ loadY, pushY, fullY, carryY, roll, arm }) {
   return {
     dur: 1.0, fade: 0.12, breathe: 0,
     keys: [
-      key(0, B),
-      // weight drops onto the near (right) leg, it steps out
-      key(0.12, B, {
-        hips: [0, loadY, 0], roll: roll * 0.12, pitch: 10, spine: [24, 8, 0],
-        hipR: [56, 30, 12], kneeR: 82, ankleR: 28, hipL: [44, 8, 0], kneeL: 70, ankleL: 30,
-        shoulderL: [30, 26, 0], shoulderR: [24, 40, 0], elbowL: 70, elbowR: 60,
+      key(0, TELL_FK),
+      // sinks onto the bent near leg, both feet still down (pinned in afterPose)
+      key(0.12, TELL_FK, {
+        hips: [0.1, loadY, 0], roll: 13 + roll * 0.1, pitch: 12, spine: [24, 8, -6],
+        shoulderL: [26, 34, 0], shoulderR: [6, 48, 0], elbowL: 66, elbowR: 50,
       }),
-      // drive off the right leg, far knee and both arms swing up through
+      // far leg drives long against the turf, near knee and both arms swing up through
       key(0.26, B, {
-        hips: [0, pushY, 0], roll: roll * 0.48, pitch: 7, spine: [10, 4, 0], neck: [-12, 8, -10],
-        hipR: [8, 16, 6], kneeR: 16, ankleR: -30, hipL: [52, 12, 0], kneeL: 82, ankleL: 0,
-        shoulderL: [50, 112, 10], shoulderR: [30, 122, 10], elbowL: 46, elbowR: 38,
+        hips: [0, pushY, 0], roll: roll * 0.5, pitch: 7, spine: [8, 6, 0], neck: [-12, 6, -10],
+        hipR: [62, 14, 6], kneeR: 84, ankleR: -8, hipL: [-4, 18, 0], kneeL: 8, ankleL: -30,
+        shoulderL: [50, 112, 10], shoulderR: [34, 118, 10], elbowL: 46, elbowR: 32,
       }),
       // full side-on stretch: top (left) arm reaching, body one long line, top leg trailing
       key(0.46, B, {
@@ -100,8 +136,8 @@ function diveR({ loadY, pushY, fullY, carryY, roll, arm }) {
       }, 'in'),
       key(1.0, B, {
         hips: [0, LAND_Y - 0.02, 0], roll: 91, pitch: 0, spine: [14, -10, 0], neck: [10, -26, -6],
-        hipR: [32, 4, 0], kneeR: 52, ankleR: -10, hipL: [56, 10, 0], kneeL: 86, ankleL: 0,
-        shoulderL: [62, 130, 0], shoulderR: [66, 136, 0], elbowL: 48, elbowR: 44,
+        hipR: [14, 4, 0], kneeR: 38, ankleR: -20, hipL: [36, 10, 0], kneeL: 62, ankleL: -12,
+        shoulderL: [46, 146, 0], shoulderR: [44, 146, 0], elbowL: 40, elbowR: 34,
       }, 'out'),
     ],
   };
@@ -164,14 +200,15 @@ const SAT = { // both knees down, sitting back
   spine: [6, 0, 0], neck: [-12, 0, 0], shoulderL: [26, 16, 0], shoulderR: [26, 16, 0], elbowL: 40, elbowR: 40,
 };
 const beaten_down_r = { // on the floor, sees it go in: pushes up, swivels on the knees to face the net, head drops
-  dur: 2.8, fade: 0.3, breathe: 0.8,
+  dur: 3.2, fade: 0.3, breathe: 0.8,
   keys: [
     key(0, lay),
-    key(0.45, lay, { hips: [0, -0.72, 0], roll: 60, yaw: -24, pitch: 6, spine: [6, -6, -24], neck: [-4, -6, -44], shoulderR: [30, 56, 0], elbowR: 30, shoulderL: [44, 16, 0], elbowL: 50, hipL: [56, 8, 0], kneeL: 88, hipR: [26, 4, 0], kneeR: 56 }),
-    key(1.05, KNEEL, { yaw: -90, pitch: 16, neck: [-12, 0, -40], spine: [14, 0, -18] }),
-    key(1.6, SAT, { yaw: -165, neck: [-16, 0, -6] }),
-    key(2.1, SAT, { yaw: -170, neck: [-14, 0, 0] }),
-    key(2.8, SAT, { yaw: -170, spine: [30, 0, 0], neck: [34, 0, 0], shoulderL: [34, 8, 0], shoulderR: [34, 8, 0], elbowL: 30, elbowR: 30 }),
+    key(0.4, lay, { yaw: -8, roll: 84, spine: [8, -8, -16], neck: [2, -14, -40] }),
+    key(0.85, lay, { hips: [0, -0.72, 0], roll: 60, yaw: -24, pitch: 6, spine: [6, -6, -24], neck: [-4, -6, -44], shoulderR: [30, 56, 0], elbowR: 30, shoulderL: [44, 16, 0], elbowL: 50, hipL: [56, 8, 0], kneeL: 100, hipR: [44, 4, 0], kneeR: 96 }),
+    key(1.45, KNEEL, { yaw: -90, pitch: 16, neck: [-12, 0, -40], spine: [14, 0, -18] }),
+    key(2.0, SAT, { yaw: -165, neck: [-16, 0, -6] }),
+    key(2.5, SAT, { yaw: -170, neck: [-14, 0, 0] }),
+    key(3.2, SAT, { yaw: -170, spine: [30, 0, 0], neck: [34, 0, 0], shoulderL: [34, 8, 0], shoulderR: [34, 8, 0], elbowL: 30, elbowR: 30 }),
   ],
 };
 
@@ -207,26 +244,55 @@ const save_roar = {
     key(1.8, UPRIGHT),
   ],
 };
-const parry = { // shot near the body: spring up, one strong hand (keeper's right) pushes it over
+// feet off the leg IK (in the air, or on a knee)
+const OFF = { footL: [-0.3, 0, 0, 0, 9, 0], footR: [0.3, 0, 0, 0, -9, 0] };
+const parry_high = { // shot near the body: spring up, one strong hand (keeper's right) pushes it over
   dur: 1.0, fade: 0.1, breathe: 0,
   keys: [
-    key(0, READY_FK),
-    key(0.14, READY_FK, { hips: [0, -0.3, 0], kneeL: 88, kneeR: 88, hipL: [56, 14, 0], hipR: [56, 14, 0], ankleL: 30, ankleR: 30, shoulderL: [10, 30, 0], shoulderR: [-10, 30, 0] }),
-    key(0.34, READY_FK, { hips: [0, 0.24, 0], pitch: -4, spine: [-10, 6, 0], neck: [-26, 0, 0], hipL: [32, 8, 0], kneeL: 52, hipR: [-4, 6, 0], kneeR: 10, ankleL: -20, ankleR: -34, shoulderR: [168, 8, 0], elbowR: 8, shoulderL: [70, 44, 0], elbowL: 50 }),
-    key(0.56, READY_FK, { hips: [0, 0.14, 0], spine: [-6, 4, 0], neck: [-24, 0, 0], hipL: [30, 10, 0], kneeL: 44, hipR: [14, 10, 0], kneeR: 26, ankleL: -16, ankleR: -20, shoulderR: [150, 24, 0], elbowR: 22, shoulderL: [50, 40, 0], elbowL: 50 }),
-    key(0.76, READY_FK, { hips: [0, -0.26, 0], kneeL: 80, kneeR: 80, hipL: [52, 14, 0], hipR: [52, 14, 0] }),
-    key(1.0, READY_FK),
+    key(0, LOW),
+    key(0.24, READY, { hips: [0, -0.3, 0], kneeL: 88, kneeR: 88, hipL: [56, 14, 0], hipR: [56, 14, 0], ankleL: 30, ankleR: 30, shoulderL: [10, 30, 0], shoulderR: [-10, 30, 0] }),
+    key(0.48, READY, { ...OFF, hips: [0, 0.24, 0], pitch: -4, spine: [-10, 6, 0], neck: [-26, 0, 0], hipL: [32, 8, 0], kneeL: 52, hipR: [-4, 6, 0], kneeR: 10, ankleL: -20, ankleR: -34, shoulderR: [168, 8, 0], elbowR: 8, shoulderL: [70, 44, 0], elbowL: 50 }),
+    key(0.64, READY, { ...OFF, hips: [0, 0.14, 0], spine: [-6, 4, 0], neck: [-24, 0, 0], hipL: [30, 10, 0], kneeL: 44, hipR: [14, 10, 0], kneeR: 26, ankleL: -16, ankleR: -20, shoulderR: [150, 24, 0], elbowR: 22, shoulderL: [50, 40, 0], elbowL: 50 }),
+    key(0.82, READY, { hips: [0, -0.26, 0], kneeL: 80, kneeR: 80, hipL: [52, 14, 0], hipR: [52, 14, 0] }),
+    key(1.0, READY),
+  ],
+};
+
+const parry_mid = { // at the body: stays down, gathers it into the chest
+  dur: 1.0, fade: 0.1, breathe: 0,
+  keys: [
+    key(0, LOW), key(0.2, LOW, { hips: [0, -0.33, 0], spine: [24, 0, 0] }),
+    key(0.5, READY, { hips: [0, -0.12, 0], spine: [14, 0, 0], neck: [-6, 0, 0], shoulderL: [62, 4, -6], shoulderR: [62, 4, -6], elbowL: 60, elbowR: 60 }),
+    key(0.66, READY, { hips: [0, -0.24, 0], spine: [32, 0, 0], neck: [6, 0, 0], shoulderL: [50, 4, -22], shoulderR: [50, 4, -22], elbowL: 104, elbowR: 104 }),
+    key(1.0, READY),
+  ],
+};
+const DROP = {
+  ...LOW, ...OFF, hips: [0, -0.52, 0], pitch: 20, spine: [38, 0, 0], neck: [-24, 0, 0],
+  hipR: [96, 26, 0], kneeR: 118, ankleR: 26, hipL: [30, 14, 0], kneeL: 118, ankleL: -30,
+  shoulderL: [66, 4, 0], shoulderR: [66, 4, 0], elbowL: 10, elbowR: 10,
+};
+const parry_low = { // low at the body: drops onto one knee behind the ball
+  dur: 1.0, fade: 0.1, breathe: 0,
+  keys: [
+    key(0, LOW), key(0.2, LOW, { hips: [0, -0.4, 0], spine: [30, 0, 0] }), key(0.5, DROP),
+    key(0.72, DROP, { spine: [46, 0, 0], neck: [-10, 0, 0], elbowL: 60, elbowR: 60 }), key(1.0, READY),
   ],
 };
 
 const byHeight = (s) => ({ blend: { param: 'height', at: [0.1, 0.45, 0.85], clips: ['dive_low_' + s, 'dive_mid_' + s, 'dive_high_' + s] } });
 
 export const KEEPER_CLIPS = {
-  set, shuffle_r: shuffle(1), shuffle_l: shuffle(-1), direct_wall,
+  set, split, shuffle_r: shuffle(1), shuffle_l: shuffle(-1), direct_wall,
   dive_low_r, dive_mid_r, dive_high_r,
   dive_low_l: mirrorClip(dive_low_r), dive_mid_l: mirrorClip(dive_mid_r), dive_high_l: mirrorClip(dive_high_r),
   dive_r: byHeight('r'), dive_l: byHeight('l'),
-  parry,
+  tell_r_0: still(LOW), tell_r_1: still(TELL), tell_r_2: still(toward(LOW, TELL, 1.7)),
+  tell_l_0: still(LOW), tell_l_1: mirrorClip(still(TELL)), tell_l_2: mirrorClip(still(toward(LOW, TELL, 1.7))),
+  tell_r: { blend: { param: 'tell', at: [0, 1, 2], clips: ['tell_r_0', 'tell_r_1', 'tell_r_2'] } },
+  tell_l: { blend: { param: 'tell', at: [0, 1, 2], clips: ['tell_l_0', 'tell_l_1', 'tell_l_2'] } },
+  parry_low, parry_mid, parry_high,
+  parry: { blend: { param: 'height', at: [0.15, 0.5, 0.8], clips: ['parry_low', 'parry_mid', 'parry_high'] } },
   catch_fall_r, catch_fall: catch_fall_r, catch_fall_l: mirrorClip(catch_fall_r),
   land_roll_r, land_roll: land_roll_r, land_roll_l: mirrorClip(land_roll_r),
   beaten, beaten_down_r, beaten_down_l: mirrorClip(beaten_down_r),
@@ -246,11 +312,26 @@ function mem(player) {
   let m = memo.get(player);
   if (!m) {
     const V = () => player.group.position.clone();
-    m = { x: null, phase: 'set', side: 'r', dist: 0, moving: 0, hand: 0, down: false, after: 0, fit: 0, fitX: 0,
-      v: V(), w: V(), tl: V(), tr: V(), goal: V(), h: [0, 0, 0], k: null, q: player.group.quaternion.clone() };
+    m = { roll: 0, tell: 0, pins: { L: { x: 0, z: 0, w: 0, on: false }, R: { x: 0, z: 0, w: 0, on: false } }, x: null, phase: 'set', side: 'r', dist: 0, moving: 0, hand: 0, down: false, after: 0, fit: 0, fitX: 0,
+      v: V(), w: V(), tl: V(), tr: V(), goal: V(), heel: 0, dt: 0, lay: 0, h: [0, 0, 0], k: null, q: player.group.quaternion.clone() };
     memo.set(player, m);
   }
   return m;
+}
+
+// take-off: the boots stay where they stood until the leg is long, the far one last (that is the push)
+function pinFoot(player, m, s) {
+  const p = m.pins[s], b = player.bones, foot = b['foot' + s], d = player.dims;
+  if (!p.on && p.w < 0.002) return;
+  b['thigh' + s].getWorldPosition(m.v);
+  foot.getWorldPosition(m.w);
+  const far = (s === 'R') === (m.side === 'l'), rise = d.ankle + (far ? 0.09 * m.heel : 0), len = (d.thigh + d.shin) * 0.985;
+  if (p.on && (m.v.x - p.x) ** 2 + (m.v.y - rise) ** 2 + (m.v.z - p.z) ** 2 > len * len) p.on = false;
+  if (!p.on) p.w *= Math.exp(-m.dt * (far ? 22 : 16));
+  m.goal.set(p.x, rise, p.z);
+  m.w.lerp(m.goal, p.w);
+  player.solveLegIK(s, m.w);
+  player.group.updateMatrixWorld(true);
 }
 
 // runs after the pose: put the chest where the brain (and its colliders) has it, arms to the ball, stay above the turf
@@ -273,6 +354,12 @@ function afterPose(player, m) {
   g.position.x += (k.x - m.v.x) * m.fitX;
   if (m.fit > 0.001 && k.y !== undefined) g.position.y += (CHEST_Y + k.y - m.v.y) * m.fit;
   g.updateMatrixWorld(true);
+  if (Math.abs(m.roll) > 0.002) { // lying along world x: carry the fall over onto the chest
+    m.q.set(Math.sin(-m.roll / 2), 0, 0, Math.cos(m.roll / 2));
+    b.hips.quaternion.premultiply(m.q);
+    g.updateMatrixWorld(true);
+  }
+  if (player.solveLegIK) for (const s of ['L', 'R']) pinFoot(player, m, s);
   if (m.hand > 0.001 && player.solveArmIK) {
     for (const s of ['L', 'R']) {
       const t = s === 'L' ? m.tl : m.tr;
@@ -290,7 +377,7 @@ function afterPose(player, m) {
 
 /**
  * Pose one keeper from the brain state. Calls animator.update(dt) itself.
- * Reads: x, y, z, bodyTilt, phase, diveSide, diveHeight, diveT, hands, lookAt (+ optional saved, caught, directing).
+ * Reads (+ since, tell, tellX, push): x, y, z, bodyTilt, phase, diveSide, diveHeight, diveT, hands, lookAt (+ optional saved, caught, directing).
  */
 export function driveKeeper(player, animator, k, dt) {
   const m = mem(player), g = player.group;
@@ -300,8 +387,8 @@ export function driveKeeper(player, animator, k, dt) {
   const early = phase === 'set' || phase === 'shuffle' || phase === 'read';
   // new kick or replay seek
   const reset = m.x !== null && (Math.abs(x - m.x) > 1.2 || (early && !['set', 'shuffle', 'read'].includes(m.phase) && (k.diveT ?? 0) === 0));
-  if (reset) { animator.reset?.(); m.hand = m.fit = m.fitX = 0; m.down = false; m.moving = 0; }
-  m.x = x; m.k = k;
+  if (reset) { animator.reset?.(); m.hand = m.fit = m.fitX = 0; m.down = false; m.moving = m.roll = m.tell = m.lay = 0; m.pins.L.on = m.pins.R.on = false; m.pins.L.w = m.pins.R.w = 0; }
+  m.x = x; m.k = k; m.dt = dt;
   if (m.animator !== animator) { m.animator = animator; animator.drive((p) => afterPose(p, m)); }
 
   g.position.set(x, 0, k.z ?? Z0);
@@ -314,14 +401,15 @@ export function driveKeeper(player, animator, k, dt) {
   animator.setParam('height', height);
 
   const was = animator.clip || '', sfx = m.side === 'l' ? '_l' : '';
+  const down = was.startsWith('beaten_down') && !early; // beaten on the floor: that plays to its end
   const inDive = was === 'dive_l' || was === 'dive_r';
   const diving = phase === 'dive' || phase === 'air' || phase === 'land' || phase === 'recover';
   const T = clamp(k.diveT ?? 0, 0, 1);
   let clip = 'set', want = null, fade, speed = 1, handW = 0, lookW = 0.8, fit = 0, fitX = 0;
 
-  if (k.diveSide && (diving || (phase === 'beaten' && inDive && animator.time < DIVE_KEYS.end - 0.02))) {
+  if (k.diveSide && !down && (diving || (phase === 'beaten' && (inDive ? animator.time < DIVE_KEYS.end - 0.02 : T < 0.5 && !m.down)))) {
     // the whole fall is one clip: brain clock up to the line, then it carries on by itself (also when beaten mid-air)
-    const air = phase === 'dive' || phase === 'air';
+    const air = phase === 'dive' || phase === 'air' || (phase === 'beaten' && T < 1 && animator.time <= T * LINE_T + 0.03);
     const next = /^(land_roll|catch_fall)/.test(was) || (phase === 'recover' && inDive && animator.time >= DIVE_KEYS.end - 0.02);
     m.down = m.down || (inDive && animator.time > DIVE_KEYS.carry);
     if (next) {
@@ -330,18 +418,26 @@ export function driveKeeper(player, animator, k, dt) {
     } else {
       clip = 'dive_' + m.side;
       want = air ? T * LINE_T : Math.min(DIVE_KEYS.end, (inDive ? animator.time : T * LINE_T) + dt * (phase === 'recover' ? 1.4 : 1));
-      handW = smooth(DIVE_KEYS.load, 0.4, want) * (1 - 0.6 * smooth(DIVE_KEYS.carry, DIVE_KEYS.end, want));
+      handW = smooth(0.2, 0.42, want) * (1 - 0.6 * smooth(DIVE_KEYS.carry, DIVE_KEYS.end, want));
       if (phase === 'beaten') handW *= 0.3;
-      fit = smooth(0.08, 0.34, want) * (1 - smooth(DIVE_KEYS.land, DIVE_KEYS.end, want));
-      fitX = smooth(0, 0.3, want);
+      if (!inDive) for (const s of ['L', 'R']) { // boots on the turf now stay there
+        const f = player.bones['foot' + s].getWorldPosition(m.v), p = m.pins[s];
+        if (f.y < 0.22) { p.x = f.x; p.z = f.z; p.w = 1; p.on = true; }
+      }
+      if (want > 0.17) m.pins[m.side === 'l' ? 'L' : 'R'].on = false; // near boot leaves first
+      if (want > 0.4) m.pins.L.on = m.pins.R.on = false;
+      m.heel = k.push ?? smooth(0.1, 0.26, want);
+      fit = smooth(0.12, 0.34, want) * (1 - smooth(DIVE_KEYS.land, DIVE_KEYS.end, want));
+      fitX = smooth(0.04, 0.3, want);
       lookW = 0.5;
     }
-  } else if (diving) { // straight at him
-    clip = 'parry'; want = T * KEEPER_CLIPS.parry.dur;
-    handW = smooth(0.1, 0.34, want) * (1 - smooth(0.6, 0.95, want));
+  } else if (diving && !down) { // straight at him
+    clip = 'parry'; // hands meet the ball at .5, when the brain says it is there
+    want = phase === 'dive' || was !== 'parry' ? T * 0.5 : Math.min(1, animator.time + dt * 1.1);
+    handW = smooth(0.12, 0.4, want) * (1 - smooth(0.58, 0.85, want));
     fitX = 1;
     m.down = false;
-  } else if (phase === 'beaten') {
+  } else if (phase === 'beaten' || down) {
     clip = m.down ? 'beaten_down_' + m.side : 'beaten';
     lookW = m.down || m.after < 0.4 ? 0.8 : 0.3;
     if (m.down) fitX = 1;
@@ -350,7 +446,14 @@ export function driveKeeper(player, animator, k, dt) {
   } else {
     m.down = false;
     m.moving += ((Math.abs(vx) > 0.25 ? 1 : 0) - m.moving) * Math.min(1, dt * 14);
-    if (k.directing) clip = 'direct_wall';
+    if (k.since > 0) { // struck: split step, then the weight goes where he thinks the ball goes
+      const amt = clamp(k.tell * (tweaks().keeperTell ?? 1), 0, 2), s = k.tellX > 0 ? 'l' : 'r';
+      if (k.since > 0.18 && (amt > 0.12 || was.startsWith('tell'))) {
+        clip = amt > 0.12 ? 'tell_' + s : was; want = 0;
+        animator.setParam('tell', amt);
+      } else { clip = 'split'; want = Math.min(k.since, split.dur); }
+      lookW = 0.9;
+    } else if (k.directing) clip = 'direct_wall';
     else if (m.moving > 0.5 && !reset) {
       clip = vx < 0 ? 'shuffle_r' : 'shuffle_l';
       m.dist = was === clip ? m.dist + Math.abs(vx) * dt : 0;
@@ -366,6 +469,11 @@ export function driveKeeper(player, animator, k, dt) {
     speed = d / dt;
   }
   animator.play(clip, { speed }); // same clip: only sets the speed
+
+  // after the hip hits the turf the body rolls on over its shoulder, then settles
+  m.lay = /^dive_/.test(clip) && (want ?? 0) > DIVE_KEYS.land ? m.lay + dt : /^dive_/.test(clip) ? 0 : 9;
+  const over = m.lay < 5 ? 0.7 * smooth(0, 0.32, m.lay) - 0.35 * smooth(0.4, 0.85, m.lay) : 0;
+  m.roll += (over - m.roll) * Math.min(1, dt * (m.lay < 5 ? 30 : 6));
 
   // smoothed weights, so nothing snaps
   const rate = Math.min(1, dt * 16);

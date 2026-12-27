@@ -1,5 +1,6 @@
 // PURE: the one kick loop used by play.js, bots and tests.
 import { launch, step, classify, envFor, kickFrame } from './physics.js';
+import { kickReason, copyStrike } from './reason.js';
 
 const DT = 1 / 120, MAX_FRAMES = 900, AFTER_GOAL = 1.2;
 const ZONE_X = 2.6, ZONE_Y = { top: 1.85, low: 0.55 };
@@ -15,6 +16,19 @@ export function createKickSim({ node, input, mods, T, r, keepers = [], wall = nu
   const dir = [ball.v[0] / hl, ball.v[2] / hl], start = [...ball.p];
   const events = [], frames = [];
   let ticks = 0, bend = 0, bending = true, goalT = null;
+  // read only, for the miss reason
+  const strike = copyStrike(ball), keeperXs = keepers.map(k => k.state.x);
+  let wallHit = null, reason;
+
+  /** The wall player the ball struck: where, how high, and -1 / 1 if it was the left / right end man. */
+  function struckPlayer(p) {
+    const q = wall?.players || [];
+    let best = -1, near = 9;
+    q.forEach((m, i) => { const g = Math.hypot(m.x - p[0], m.z - p[2]); if (g < near) { near = g; best = i; } });
+    if (best < 0) return null;
+    const m = q[best];
+    return { x: m.x, z: m.z, jumpY: m.jumpY, top: m.jumpY + m.h, end: best === 0 ? -1 : best === q.length - 1 ? 1 : 0 };
+  }
 
   for (const k of keepers) k.onStrike?.(ball);
   wall?.onStrike?.();
@@ -44,6 +58,7 @@ export function createKickSim({ node, input, mods, T, r, keepers = [], wall = nu
       sim.t = goalT !== null ? sim.t + DT : ball.t;
       const ev = goalT !== null ? out.filter(e => e.type !== 'stop') : out;
       events.push(...ev);
+      for (const e of ev) if (e.type === 'wall' && !wallHit) wallHit = struckPlayer(e.p);
       ticks++;
       if (bending) {
         const stop = ev.find(e => e.type !== 'ground');
@@ -66,7 +81,13 @@ export function createKickSim({ node, input, mods, T, r, keepers = [], wall = nu
         targetHit = zone === node.zone ||
           (!!line && Math.hypot(line.p[0] - (h === 'left' ? -ZONE_X : ZONE_X), line.p[1] - ZONE_Y[v], line.p[2]) <= 0.6);
       }
+      if (reason === undefined) {
+        const save = events.find(e => e.type === 'keeper');
+        const keeperX = save ? keeperXs.reduce((a, x) => Math.abs(x - save.p[0]) < Math.abs(a - save.p[0]) ? x : a, keeperXs[0] ?? null) : null;
+        reason = kickReason({ node, input, mods: mods || {}, T, outcome, events, targetHit, offPost, strike, keeperX, wallHit, ball, keepers, wall });
+      }
       return {
+        reason: reason && { ...reason },
         outcome, events: events.slice(), flightTime: decisive ? decisive.t : sim.t,
         topSpeed: speed0 * 3.6, bendM: bend, zone, offPost,
         shot: ball.shot, quality: input.quality ?? 1, power: input.power, side: input.side ?? 0, top: input.top ?? 0,

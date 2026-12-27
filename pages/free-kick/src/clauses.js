@@ -23,7 +23,7 @@ export const CLAUSES = [
     (ev) => (match(ev) && TRICKS.includes(ev.result.shot) && ON_TARGET.includes(ev.result.outcome) ? 1 : 0)),
   def('long', 'Long Service', 'count', [1, 2, 3], [1300, 3100, 6000],
     (t) => `Score ${t} from 25 m or more`, (ev) => (goal(ev) && ev.result.dist >= 25 ? 1 : 0)),
-  def('storm', 'Foul Weather Friend', 'count', [1, 2, 3], [1300, 4400, 10000],
+  def('storm', 'Foul Weather Friend', 'count', [1, 2, 3], [1300, 3000, 6000],
     (t) => `Score ${t} in heavy rain`, (ev) => (goal(ev) && ev.node?.rain >= 0.8 ? 1 : 0)),
   def('speed', 'Net Damage', 'best', [90, 100, 110], [1100, 1400, 1600],
     (t) => `Score at ${t} km/h or faster`, (ev) => (goal(ev) ? ev.result.topSpeed || 0 : 0)),

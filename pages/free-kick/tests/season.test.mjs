@@ -200,3 +200,7 @@ test('10-row season: 2..4 life nodes per path, about 6 kicks, 4 reachable', () =
     for (const y of [1, 3, 5, 7]) assert.ok(rows[y].some((q) => q.type === 'life'), `life offered in row ${y}`);
   }
 });
+
+test('storm clause pay is flattened', () => {
+  assert.deepEqual([1, 2, 3].map((t) => makeClause('storm', t).bonus), [1300, 3000, 6000]);
+});

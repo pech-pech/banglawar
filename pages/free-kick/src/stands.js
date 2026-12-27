@@ -6,6 +6,7 @@ import {
   uv, sin, cos, fract, floor, max, min, mix, smoothstep, step, abs, exp, clamp, dot, length, normalize, texture,
   varying, hash
 } from 'three/tsl';
+import { tweaks } from './config.js';
 
 // ---------- layout ----------
 const SIDE_X = 25, BACK_Z = -8, ARC_R = 12, END_Z = 55;           // front edge of the bowl (admin default)
@@ -140,6 +141,8 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
 
   // uniforms
   const uTime = uniform(0), uCheerT = uniform(100), uCheer = uniform(0), uMood = uniform(0.35), uLamp = uniform(1), uScroll = uniform(0);
+  const uGroanT = uniform(100), uGroan = uniform(0), uFill = uniform(1);
+  const waveDelay = p => length(p.xz.sub(vec2(0, BACK_Z))).mul(0.024);   // seconds for the cheer to travel out from behind the goal
   const uClubA = uniform(new THREE.Color(colors[0])), uClubB = uniform(new THREE.Color(colors[1]));
   const clouds = own(cloudTexture(r));
 
@@ -212,7 +215,11 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
       const person = mix(coat, vec3(0.13, 0.075, 0.05).mul(h1.add(0.4)), head).toVar();
       person.assign(mix(vec3(dot(person, vec3(0.3, 0.55, 0.15))).mul(vec3(0.82, 0.95, 1.25)), person, 0.6));
       const concrete = attribute('color', 'vec3');
-      const occupied = max(body, head).mul(step(1.0, q.y)); // rows count from v = 1; plain walls stay below it
+      const taken = step(hash(cell.mul(7.0).add(rowId.mul(613.0)).add(5.0)), uFill);
+      // an empty painted place shows its seat back instead of a person
+      const chair = step(0.2, fx).mul(step(fx, 0.82)).mul(step(0.18, fy)).mul(step(fy, 0.56));
+      person.assign(mix(mix(uClubA, vec3(0.05, 0.065, 0.1), 0.72), person, taken));
+      const occupied = mix(chair, max(body, head), taken).mul(step(1.0, q.y)); // rows count from v = 1; plain walls stay below it
       // radial aisles with a pale stair edge
       const m = fract(q.x.sub(PATH_LEN / 2).div(AISLE_GAP).add(0.5));
       const distA = min(m, float(1).sub(m)).mul(AISLE_GAP);
@@ -245,6 +252,11 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
     }
     seats.sort((a, b) => b.key - a.key);
     seats.length = Math.min(total, seats.length);
+  }
+  {
+    const f = mulberry(seed ^ 0x3f1c);
+    seats.map(s => ({ s, k: f() + 0.45 * Math.abs(Math.sin(s.x * 0.37 + s.z * 0.23 + s.row * 0.19 + seed)) + (s.upper ? 0.15 : 0) }))
+      .sort((a, b) => a.k - b.k).forEach(({ s }, i) => { s.rank = i / seats.length; });
   }
   // fewer people on lower tiers of quality means each one stands a touch bigger
   const bulk = quality === 'low' ? 1.3 : quality === 'med' ? 1.14 : 1.02;
@@ -281,14 +293,19 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
   // shared motion: returns world-space offsets for an instance (seat position, yaw, phase, random, scarf flag)
   const motion = (ip, ia) => {
     const ph = ia.y, rnd = ia.z;
-    const reach = length(ip.xz).mul(0.028);
-    const t = uCheerT.sub(reach).sub(rnd.mul(0.25));
-    const env = smoothstep(0.0, 0.22, t).mul(float(1).sub(smoothstep(2.6, 4.6, t))).mul(uCheer);
-    const excite = clamp(env.add(uMood.sub(0.55).mul(1.6).mul(step(0.45, rnd))), 0, 1);
-    const jump = abs(sin(uTime.mul(rnd.mul(2.5).add(7.0)).add(ph))).mul(env).mul(rnd.mul(0.22).add(0.14));
-    const sway = sin(uTime.mul(rnd.add(1.1)).add(ph).add(ip.x.mul(0.16))).mul(uMood.mul(0.07).add(0.035));
-    const bob = sin(uTime.mul(2.2).add(ph.mul(3.0))).mul(uMood.mul(0.03));
-    return { jump: jump.add(bob), sway, excite };
+    const t = uCheerT.sub(waveDelay(ip)).sub(rnd.mul(0.18));
+    const env = smoothstep(0.0, 0.2, t).mul(float(1).sub(smoothstep(2.4, 4.0, t))).mul(uCheer);
+    // the leading edge of the wave: everyone leaps highest as it reaches them
+    const q = t.sub(0.3).div(0.24);
+    const crest = exp(q.mul(q).negate()).mul(uCheer);
+    const g = uGroanT.sub(rnd.mul(0.2)).sub(waveDelay(ip).mul(0.25));
+    const slump = clamp(smoothstep(0.0, 0.3, g).mul(float(1).sub(smoothstep(1.2, 1.9, g))).mul(uGroan), 0, 1.25);
+    const up = float(1).sub(min(slump, 1));
+    const excite = clamp(env.add(uMood.sub(0.55).mul(1.6).mul(step(0.45, rnd))), 0, 1).mul(up);
+    const jump = abs(sin(uTime.mul(rnd.mul(2.5).add(7.0)).add(ph))).mul(env).mul(rnd.mul(0.22).add(0.14)).add(crest.mul(0.42));
+    const sway = sin(uTime.mul(rnd.add(1.1)).add(ph).add(ip.x.mul(0.16))).mul(uMood.mul(0.07).add(0.035)).mul(up);
+    const bob = sin(uTime.mul(2.2).add(ph.mul(3.0))).mul(uMood.mul(0.03)).mul(up);
+    return { jump: jump.add(bob), sway, excite, slump };
   };
   const yawRot = (v, yaw) => { const c = cos(yaw), s = sin(yaw); return vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s))); };
 
@@ -313,7 +330,7 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
       if (club) C.set(colors[(r() < 0.82 ? block : block + 1) & 1]); else C.set(coats[(r() * coats.length) | 0]);
       const shade = (0.5 + r() * 0.42) * (s.upper ? 0.82 : 1) * (club ? 0.82 : 1);
       C.lerp(grey.setScalar((C.r + C.g + C.b) / 3), 0.27);
-      iCoat.set([C.r * shade, C.g * shade, C.b * shade, shade], i * 4);
+      iCoat.set([C.r * shade, C.g * shade, C.b * shade, s.rank], i * 4);
       C.set(skins[(r() * skins.length) | 0]).multiplyScalar(s.upper ? 0.5 : 0.66); iSkin.set([C.r, C.g, C.b], i * 3);
       if (r() < 0.25) C.set(colors[r() < 0.5 ? 0 : 1]); else C.set(hats[(r() * hats.length) | 0]);
       iHat.set([C.r * 0.55, C.g * 0.55, C.b * 0.55], i * 3);
@@ -342,14 +359,24 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
       const isArm = step(2.5, part);
       const side = step(3.5, part).mul(step(part, 4.5)).add(step(5.5, part)).mul(2).sub(1);
       const wave = sin(uTime.mul(8.0).add(ia.y.mul(2.0))).mul(0.28).mul(m.excite);
-      const raise = max(m.excite, ia.w.mul(0.92));
+      const raise = max(m.excite, ia.w.mul(0.92).mul(float(1).sub(min(m.slump, 1))));
       const ang = side.mul(raise.mul(2.65).add(wave.mul(float(1).sub(ia.w)))).mul(isArm);
       const piv = vec2(side.mul(0.25 * bulk), ia.z.mul(0.22).add(0.9).mul(0.8 * bulk));
       const rel = p.xy.sub(piv), c = cos(ang), s = sin(ang);
       const xy = vec2(rel.x.mul(c).sub(rel.y.mul(s)), rel.x.mul(s).add(rel.y.mul(c))).add(piv);
       p.x.assign(mix(p.x, xy.x, isArm)); p.y.assign(mix(p.y, xy.y, isArm));
+      // groan: shoulders sink, the head drops forward between them
+      p.y.mulAssign(float(1).sub(m.slump.mul(0.2)));
+      const isHead = step(0.5, part).mul(step(part, 2.5));
+      p.y.subAssign(isHead.mul(m.slump).mul(0.17 * bulk));
+      p.z.addAssign(isHead.mul(m.slump).mul(0.13 * bulk));
       p.x.addAssign(m.sway.mul(p.y));
-      p.y.addAssign(m.jump);
+      p.y.addAssign(m.jump.sub(m.slump.mul(0.16)));
+      // an empty place: the torso folds into a seat back, everything else into one point
+      const taken = step(attribute('iCoat', 'vec4').w.add(0.0001), uFill);
+      const g = positionGeometry;
+      const chair = mix(vec3(0, 0.3, -0.06), vec3(g.x.mul(0.95), g.y.sub(0.18).mul(0.55).add(0.14), g.z.mul(0.3).sub(0.08)), step(part, 0.5));
+      p.assign(mix(chair, p, taken));
       // baked floodlight: front light from over the pitch, cool rim from above
       const n = yawRot(attribute('normal', 'vec3'), ia.x);
       const front = max(dot(n, normalize(vec3(0.15, 0.55, 0.82))), 0.0);
@@ -358,7 +385,8 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
       const isHand = step(4.5, part);
       const albedo = mix(mix(coat, skin, step(0.5, part).mul(step(part, 1.5)).add(isHand)), hat, step(1.5, part).mul(step(part, 2.5)));
       const height = mix(0.55, 1.12, smoothstep(0.2, 1.05, positionGeometry.y));
-      const lit = albedo.mul(front.mul(0.95).add(0.3)).add(vec3(0.055, 0.075, 0.12).mul(rim)).mul(height).mul(env0(ip)).toVar();
+      const seatCol = mix(uClubA, vec3(0.16, 0.2, 0.3), 0.65);
+      const lit = mix(seatCol, albedo, taken).mul(front.mul(0.95).add(0.3)).add(vec3(0.055, 0.075, 0.12).mul(rim)).mul(height).mul(env0(ip)).toVar();
       // the bowl is the backdrop: less colour and light than the pitch, so kits, keeper and goal frame read first
       lit.assign(mix(vec3(dot(lit, vec3(0.3, 0.55, 0.15))).mul(vec3(0.82, 0.95, 1.25)), lit, 0.62).mul(0.58));
       vCol.assign(lit);
@@ -383,7 +411,7 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
     g.setIndex(plane.getIndex());
     plane.dispose();
     const n = scarfSeats.length, iPos = new Float32Array(n * 3), iA = new Float32Array(n * 4);
-    scarfSeats.forEach(({ s, phase, rnd }, i) => { iPos.set([s.x, s.y, s.z], i * 3); iA.set([s.yaw, phase, rnd, 1], i * 4); });
+    scarfSeats.forEach(({ s, phase, rnd }, i) => { iPos.set([s.x, s.y, s.z], i * 3); iA.set([s.yaw, phase, rnd, s.rank], i * 4); });
     g.setAttribute('iPos', new THREE.InstancedBufferAttribute(iPos, 3));
     g.setAttribute('iA', new THREE.InstancedBufferAttribute(iA, 4));
     g.instanceCount = n;
@@ -398,6 +426,8 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
       p.x.addAssign(swing.mul(0.12).add(m.sway.mul(1.3)));
       p.y.addAssign(m.jump);
       p.z.addAssign(0.12);
+      p.y.subAssign(m.slump.mul(0.75));              // scarf comes down to the chest
+      p.mulAssign(step(ia.w.add(0.0001), uFill));   // no holder, no scarf
       return yawRot(p, ia.x).add(ip);
     })();
     mat.colorNode = Fn(() => {
@@ -410,7 +440,7 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
   }
 
   // camera-facing instanced quads (flashes and lamp halos)
-  function billboards(centres, data, size) {
+  function billboards(centres, data, size, stride = 2) {
     const plane = new THREE.PlaneGeometry(1, 1);
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', plane.getAttribute('position'));
@@ -418,7 +448,7 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
     g.setIndex(plane.getIndex());
     plane.dispose();
     g.setAttribute('iPos', new THREE.InstancedBufferAttribute(new Float32Array(centres), 3));
-    g.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(data), 2));
+    g.setAttribute('iB', new THREE.InstancedBufferAttribute(new Float32Array(data), stride));
     g.instanceCount = centres.length / 3;
     const mat = basic({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
     mat.positionNode = attribute('iPos', 'vec3').add(cameraWorldMatrix.mul(vec4(positionGeometry.xy.mul(size(attribute('iB', 'vec2'))), 0, 0)).xyz);
@@ -429,17 +459,21 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
   if (seats.length) {
     const n = quality === 'high' ? 220 : quality === 'med' ? 150 : 70;
     const pos = [], data = [];
-    for (let i = 0; i < n; i++) { const s = seats[(r() * seats.length) | 0]; pos.push(s.x, s.y + 1.15, s.z + 0.2); data.push(r(), r()); }
+    for (let i = 0; i < n; i++) { const s = seats[(r() * seats.length) | 0]; pos.push(s.x, s.y + 1.15, s.z + 0.2); data.push(r(), r(), s.rank); }
     const calm = eng.reduced ? 0.35 : 1;
     const onNode = Fn(([b]) => {
       const period = b.x.mul(7.0).add(3.0);
-      const boost = uCheer.mul(float(1).sub(smoothstep(2.0, 4.5, uCheerT))).mul(5.0).add(1.0);
-      const clock = uTime.mul(boost.floor()).add(b.y.mul(40.0));
-      const f = fract(clock.div(period)).mul(period);
-      return exp(f.mul(-22.0)).mul(calm);
+      const f = fract(uTime.add(b.y.mul(40.0)).div(period)).mul(period);
+      const idle = exp(f.mul(-22.0));
+      // goal burst: phones go off as the wave passes, most of them two or three times
+      const t = uCheerT.sub(waveDelay(attribute('iPos', 'vec3'))).sub(b.y.mul(0.35));
+      const shot = fract(t.div(b.x.mul(0.45).add(0.4))).mul(b.x.mul(0.45).add(0.4));
+      const burst = exp(shot.mul(-13.0)).mul(step(0.0, t)).mul(float(1).sub(smoothstep(1.0, 2.4, t))).mul(min(uCheer, 1));
+      return max(idle, burst).mul(calm).mul(step(b.z.add(0.0001), uFill));
     });
-    const { g, mat } = billboards(pos, data, b => onNode(b).mul(1.5).add(step(0.04, onNode(b)).mul(0.25)));
-    const vOn = varying(onNode(attribute('iB', 'vec2')), 'vFlash');
+    const burstSize = smoothstep(2.4, 1.0, uCheerT).mul(min(uCheer, 1)).mul(0.6).add(1.0);
+    const { g, mat } = billboards(pos, data, () => onNode(attribute('iB', 'vec3')).mul(1.5).add(step(0.04, onNode(attribute('iB', 'vec3'))).mul(0.25)).mul(burstSize), 3);
+    const vOn = varying(onNode(attribute('iB', 'vec3')), 'vFlash');
     mat.colorNode = Fn(() => {
       const q = uv().sub(0.5);
       const rr = length(q).mul(2);
@@ -612,14 +646,16 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
   group.updateMatrixWorld(true);
 
   // ----- runtime -----
-  let time = 0, cheerT = 100, mood = 0.35, moodTarget = 0.35, flickT = 0, flickDur = 0;
+  let time = 0, cheerT = 100, groanT = 100, mood = 0.35, moodTarget = 0.35, flickT = 0, flickDur = 0;
   const flickSeq = Array.from({ length: 32 }, () => (r() < 0.45 ? 0.12 + r() * 0.3 : 0.85 + r() * 0.15));
   const MOODS = { calm: 0.25, idle: 0.35, tense: 0.6, roar: 0.9, joy: 0.9, groan: 0.15, quiet: 0.1 };
+
+  const amount = k => Math.max(0, Math.min(1, k)) * Math.max(0, Math.min(2, tweaks()?.crowdWave ?? 1)) * (eng.reduced ? 0.5 : 1);
 
   return {
     group,
     update(dt) {
-      time += dt; cheerT += dt;
+      time += dt; cheerT += dt; groanT += dt; uGroanT.value = groanT;
       mood += (moodTarget - mood) * Math.min(1, dt * 2.5);
       uTime.value = time % 3600; uCheerT.value = cheerT; uMood.value = eng.reduced ? mood * 0.5 : mood;
       uScroll.value = eng.reduced ? 0 : (time * 0.028) % 1;
@@ -634,7 +670,12 @@ export function createStands(eng, { quality = eng.quality || 'high', seed = 1, c
     },
     // 0..1, or 'calm' | 'idle' | 'tense' | 'roar' | 'joy' | 'groan' | 'quiet'
     setCrowdMood(m) { const v = typeof m === 'number' ? m : MOODS[m]; if (v !== undefined) moodTarget = Math.max(0, Math.min(1, v)); },
-    cheer(strength = 1) { cheerT = 0; uCheerT.value = 0; uCheer.value = Math.max(0, Math.min(1, strength)) * (eng.reduced ? 0.5 : 1); },
+    // wave from behind the goal outward + flash burst
+    cheer(strength = 1) { cheerT = 0; uCheerT.value = 0; groanT = 100; uGroanT.value = 100; uCheer.value = amount(strength); },
+    // heads drop, arms come down, about 1.5 s
+    groan(strength = 1) { groanT = 0; uGroanT.value = 0; cheerT = 100; uCheerT.value = 100; uGroan.value = amount(strength); },
+    // 0..1 share of places taken; 1 is the full house
+    setCrowdFill(f) { if (Number.isFinite(f)) uFill.value = Math.max(0, Math.min(1, f)); },
     lightsFlicker(duration = 1.2) { flickT = 0; flickDur = duration; },
     dispose() {
       group.removeFromParent();

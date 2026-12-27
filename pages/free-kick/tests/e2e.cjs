@@ -1,4 +1,4 @@
-// Floodlight Free Kick end to end (CONTRACT section 9). One PASS/FAIL line per step, exit 1 on any FAIL. About a minute.
+// Floodlight Free Kick end to end (CONTRACT section 9). One PASS/FAIL line per step, exit 1 on any FAIL. A few minutes.
 //   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--gl]      needs dist/main.js (tools/bundle_game.mjs free-kick); --gl forces WebGL2
 'use strict';
 const fs = require('fs');
@@ -9,7 +9,7 @@ const { execFileSync, execSync } = require('child_process');
 let pw;
 try { pw = require('playwright'); } catch { pw = require(execSync('npm root -g').toString().trim() + '/playwright'); }
 
-const GAME = path.resolve(__dirname, '..'), PAGES = path.resolve(GAME, '..');
+const GAME = process.env.FK_GAME || path.resolve(__dirname, '..'), PAGES = path.resolve(GAME, '..');
 const GL = process.argv.includes('--gl');
 const VIEW = { width: 344, height: 882 };
 const T0 = Date.now();
@@ -137,15 +137,42 @@ async function resumes() {
   must(JSON.stringify(after) === JSON.stringify(before), `before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
   return `${after.phase}, try ${after.tryNo}`;
 }
+// ---------- the thumb deck and More sheet (CONTRACT-fk2 rows 10 to 12) ----------
+/** A y on the pitch: the wanted fraction of the screen, but never on the deck. */
+const pitchY = (frac, gap) => page.evaluate(({ y, gap }) => { const d = document.querySelector('#fkDeck'), b = d && d.getBoundingClientRect(); return b && b.height ? Math.min(y, b.top - gap) : y; }, { y: VIEW.height * frac, gap });
+const seen = (sel) => page.evaluate((s) => { const n = document.querySelector(s); if (!n) return false; const b = n.getBoundingClientRect(); return b.width > 0 && b.height > 0 && b.top < innerHeight - 4 && n.checkVisibility({ opacityProperty: true, visibilityProperty: true }); }, sel);
+const centre = (sel) => page.evaluate((s) => { const n = document.querySelector(s); if (!n) return null; const b = n.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width, h: b.height }; }, sel);
+/** Which of the three tap steps is current: 0, 1, 2 (-1: none shown). */
+const tapStep = () => page.evaluate(() => [...document.querySelectorAll('.fkd-step')].findIndex((n) => n.hasAttribute('aria-current') && n.getAttribute('aria-current') !== 'false'));
+async function openMore() {
+  if (await seen('#fkMoreSheet')) return;
+  await tap('^fkMore$');
+  await waitFor(() => seen('#fkMoreSheet'), 3000, '#fkMoreSheet to open');
+  await sleep(350);
+}
+async function closeMore() {
+  if (await seen('#fkMoreSheet')) await page.keyboard.press('Escape');
+  await waitFor(async () => !(await seen('#fkMoreSheet')), 3000, '#fkMoreSheet to close');
+}
+async function useScheme(scheme) {
+  await openMore();
+  await tap(scheme === 'taps' ? '3 ?taps' : '^drag$');
+  await closeMore();
+  await waitFor(() => page.evaluate((s) => window.__fk.settings.control === s, scheme), 2000, 'control setting ' + scheme);
+}
+async function openCamera() {
+  await openMore();
+  await tap('^fkCamera$');
+}
 async function dragKick() {
-  const x = VIEW.width / 2, y = VIEW.height * 0.62;
+  const x = VIEW.width / 2, y = await pitchY(0.62, 40);
   await page.mouse.move(x, y);
   await page.mouse.down();
   for (let i = 1; i <= 8; i++) { await page.mouse.move(x - (20 * i) / 8, y + (170 * i) / 8); await sleep(30); }
   await page.mouse.up();
 }
 async function tapsKick() {
-  for (let i = 0; i < 6 && (await phase()) === 'kick'; i++) { await page.mouse.click(VIEW.width / 2, VIEW.height * 0.68); await sleep(550); }
+  for (let i = 0; i < 6 && (await phase()) === 'kick'; i++) { await page.mouse.click(VIEW.width / 2, await pitchY(0.68, 30)); await sleep(550); }
 }
 /** After a kick: skip run-up replay and wait for the result phase. */
 async function landed(ms = 25000) {
@@ -263,8 +290,37 @@ async function flow() {
     const backend = await page.evaluate(() => window.__fk.backend());
     return `${n} colours, backend ${backend}`;
   });
+  await step('deck: shot chips', 15000, async () => {
+    await aimReady();
+    must(await seen('#fkDeck'), 'no #fkDeck while aiming');
+    const read = () => page.evaluate(() => ({
+      shots: window.__fk.play.mods.shots, shot: window.__fk.play.shot,
+      chips: [...document.querySelectorAll('#fkDeck button[data-shot]')].filter((b) => b.getBoundingClientRect().width > 0).map((b) => {
+        const r = b.getBoundingClientRect(); return { id: b.dataset.shot, h: r.height, y: Math.round(r.y), x0: r.x, x1: r.right, on: b.getAttribute('aria-pressed') === 'true', font: parseFloat(getComputedStyle(b).fontSize) };
+      }),
+    }));
+    const d = await read();
+    must(d.chips.length === d.shots.length && d.shots.every((id) => d.chips.some((c) => c.id === id)), `chips ${d.chips.map((c) => c.id)} for shots ${d.shots}`);
+    const bad = d.chips.filter((c) => c.h < 55.5 || c.font < 13 || c.x0 < -1 || c.x1 > VIEW.width + 1 || Math.abs(c.y - d.chips[0].y) > 2);
+    must(!bad.length, 'chip size or row: ' + JSON.stringify(bad));
+    must(d.chips.filter((c) => c.on).map((c) => c.id).join() === d.shot, 'aria-pressed does not match shot ' + d.shot);
+    const other = d.chips.find((c) => c.id !== d.shot);
+    if (other) {
+      await page.click(`#fkDeck button[data-shot="${other.id}"]`, { timeout: 3000 });
+      await waitFor(async () => { const n = await read(); return n.shot === other.id && n.chips.some((c) => c.id === other.id && c.on); }, 3000, 'chip to pick ' + other.id);
+      await page.click(`#fkDeck button[data-shot="${d.shot}"]`, { timeout: 3000 });
+    }
+    return d.chips.length + ' chips';
+  });
+  await step('frame guard: triangles under 350k', 15000, async () => {
+    await aimReady();
+    const s = await page.evaluate(() => { window.__fk.eng.renderOnce(); const e = window.__fk.eng.stats; return { tris: e.tris, p95: e.p95, draws: e.drawCalls }; });
+    console.log(`frame: ${s.tris} tris, ${s.draws} draws, p95 ${s.p95.toFixed(1)} ms`);
+    must(s.tris > 0 && s.tris < 350000, s.tris + ' triangles');
+    return `${s.tris} tris, p95 ${s.p95.toFixed(1)} ms`;
+  });
   await step('drag kick (pointer)', 35000, async () => {
-    await tryTap('^drag$', 500);
+    await useScheme('drag');
     await dragKick();
     await landed();
   });
@@ -275,7 +331,7 @@ async function flow() {
   await step('3 taps kick (pointer)', 45000, async () => {
     if ((await phase()) !== 'kick') await goto('kick-taps');
     await aimReady();
-    await tryTap('3 ?taps', 1500);
+    await useScheme('taps');
     await tapsKick();
     await landed();
   });
@@ -318,10 +374,70 @@ async function flow() {
     must(/trouble/i.test(text) && /money/i.test(text), 'deck text lacks suits');
     await tryTap('^(close|back)', 1000);
   });
+  await step('deck: spin pad and lift ring', 25000, async () => {
+    await goto('kick-drag'); await aimReady();
+    const pad = await centre('#spinDial'), ring = await centre('#liftRing');
+    must(pad && ring && pad.w >= 56 && ring.w >= 24, `spin ${JSON.stringify(pad)} lift ${JSON.stringify(ring)}`);
+    const text = () => page.evaluate(() => document.querySelector('#fkDeck').innerText + [...document.querySelectorAll('#spinDial, #liftRing, #fkDeck [style]')].map((n) => n.outerHTML).join());
+    const before = await text();
+    await page.mouse.move(pad.x, pad.y); await page.mouse.down();
+    await page.mouse.move(pad.x + pad.w * 0.3, pad.y, { steps: 4 }); await page.mouse.up();
+    await sleep(400);
+    must((await text()) !== before, 'dragging #spinDial changed nothing on the deck');
+    must((await page.evaluate(() => window.__fk.play.state)) === 'aim', 'a drag on the spin pad kicked the ball');
+    const hit = await page.evaluate(() => {
+      const n = document.querySelector('#liftRing'), b = n.getBoundingClientRect();
+      for (let y = b.top + 2; y < b.bottom; y += 4) for (let x = b.left + 2; x < b.right; x += 4) { const t = document.elementFromPoint(x, y); if (t && (t === n || n.contains(t))) return true; }
+      return false;
+    });
+    must(hit, '#liftRing has no hittable point');
+  });
+  await step('3 taps: TAP button and pitch each count once', 25000, async () => {
+    await goto('kick-taps'); await aimReady();
+    await waitFor(async () => (await tapStep()) === 0, 3000, 'step 1 to be current');
+    await page.click('#fkTap', { timeout: 3000 }); await sleep(500);
+    must((await tapStep()) === 1, 'after the TAP button the step is ' + (await tapStep()));
+    await page.mouse.click(VIEW.width / 2, await pitchY(0.5, 30)); await sleep(500);
+    must((await tapStep()) === 2, 'after a pitch tap the step is ' + (await tapStep()));
+    must(await seen('#fkBack'), 'no #fkBack at step 3');
+  });
+  await step('left hand mirrors the deck', 25000, async () => {
+    await goto('kick-drag'); await aimReady();
+    const a = await centre('#spinDial');
+    const flip = async (hand) => {
+      await openMore();
+      await page.click('#fkHand', { timeout: 3000 });
+      await closeMore();
+      await waitFor(() => page.evaluate((h) => window.__fk.settings.hand === h && document.documentElement.dataset.hand === h, hand), 3000, 'hand ' + hand);
+      await sleep(400);
+      return centre('#spinDial');
+    };
+    const b = await flip('left');
+    must(Math.abs(b.x - a.x) > 40 && Math.abs(a.x + b.x - VIEW.width) < 60, `spin pad ${a.x | 0} then ${b.x | 0}`);
+    const c = await flip('right');
+    must(Math.abs(c.x - a.x) < 4, 'spin pad did not come back');
+    return `spin pad ${a.x | 0} to ${b.x | 0}`;
+  });
+  await step('reason line on a miss, More on the result card', 45000, async () => {
+    await goto('kick'); await aimReady();
+    await page.evaluate(() => window.__fk.kick({ yaw: 0, pitch: 0.5, power: 0.97, side: 0, top: 0, shot: 'curl', quality: 1 }));
+    await landed();
+    await waitFor(async () => { if (await seen('.fkh-result')) return true; await skip(); return false; }, 10000, 'the result card');
+    const d = await page.evaluate(() => ({ outcome: window.__fk.play.result.outcome, reason: window.__fk.play.result.reason || null, card: document.querySelector('.fkh-result').textContent }));
+    must(d.outcome !== 'goal', 'that kick scored');
+    must(d.reason && d.reason.text && d.reason.code, `${d.outcome}: no reason on the result`);
+    must(d.reason.text.length <= 38, 'reason text is ' + d.reason.text.length + ' chars');
+    for (const w of ['left', 'right']) if (new RegExp(`\\b${w}\\b`, 'i').test(d.reason.text) && !/\bto [LR]\b/.test(d.reason.text)) must(d.reason.dir === w, `text "${d.reason.text}" but dir ${d.reason.dir}`);
+    must(d.card.includes(d.reason.text), `card does not show "${d.reason.text}"`);
+    await tap('^more$');
+    await waitFor(() => seen('#fkMoreSheet'), 3000, 'More on the result card to open the sheet');
+    await closeMore();
+    return `${d.outcome}: ${d.reason.text}`;
+  });
   await step('camera slider moves the camera', 20000, async () => {
     await goto('kick'); await aimReady();
     const a = await camPos();
-    await tap('settings|camera');
+    await openCamera();
     await tap('^camera$');   // the Camera tab
     must(await setRange('camDist', 'distance', 12), 'no camera distance slider');
     const b = await waitFor(async () => {
@@ -341,7 +457,7 @@ async function flow() {
     // the HUD (badge included) is hidden under any open panel: close up, look, open again
     for (let k = 0; k < 3 && (await tryTap('^back$', 700)); k++);
     await waitFor(badge, 4000, '#devBadge to show on the kick HUD');
-    await tap('settings|camera');
+    await openCamera();
     await tap('^game$');
     await tap('tweak menu');
   });
@@ -368,5 +484,5 @@ async function flow() {
   });
 }
 
-setTimeout(() => { console.log('FAIL watchdog :: run over 240 s'); process.exit(1); }, 240000).unref();
+setTimeout(() => { console.log('FAIL watchdog :: run over 420 s'); process.exit(1); }, 420000).unref();
 main().catch((e) => { console.log('FAIL e2e :: ' + ((e && e.stack) || e)); process.exit(1); });

@@ -1,10 +1,11 @@
-// pitch.js: wet striped night turf, lines, worn patches, fake floodlight reflections, grass tufts, goal and spring net.
+// pitch.js: wet striped night turf, lines, worn patches, fake floodlight reflections, grass tufts, goal and rippling net.
 // Draw calls: turf 1, tufts 1, goal frame 1, net 1.
 import * as THREE from 'three';
 import {
   Fn, abs, cameraPosition, clamp, color, cos, dot, exp, float, fract, fwidth, length, max, min, mix, normalize,
   positionGeometry, positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, uv, vec2, vec3,
 } from 'three/tsl';
+import { tweaks } from './config.js';
 
 const HW = 3.66, GH = 2.44, PR = 0.06; // goal half width, height, post radius
 const PX = HW + PR, BY = GH + PR;      // post centre x, crossbar centre y // admin default: mouth is the inner face
@@ -328,17 +329,26 @@ function makeNet(U) {
     for (let j = 0; j < ROWS; j++) for (let k = 0; k < SIDE; k++) quad(g[j][k], g[j + 1][k], g[j][k + 1], g[j + 1][k + 1]);
   }
 
-  // springs from triangle edges (axis edges only)
-  const N = pinned.length, sets = Array.from({ length: N }, () => new Set());
-  for (let t = 0; t < index.length; t += 6) {
-    const a = vmap[index[t]], b = vmap[index[t + 1]], c = vmap[index[t + 2]], d = vmap[index[t + 4]];
-    for (const [p, q] of [[a, b], [a, c], [b, d], [c, d]]) if (p !== q) { sets[p].add(q); sets[q].add(p); }
+  // The net is a closed-form shape of the time since each hit (not an integrated spring), so it cannot blow up,
+  // looks the same at any frame rate and is exactly back at rest after SETTLE seconds.
+  for (let j = 0; j <= ROWS; j++) pinned[back[j][0]] = pinned[back[j][COLS]] = true; // laced to the rear stanchions
+  const N = pinned.length, R = Float32Array.from(rest), D = new Float32Array(N * 3);
+  const nor = new Float32Array(N * 3), free = new Float32Array(N), give = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = R[i * 3], y = R[i * 3 + 1], z = R[i * 3 + 2];
+    let nx = 0, ny = 0, nz = 0, g = 1; // outward normal of the panel, and how far that panel gives
+    if (Math.abs(x) > PX - 0.01) { nx = Math.sign(x); g = 0.55; }
+    else if (y > 2.385) { ny = 1; g = 0.35; }
+    else if (y > 2.37) { ny = 0.15; nz = -1; g = 0.85; } // roof to back ridge
+    else nz = -1;
+    nor.set([nx, ny, nz], i * 3);
+    give[i] = g;
+    if (pinned[i]) continue;
+    let d2 = 1e9; // distance to the nearest laced point
+    for (let k = 0; k < N; k++) if (pinned[k]) d2 = Math.min(d2, (R[k * 3] - x) ** 2 + (R[k * 3 + 1] - y) ** 2 + (R[k * 3 + 2] - z) ** 2);
+    const f = Math.min(1, Math.sqrt(d2) / 0.6);
+    free[i] = Math.sqrt(f * (2 - f));
   }
-  const start = new Int32Array(N + 1), adj = [];
-  sets.forEach((s, i) => { start[i] = adj.length; for (const k of s) adj.push(k); });
-  start[N] = adj.length;
-  const nb = Int32Array.from(adj);
-  const R = Float32Array.from(rest), D = new Float32Array(N * 3), V = new Float32Array(N * 3);
 
   const posArr = new Float32Array(vmap.length * 3);
   const geo = new THREE.BufferGeometry();
@@ -372,61 +382,67 @@ function makeNet(U) {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.renderOrder = 2;
 
-  let awake = false, acc = 0;
-  const H = 1 / 120, K = 1100, K0 = 38, DAMP = 2.8, MAXD = 0.7;
-  function substep() {
-    let energy = 0;
-    for (let i = 0; i < N; i++) {
-      if (pinned[i]) continue;
-      const a = start[i], b = start[i + 1], inv = 1 / (b - a), i3 = i * 3;
-      for (let c = 0; c < 3; c++) {
-        let sum = 0;
-        for (let k = a; k < b; k++) sum += D[nb[k] * 3 + c];
-        const o = i3 + c, rel = sum * inv - D[o];
-        V[o] += (rel * K - D[o] * K0 - V[o] * DAMP) * H;
+  const SETTLE = 1.2, DEPTH = 0.68; // metres at netBulge 1 and 25 m/s: about the old depth // admin default
+  const hits = [], ride = [0, 0, 0];
+  // pocket: out fast, one soft swing back (the inward part is kept small so it does not cut through the ball)
+  const swing = t => {
+    const v = Math.sin(11.3 * t) * Math.exp(-t / 0.28) / 0.64;
+    return v > 0 ? v : v * 0.2;
+  };
+  function shape(dt) {
+    D.fill(0);
+    for (let h = hits.length - 1; h >= 0; h--) if ((hits[h].t += dt) >= SETTLE) hits.splice(h, 1);
+    for (const { t, amp, c, dir } of hits) {
+      const fade = Math.min(1, Math.max(0, (SETTLE - t) / 0.4)), env = fade * fade * (3 - 2 * fade);
+      for (let i = 0; i < N; i++) {
+        if (!free[i]) continue;
+        const i3 = i * 3, r = Math.hypot(R[i3] - c[0], R[i3 + 1] - c[1], R[i3 + 2] - c[2]);
+        const g = Math.exp(-((r / 0.75) ** 2)), s = t - r / 4.5; // s: time since the ripple front passed
+        let d = g * swing(Math.max(0, t - r / 14));
+        if (s > 0) d += 0.17 * (1 - g) * Math.exp(-r / 3 - s / 0.4) * Math.sin(22 * s);
+        d *= amp * env * free[i] * give[i];
+        const nx = nor[i3] * 0.75 + dir[0] * 0.25, ny = nor[i3 + 1] * 0.75 + dir[1] * 0.1, nz = nor[i3 + 2] * 0.75 + dir[2] * 0.25;
+        const k = d / (Math.hypot(nx, ny, nz) || 1);
+        D[i3] += nx * k; D[i3 + 1] += ny * k; D[i3 + 2] += nz * k;
       }
     }
-    for (let i = 0; i < N * 3; i++) {
-      let d = D[i] + V[i] * H;
-      if (d > MAXD) { d = MAXD; V[i] = 0; } else if (d < -MAXD) { d = -MAXD; V[i] = 0; }
-      D[i] = d;
-      energy = Math.max(energy, Math.abs(V[i]) * 0.05 + Math.abs(d));
+    for (let i = 0; i < N; i++) { // never back through the panel (the ball is in there) or past the posts
+      if (!free[i]) continue;
+      const i3 = i * 3;
+      const out = D[i3] * nor[i3] + D[i3 + 1] * nor[i3 + 1] + D[i3 + 2] * nor[i3 + 2];
+      if (out < -0.07) for (let q = 0; q < 3; q++) D[i3 + q] -= (out + 0.07) * nor[i3 + q];
+      D[i3 + 2] = Math.min(D[i3 + 2], -R[i3 + 2]); // not in front of the goal line
     }
-    return energy;
+    write();
   }
   return {
     mesh, nodes: N, verts: vmap.length,
     impulse(p, v) {
       const px = Array.isArray(p) ? p[0] : p.x, py = Array.isArray(p) ? p[1] : p.y, pz = Array.isArray(p) ? p[2] : p.z;
-      let vx = Array.isArray(v) ? v[0] : v.x, vy = Array.isArray(v) ? v[1] : v.y, vz = Array.isArray(v) ? v[2] : v.z;
+      const vx = Array.isArray(v) ? v[0] : v.x, vy = Array.isArray(v) ? v[1] : v.y, vz = Array.isArray(v) ? v[2] : v.z;
       const sp = Math.hypot(vx, vy, vz);
-      if (!(sp > 0.05)) return;
-      const k = Math.min(sp, 32) / sp * 0.7;
-      vx *= k; vy *= k * 0.5; vz *= k;
+      if (!(sp > 0.05) || !Number.isFinite(sp + px + py + pz)) return;
       // contact point = nearest net node
       let best = 1e9, bi = 0;
       for (let i = 0; i < N; i++) {
         const dd = (R[i * 3] - px) ** 2 + (R[i * 3 + 1] - py) ** 2 + (R[i * 3 + 2] - pz) ** 2;
         if (dd < best) { best = dd; bi = i; }
       }
-      const cx = R[bi * 3], cy = R[bi * 3 + 1], cz = R[bi * 3 + 2];
-      for (let i = 0; i < N; i++) {
-        if (pinned[i]) continue;
-        const i3 = i * 3, dd = (R[i3] - cx) ** 2 + (R[i3 + 1] - cy) ** 2 + (R[i3 + 2] - cz) ** 2;
-        if (dd > 1.8) continue;
-        const w = Math.exp(-dd / 0.36);
-        V[i3] += vx * w; V[i3 + 1] += vy * w; V[i3 + 2] += vz * w;
-      }
-      awake = true;
+      const amp = Math.min(2.1, DEPTH * (+tweaks().netBulge || 2.5) * Math.min(1.1, sp / 25));
+      hits.push({ t: 0, i3: bi * 3, amp, c: [R[bi * 3], R[bi * 3 + 1], R[bi * 3 + 2]], dir: [vx / sp, vy / sp, vz / sp] });
+      if (hits.length > 2) hits.shift();
+    },
+    /** How far the pocket stands out where the last ball hit it, so the drawn ball can lie in it. */
+    pocket() {
+      const h = hits[hits.length - 1];
+      ride[0] = ride[1] = ride[2] = 0;
+      if (!h) return ride;
+      const i = h.i3, out = Math.max(0, D[i] * nor[i] + D[i + 1] * nor[i + 1] + D[i + 2] * nor[i + 2]);
+      ride[0] = nor[i] * out; ride[1] = nor[i + 1] * out; ride[2] = nor[i + 2] * out;
+      return ride;
     },
     update(dt) {
-      if (!awake) return;
-      acc = Math.min(acc + dt, 0.1);
-      let e = 1, ran = false;
-      while (acc >= H) { acc -= H; e = substep(); ran = true; }
-      if (!ran) return;
-      if (e < 0.004) { awake = false; D.fill(0); V.fill(0); }
-      write();
+      if (hits.length && dt > 0) shape(Math.min(dt, 0.1));
     },
   };
 }
@@ -466,6 +482,7 @@ export function createPitch(eng, { quality = 'med', seed = 1 } = {}) {
     setWet(v) { U.wet.value = Math.max(0, Math.min(1, +v || 0)); },
     setBallSpot(x, z) { tufts.position.set(x, 0, z); },
     netImpulse(p, v) { net.impulse(p, v); },
+    netPocket() { return net.pocket(); },
     lightsFlicker(sec) { flick = typeof sec === 'number' && sec > 0 ? sec : 0.9; },
     dispose() {
       group.removeFromParent();
