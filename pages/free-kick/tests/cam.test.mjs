@@ -211,13 +211,14 @@ test('no wall, odd input, empty context: nothing breaks', () => {
 });
 
 test('the next try cuts from a result shot straight to the aim frame; the scorer is seen before the replay', () => {
+  const at = (g) => [g.camera.position.x, g.camera.position.y, g.camera.position.z];
   for (const from of ['result_goal', 'result_save']) {
     const g = rig(344, 882), c = { ball: [0, 0.11, 24], wall: [], focus: [0, 1, 24] };
     g.cam.setAnchors(c); g.cam.to('aim', { cut: true }); g.cam.update(FRAME, 0, c);
-    const p = g.camera.position.toArray(), f = g.camera.fov;
+    const p = at(g), f = g.camera.fov;
     g.cam.to(from); for (let i = 0; i < 90; i++) g.cam.update(FRAME, 0, c);
     if (from === 'result_goal') assert.ok(g.camera.position.z > 5, 'on the scorer after 1.5 s, not behind the net');
     g.cam.to('aim'); g.cam.update(FRAME, 0, c);
-    assert.ok(Math.hypot(...g.camera.position.toArray().map((v, i) => v - p[i])) < 0.05 && Math.abs(g.camera.fov - f) < 0.2, from);
+    assert.ok(Math.hypot(...at(g).map((v, i) => v - p[i])) < 0.05 && Math.abs(g.camera.fov - f) < 0.2, from);
   }
 });
