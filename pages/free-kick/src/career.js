@@ -667,7 +667,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const [title, sub] = OUTCOMES[result.outcome] || OUTCOMES.wide;
     s.res = {
       outcome: result.outcome, title, sub, lines, xp,
-      clauses: s.contract.clauses.map((c, i) => ({ text: clauseText(c), progress: c.progress, target: c.target, done: met(c), just: moved.includes(c.id) && met(c) !== wasMet[i] })),
+      clauses: trial ? [] : s.contract.clauses.map((c, i) => ({ text: clauseText(c), progress: c.progress, target: c.target, done: met(c), just: moved.includes(c.id) && met(c) !== wasMet[i] })),
       money: earned, fame: fameGain, form: s.form, next,
       label: next === 'kick' ? 'Try again' : next === 'perk' ? 'Pick a perk' : next === 'rankUp' ? 'Your new rank' : next === 'over' ? (s.form <= 0 ? 'Face the music' : 'Season report') : 'Back to the map',
     };
