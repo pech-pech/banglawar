@@ -7,6 +7,8 @@ import { createBall } from './ball.js';
 import { createFx } from './fx.js';
 import { createCam } from './cam.js';
 import { createPlayer } from './rig.js';
+import { createAids } from './aids.js';
+import { createProps } from './props.js';
 import { createAnimator, driveKeeper, driveWall, kickTimeline } from './anim.js';
 
 const KEEPERS = 2, WALL = 6;
@@ -14,7 +16,7 @@ const DEF_KITS = { kicker: ['#19c3b1', '#f2ead8'], keeper: ['#f2b84b', '#1a2030'
 
 export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = async () => {}, onProgress = () => {} }) {
   const { scene } = eng;
-  const total = 6 + 1 + KEEPERS + WALL;
+  const total = 8 + 1 + KEEPERS + WALL;
   let n = 0;
   const part = async (label, make) => {
     onProgress(n++ / total, label);
@@ -30,6 +32,13 @@ export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = a
   const ball = await part('Inflating the ball', () => createBall(eng, { quality }));
   const fx = await part('Rigging effects', () => createFx(eng, { quality }));
   const cam = await part('Placing cameras', () => createCam(eng, T));
+
+  const aids = await part('Chalking the lines', () => createAids(eng));
+  const props = await part('Putting the cones out', () => createProps(eng));
+  // Both stay visible, under the ground, until the first frame: the warm-up draw then builds their shaders too.
+  let parked = true;
+  aids.group.position.y = props.group.position.y = -60;
+  function unpark() { parked = false; aids.group.position.y = props.group.position.y = 0; aids.hide(); props.hide(); }
 
   // ---- players -------------------------------------------------------------------------------------------------------
   // A slot owns one player and its animator, and is rebuilt only when its kit changes.
@@ -94,6 +103,7 @@ export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = a
   const goalYaw = (nd) => Math.atan2(0 - nd.ball.x, nd.ball.z); // + = toward +x, from the ball to the goal centre
 
   async function setKick(setup) {
+    if (parked) unpark();
     node = setup.node;
     const kits = { ...DEF_KITS, ...(setup.kits || {}) };
     for (const s of slots) if (fill(s, kits[s.role] || DEF_KITS[s.role], heightOf(s))) { s.player.group.visible = false; await pause(); }
@@ -132,10 +142,11 @@ export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = a
     }
   }
   function poseWall(players, dt, ballPos) {
+    const dummies = node?.drill?.id === 'wall'; // props.js draws mannequins there
     for (let i = 0; i < wall.length; i++) {
       const s = wall[i], st = players[i];
-      s.player.group.visible = !!st;
-      if (st) { st.i ??= i; driveWall(s.player, s.anim, st, dt, ballPos); } // same man, same habits, live and in the replay
+      s.player.group.visible = !!st && !dummies;
+      if (st && !dummies) { st.i ??= i; driveWall(s.player, s.anim, st, dt, ballPos); } // same man, same habits, live and in the replay
     }
   }
   /** Everything that lives without the game: crowd, rain, breathing. playerDt = 0 holds the kicker (hit-stop). */
@@ -143,10 +154,12 @@ export async function createWorld(eng, { T, quality = 'med', seed = 7, pause = a
     stadium.update(dt, t, eng.camera);
     weather.update(dt, t, eng.camera);
     fx.update?.(dt, t);
+    if (parked) unpark();
+    aids.update(dt);
     if (node) { if (playerDt > 0) kicker.anim.update(playerDt); updateBlobs(); } // the animator also poses the player
   }
-  const dispose = () => { for (const m of [stadium, weather, ball, fx, cam]) m.dispose?.(); for (const s of slots) s.player.dispose?.(); scene.remove(blobs); blobGeo.dispose(); blobMat.dispose(); blobs.dispose(); };
+  const dispose = () => { for (const m of [stadium, weather, ball, fx, cam, aids, props]) m.dispose?.(); for (const s of slots) s.player.dispose?.(); scene.remove(blobs); blobGeo.dispose(); blobMat.dispose(); blobs.dispose(); };
 
-  return { stadium, weather, ball, fx, cam, kicker, keepers, wall, setKick, setKickYaw, kickerPos, resetBall, poseKeepers, poseWall, update, kickTimeline, dispose,
+  return { stadium, weather, ball, fx, cam, aids, props, kicker, keepers, wall, setKick, setKickYaw, kickerPos, resetBall, poseKeepers, poseWall, update, kickTimeline, dispose,
     set onContact(fn) { onContact = fn; }, get node() { return node; }, get faceYaw() { return faceYaw; } };
 }

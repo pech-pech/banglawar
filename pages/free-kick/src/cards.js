@@ -3,6 +3,7 @@
 export const SUITS = ['Money', 'Body', 'Mind', 'Fame', 'Trouble'];
 export const MAX_COPIES = 2; // admin default: an add is skipped when the deck already holds this many
 export const MIN_DECK = 8; // admin default: cuts never take the deck below this
+export const CARD_XP = 2; // kicker xp per point of a card's fx.xp
 
 const o = (text, fx = {}, add = [], cut = [], odds) => (odds ? { text, fx, add, cut, odds } : { text, fx, add, cut });
 const c = (id, suit, tone, name, text, a, b) => ({ id, suit, name, text, tone, options: [a, b] });
@@ -123,7 +124,7 @@ export const START_DECK = [
 export const SETS = {
   Money: { name: 'Solvent At Last', text: 'Three money stories and you still have some. Cash in hand and richer goals.', good: true, fx: { money: 1500 }, mods: { coinMul: 1.2 } },
   Body: { name: 'Built Different', text: 'The body has agreed to terms. More form and a heavier boot.', good: true, fx: { formMax: 1, form: 1 }, mods: { powerMul: 1.06 } },
-  Mind: { name: 'Ice In The Head', text: 'You see the kick before you take it. A skill point and a calmer strike.', good: true, fx: { points: 1 }, mods: { sweetMul: 1.2, aimPreview: 1.2 } },
+  Mind: { name: 'Ice In The Head', text: 'You see the kick before you take it. A life point and a calmer strike.', good: true, fx: { points: 1 }, mods: { sweetMul: 1.2, aimPreview: 1.2 } },
   Fame: { name: 'Household Name', text: 'Strangers know your dog. Fame and better club offers.', good: true, fx: { fame: 15, rep: 8 }, mods: { coinMul: 1.1 } },
   Trouble: { name: 'Pattern Of Conduct', text: 'The club has opened a folder. Fines, lost form and a twitchy foot.', good: false, fx: { money: -900, fame: -8, form: -1 }, mods: { errorMul: 1.15 } },
 };
@@ -191,7 +192,7 @@ export function deckNotes(option) {
 const sign = (v) => (v > 0 ? `+${v}` : `${v}`);
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
-function fxChips(fx = {}) {
+function fxChips(fx = {}, T) {
   const out = [];
   const num = (v, label) => { if (v) out.push({ text: `${sign(v)} ${label}`, good: v > 0 }); };
   num(fx.money, 'cash');
@@ -199,20 +200,22 @@ function fxChips(fx = {}) {
   num(fx.rep, 'rep');
   num(fx.form, 'form');
   num(fx.formMax, 'max form');
-  for (const [k, v] of Object.entries(fx.xp || {})) num(v, `${cap(k)} xp`);
-  num(fx.points, fx.points === 1 ? 'skill point' : 'skill points');
+  const xp = Object.values(fx.xp || {}).reduce((a, v) => a + v, 0);
+  num(Math.round(xp * CARD_XP * (T?.cardXp ?? 1)), 'kicker xp');
+  num(fx.points, fx.points === 1 ? 'life point' : 'life points');
   if (fx.wageMul && fx.wageMul !== 1) out.push({ text: `Wage ${sign(Math.round((fx.wageMul - 1) * 100))}%`, good: fx.wageMul > 1 });
   if (fx.perk) out.push({ text: `${cap(fx.perk)} perk`, good: true });
   return out;
 }
 
-export function optionChips(option) {
-  const out = fxChips(option.fx);
+// T is optional: T.cardXp scales the xp shown.
+export function optionChips(option, T) {
+  const out = fxChips(option.fx, T);
   if (option.odds) {
     const { p, win, lose } = option.odds;
     const pct = Math.round(p * 100);
-    for (const k of fxChips(win)) out.push({ text: `${pct}%: ${k.text}`, good: k.good });
-    for (const k of fxChips(lose)) out.push({ text: `${100 - pct}%: ${k.text}`, good: k.good });
+    for (const k of fxChips(win, T)) out.push({ text: `${pct}%: ${k.text}`, good: k.good });
+    for (const k of fxChips(lose, T)) out.push({ text: `${100 - pct}%: ${k.text}`, good: k.good });
   }
   return out;
 }

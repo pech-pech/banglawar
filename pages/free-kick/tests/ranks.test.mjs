@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rng } from '../src/rng.js';
 import * as R from '../src/rules-ranks.js';
+import { buildReport } from '../src/report.js';
+import { TWEAKS } from '../src/config.js';
+import { unlockById } from '../src/unlocks.js';
 
 const T = { goalMul: 1, goalsNeed: 3, trialEase: 1, trialTriesAdd: 0 };
 const clean = (s) => assert.ok(typeof s === 'string' && s && !/[\u2012-\u2015-]|undefined|NaN|->|[\u2190-\u21ff]/.test(s), `bad text: ${s}`);
@@ -47,6 +50,7 @@ test('feed: streak, best values, season, training and trial ignored, done sticks
 
   const g = one('goals', 1);
   R.feedGoals(g, kick({ outcome: 'goal' }, { type: 'train' }));
+  R.feedGoals(g, kick({ outcome: 'goal' }, { type: 'storm', rain: 1, drill: { id: 'wet' } }));
   R.feedGoals(g, kick({ outcome: 'goal' }, { type: 'boss', trial: true }));
   assert.equal(g[0].progress, 0);
 
@@ -153,3 +157,14 @@ test('money goals read as money, in the text and in the progress', () => {
   assert.equal(R.goalVM({ ...g, done: true }).progressText, 'Met');
   assert.equal(R.goalVM({ id: 'goals', target: 4, progress: 2, done: false }).progressText, '2 of 4');
 });
+
+test('report keeps room for the career block; the renamed unlock', () => {
+  const T = Object.fromEntries(TWEAKS.map((d) => [d.key, d.def + 1]));
+  const career = Array.from({ length: 14 }, (_, i) => `career ${i}`);
+  const out = buildReport({ T, career, kicks: Array(12).fill({ outcome: 'goal' }) }).split('\n');
+  assert.ok(out.length <= 60);
+  for (const l of career) assert.ok(out.includes(l), l);
+  assert.equal(unlockById('wild_pool').name, 'Stamp Collector');
+  assert.ok(R.RANKS[2].opens.includes('Pick your class'));
+});
+

@@ -5,6 +5,8 @@ const DRAG_K = 0.06;      // T.drag 0.22 -> 0.0132 1/m (real football)
 const MAGNUS_K = 0.0045;  // accel = K * magnus * spin(rad/s) * speed
 const TAU = Math.PI * 2;
 const STORM_SLIP = 0.6;    // 0 dry gloves .. 1 no rebound at all
+const LATE_DIP = 14;       // m/s2 down once the late dip is tapped
+const CORNER = { time: 0.25, low: 1.7, reach: 1.2, inside: 0.08 }; // cornerWide: last seconds, lowest ball, m along the bar from the post // admin default
 
 // per shot: speed x, side spin x, top = base + gain*input.top + lean*|side|
 const SHOTS = {
@@ -48,7 +50,7 @@ export function launch(input, node, mods, T, r) {
   let pitch = clamp(num(input.pitch, 0.2) + e * 0.045 * n[1], 0.03, 0.55);
   if (fl.includes('driver')) pitch = Math.min(pitch, 0.12);
   const power = clamp(num(input.power, 0.6), 0, 1);
-  const speed = (T.minSpeed + (T.maxSpeed - T.minSpeed) * power) * num(m.powerMul, 1) * S.speed * (1 + e * 0.07 * n[2]);
+  const speed = (T.minSpeed + (T.maxSpeed - T.minSpeed) * power) * num(m.powerMul, 1) * S.speed * (1 + e * 0.07 * num(m.powerErrMul, 1) * n[2]);
   const side = clamp(num(input.side, 0) + e * 0.3 * n[3], -1, 1);
   const top = clamp(num(input.top, 0) + e * 0.25 * n[4], -1, 1);
 
@@ -71,6 +73,7 @@ export function launch(input, node, mods, T, r) {
   return {
     p: [bx, R, bz], v, w, t: 0, shot, alive: true, inGoal: false,
     z0: bz, dist: d, ph, late: fl.includes('dip'), wob: fl.includes('knuckle') ? (D?.wobble ?? 1) : 0, flipped: false, mag: null, touched: false, cool: {},
+    dipNow: false, rat: !!r && num(m.rattle, 0) > 0 && hash(seed, 11) < m.rattle, // a plan (no rng) never knows a lucky rattle
   };
 }
 
@@ -106,12 +109,26 @@ function emit(out, s, type, speed, p) {
   out.push({ type, t: s.t, p: [...(p || s.p)], speed: speed ?? Math.hypot(...s.v) });
 }
 
+/** cornerWide: where the ball will cross the line, and the steady push that brings a near miss just inside the top corner. */
+function cornerPull(s, h, env, T, wide) {
+  const c = { ...s, p: [...s.p], v: [...s.v], w: [...s.w], cool: {} };
+  const calm = { ...env, colliders: {}, mods: { ...env.mods, cornerWide: 0 } };
+  for (let i = 0; i < 400 && c.alive && c.p[2] > 0.4; i++) substep(c, h, calm, T, []);
+  if (!c.alive || c.v[2] > -3) return null;
+  const left = Math.max(0, c.p[2]) / -c.v[2], time = c.t - s.t + left;
+  const x = c.p[0] + c.v[0] * left, y = c.p[1] + c.v[1] * left - 0.5 * T.gravity * left * left, ax = Math.abs(x);
+  if (y <= CORNER.low || y > BAR + wide || ax > HALF + wide || ax < HALF - CORNER.reach) return null;
+  if (ax < HALF - R && y < BAR - R) return null; // going in on its own
+  const tx = Math.sign(x) * Math.min(ax, HALF - R - CORNER.inside), ty = Math.min(y, BAR - R - CORNER.inside);
+  return time > 0.02 ? [2 * (tx - x) / (time * time), 2 * (ty - y) / (time * time)] : null;
+}
+
 function substep(s, h, env, T, out) {
   const p = s.p, v = s.v, w = s.w, m = env.mods || {};
   const wm = num(T.windMul, 1) * num(m.windMul, 1);
   const wind = env.wind || [0, 0, 0];
   const rx = v[0] - wind[0] * wm, ry = v[1], rz = v[2] - wind[2] * wm;
-  const kd = T.drag * DRAG_K * Math.hypot(rx, ry, rz);
+  const kd = T.drag * DRAG_K * num(m.dragMul, 1) * Math.hypot(rx, ry, rz);
   const speed = Math.hypot(v[0], v[1], v[2]);
   const travelled = clamp((s.z0 - p[2]) / (s.z0 || 1), 0, 1);
 
@@ -145,6 +162,14 @@ function substep(s, h, env, T, out) {
       ax += clamp(mg * 2 * (s.mag * (HALF - 0.45) - px) / (tta * tta), -lim, lim);
       ay += clamp(mg * 2 * (BAR - 0.4 - py) / (tta * tta), -lim, lim);
     }
+  }
+
+  if (s.dipNow && !s.touched && p[2] > 0) ay -= LATE_DIP;
+
+  const wide = num(m.cornerWide, 0);
+  if (wide > 0 && !s.touched && p[2] > 0 && v[2] < -3) {
+    if (s.pull === undefined && p[2] / -v[2] <= CORNER.time) s.pull = cornerPull(s, h, env, T, wide);
+    if (s.pull) { ax += s.pull[0]; ay += s.pull[1]; }
   }
 
   const prevZ = p[2], prevX = p[0], prevY = p[1];
@@ -193,8 +218,8 @@ function substep(s, h, env, T, out) {
   // keeper
   if (!s.inGoal && c.keeper) {
     for (const k of c.keeper) {
-      // a storm ball skids off the gloves: less rebound, more of the shot carries on
-      const slip = k.hands ? num(env.slip, 0) : 0;
+      // a storm or heavy ball skids off the gloves: less rebound, more of the shot carries on
+      const slip = k.hands ? Math.max(num(env.slip, 0), num(m.heavy, 0)) : 0;
       const hit = bounceOff(s, segClosest(k.a, k.b, p), k.r + R, (k.hands ? 0.45 : 0.2) * (1 - slip), k.hands ? 0.7 + 0.3 * slip : 0.45);
       if (hit) {
         s.touched = true; w[0] *= 0.3; w[1] *= 0.3; w[2] *= 0.3;
@@ -213,7 +238,7 @@ function substep(s, h, env, T, out) {
         s.touched = true;
         if (!(s.t < s.cool[g.type])) emit(out, s, g.type, hit.speed);
         s.cool[g.type] = s.t + 0.15;
-        if (m.postCounts && !s.inGoal) { // admin default: any woodwork kisses in
+        if ((m.postCounts || s.rat) && !s.inGoal) { // admin default: any woodwork kisses in
           const tx = clamp(p[0], -HALF + 0.7, HALF - 0.7) - p[0], ty = 1 - p[1], tz = -1.2 - p[2];
           const k = Math.max(9, Math.hypot(...v) * 0.6) / Math.hypot(tx, ty, tz);
           v[0] = tx * k; v[1] = ty * k + 1; v[2] = tz * k;
@@ -312,11 +337,11 @@ export function classify(events, s) {
 }
 
 /** Wall cylinders where createWall should stand them; used only to plan bot kicks. */
-function planWall(node, T) {
+function planWall(node, T, m) {
   const w = node.wall || {};
   const count = clamp((w.count || 0) + (w.count ? num(T.wallCountAdd, 0) : 0), 0, 8);
   const { f, r } = kickFrame(node.ball);
-  const top = 1.84 + (w.jump ? num(T.wallJump, 0.55) : 0);
+  const top = w.tall > 0 ? w.tall : 1.84 + (w.jump ? num(T.wallJump, 0.55) * num(m.wallJumpMul, 1) : 0);
   const out = [];
   for (let i = 0; i < count; i++) {
     const lat = num(w.offset, 0) + (i - (count - 1) / 2) * 0.5;
@@ -369,7 +394,7 @@ export function autoInput(node, mods, T, r, skill = 0.7) {
   const zone = node.zone;
   const sides = zone ? [zone.endsWith('left') ? -1 : 1] : [away, -away];
   const tys = zone ? [zone.startsWith('top') ? 1.85 : 0.55] : [1.8, 0.6];
-  const wall = planWall(node, T);
+  const wall = planWall(node, T, m);
   const far = kickFrame(node.ball).d > 24;
   const tries = [];
   for (const sx of sides) {

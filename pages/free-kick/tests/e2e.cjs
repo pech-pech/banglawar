@@ -1,5 +1,6 @@
 // Floodlight Free Kick end to end (CONTRACT section 9). One PASS/FAIL line per step, exit 1 on any FAIL. A few minutes.
-//   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--gl]      needs dist/main.js (tools/bundle_game.mjs free-kick); --gl forces WebGL2
+//   NODE_PATH=$(npm root -g) node tests/e2e.cjs [--gl] [--part=N/M]   needs dist/main.js (tools/bundle_game.mjs free-kick); --gl forces WebGL2
+// Parts (PARTS below) do not depend on each other: each opens its own browser context. Run M processes side by side with --part=1/M .. M/M.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -13,8 +14,10 @@ const GAME = process.env.FK_GAME || path.resolve(__dirname, '..'), PAGES = path.
 const GL = process.argv.includes('--gl');
 const VIEW = { width: 344, height: 882 };
 const T0 = Date.now();
+const [PART, OF] = ((process.argv.find((a) => a.startsWith('--part=')) || '--part=1/1').split('=')[1]).split('/').map(Number);
+const DRILL_IDS = ['hoops', 'bar', 'wall', 'target', 'wet'];
 const errors = [];
-let passed = 0, failed = 0, page, context, base, webgpuSeen = false;
+let passed = 0, failed = 0, page, context, browser, base, webgpuSeen = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function limit(p, ms, what) {
@@ -206,62 +209,301 @@ const setRange = (key, words, value) => page.evaluate(({ key, words, value }) =>
   return true;
 }, { key, words, value });
 
-// ---------- run ----------
-async function main() {
-  if (!process.env.FK_DIST && !fs.existsSync(path.join(GAME, 'dist', 'main.js'))) { console.log('FAIL dist :: dist/main.js missing, run tools/bundle_game.mjs free-kick'); process.exit(1); }
-  const server = await serve(makeSite());
-  base = `http://127.0.0.1:${server.address().port}/free-kick/`;
-  const args = GL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
-    : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader'];
-  const browser = await limit(pw.chromium.launch({ args }), 20000, 'browser launch');
+// ---------- career, drill and move helpers (CONTRACT-fk4) ----------
+const WIN = { outcome: 'goal', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: 'top-right', offPost: false, shot: 'curl', quality: 1, power: 0.8, side: 0.3, top: 0, dist: 21, targetHit: true };
+const st = (expr) => page.evaluate((e) => new Function('s', 'return (' + e + ')')(window.__fk.career.state), expr);
+const playState = () => page.evaluate(() => window.__fk.play && window.__fk.play.state);
+async function noBadWords() {
+  const bad = /\bundefined\b|\bNaN\b|\[object/.exec(await page.evaluate(() => document.querySelector('#ui').innerText));
+  must(!bad, `screen text has "${bad && bad[0]}"`);
+}
+/** The smallest visible element whose text or label matches, as its button when it sits in one. null: nothing on screen. */
+const shown = (pattern) => page.evaluate((src) => {
+  const re = new RegExp(src, 'i');
+  let best = null;
+  for (const n of document.querySelectorAll('body *')) {
+    if (![n.getAttribute('aria-label'), n.textContent].some((s) => s && re.test(s.trim()))) continue;
+    const c = n.closest('button,[role=button]') || n;
+    if (c.checkVisibility && !c.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const b = c.getBoundingClientRect();
+    if (b.width < 8 || b.height < 8 || b.bottom < 0 || b.top > innerHeight) continue;
+    if (!best || b.width * b.height < best.w * best.h) best = { x: b.x + b.width / 2, y: b.y + b.height / 2, w: b.width, h: b.height, button: c.matches('button,[role=button]') };
+  }
+  return best;
+}, pattern);
+/** Play through the game's own act() until `until` holds (c = career, s = state). Goals are forced done and form kept full. */
+async function drive(until, what) {
+  const found = await limit(page.evaluate(async ({ src, kick }) => {
+    const test = new Function('c', 's', 'return (' + src + ')');
+    const fk = window.__fk, trail = [];
+    for (let i = 0; i < 700; i++) {
+      const c = fk.career;
+      if (!c) return 'the career is gone after ' + trail.slice(-6).join(' ');
+      const s = c.state, p = c.phase;
+      if (test(c, s)) return '';
+      trail.push(p);
+      for (const g of s.rankGoals || []) { g.done = true; g.progress = g.target; }
+      if (s.formMax) s.form = s.formMax;
+      const v = c.view();
+      let r = { ok: true };
+      if (p === 'home') r = fk.act('sign', v.clauses && v.clauses.length ? { i: v.clauses[0].i ?? 0 } : {});
+      else if (p === 'offers') r = fk.act('pickClub', { id: v.clubs[0].id });
+      else if (p === 'bargain') r = fk.act('sign', {});
+      else if (p === 'map') r = fk.act('go', { id: v.reachable[0] });
+      else if (p === 'brief') r = fk.act('start', {});
+      else if (p === 'kick') c.onKick({ ...kick, events: [], ...(s.kickNode && s.kickNode.drill ? { drill: { hit: 1, text: 'In.' } } : {}) });
+      else if (p === 'hub') r = fk.act('leave', {});
+      else if (p === 'classPick') r = fk.act('choose', { id: v.options[0].id });
+      else if (p === 'perk') r = fk.act('pick', { id: v.cards[0].id });
+      else if (p === 'life') r = fk.act('keep', { i: 0 });
+      else if (p === 'lifeChoice' || p === 'rest' || p === 'talk') r = fk.act('choose', { i: 0 });
+      else if (p === 'points') r = fk.act('place', { id: (v.life || v.rows || []).find((x) => x.can !== false).id });
+      else if (p === 'shop') r = fk.act('leave', {});
+      else if (p === 'rankUp') r = v.cards.length ? fk.act('pick', { id: v.cards[0].id }) : fk.act('continue', {});
+      else if (p === 'wallTrait') r = fk.act('choose', { id: v.options[0].id });
+      else if (p === 'signature') r = fk.act('build', { traits: [v.traits[0].id, v.traits[1].id], name: v.defaultName });
+      else if (p === 'careerEnd') return 'career ended (' + s.careerReason + ') at rank ' + s.rank;
+      else r = fk.act('continue', {});
+      if (r && r.ok === false) return `${p} refused: ${r.msg || ''}`;
+      await new Promise((ok) => setTimeout(ok, 0));
+    }
+    return 'no route: ' + trail.slice(-8).join(' ');
+  }, { src: until, kick: WIN }), 30000, 'drive to ' + what);
+  must(!found, `drive to ${what}: ${found}`);
+  await sleep(500);
+}
+const drillNow = () => page.evaluate(() => { const c = window.__fk.career; return c.phase === 'kick' ? c.view().drill : null; });
+/** One real kick of the running drill (kick number k, from 0): done when the next one is aiming or the drill has ended. */
+async function drillKick(k) {
+  await aimReady();
+  const d = await drillNow();
+  must(d && d.i === k && d.of === 5 && d.hits.length === k, `before kick ${k + 1}: ${JSON.stringify(d)}`);
+  await page.evaluate((k) => { window.__fk.kick(window.__fk.auto(0.95, k + 3)); }, k);
+  const t = Date.now();
+  await waitFor(async () => {
+    if ((await phase()) === 'drillEnd') return true;
+    const n = await drillNow();
+    if (n && n.i === k + 1 && (await playState()) === 'aim') return true;
+    if (Date.now() - t > 5000) await skip();
+    return false;
+  }, 30000, `drill kick ${k + 1} to finish`);
+}
+/** Tap a drill row on the hub like a player. */
+async function startDrill(d) {
+  await tap(`^(drill-?)?${esc(d.id)}$|^${esc(d.name)}`);
+  if ((await phase()) === 'hub') await tryTap('^(play|start|go|take)\\b', 700);
+  await phaseIn(['kick'], 5000);
+}
+/** Steps the game by hand with the engine stopped, so a slow software GPU cannot fly past a tap window. */
+const stepUntilDipReady = () => page.evaluate(() => {
+  const f = window.__fk, p = f.play;
+  let time = 100;
+  const step = () => { time += 1 / 60; p.update(1 / 60, time); };
+  f.eng.stop();
+  p.kick({ yaw: 0.5, pitch: 0.2, power: 0.8, side: 0, top: 0, shot: 'curl', quality: 1 }); // well wide: a try stays left
+  for (let i = 0; i < 600; i++) { step(); if (p.sim && p.sim.dipReady) { step(); f.eng.renderOnce(); return true; } if (p.sim && p.sim.done) break; }
+  return false;
+});
+
+// ---------- parts: each gets its own context, so they share no save and can run in any order ----------
+/** `tweaks` are written once, before the first load. */
+async function open(tweaks) {
   context = await browser.newContext({ viewport: VIEW, hasTouch: false, permissions: ['clipboard-read', 'clipboard-write'] });
+  if (tweaks) await context.addInitScript((t) => { if (!localStorage.getItem('e2e:tweaked')) { localStorage.setItem('e2e:tweaked', '1'); localStorage.setItem('fk1:tweaks', JSON.stringify(t)); } }, tweaks);
   page = await context.newPage();
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon\.ico/.test((m.location() || {}).url || '')) errors.push(m.text().slice(0, 300) + ' @ ' + ((m.location() || {}).url || '')); });
   page.on('pageerror', (e) => errors.push('pageerror: ' + (e.message || e)));
   page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'e2e' : undefined).catch(() => {}));
+}
+async function boot() {
+  await page.goto(base + '?seed=7&noaudio=1&q=low' + (GL ? '&gl=1' : ''), { timeout: 20000 });
+  await ready();
+}
+/** On WebGPU a black picture reloads once into WebGL2 (main.js checkPicture): let that settle before playing. */
+async function settled() {
+  const end = Date.now() + 40000;
+  for (;;) {
+    try {
+      await ready();
+      await limit(page.evaluate(() => window.__fk.ready3d), 30000, '3D build');
+      await sleep(3500);
+      const backend = await page.evaluate(() => window.__fk.backend());
+      const n = await notBlank();
+      must(backend && n > 24, `backend ${backend}, ${n} colours`);
+      if (backend === 'webgpu') { must(await page.evaluate(() => window.__fk.eng.readbackCheck()), 'WebGPU readback is black'); webgpuSeen = true; }
+      return `${backend}, ${n} colours`;
+    } catch (e) {
+      if (Date.now() > end || !/context was destroyed|navigation/i.test(String(e.message))) throw e;
+    }
+  }
+}
+async function newCareer() {
+  await tap('^new career');
+  await tryTap('^(start|confirm|begin|yes)');   // only if a confirm or name step is shown
+  await waitFor(async () => phase(), 5000, 'a career');
+}
+const started = async () => step('boot and 3D', 60000, async () => { await boot(); return settled(); });
 
-  const booted = await step('boot', 30000, async () => {
-    await page.goto(base + '?seed=7&noaudio=1&q=low' + (GL ? '&gl=1' : ''), { timeout: 20000 });
-    await ready();
+async function drillPart() {
+  await open();
+  if (!(await started())) return;
+  await step('drills: new career to the training ground', 45000, async () => {
+    await newCareer();
+    await drive("c.phase === 'hub'", 'the training ground');
   });
-  if (booted) await flow();
-  await step('no console errors', 3000, async () => {
-    // Headless software WebGPU drops its device; three.js then rejects its pending error scopes. Excused ONLY when no
-    // WebGPU picture was ever seen (the game left for WebGL2); with a working WebGPU they count.
-    const lost = (e) => !webgpuSeen && !GL && e === 'pageerror: Instance dropped in popErrorScope';
-    const real = errors.filter((e) => !lost(e)), n = errors.length - real.length;
-    must(real.length === 0, `${real.length}: ${real.slice(0, 3).join(' || ')}`);
-    return n ? `${n} "Instance dropped" rejections from the lost software WebGPU device excused` : '';
+  await step('hub lists 5 drills', 10000, async () => {
+    const v = await view();
+    must(v.drills.map((d) => d.id).join() === DRILL_IDS.join(), 'drills ' + v.drills.map((d) => d.id));
+    const text = (await page.evaluate(() => document.querySelector('#ui').innerText)).toLowerCase();
+    for (const d of v.drills) must(text.includes(d.name.toLowerCase()), 'no row for ' + d.name);
+    must(await shown('skill trees'), 'no Skill trees button');
+    must(await shown('^to the map'), 'no To the map button');
+    await noBadWords();
   });
-  console.log('WebGPU output: ' + (webgpuSeen ? 'seen' : 'NOT seen'));
-  console.log(`${passed} passed, ${failed} failed, ${((Date.now() - T0) / 1000).toFixed(0)} s`);
-  await limit(browser.close(), 8000, 'browser close').catch(() => {});
-  server.close();
-  process.exit(failed ? 1 : 0);
+  await step('reload resumes: hub', 30000, resumes);
+  await step('drill: two kicks', 90000, async () => {
+    await startDrill((await view()).drills[0]);
+    await drillKick(0);
+    await drillKick(1);
+    await noBadWords();
+  });
+  await step('reload mid drill continues', 40000, async () => {
+    const before = await drillNow();
+    await resumes();
+    const after = await drillNow();
+    must(after && after.id === before.id && after.i === 2 && JSON.stringify(after.hits) === JSON.stringify(before.hits), `before ${JSON.stringify(before)} after ${JSON.stringify(after)}`);
+    return `${after.id}, kick 3, hits ${after.hits}`;
+  });
+  await step('drill: kicks 3 to 5, then drillEnd', 120000, async () => {
+    for (let k = 2; k < 5; k++) await drillKick(k);
+    await phaseIn(['drillEnd'], 5000);
+    const v = await view();
+    must(v.hits.length === 5 && Math.abs(v.score - v.hits.reduce((a, b) => a + b, 0)) < 1e-9, JSON.stringify(v));
+    must(v.xp && v.xp.gain > 0, 'no xp paid ' + JSON.stringify(v.xp));
+    await noBadWords();
+    return `score ${v.score}, medal ${v.medal}`;
+  });
+  await step('drillEnd goes to the map', 8000, async () => { await tap('^to the map'); await phaseIn(['map'], 4000); });
+  // auto kicks may miss: the medal check uses 5 kicks that are hits by decree, through the career hook
+  await step('medals saved after reload', 80000, async () => {
+    await drive("c.phase === 'hub'", 'the next training ground');
+    const id = 'bar';
+    await page.evaluate(({ id, kick }) => {
+      const c = window.__fk.career;
+      window.__fk.act('drill', { id });
+      for (let i = 0; i < 5; i++) c.onKick({ ...kick, events: [], drill: { hit: 1, text: 'In.' } });
+    }, { id, kick: WIN });
+    await resumes(); // pagehide saves; drillEnd comes back
+    const v = await view();
+    must(v.medal === 'gold', 'medal ' + v.medal);
+    await tap('^to the map');
+    await phaseIn(['map'], 4000);
+    await resumes();
+    must((await st('s.medals.bar')) === 'gold', 'medals ' + JSON.stringify(await st('s.medals')));
+    await drive("c.phase === 'hub'", 'the training ground again');
+    const row = (await view()).drills.find((d) => d.id === id);
+    must(row.best === 'gold', 'hub row shows ' + row.best);
+  });
 }
 
-async function flow() {
-  // On WebGPU a black picture reloads once into WebGL2 (main.js checkPicture): let that settle before playing.
-  await step('picture is visible behind the title', 45000, async () => {
-    const end = Date.now() + 40000;
-    for (;;) {
-      try {
-        await ready();
-        await limit(page.evaluate(() => window.__fk.ready3d), 30000, '3D build');
-        await sleep(3500);
-        const backend = await page.evaluate(() => window.__fk.backend());
-        const n = await notBlank();
-        must(backend && n > 24, `backend ${backend}, ${n} colours`);
-        if (backend === 'webgpu') { must(await page.evaluate(() => window.__fk.eng.readbackCheck()), 'WebGPU readback is black'); webgpuSeen = true; }
-        return `${backend}, ${n} colours`;
-      } catch (e) {
-        if (Date.now() > end || !/context was destroyed|navigation/i.test(String(e.message))) throw e;
-      }
-    }
+async function drillKindsPart() {
+  await open();
+  if (!(await started())) return;
+  for (const id of DRILL_IDS) {
+    await step(`drill ${id}: one kick, no console errors`, 60000, async () => {
+      const had = errors.length;
+      await goto('hub');
+      await page.evaluate((id) => { window.__fk.act('drill', { id }); }, id);
+      await aimReady();
+      must((await drillNow())?.id === id, 'not in drill ' + id);
+      await noBadWords();
+      await drillKick(0);
+      must(errors.length === had, errors.slice(had, had + 3).join(' || '));
+      return 'hit ' + (await drillNow()).hits[0];
+    });
+  }
+}
+
+async function lateDipPart() {
+  await open({ startRank: 3, classPick: 1 });
+  if (!(await started())) return;
+  const ok = await step('late dip: Artist career at rank 3, nodes to a6', 45000, async () => {
+    await newCareer();
+    const bad = await page.evaluate(() => ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'].map((id) => [id, window.__fk.career.buyNode(id)]).filter(([, r]) => !r.ok).map(([id, r]) => id + ': ' + r.msg));
+    must(!bad.length, bad.join(', '));
+    await drive("c.phase === 'kick' && !s.kickNode.drill && !s.kickNode.trial", 'a match kick');
+    await aimReady();
+    must(await page.evaluate(() => window.__fk.play.mods.lateDip), 'mods.lateDip is off');
   });
+  if (!ok) return;
+  await step('late dip pill shows in flight and works once', 60000, async () => {
+    must(!(await shown('^tap: late dip')), 'late dip pill before the kick');
+    try {
+      must(await stepUntilDipReady(), 'the sim never had dipReady');
+      must(await shown('^tap: late dip'), 'no late dip pill in flight');
+      await page.mouse.click(VIEW.width / 2, VIEW.height * 0.45);
+      const after = await page.evaluate(() => { const p = window.__fk.play; p.update(1 / 60, 200); return { ready: p.sim.dipReady, again: p.dip() }; });
+      must(!after.ready && !after.again, 'dip can be used twice ' + JSON.stringify(after));
+      await sleep(300);
+      must(!(await shown('^tap: late dip')), 'pill still shown after use');
+    } finally { await page.evaluate(() => window.__fk.eng.start()); }
+    await landed(40000);
+    const u = await page.evaluate(() => ({ used: window.__fk.career.state.used, node: window.__fk.career.state.node, next: window.__fk.career.state.res.next }));
+    must(u.used && u.used.dip === u.node, 'used ' + JSON.stringify(u));
+    return 'next ' + u.next;
+  });
+  await step('late dip stays used for this match', 45000, async () => {
+    if ((await st('s.res && s.res.next')) !== 'kick') return 'no try left in that match, not checked';
+    await page.evaluate(() => { window.__fk.act('continue', {}); });
+    await aimReady();
+    try { must(!(await stepUntilDipReady()), 'dipReady on the second try of the same match'); }
+    finally { await page.evaluate(() => window.__fk.eng.start()); }
+    must(!(await shown('^tap: late dip')), 'late dip pill on the second try');
+  });
+}
+
+async function thunderPart() {
+  await open({ startRank: 6, classPick: 2 });
+  if (!(await started())) return;
+  const ok = await step('thunderbolt: Cannon career, nodes to c10', 45000, async () => {
+    await newCareer();
+    const bad = await page.evaluate(() => ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c10'].map((id) => [id, window.__fk.career.buyNode(id)]).filter(([, r]) => !r.ok).map(([id, r]) => id + ': ' + r.msg));
+    must(!bad.length, bad.join(', '));
+    await drive("c.phase === 'kick' && !s.kickNode.drill", 'a match kick');
+    await aimReady();
+  });
+  if (!ok) return;
+  await step('thunderbolt button arms and is spent once a season', 60000, async () => {
+    const b = await shown('^thunder');
+    must(b && b.button && b.h >= 55.5 && b.w >= 55.5, 'button ' + JSON.stringify(b));
+    await page.mouse.click(b.x, b.y);
+    await waitFor(() => page.evaluate(() => window.__fk.play.armed === true && window.__fk.play.mods.thunder === true), 3000, 'thunder to arm');
+    await page.evaluate(() => { window.__fk.kick(window.__fk.auto(0.95, 3)); });
+    await landed(40000);
+    const u = await st('({ used: s.used, season: s.season })');
+    must(u.used && u.used.thunder === u.season, 'used ' + JSON.stringify(u));
+    await page.evaluate(() => { window.__fk.act('continue', {}); });
+    await drive("c.phase === 'kick' && !s.kickNode.drill", 'the next match kick');
+    await aimReady();
+    must((await st('s.season')) === u.season, 'the season moved on, nothing to check');
+    must(!(await shown('^thunder')), 'thunder button again in the same season');
+    must(!(await page.evaluate(() => window.__fk.play.mods.thunder)), 'mods.thunder still on');
+  });
+}
+
+// ---------- run ----------
+async function mainPart() {
+  await open();
+  if (!(await step('boot', 30000, boot))) return;
+  await step('picture is visible behind the title', 45000, settled);
   await step('test states >= 24', 5000, async () => {
     const n = await page.evaluate(async () => (await window.__test.states()).length);
-    must(n >= 24, 'only ' + n); return n + ' states';
+    must(n >= 24, 'only ' + n);
+    const names = await page.evaluate(async () => await window.__test.states());
+    const missing = ['hub', 'drillEnd', 'classPick', 'trees', 'kick-drill'].filter((x) => !names.includes(x));
+    must(!missing.length, 'missing states ' + missing);
+    must(!names.includes('train'), 'the train state is still there');
+    return n + ' states';
   });
   await step('new career opens home', 10000, async () => {
     await tap('^new career');
@@ -322,7 +564,7 @@ async function flow() {
   });
   await step('reload resumes: result', 25000, resumes);
   await step('result continues', 8000, async () => {
-    await tap('^resultContinue$'); await phaseIn(['perk', 'kick', 'map', 'careerEnd'], 4000);
+    await tap('^resultContinue$'); await phaseIn(['perk', 'kick', 'map', 'hub', 'careerEnd'], 4000);
   });
   await step('3 taps kick (pointer)', 45000, async () => {
     if ((await phase()) !== 'kick') await goto('kick-taps');
@@ -337,39 +579,11 @@ async function flow() {
     await landed();
     return (await page.evaluate(() => window.__fk.career.state.last && window.__fk.career.state.last.outcome)) || '';
   });
-  await step('perk pick', 15000, async () => {
-    await goto('perk');
-    const v = await view();
-    await tap(esc(v.cards[0].name));
-    await tryTap('^(take|pick|choose|confirm)', 500);
-    await waitFor(async () => (await phase()) !== 'perk', 4000, 'to leave the perk screen');
-  });
-  await step('life: draw, keep, choose', 20000, async () => {
-    await goto('life');
-    let v = await view();
-    await tap(esc(v.cards[0].name));
-    await tryTap('^keep', 500);
-    await phaseIn(['lifeChoice'], 4000);
-    v = await view();
-    await tap(esc(v.options[0].text));
-    await tryTap('^(choose|confirm)', 500);
-    await phaseIn(['lifeResult'], 4000);
-    await tap('^continue');
-    await phaseIn(['points', 'map'], 4000);
-  });
-  await step('points placed', 12000, async () => {
-    await goto('points');
-    const v = await view(), s = v.football[0];
-    await tap(esc(s.name));
-    await tryTap('^(place|confirm|add)', 500);
-    await waitFor(async () => page.evaluate(({ id, lv }) => window.__fk.career.state.skills[id].lv > lv, { id: s.id, lv: s.lv }), 4000, s.name + ' to gain a level');
-  });
-  await step('deck view', 10000, async () => {
-    await goto('deck');
-    const text = await page.evaluate(() => document.querySelector('#ui').innerText);
-    must(/trouble/i.test(text) && /money/i.test(text), 'deck text lacks suits');
-    await tryTap('^(close|back)', 1000);
-  });
+}
+
+async function padsPart() {
+  await open();
+  if (!(await started())) return;
   await step('deck: spin pad and lift ring', 25000, async () => {
     await goto('kick-drag'); await aimReady();
     const pad = await centre('#spinDial'), ring = await centre('#liftRing');
@@ -456,6 +670,46 @@ async function flow() {
     must(overs > 0, 'no kick went over the bar');
     return overs + ' over kicks';
   });
+}
+
+async function menusPart() {
+  await open();
+  if (!(await started())) return;
+  await step('perk pick', 15000, async () => {
+    await goto('perk');
+    const v = await view();
+    await tap(esc(v.cards[0].name));
+    await tryTap('^(take|pick|choose|confirm)', 500);
+    await waitFor(async () => (await phase()) !== 'perk', 4000, 'to leave the perk screen');
+  });
+  await step('life: draw, keep, choose', 20000, async () => {
+    await goto('life');
+    let v = await view();
+    await tap(esc(v.cards[0].name));
+    await tryTap('^keep', 500);
+    await phaseIn(['lifeChoice'], 4000);
+    v = await view();
+    await tap(esc(v.options[0].text));
+    await tryTap('^(choose|confirm)', 500);
+    await phaseIn(['lifeResult'], 4000);
+    await tap('^continue');
+    await phaseIn(['points', 'map', 'hub'], 4000);
+  });
+  await step('life points placed', 12000, async () => {
+    await goto('points');
+    const v = await view(), rows = v.life || v.rows;
+    must(rows && rows.length === 4, 'life rows ' + JSON.stringify(v).slice(0, 200));
+    const row = rows.find((r) => r.can !== false);
+    await tap(esc(row.name));
+    await tryTap('^(place|confirm|add)', 500);
+    await waitFor(async () => (await st('s.prog.life.' + row.id)) > row.lv, 4000, row.name + ' to gain a step');
+  });
+  await step('deck view', 10000, async () => {
+    await goto('deck');
+    const text = await page.evaluate(() => document.querySelector('#ui').innerText);
+    must(/trouble/i.test(text) && /money/i.test(text), 'deck text lacks suits');
+    await tryTap('^(close|back)', 1000);
+  });
   await step('camera slider moves the camera', 20000, async () => {
     await goto('kick'); await aimReady();
     const a = await camPos();
@@ -506,5 +760,36 @@ async function flow() {
   });
 }
 
-setTimeout(() => { console.log('FAIL watchdog :: run over 420 s'); process.exit(1); }, 420000).unref();
+const PARTS = [mainPart, drillPart, padsPart, drillKindsPart, menusPart, lateDipPart, thunderPart];
+
+async function main() {
+  if (!process.env.FK_DIST && !fs.existsSync(path.join(GAME, 'dist', 'main.js'))) { console.log('FAIL dist :: dist/main.js missing, run tools/bundle_game.mjs free-kick'); process.exit(1); }
+  const server = await serve(makeSite());
+  base = `http://127.0.0.1:${server.address().port}/free-kick/`;
+  const args = GL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+    : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader'];
+  browser = await limit(pw.chromium.launch({ args }), 20000, 'browser launch');
+  for (const [i, part] of PARTS.entries()) {
+    if (i % OF !== PART - 1) continue;
+    console.log('--- ' + part.name);
+    try { await part(); }
+    catch (e) { failed++; console.log(`FAIL ${part.name} :: ${String((e && e.message) || e).slice(0, 400)}`); }
+    await limit(context.close(), 8000, 'context close').catch(() => {});
+  }
+  await step('no console errors', 3000, async () => {
+    // Headless software WebGPU drops its device; three.js then rejects its pending error scopes. Excused ONLY when no
+    // WebGPU picture was ever seen (the game left for WebGL2); with a working WebGPU they count.
+    const lost = (e) => !webgpuSeen && !GL && e === 'pageerror: Instance dropped in popErrorScope';
+    const real = errors.filter((e) => !lost(e)), n = errors.length - real.length;
+    must(real.length === 0, `${real.length}: ${real.slice(0, 3).join(' || ')}`);
+    return n ? `${n} "Instance dropped" rejections from the lost software WebGPU device excused` : '';
+  });
+  console.log('WebGPU output: ' + (webgpuSeen ? 'seen' : 'NOT seen'));
+  console.log(`${passed} passed, ${failed} failed, ${((Date.now() - T0) / 1000).toFixed(0)} s`);
+  await limit(browser.close(), 8000, 'browser close').catch(() => {});
+  server.close();
+  process.exit(failed ? 1 : 0);
+}
+
+setTimeout(() => { console.log('FAIL watchdog :: run over ' + (OF > 1 ? 900 : 1500) + ' s'); process.exit(1); }, OF > 1 ? 900000 : 1500000).unref();
 main().catch((e) => { console.log('FAIL e2e :: ' + ((e && e.stack) || e)); process.exit(1); });

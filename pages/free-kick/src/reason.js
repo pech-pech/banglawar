@@ -10,15 +10,17 @@ const PUSH_MIN = 0.2;        // m: a smaller wind or curl push is not named
 const sweetPower = d => Math.max(0.6, Math.min(0.8, 0.66 + (d - 22) * 0.008));
 
 /** Copy of a launched ball, so it can be flown again. */
+// `dipAt` (s) on a strike = when the late dip was tapped, so the copy dips at the same moment.
 export const copyStrike = b => ({ ...b, p: [...b.p], v: [...b.v], w: [...b.w], ph: [...b.ph], cool: {} });
 
 /** Flies a strike to the goal line, woodwork ignored: { x, y, short, left (m from the line) }. */
-function cross(strike, node, mods, T, { calm = false, speed = 1, straight = false } = {}) {
+function cross(strike, node, mods, T, { calm = false, speed = 1, straight = false, dip = true } = {}) {
   const s = copyStrike(strike), env = envFor(node, mods);
   if (calm) env.wind = [0, 0, 0];
   if (speed !== 1) for (let i = 0; i < 3; i++) s.v[i] *= speed;
   if (straight) s.w[1] = 0;
   for (let i = 0; i < 800 && s.alive; i++) {
+    if (dip && s.t >= s.dipAt - 1e-9) s.dipNow = true;
     const ev = step(s, DT, env, T);
     if (s.p[2] <= 0.5 && s.v[2] < 0) {
       const t = Math.max(0, s.p[2]) / -s.v[2];
@@ -37,9 +39,14 @@ const far = m => m < 0.995 ? `${Math.max(1, Math.round(m * 100))} cm` : `${m.toF
 const JUST = 0.05;            // m: under this a distance reads "just", never "1 cm"
 const why = (code, text, dir, amount) => ({ code, text, dir, amount: cm(amount) });
 
+// Drills where the goal is not the task: only misses that mean the same thing there get a reason, the drill's own text says the rest.
+const DRILL_SAYS = { hoops: [], bar: ['over', 'short'], target: ['wide', 'over', 'short'],
+  wall: ['wall', 'post', 'wide', 'over', 'short'], wet: ['wall', 'saved', 'post', 'wide', 'over', 'short'] };
+
 export function kickReason({ node, input, mods = {}, T, outcome, events = [], targetHit = false,
-  strike = null, keeperX = null, wallHit = null }) {
-  if (outcome === 'goal' || (node.type === 'train' && targetHit) || (outcome === 'post' && mods.postCounts)) return null;
+  strike = null, keeperX = null, wallHit = null, drill = null }) {
+  if (drill && (drill.hit > 0 || !(DRILL_SAYS[node.drill?.id] || []).includes(outcome))) return null;
+  if (outcome === 'goal' || (node.type === 'train' && targetHit) || (outcome === 'post' && (mods?.postCounts || strike?.rat))) return null;
   const m = mods || {};
   const s0 = strike || launch({ ...input, quality: 1 }, node, m, T, null);
   const fly = opts => cross(s0, node, m, T, opts);
@@ -65,7 +72,15 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
     return null;
   };
 
+  // the late dip was tapped, and the same ball without it was going in
+  const dipped = s0.dipAt >= 0 && onTarget(fly({ dip: false }));
+
   if (first?.type === 'wall') {
+    if (s0.dipAt < first.t && wallHit) { // without the dip, was it over this man at that moment?
+      const s = copyStrike(s0), env = envFor(node, m);
+      while (s.alive && s.t < first.t - 1e-9) step(s, DT, env, T);
+      if (s.p[1] > wallHit.top + R) return why('height', 'Dipped too soon, into the wall', 'down', s.p[1] - first.p[1]);
+    }
     const calm = fly({ calm: true });
     const { r } = kickFrame(node.ball);
     const lat = p => (p[0] - node.ball.x) * r[0] + (p[2] - node.ball.z) * r[1];
@@ -117,6 +132,7 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
   }
 
   if (real.short || (!out && outcome === 'short')) {
+    if (dipped) return why('height', real.left < JUST ? 'Dipped too soon, just short' : `Dipped too soon, ${far(real.left)} short`, 'down', real.left);
     const w = windy();
     if (w) return w;
     const left = real.short ? real.left : Math.max(0, events.at(-1)?.p?.[2] ?? 0);
@@ -146,7 +162,7 @@ export function kickReason({ node, input, mods = {}, T, outcome, events = [], ta
       return why('spin', `Too much curl, bent ${far(Math.abs(bent))} ${dir}`, dir, Math.abs(bent));
     }
   }
-  if (strike && (input.quality ?? 1) < 0.85 && onTarget(cross(launch({ ...input, quality: 1 }, node, m, T, null), node, m, T))) {
+  if (strike && (input.quality ?? 1) < 0.85 && onTarget(cross({ ...launch({ ...input, quality: 1 }, node, m, T, null), dipAt: s0.dipAt }, node, m, T))) {
     return why('aim', `Scuffed strike: ${tail}`, dir, miss);
   }
   if (isWide) return why('aim', miss < JUST ? `Just wide of the ${dir} post` : `${far(miss)} wide of the ${dir} post`, dir, miss);

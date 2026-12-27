@@ -6,7 +6,7 @@ import * as perks from './perks.js';
 export const BALANCE = {
   // index = rank - 1
   level:  [-1, 0.3, 4.5, 5, 5, 5], // difficulty handed to makeSeason
-  tries:  [3, 3, 3, 2, 1, 0],
+  tries:  [2, 2, 3, 2, 1, 0],
   wageMul: [1, 1.5, 2.5, 1, 1.25, 1.5],
   clauses: [0, 0, 1, 2, 3, 3],
   crowd:  [0.2, 0.45, 1, 1, 1, 1],
@@ -26,8 +26,8 @@ export const BALANCE = {
     corner:  [1, 1, 4, 5, 5, 2],
   },
   trial: [ // rank 1..5
-    { d: 20, wall: 3, jump: false, skill: 0.1, rain: 0, wind: 0, danger: 2, coins: 250, name: 'The Youth Keeper', bossId: null },
-    { d: 22, wall: 4, jump: false, skill: 0.3, rain: 1, wind: 0, danger: 3, coins: 400, name: 'The Reserve Keeper', bossId: null },
+    { d: 20, wall: 3, jump: false, skill: 0.3, rain: 0, wind: 0, danger: 2, coins: 250, name: 'The Youth Keeper', bossId: null },
+    { d: 22, wall: 4, jump: false, skill: 0.4, rain: 1, wind: 0, danger: 3, coins: 400, name: 'The Reserve Keeper', bossId: null },
     { d: 25, wall: 5, jump: true, skill: 0.8, rain: 0, wind: 0, danger: 3, coins: 600, name: 'The Reader', bossId: 'reader', reads: 0.95 },
     { d: 27, wall: 5, jump: true, skill: 0.85, rain: 1, wind: 1, danger: 4, coins: 900, name: 'The Octopus', bossId: 'octopus', reach: 1.5 },
     { d: 30, wall: 6, jump: true, skill: 0.9, rain: 0, wind: 0, danger: 5, coins: 1400, name: 'The Twins', bossId: 'twins', twin: true },
@@ -42,7 +42,7 @@ const num = (v, d) => (Number.isFinite(v) ? v : d);
 const RANK_ROWS = [
   ['trialist', 'Trialist', 'Home club academy', 'curl', ['The curl', 'A youth wall of 3', 'Borrowed boots']],
   ['reserve', 'Reserve', 'Home club reserves', 'driver', ['Power shot', 'The shop', 'Wages up by half']],
-  ['first', 'First Team', 'Home club, first team', 'dip', ['Dip shot', '1 contract clause', 'A full crowd']],
+  ['first', 'First Team', 'Home club, first team', 'dip', ['Dip shot', '1 contract clause', 'A full crowd', 'Pick your class']],
   ['star', 'Star', 'Free agent', 'knuckle', ['Knuckle shot', 'Choose your club', 'Storm matches and contract talks']],
   ['captain', 'Captain', 'Wearing the armband', 'chip', ['Chip shot', 'Name the trait of your wall', 'Armband bonus on every goal']],
   ['legend', 'Legend', 'Any club that asks', 'signature', ['Your own signature shot', 'All 9 clubs ring', 'Every demand gets a yes']],
@@ -119,7 +119,7 @@ function step(g, ev) {
   const p = g.progress;
   if (ev.type === 'kick') {
     const node = ev.node || {};
-    if (node.type === 'train' || node.type === 'trial' || node.trial) return p;
+    if (node.drill || node.type === 'train' || node.type === 'trial' || node.trial) return p;
     const res = ev.result || {};
     const scored = res.outcome === 'goal';
     if (g.id === 'streak') return scored ? p + 1 : ev.lost ? 0 : p;

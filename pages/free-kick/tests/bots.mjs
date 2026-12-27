@@ -1,5 +1,8 @@
 // Whole-career bots for Floodlight Free Kick (pure modules only).
-//   node tests/bots.mjs [careers=40] [skill ...]        default skills 0.25 0.55 0.85 0.55r; or SKILLS='0.55,0.85'
+//   node tests/bots.mjs [careers=40] [skill ...]        default skills 0.25 0.55 0.85; or SKILLS='0.55,0.85'
+//   A skill may name a class build: 0.55-artist, 0.55-cannon, 0.55-ice. No suffix: the three take turns by seed.
+//   Build = own tree nodes 1..5, own 6..10 (once class is picked), then the other trees' 1..5. Nodes are bought when affordable.
+//   DRILLS=0.8 (default): chance to do a drill at a training ground stop.
 //   Careers are handed one at a time to one worker per CPU core (WORKERS=n overrides); every career finishes and the
 //   numbers depend on the seeds only, not on the worker count. AIM=0 turns the aim cache off.
 //   PAIR=1 node tests/bots.mjs      same seeds, season 1 at the rich club and at the strong club (startRank 4): who ends richer.
@@ -8,7 +11,9 @@
 //   Money rows also show: clause value per tier (every clause priced on the season's own events), shops with an
 //   unaffordable item, legacy stars per career and the career that buys the first / last unlock.
 //   A skill ending in "r" is the random keeper (life branch whenever offered, random card); the others hunt suit sets.
-// Prints goal rate per node type (per try) and per rank, form left, clauses met, money, first perk, points placed, sets fired.
+// Keepers get the kick's mods (later reactions count); tap speed and sweet window change the strike quality.
+// Trials use Thunderbolt when owned; Late Dip is tapped when the same kick, flown dry, would go just over.
+// Prints goal rate per node type (per try) and per rank, form left, clauses met, money, first perk, life points placed, sets fired, kicker levels, xp sources, drill medals, class table.
 // Exit 1 only if a career got stuck (a phase no act can leave) or a module threw. A band MISS does not fail the run.
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
@@ -22,8 +27,12 @@ const SHOT_ROWS = {
   driver: { speed: 1.12, side: 0.3, base: 0.1, gain: 0.35, lean: 0 },
 };
 const SHOT_USE = 0.5; // share of match kicks struck with the shot an open shot goal asks for
+const DRILLS_P = process.env.DRILLS === undefined ? 0.8 : Number(process.env.DRILLS);
+const CLASSES = ['artist', 'cannon', 'ice'];
+const DRILL_IDS = ['hoops', 'bar', 'wall', 'target', 'wet'];
+const XP_FROM = ['kicks', 'drills', 'goals', 'cards'];
 const SEC_PER_KICK = 20, SEC_MENUS = 40; // admin default: rough hand time, for "first perk" in seconds
-const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'train', 'trial'];
+const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'trial'];
 const MATCH = ['league', 'keeper', 'storm', 'long', 'boss'];
 const RANK_NAMES = [null, 'Trialist', 'Reserve', 'First Team', 'Star', 'Captain', 'Legend'];
 const LEAN = 0.6; // chance to take the branch with more nodes that move an open rank goal
@@ -42,7 +51,13 @@ async function setup() {
   const [{ createCareer }, { createKickSim, autoInput }, { createKeepers, createWall }, { rng }, cfg] =
     await Promise.all([src('career.js'), src('kicksim.js'), src('keeper.js'), src('rng.js'), src('config.js')]);
   const { CLAUSES, makeClause, feedClauses } = await src('clauses.js');
-  const { offerClubs, clubById } = await src('clubs.js');
+  const { clubById } = await src('clubs.js');
+  const { xpNeed } = await src('trees.js');
+  const { autoDrill } = await src('drills.js');
+  const { armThunder } = await src('perks.js');
+  const XP = { goal: 10, bossGoal: 15, trialGoal: 40 }; // copy of the goal parts of BAL in career.js (not exported)
+  // all kicker xp ever earned by this career, from its level and the xp into it
+  const xpTotal = (p) => { let n = p.xp; for (let l = 1; l < p.level; l++) n += xpNeed(l); return n; };
   const T = cfg.tweaks();
   for (const [k, v] of tweakOverrides()) { if (!(k in T)) throw new Error(`TW: unknown tweak ${k}`); T[k] = v; }
   if (process.env.PAIR) T.startRank = 4;
@@ -55,6 +70,8 @@ async function setup() {
   const aims = new Map();
   let cacheOn = process.env.AIM !== '0', checks = 25;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  // a slower tap marker or a wider sweet window means fewer mistimed taps; autoInput knows neither (admin default model)
+  const tapped = (q, m) => 1 - (1 - q) * clamp((m.tapMul ?? 1) / (m.sweetMul ?? 1), 0.3, 1.5);
   function aim(node, mods, fork, skill) {
     if (!cacheOn) return autoInput(node, mods, T, fork(), skill);
     const rr = fork(), n = Array.from({ length: 6 }, () => rr() * 2 - 1);
@@ -104,12 +121,19 @@ async function setup() {
 
   // one career index for one skill (PAIR: both clubs on that seed), as a tally of its own
   return function play(who, n) {
-  const skill = parseFloat(who), hunt = !String(who).endsWith('r');
+  const [, num, rand, named] = /^([\d.]+)(r?)(?:-(artist|cannon|ice))?$/.exec(String(who)) || [];
+  if (!num) throw new Error(`bad skill name ${who}`);
+  const skill = parseFloat(num), hunt = !rand;
+  const build = CLASSES[T.classPick - 1] || named || CLASSES[n % 3];
+  const ids = (tree, from, to) => Array.from({ length: to - from + 1 }, (_, i) => tree[0] + (from + i));
+  const order = [...ids(build, 1, 5), ...ids(build, 6, 10), ...CLASSES.filter((t) => t !== build).flatMap((t) => ids(t, 1, 5))];
   const t0 = Date.now();
   const out = { src: Object.fromEntries(SOURCES.map((k) => [k, 0])), ended: 0, played: 0, withSet: 0, buys: 0, life: 0, careers: 0, tries: {}, goals: {}, s1: 0, s1Form: 0, s1Money: 0, met: 0, clauses: 0, money: 0, seasons: 0,
     perkN: 0, perkKick: 0, tierSum: [0, 0, 0], tierHit: [0, 0, 0], def: {}, tierN: 0, shops: 0, tempt: 0, stars: 0, pairs: 0, richMore: 0, strongMore: 0, role: { rich: [0, 0, 0], strong: [0, 0, 0] }, points: 0, sets: 0, kicks: 0, stuck: [],
     reach: [0, 0, 0, 0, 0, 0, 0], by: { r2s1: 0, r3s3: 0, r4s4: 0 }, atRank: [0, 0, 0, 0, 0, 0, 0], promoted: [0, 0, 0, 0, 0, 0, 0], trials: [0, 0, 0, 0, 0, 0, 0], passed: [0, 0, 0, 0, 0, 0, 0], trialKicks: [0, 0, 0, 0, 0, 0, 0],
-    goalIds: {}, goalsDone: 0, ftKicks: 0, ftN: 0, ends: {}, score: 0, rankTries: {}, rankGoalsIn: {} };
+    goalIds: {}, goalsDone: 0, ftKicks: 0, ftN: 0, ends: {}, score: 0, rankTries: {}, rankGoalsIn: {},
+    level: 0, spent: 0, lvAt: [0, 0, 0, 0, 0, 0, 0], lvN: [0, 0, 0, 0, 0, 0, 0], xpFrom: Object.fromEntries(XP_FROM.map((k) => [k, 0])), medals: {}, hubs: 0, drills: 0, drillKicks: 0, thunders: 0, dips: 0,
+    cls: Object.fromEntries(CLASSES.map((k) => [k, { n: 0, tries: 0, goals: 0, star: 0, legend: 0, level: 0 }])) };
     const seed = SEED0 + n * 7919;
     try {
       if (!pair) career(seed);
@@ -130,6 +154,32 @@ async function setup() {
     const r = rng(seed ^ 0x5f3759df);
     const c = createCareer({ seed, T, meta: null, saved: null, name: 'Bot' });
     let events = [];
+    const hr = rng(seed ^ 0x2545f491); // training ground choices, on their own stream
+    let kickSeed = 0, shopKey = '';
+    // every change of kicker xp is booked to where it came from; split puts the goal bonus aside
+    const xpd = (key, fn, split = 0) => {
+      const was = xpTotal(c.state.prog), res = fn(), d = xpTotal(c.state.prog) - was;
+      const goal = Math.min(Math.max(0, d), split);
+      out.xpFrom.goals += goal; out.xpFrom[key] += d - goal;
+      return res;
+    };
+    // spend tree points in build order; save up for the next node that only lacks points
+    const spend = () => {
+      const p = c.state.prog, key = `${p.points}|${p.cls}|${c.state.rank}`;
+      if (!p.points || key === shopKey) return;
+      for (let more = true; more;) {
+        more = false;
+        const vm = c.trees(), nodes = {};
+        for (const tree of vm.trees) for (const x of tree.nodes) nodes[x.id] = { ...x, tree: tree.id };
+        for (const id of order) {
+          const x = nodes[id];
+          if (!x || x.owned || (x.upper && vm.cls !== x.tree)) continue;
+          if (x.can) { if (c.buyNode(id).ok) { more = true; break; } }
+          else if (x.cost > vm.points) break;
+        }
+      }
+      shopKey = `${c.state.prog.points}|${c.state.prog.cls}|${c.state.rank}`;
+    };
     let kickNo = 0, firstPerk = 0, shopBuys = 0, asked = false, seenEnd = 0, place = 0, setNow = false;
     // rank bookkeeping: seasons at each rank, when a rank was reached, this season's trial, every goal offered
     let rankNow = c.state.rank || 1, rankSince = 0, top = rankNow, trial = null;
@@ -149,6 +199,7 @@ async function setup() {
           if (k === 4 && season <= 4) out.by.r4s4++;
           if (k === 3) { out.ftKicks += kickNo; out.ftN++; }
         }
+        for (let k = rankNow + 1; k <= rk; k++) { out.lvAt[k] += st.prog.level; out.lvN[k]++; }
         out.promoted[rankNow]++; out.atRank[rankNow] += season - rankSince;
         rankSince = season; rankNow = rk; top = Math.max(top, rk);
         if (trial) { out.passed[trial]++; trial = null; }
@@ -157,6 +208,12 @@ async function setup() {
     const finish = (v) => {
       track();
       for (let k = 1; k <= top; k++) out.reach[k]++;
+      const prog = c.state.prog;
+      out.level += prog.level; out.spent += prog.spent || 0;
+      if (prog.cls) {
+        const o = out.cls[prog.cls];
+        o.n++; o.level += prog.level; o.star += top >= 4 ? 1 : 0; o.legend += top >= 6 ? 1 : 0;
+      }
       for (const g of goalSeen.values()) {
         const o = (out.goalIds[g.id] ||= [0, 0]);
         o[1]++; if (g.done) { o[0]++; out.goalsDone++; }
@@ -179,7 +236,7 @@ async function setup() {
     const KEY = { go: 'wage', choose: 'card', skip: 'skip', continue: 'wage' };
     const act = (name, p) => {
       const key = name === 'choose' && c.phase === 'talk' ? 'talk' : KEY[name] || 'spent';
-      const a = book(key, () => c.act(name, p)); return !!(a && a.ok);
+      const a = xpd('cards', () => book(key, () => c.act(name, p))); return !!(a && a.ok);
     };
     // try the preferred payloads in order; a phase nothing can leave is a bug
     const first = (name, payloads) => payloads.some((p) => act(name, p));
@@ -188,6 +245,7 @@ async function setup() {
 
     for (let guard = 0; guard < 4000; guard++) {
       track();
+      if (c.phase !== 'kick') spend();
       const phase = c.phase, v = phase === 'kick' ? null : c.view(), st = c.state;
       switch (phase) {
         case 'home':
@@ -243,16 +301,42 @@ async function setup() {
           if (!act('start')) stuck('start');
           break;
         case 'kick': {
-          const k = c.kickSetup(), kr = rng((seed + ++kickNo * 2654435761) >>> 0);
+          const k = c.kickSetup(), kr = rng((seed + ++kickSeed * 2654435761) >>> 0);
+          const fly = (input, mods) => createKickSim({ node: k.node, input, mods, T, r: kr.fork('sim'),
+            keepers: createKeepers(k.node, T, kr.fork('keeper'), mods), wall: createWall(k.node, T, kr.fork('wall'), mods) });
+          const run = (sim, tap) => { for (let i = 0; i < 1500 && !sim.done; i++) { if (sim.t >= tap && sim.dipReady) sim.dip(); sim.step(); } return sim.result(); };
+          if (k.node.drill) {
+            const input = autoDrill(k.node, k.mods, T, kr.fork('aim'), skill);
+            const dm = c.kickSetup(input.shot).mods;
+            input.quality = tapped(input.quality, dm);
+            const res = run(fly(input, dm), Infinity);
+            if (!res.drill) throw new Error('drill kick without a verdict');
+            out.drillKicks++;
+            xpd('drills', () => book('fee', () => c.onKick(res)));
+            break;
+          }
+          kickNo++;
           // an open shot goal: a real player uses that shot for some of the match kicks
-          const need = !k.node.trial && k.node.type !== 'train' && (c.state.rankGoals || []).find((g) => g.id === 'shot' && !g.done);
+          const need = !k.node.trial && (c.state.rankGoals || []).find((g) => g.id === 'shot' && !g.done);
           const chosen = need && k.mods.shots.includes(need.shot) && kr.fork('shot')() < SHOT_USE && need.shot;
-          const input = chosen ? aimShot(chosen, k.node, c.kickSetup(chosen).mods, () => kr.fork('aim'), skill) : aim(k.node, k.mods, () => kr.fork('aim'), skill);
+          const aimMods = chosen ? c.kickSetup(chosen).mods : k.mods;
+          const thunder = !!k.node.trial && !!aimMods.thunder;
+          const seen = thunder ? armThunder(aimMods) : aimMods;
+          const input = { ...(chosen ? aimShot(chosen, k.node, seen, () => kr.fork('aim'), skill) : aim(k.node, seen, () => kr.fork('aim'), skill)) };
+          if (thunder) { input.thunder = true; out.thunders++; }
           const mods = c.kickSetup(input.shot).mods; // as play.js: skills that only help the struck shot
-          const sim = createKickSim({ node: k.node, input, mods, T, r: kr.fork('sim'),
-            keepers: createKeepers(k.node, T, kr.fork('keeper')), wall: createWall(k.node, T, kr.fork('wall'), mods) });
-          for (let i = 0; i < 1500 && !sim.done; i++) sim.step();
-          const res = sim.result(), isTrial = !!k.node.trial, type = isTrial ? 'trial' : k.node.type, rank = c.state.rank || 1;
+          input.quality = tapped(input.quality, mods);
+          // Late Dip: fly the same kick once without it; if it would go just over, tap in time to bring it under
+          let tap = Infinity;
+          if (mods.lateDip) {
+            const dry = fly(input, mods);
+            run(dry, Infinity);
+            const at = dry.frames.find((f) => f.p[2] <= 0);
+            if (at && at.p[1] > 2.33 && at.p[1] < 3.4 && Math.abs(at.p[0]) < 3.66) {
+              tap = at.t - Math.sqrt((2 * (at.p[1] - 1.95)) / 14) + (kr.fork('tap')() - 0.5) * 0.3 * (1 - skill);
+            }
+          }
+          const res = run(fly(input, mods), tap), isTrial = !!k.node.trial, type = isTrial ? 'trial' : k.node.type, rank = c.state.rank || 1;
           if (isTrial) {
             if (!trial) { trial = rank; out.trials[rank]++; }
             out.trialKicks[rank]++;
@@ -265,11 +349,13 @@ async function setup() {
           out.tries[type] = (out.tries[type] || 0) + 1;
           out.goals[type] = (out.goals[type] || 0) + (res.outcome === 'goal' ? 1 : 0);
           out.kicks++;
+          if (res.used?.dip) out.dips++;
+          const goal = res.outcome === 'goal', cls = c.state.prog.cls;
+          if (cls) { out.cls[cls].tries++; out.cls[cls].goals += goal ? 1 : 0; }
           const tryNo = c.state.tryNo;
-          book('fee', () => c.onKick(res));
-          if (isTrial) { /* a trial feeds no clause and no goal */ }
-          else if (type === 'train') events.push({ type: 'train', hit: !!res.targetHit });
-          else {
+          const bonus = goal ? (XP.goal + (type === 'boss' ? XP.bossGoal : 0) + (isTrial ? XP.trialGoal : 0)) * T.xpMul : 0;
+          xpd('kicks', () => book('fee', () => c.onKick(res)), bonus);
+          if (!isTrial) { // a trial feeds no clause and no goal
             events.push({ type: 'kick', result: res, node: k.node, tryNo }, { type: 'fame', value: c.state.fame });
             if (type === 'boss' && res.outcome === 'goal') events.push({ type: 'boss', id: k.node.bossId });
           }
@@ -286,9 +372,25 @@ async function setup() {
           if (!(best && act('pick', { id: best.id })) && !act('skip')) stuck('pick');
           break;
         }
-        case 'train':
-          if (!first('pick', r.pick([v.drills, [...v.drills].reverse()]).map((d) => ({ skill: d.skill })))) stuck('pick drill');
+        case 'classPick':
+          if (!first('choose', [build, ...v.options.map((o) => o.id)].map((id) => ({ id })))) stuck('choose class');
           break;
+        case 'hub': {
+          out.hubs++;
+          if (hr() >= DRILLS_P) { if (!act('leave')) stuck('leave hub'); break; }
+          // a drill that feeds your own tree and is not the one just done (a repeat pays half)
+          const score = v.drills.map((d) => [d, (d.last ? 0 : 2) + (d.feeds.some((f) => f.toLowerCase() === build) ? 1 : 0) + (d.best === 'gold' ? 0 : 0.3) + hr() * 0.8]);
+          score.sort((x, y) => y[1] - x[1]);
+          if (!first('drill', score.map(([d]) => ({ id: d.id })))) stuck('drill');
+          break;
+        }
+        case 'drillEnd': {
+          out.drills++;
+          (out.medals[v.id] ||= { none: 0, bronze: 0, silver: 0, gold: 0 })[v.medal || 'none']++;
+          events.push({ type: 'train', hit: v.medal === 'silver' || v.medal === 'gold' });
+          if (!act('continue')) stuck('continue');
+          break;
+        }
         case 'life': {
           // hunter: the suit already held most (never Trouble), then a good card. Random keeper: any card.
           const worth = v.cards.map((x) => (x.suit === 'Trouble' ? -5 : 2 * ((v.kept || {})[x.suit] || 0)) + (x.tone === 'good' ? 1 : 0) + r() * 0.5);
@@ -310,7 +412,7 @@ async function setup() {
           if (!act('continue')) stuck('continue');
           break;
         case 'points': {
-          const all = [...v.football, ...v.life];
+          const all = [...(v.football || []), ...(v.life || [])].filter((x) => x.can !== false);
           const order = all.map((_, i) => all[(i + place) % all.length]);
           place += 1;
           if (!first('place', order.map((s) => ({ id: s.id })))) stuck('place');
@@ -457,7 +559,19 @@ async function report(all) {
     ['kicks per career', (o) => avg(o.kicks, o.careers)],
     ['first perk (kick)', (o) => avg(o.perkKick, o.perkN)],
     ['first perk (~s)', (o) => (o.perkN ? Math.round(SEC_MENUS + SEC_PER_KICK * o.perkKick / o.perkN) : '-')],
-    ['points placed', (o) => avg(o.points, o.careers)],
+    ['life points placed', (o) => avg(o.points, o.careers)],
+    ['level career end', (o) => avg(o.level, o.careers)],
+    ['points spent', (o) => avg(o.spent, o.careers)],
+    ...[2, 3, 4, 5, 6].map((k) => [`level at r${k}`, (o) => `${avg(o.lvAt[k], o.lvN[k])} (${o.lvN[k]})`]),
+    ['training stops /car', (o) => avg(o.hubs, o.careers)],
+    ['drills /career', (o) => avg(o.drills, o.careers)],
+    ...DRILL_IDS.map((id) => [`${id} -/b/s/g %`, (o) => { const m = o.medals[id]; if (!m) return '-'; const n = m.none + m.bronze + m.silver + m.gold; return `${['none', 'bronze', 'silver', 'gold'].map((k) => Math.round((100 * m[k]) / n)).join('/')} (${n})`; }]),
+    ...XP_FROM.map((k) => [`xp from ${k}`, (o) => pct(o.xpFrom[k], XP_FROM.reduce((a, q) => a + o.xpFrom[q], 0))]),
+    ...CLASSES.map((k) => [`goal% ${k}`, (o) => `${pct(o.cls[k].goals, o.cls[k].tries)} (${o.cls[k].tries})`]),
+    ...CLASSES.map((k) => [`Star/Legend ${k}`, (o) => `${pct(o.cls[k].star, o.cls[k].n)}/${pct(o.cls[k].legend, o.cls[k].n)} (${o.cls[k].n})`]),
+    ...CLASSES.map((k) => [`level end ${k}`, (o) => avg(o.cls[k].level, o.cls[k].n)]),
+    ['thunder /career', (o) => avg(o.thunders, o.careers, 2)],
+    ['late dips /career', (o) => avg(o.dips, o.careers, 2)],
     ['life draws /season', (o) => avg(o.life, o.played)],
     ['seasons with a set', (o) => pct(o.withSet, o.ended)],
     ['cpu time s', (o) => (o.ms / 1000).toFixed(1)],
@@ -500,7 +614,7 @@ if (!isMainThread) {
 } else {
   const careers = Number(process.argv[2]) || 40;
   const env = String(process.env.SKILLS || '').split(/[\s,]+/).filter(Boolean);
-  const skills = process.argv.length > 3 ? process.argv.slice(3) : env.length ? env : ['0.25', '0.55', '0.85', '0.55r'];
+  const skills = process.argv.length > 3 ? process.argv.slice(3) : env.length ? env : ['0.25', '0.55', '0.85'];
   const t0 = Date.now();
   runAll(skills, careers).then(async (all) => {
     process.exitCode = (await report(all)) ? 1 : 0;

@@ -1,5 +1,6 @@
 // Free Kick contact sheets from the real game (CONTRACT-fk2 row 16). WebGL2 on the software GPU, seeded, time stepped by hand.
-//   NODE_PATH=$(npm root -g) node tests/pictures.cjs [--size=344|475|624|704] [--only=screens,strike,keeper,wall,late,net]
+//   NODE_PATH=$(npm root -g) node tests/pictures.cjs [--size=344|475|624|704] [--only=screens,strike,keeper,wall,late,net,fk4]
+// Sheet fk4 (CONTRACT-fk4): training ground, drillEnd, trees per tab, class pick, one kick per drill, Thunderbolt and Late Dip.
 // Needs dist/main.js. Writes <out>/<width>-<sheet>.png and single frames in <out>/frames/. FK_OUT, FK_GAME override paths.
 'use strict';
 const fs = require('fs');
@@ -14,7 +15,7 @@ const GAME = process.env.FK_GAME || path.resolve(__dirname, '..'), PAGES = path.
 const OUT = process.env.FK_OUT || '/tmp/fk/out/qa';
 const arg = (k) => (process.argv.find((a) => a.startsWith(`--${k}=`)) || '').split('=')[1];
 const SIZES = [[344, 882], [475, 638], [624, 912], [704, 783]].filter(([w]) => !arg('size') || String(w) === arg('size'));
-const ONLY_ARG = arg('only'), ALL = 'screens,strike,keeper,wall,late,net,outcomes,variety', FULL = [344, 475]; // the wide sizes get the screens only
+const ONLY_ARG = arg('only'), ALL = 'screens,strike,keeper,wall,late,net,outcomes,variety,fk4', FULL = [344, 475]; // the wide sizes get the screens only
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
 let failed = 0;
@@ -268,9 +269,127 @@ async function run(browser, base, W, H) {
     });
   }
 
+  // last: its second half starts new careers with changed tweaks, so nothing after it sees the old T
+  if (ONLY.includes('fk4')) {
+    const goto = async (name) => {
+      await ev(async (n) => { window.__fk.skip(); window.__test.seed(7); await window.__test.goto(n); }, name);
+      await sleep(700); await ev(() => window.__fk.eng.renderOnce());
+    };
+    for (const name of ['hub', 'drillEnd', 'classPick']) await scene(name, async () => { await goto(name); await snap('fk4', name); });
+    await scene('trees', async () => {
+      await goto('trees');
+      for (const tab of ['Artist', 'Cannon', 'Ice', 'Life']) {
+        await page.locator('.overlay button:visible, .overlay [role=tab]:visible').filter({ hasText: new RegExp('^\\s*' + tab) }).first().click({ timeout: 4000 });
+        await sleep(500);
+        await snap('fk4', 'trees ' + tab);
+      }
+    });
+    /** Kick `inp` (null: the bot's) and stop `after` seconds past boot contact. */
+    const kickTo = async (inp, after) => {
+      const contact = await ev((inp) => { const f = window.__fk, i = inp || f.auto(0.95, 3), tl = f.world.kickTimeline(i.shot || 'curl', i.power); f.kick(i); return tl.contactTime; }, inp);
+      await step(contact + after);
+    };
+    for (const id of ['hoops', 'bar', 'wall', 'target', 'wet']) await scene('drill ' + id, async () => {
+      await goto('hub');
+      await ev((id) => { window.__fk.act('drill', { id }); }, id);
+      await sleep(400);
+      await ev(() => window.__pic.until(['aim'], 6));
+      await step(1.2);
+      await snap('fk4', id + ' aim');
+      await kickTo(null, 0.5);
+      await snap('fk4', id + ' kick');
+    });
+    /** A new career through the title with these tweaks, these nodes bought, stopped at the first match kick. */
+    const matchKick = async (tweaks, nodes) => {
+      await goto('title');
+      await ev((t) => Object.assign(window.__fk.T, t), tweaks);
+      await page.getByRole('button', { name: /new career/i }).first().click({ timeout: 4000 });
+      await sleep(400);
+      if (!(await ev(() => !!window.__fk.career))) await page.getByRole('button', { name: /^(start|confirm|begin|yes)/i }).first().click({ timeout: 4000 });
+      const bad = await ev(async (nodes) => {
+        const f = window.__fk;
+        for (const id of nodes) { const r = f.career.buyNode(id); if (!r.ok) return id + ': ' + r.msg; }
+        for (let i = 0; i < 100; i++) {
+          const c = f.career, v = c.view(), p = c.phase;
+          if (p === 'kick' && !c.state.kickNode.drill) return '';
+          if (p === 'home') f.act('sign', v.clauses.length ? { i: v.clauses[0].i ?? 0 } : {});
+          else if (p === 'offers') f.act('pickClub', { id: v.clubs[0].id });
+          else if (p === 'bargain') f.act('sign', {});
+          else if (p === 'map') f.act('go', { id: v.reachable[0] });
+          else if (p === 'brief') f.act('start', {});
+          else if (p === 'life') f.act('keep', { i: 0 });
+          else if (p === 'hub') f.act('leave', {});
+          else if (p === 'lifeChoice' || p === 'rest' || p === 'talk') f.act('choose', { i: 0 });
+          else if (p === 'shop') f.act('leave', {});
+          else if (p === 'points') f.act('place', { id: (v.life || v.rows).find((x) => x.can !== false).id });
+          else f.act('continue', {});
+          await new Promise((ok) => setTimeout(ok, 0));
+        }
+        return 'no match kick reached, phase ' + f.career.phase;
+      }, nodes);
+      if (bad) throw new Error(bad);
+      await sleep(400);
+      await ev(() => window.__pic.until(['aim'], 6));
+      await step(1.2); await sleep(250);
+    };
+    await scene('thunder button', async () => {
+      await matchKick({ startRank: 6, classPick: 2 }, ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c10']);
+      await snap('fk4', 'thunder button');
+      await page.getByRole('button', { name: /thunder/i }).first().click({ timeout: 4000 });
+      await sleep(300); await step(0.05);
+      await snap('fk4', 'thunder armed');
+    });
+    // the four drawn aids, each while the player aims
+    const hold = async () => {
+      const x = W / 2, y = await pitchY(0.6);
+      await page.mouse.move(x, y); await page.mouse.down();
+      await page.mouse.move(x - 10, y + H * 0.12, { steps: 4 });
+      await step(0.12); await sleep(200);
+    };
+    const letGo = async () => { await page.mouse.move(W / 2, await pitchY(0.6), { steps: 3 }); await page.mouse.up(); };
+    await scene('aids: wall tell, keeper lean, last path', async () => {
+      await matchKick({ startRank: 6, classPick: 1 }, ['a1', 'a2', 'a3', 'a4', 'a5', 'a7', 'i1', 'i2', 'i3']);
+      const jump = await ev(() => { // the first wall that jumps
+        const f = window.__fk;
+        return f.play.wall.players.some((q) => q.jumps);
+      });
+      if (!jump) await ev(async () => { const f = window.__fk, n = f.career.state.kickNode; n.wall.jump = true; f.play.begin({ ...f.career.kickSetup(), modsFor: null }, {}); await new Promise((ok) => setTimeout(ok, 300)); window.__pic.until(['aim'], 6); });
+      await step(1.2); await sleep(200);
+      if (!(await ev(() => window.__fk.play.mods.wallTell && window.__fk.play.wall.players.some((q) => q.jumps)))) throw new Error('no wall tell');
+      await snap('fk4', 'wall tell');
+      await hold();
+      await snap('fk4', 'keeper lean');
+      await letGo();
+      const inp = await ev(() => { const i = { ...window.__fk.auto(0.95, 3) }; i.pitch = 0.42; i.power = 0.8; return i; });
+      await kickTo(inp, 0.1);
+      await ev(() => { window.__pic.until(['settle', 'replay', 'done']); window.__fk.skip(); window.__fk.skip(); window.__pic.until(['done']); });
+      await ev(() => window.__fk.act('continue', {}));
+      await sleep(400);
+      if ((await ev(() => window.__fk.career.phase)) !== 'kick') throw new Error('no second try: ' + (await ev(() => window.__fk.career.phase)));
+      await ev(() => window.__pic.until(['aim'], 6)); await step(1.2); await sleep(200);
+      await snap('fk4', 'last path');
+    });
+    await scene('aids: wind line', async () => {
+      await matchKick({ startRank: 6, classPick: 3 }, ['i1', 'i2', 'i3', 'i4', 'i5', 'i6', 'i7']);
+      await snap('fk4', 'wind line');
+    });
+    await scene('late dip pill', async () => {
+      await matchKick({ startRank: 3, classPick: 1 }, ['a1', 'a2', 'a3', 'a4', 'a5', 'a6']);
+      const ready = await ev(() => {
+        const p = window.__fk.play;
+        p.kick({ yaw: 0.2, pitch: 0.2, power: 0.8, side: 0, top: 0, shot: 'curl', quality: 1 });
+        for (let i = 0; i < 600; i++) { window.__pic.step(1 / 60, false); if (p.sim && p.sim.dipReady) return true; }
+        return false;
+      });
+      if (!ready) throw new Error('no dipReady');
+      await step(0.02); await sleep(300);
+      await snap('fk4', 'late dip pill');
+    });
+  }
+
   // one sheet per group
   for (const [sheet, list] of Object.entries(frames)) {
-    const p = await context.newPage(), cols = Math.min(list.length, sheet === 'screens' || sheet === 'variety' ? 5 : 4), cw = 320;
+    const p = await context.newPage(), cols = Math.min(list.length, ['screens', 'variety', 'fk4'].includes(sheet) ? 5 : 4), cw = 320;
     await p.setViewportSize({ width: cols * (cw + 8) + 8, height: 600 });
     await p.setContent(`<body style="margin:0;padding:4px;background:#222;color:#fff;font:14px sans-serif;display:flex;flex-wrap:wrap">${list.map((f) =>
       `<figure style="margin:4px;width:${cw}px"><figcaption>${W}x${H} ${f.label}</figcaption><img style="width:100%" src="data:image/png;base64,${fs.readFileSync(f.file).toString('base64')}"></figure>`).join('')}</body>`);

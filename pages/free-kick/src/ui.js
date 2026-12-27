@@ -5,14 +5,16 @@ import { careerScreens } from './ui-career.js';
 import { lifeScreens } from './ui-life.js';
 import { rankScreens, rankBadge } from './ui-rank.js';
 import { rankupScreens } from './ui-rankup.js';
+import { treeScreens } from './ui-trees.js';
+import { drillScreens } from './ui-drills.js';
 import { createHud } from './hud.js';
 
 const { el, svgIcon, fmtMoney, btn } = kit;
 // screens that never show the career strip
-const NO_STRIP = new Set(['load', 'title', 'settings', 'howto', 'pause', 'unlocks', 'tweaks', 'quality', 'qualityNote', 'careerEnd', 'rankUp', 'signature']);
+const NO_STRIP = new Set(['load', 'title', 'settings', 'howto', 'pause', 'unlocks', 'tweaks', 'quality', 'qualityNote', 'careerEnd', 'rankUp', 'signature', 'classPick']);
 
 export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
-  const screens = { ...coreScreens, ...careerScreens, ...lifeScreens, ...rankScreens, ...rankupScreens };
+  const screens = { ...coreScreens, ...careerScreens, ...lifeScreens, ...rankScreens, ...rankupScreens, ...treeScreens, ...drillScreens };
   let cur = null;      // { name, el, vm }
   let lastProgress = null;
   let over = null;     // { name, el, last }
@@ -28,7 +30,7 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
   }
 
   function command(cmd, payload) {
-    if (over && (cmd === 'back' || cmd === 'close')) { closeOverlay(); return; }
+    if (over && (cmd === 'back' || cmd === 'close')) { userClose(); return; }
     if (cmd === 'setSetting' && payload) {
       if (payload.key === 'reducedMotion') { root.classList.toggle('reduced', !!payload.value); document.documentElement.classList.toggle('reduced', !!payload.value); }
       if (payload.key === 'hand') root.classList.toggle('left', payload.value === 'left');
@@ -101,6 +103,9 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
 
   function openOverlay(name, vm) {
     const last = over ? over.last : document.activeElement;
+    const same = !!over && over.name === name; // a rebuild (a node was bought): keep the place
+    const scroll = same ? over.el.querySelector('.scroll')?.scrollTop || 0 : 0;
+    const focusI = same ? focusables(over.el).indexOf(document.activeElement) : 0;
     if (over) { over.el.remove(); over = null; }
     const node = build(name, vm);
     const wrap = el('div', { class: 'overlay', attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': name } }, node);
@@ -108,8 +113,17 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
     over = { name, el: wrap, last };
     root.classList.add('has-overlay');
     if (cur) cur.el.setAttribute('inert', '');
-    focusAt(node, 0);
+    const sc = node.querySelector('.scroll');
+    if (sc && scroll) sc.scrollTop = scroll;
+    focusAt(node, Math.max(0, focusI));
     return node;
+  }
+
+  /** Closed by the player: main hears it, so the screen below can show new numbers. */
+  function userClose() {
+    const name = over.name;
+    closeOverlay();
+    onUi('overlayClosed', { name });
   }
 
   function closeOverlay() {
@@ -140,7 +154,8 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
     const next = el('div', { class: 'strip', attrs: { role: 'group', 'aria-label': 'Career status' } },
       el('div', { class: 'strip-in' },
         block,
-        el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Profile' }, on: { click: () => command('openProfile') } }, svgIcon('body', 26)),
+        el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': s.points > 0 ? `Profile, ${s.points} skill ${s.points === 1 ? 'point' : 'points'} to spend` : 'Profile' }, on: { click: () => command('openProfile') } },
+          svgIcon('body', 26), s.points > 0 ? el('span', { class: 'dot', text: String(s.points), attrs: { 'aria-hidden': 'true' } }) : null),
         el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Luck deck' }, on: { click: () => command('openDeck') } }, svgIcon('deck', 26)),
         el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Settings' }, on: { click: () => command('openSettings') } }, svgIcon('gear', 26))));
     if (stripEl) stripEl.replaceWith(next); else root.append(next);
@@ -171,7 +186,7 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
   applyPrefs();
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    if (over) closeOverlay();
+    if (over) userClose();
     else if (cur && ['settings', 'howto', 'unlocks', 'pause'].includes(cur.name)) command('back');
   });
 

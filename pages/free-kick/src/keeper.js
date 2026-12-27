@@ -41,7 +41,7 @@ function makeKeeper(node, T, r, mods, cfg) {
   reach = clamp(reach * 0.95 * num(T.keeperReach, 1), 0.5, 2.2);   // 0.95: the dive arc covers more, so slightly shorter arms keep goal rates level
   const baseReads = boss === 'reader' ? 0.95 : num(nk.reads, 0.4);
   const reads = clamp(baseReads * num(T.keeperRead, 1), 0, 1);
-  const react = clamp((num(nk.react, 0.25) + (cfg.home !== null ? 0.07 : 0)) * num(T.keeperReact, 1) + num(mods && mods.keeperReactAdd, 0), 0.05, 1.2);
+  let react = clamp((num(nk.react, 0.25) + (cfg.home !== null ? 0.07 : 0)) * num(T.keeperReact, 1) + num(mods && mods.keeperReactAdd, 0), 0.05, 1.2);
   const ballX = num(node.ball && node.ball.x, 0), ballZ = num(node.ball && node.ball.z, 22);
 
   // Cover a little of the near side, as keepers do.
@@ -69,8 +69,10 @@ function makeKeeper(node, T, r, mods, cfg) {
       while (left > 1e-9) { const h = Math.min(SUB, left); left -= h; stepSet(h, aimHint); }
     },
 
-    onStrike(ball) {
+    /** delay: extra seconds before he reacts (Thunderbolt). */
+    onStrike(ball, { delay = 0 } = {}) {
       if (struck) return;
+      if (delay > 0) { react += delay; k.react = react; }
       struck = true; t = 0;
       const sp = ball ? Math.hypot(ball.v[0], ball.v[1], ball.v[2]) : 25;
       // Judging error: bigger for weaker keepers and harder shots.
@@ -334,15 +336,18 @@ export function createWall(node, T, r, mods) {
   const len = Math.hypot(bx, bz) || 1, ux = -bx / len, uz = -bz / len, nx = -uz, nz = ux;
   const off = num(nw.offset, 0), shift = frozen ? 0 : Math.abs(num(nw.shift, 0));
   const cx = bx + ux * WALL_DIST, cz = bz + uz * WALL_DIST;
-  const jumps = !!nw.jump && !frozen;
-  const height = num(T.wallJump, 0.55);
+  const tall = num(nw.tall, 0);   // fixed total height of every man (training mannequins), never jumps
+  const jumps = !!nw.jump && !frozen && !(tall > 0);
+  const height = num(T.wallJump, 0.55) * num(mods && mods.wallJumpMul, 1);
 
   const players = [], info = [];
   for (let i = 0; i < count; i++) {
     const s = off + (i - (count - 1) / 2) * SPACING;
-    const p = { x: cx + nx * s, z: cz + nz * s, h: 1.76 + r() * 0.14, jumpY: 0, lean: 0 };
+    const p = { x: cx + nx * s, z: cz + nz * s, h: 1.76 + r() * 0.14, jumpY: 0, lean: 0, jumps: false };
+    if (tall > 0) p.h = tall;
     players.push(p);
     const H = Math.max(0, height * (0.85 + r() * 0.25));
+    p.jumps = jumps && H > 0;
     info.push({ x: p.x, z: p.z, delay: 0.14 + r() * 0.08, H, dur: 2 * Math.sqrt(2 * H / G), lean: (r() - 0.5) * 0.12 });
   }
 

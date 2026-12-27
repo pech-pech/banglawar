@@ -1,7 +1,7 @@
 // PURE. Contract clauses. Every one is personal: it counts only what the player does.
 // Events: {type:'kick',result,node,tryNo} | {type:'fame',value} | {type:'train',hit} | {type:'card',suit} | {type:'boss',id}
 // mode: 'count' adds up, 'best' keeps the highest value, 'limit' starts done and breaks when exceeded.
-const match = (ev) => ev.type === 'kick' && ev.node?.type !== 'train'; // training kicks never count
+const match = (ev) => ev.type === 'kick' && ev.node?.type !== 'train' && !ev.node?.drill; // training and drill kicks never count
 const goal = (ev) => match(ev) && ev.result?.outcome === 'goal';
 const ON_TARGET = ['goal', 'saved', 'post'];
 const WILD = ['wide', 'over', 'short'];
@@ -39,8 +39,9 @@ export const CLAUSES = [
     }),
   def('fame', 'Public Face', 'best', [20, 35, 50], [1300, 1600, 2100],
     (t) => `Reach ${t} fame`, (ev) => (ev.type === 'fame' ? ev.value : 0)),
-  def('train', 'Homework', 'count', [1, 2, 2], [1000, 2000, 2100],
-    (t) => `Hit ${t} training ${many(t, 'target', 'targets')}`, (ev) => (ev.type === 'train' && ev.hit ? 1 : 0)),
+  // one event per finished drill (about 9 a season); hit = silver or better
+  def('train', 'Homework', 'count', [3, 5, 7], [1000, 2000, 2100], // admin default
+    (t) => `Win ${t} silver or better drill ${many(t, 'medal', 'medals')}`, (ev) => (ev.type === 'train' && ev.hit ? 1 : 0)),
   def('clean', 'Tidy Feet', 'limit', [4, 2, 1], [800, 1300, 1900],
     (t) => `Send at most ${t} ${many(t, 'kick', 'kicks')} wide, over or short`,
     (ev) => (match(ev) && WILD.includes(ev.result?.outcome) ? 1 : 0)),

@@ -1,10 +1,12 @@
 // Academy to legend career, end to end (CONTRACT-career.md). One PASS/FAIL line per step, exit 1 on any FAIL.
-//   NODE_PATH=$(npm root -g) node tests/e2e-career.cjs [--gl]     needs dist/main.js; FK_DIST=<file> serves that file as dist/main.js instead
+//   NODE_PATH=$(npm root -g) node tests/e2e-career.cjs [--gl] [--part=N/M]   needs dist/main.js; FK_DIST=<file> serves that file as dist/main.js
+// Parts (PARTS below) each open their own browser context. Run M processes side by side with --part=1/M .. M/M.
 'use strict';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const zlib = require('zlib');
 const { execFileSync, execSync } = require('child_process');
 let pw;
 try { pw = require('playwright'); } catch { pw = require(execSync('npm root -g').toString().trim() + '/playwright'); }
@@ -13,9 +15,12 @@ const GAME = path.resolve(__dirname, '..'), PAGES = path.resolve(GAME, '..');
 const GL = process.argv.includes('--gl');
 const VIEW = { width: 344, height: 882 };
 const T0 = Date.now();
+const [PART, OF] = ((process.argv.find((a) => a.startsWith('--part=')) || '--part=1/1').split('=')[1]).split('/').map(Number);
+// A real v2 career (seed 1, on the map, curl 3 and power 2, one map training node), written by the last v2 code: gzip, base64.
+const V2_SAVE = zlib.gunzipSync(Buffer.from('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', 'base64')).toString();
 const errors = [];
 const SIZES = [[344, 882], [475, 638], [624, 912], [704, 783]];
-let passed = 0, failed = 0, page, context, base, webgpuSeen = false;
+let passed = 0, failed = 0, page, context, browser, base, webgpuSeen = false;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function limit(p, ms, what) {
@@ -202,10 +207,11 @@ async function drive(until, what) {
       else if (p === 'brief') r = fk.act('start', {});
       else if (p === 'kick') c.onKick({ ...kick, events: [] });
       else if (p === 'perk') r = fk.act('pick', { id: v.cards[0].id });
-      else if (p === 'train') r = fk.act('pick', { skill: v.drills[0].skill });
+      else if (p === 'hub') r = fk.act('leave', {});
+      else if (p === 'classPick') r = fk.act('choose', { id: v.options[0].id });
       else if (p === 'life') r = fk.act('keep', { i: 0 });
       else if (p === 'lifeChoice' || p === 'rest' || p === 'talk') r = fk.act('choose', { i: 0 });
-      else if (p === 'points') r = fk.act('place', { id: v.football[0].id });
+      else if (p === 'points') r = fk.act('place', { id: (v.life || v.rows || []).find((x) => x.can !== false).id });
       else if (p === 'shop') r = fk.act('leave', {});
       else if (p === 'rankUp') r = v.cards.length ? fk.act('pick', { id: v.cards[0].id }) : fk.act('continue', {});
       else if (p === 'wallTrait') r = fk.act('choose', { id: v.options[0].id });
@@ -247,6 +253,58 @@ async function newCareer() {
   await tryTap('^(start|confirm|begin|yes|end career)');
 }
 
+// ---------- trees and save helpers ----------
+const prog = () => page.evaluate(() => { const p = window.__fk.career.state.prog; return { level: p.level, points: p.points, cls: p.cls, nodes: p.nodes, respecs: p.respecs }; });
+const trees = () => page.evaluate(() => window.__fk.career.trees());
+const badgeText = () => page.evaluate(() => { const b = document.querySelector('.strip [aria-label^="Profile" i]'); return b ? b.textContent.trim() : ''; });
+async function openTrees() {
+  await tap('^profile');
+  await tap('^skill trees');
+  await waitFor(() => page.evaluate(() => window.__fk.ui.overlay === 'trees'), 3000, 'the trees overlay');
+  await settle();
+}
+async function closeOverlay() {
+  for (let k = 0; k < 3 && (await page.evaluate(() => !!window.__fk.ui.overlay)); k++) await page.keyboard.press('Escape').then(() => sleep(300));
+  must(!(await page.evaluate(() => window.__fk.ui.overlay)), 'the overlay will not close');
+}
+const badgeLit = () => page.evaluate(() => { const n = document.querySelector('#devBadge'); return !!n && !n.hidden; });
+
+// ---------- parts: each gets its own context, so they share no save and can run in any order ----------
+/** `store`: localStorage entries written once, before the first load. Every toast is kept, they only live 2.6 s. */
+async function open(store = {}) {
+  context = await browser.newContext({ viewport: VIEW, hasTouch: false, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addInitScript((store) => {
+    if (!localStorage.getItem('e2e:seeded')) {
+      localStorage.setItem('e2e:seeded', '1');
+      for (const [k, v] of Object.entries(store)) localStorage.setItem(k, v);
+    }
+    window.__toasts = [];
+    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.textContent); })
+      .observe(document, { childList: true, subtree: true });
+  }, store);
+  page = await context.newPage();
+  page.on('console', (m) => { if (m.type() === 'error' && !/favicon\.ico/.test((m.location() || {}).url || '')) errors.push(m.text().slice(0, 300) + ' @ ' + ((m.location() || {}).url || '')); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + (e.message || e)));
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'e2e' : undefined).catch(() => {}));
+}
+async function booted() {
+  if (!(await step('boot', 45000, async () => {
+    await page.goto(base + '?seed=7&noaudio=1&q=low' + (GL ? '&gl=1' : ''), { timeout: 20000 });
+    await ready();
+  }))) return false;
+  return step('3D settles', 60000, async () => {
+    for (const end = Date.now() + 50000; ;) {
+      try {
+        await ready();
+        await limit(page.evaluate(() => window.__fk.ready3d), 30000, '3D build');
+        await sleep(3500);
+        if (await page.evaluate(async () => window.__fk.backend() === 'webgpu' && !!(await window.__fk.eng.readbackCheck()))) webgpuSeen = true;
+        return await page.evaluate(() => window.__fk.backend());
+      } catch (e) { if (Date.now() > end || !/context was destroyed|navigation/i.test(String(e.message))) throw e; }
+    }
+  });
+}
+
 // ---------- run ----------
 async function main() {
   if (!process.env.FK_DIST && !fs.existsSync(path.join(GAME, 'dist', 'main.js'))) { console.log('FAIL dist :: dist/main.js missing'); process.exit(1); }
@@ -254,28 +312,14 @@ async function main() {
   base = `http://127.0.0.1:${server.address().port}/free-kick/`;
   const args = GL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-webgpu-adapter=swiftshader', '--use-vulkan=swiftshader'];
-  const browser = await limit(pw.chromium.launch({ args }), 20000, 'browser launch');
-  context = await browser.newContext({ viewport: VIEW, hasTouch: false, serviceWorkers: 'block', permissions: ['clipboard-read', 'clipboard-write'] });
-  // one old v1 career, seeded once; every toast is kept, they only live 2.6 s
-  await context.addInitScript(() => {
-    if (!localStorage.getItem('e2e:seeded')) {
-      localStorage.setItem('e2e:seeded', '1');
-      localStorage.setItem('fk1:career', JSON.stringify({ v: 1, seed: 7, phase: 'map', fame: 50, history: [{}, {}], careerStats: { goals: 12, clauses: 2, bosses: 1 } }));
-    }
-    window.__toasts = [];
-    new MutationObserver((list) => { for (const m of list) for (const n of m.addedNodes) if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.textContent); })
-      .observe(document, { childList: true, subtree: true });
-  });
-  page = await context.newPage();
-  page.on('console', (m) => { if (m.type() === 'error' && !/favicon\.ico/.test((m.location() || {}).url || '')) errors.push(m.text().slice(0, 300) + ' @ ' + ((m.location() || {}).url || '')); });
-  page.on('pageerror', (e) => errors.push('pageerror: ' + (e.message || e)));
-  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'e2e' : undefined).catch(() => {}));
-
-  const booted = await step('boot', 45000, async () => {
-    await page.goto(base + '?seed=7&noaudio=1&q=low' + (GL ? '&gl=1' : ''), { timeout: 20000 });
-    await ready();
-  });
-  if (booted) await flow();
+  browser = await limit(pw.chromium.launch({ args }), 20000, 'browser launch');
+  for (const [i, part] of PARTS.entries()) {
+    if (i % OF !== PART - 1) continue;
+    console.log('--- ' + part.name);
+    try { await part(); }
+    catch (e) { failed++; console.log(`FAIL ${part.name} :: ${String((e && e.message) || e).slice(0, 400)}`); }
+    await limit(context.close(), 8000, 'context close').catch(() => {});
+  }
   await step('no console errors', 3000, async () => {
     const lost = (e) => !webgpuSeen && !GL && e === 'pageerror: Instance dropped in popErrorScope';   // see e2e.cjs
     const real = errors.filter((e) => !lost(e));
@@ -287,7 +331,10 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 
-async function flow() {
+async function arcPart() {
+  // one old v1 career, seeded once
+  await open({ 'fk1:career': JSON.stringify({ v: 1, seed: 7, phase: 'map', fame: 50, history: [{}, {}], careerStats: { goals: 12, clauses: 2, bosses: 1 } }) });
+  if (!(await booted())) return;
   await step('old v1 career retired with stars banked', 8000, async () => {
     const got = await page.evaluate(() => ({ career: localStorage.getItem('fk1:career'), meta: JSON.parse(localStorage.getItem('fk1:meta') || '{}'), toasts: window.__toasts }));
     must(got.career === null, 'old save still there: ' + String(got.career).slice(0, 80));
@@ -295,17 +342,6 @@ async function flow() {
     const toast = got.toasts.find((t) => /old career retired/i.test(t));
     must(toast && toast.includes(String(got.meta.stars)), 'toast: ' + JSON.stringify(got.toasts));
     return toast;
-  });
-  await step('3D settles', 60000, async () => {
-    for (const end = Date.now() + 50000; ;) {
-      try {
-        await ready();
-        await limit(page.evaluate(() => window.__fk.ready3d), 30000, '3D build');
-        await sleep(3500);
-        webgpuSeen = await page.evaluate(async () => window.__fk.backend() === 'webgpu' && !!(await window.__fk.eng.readbackCheck()));
-        return await page.evaluate(() => window.__fk.backend());
-      } catch (e) { if (Date.now() > end || !/context was destroyed|navigation/i.test(String(e.message))) throw e; }
-    }
   });
   await step('new career opens home', 15000, async () => {
     await newCareer();
@@ -364,11 +400,74 @@ async function flow() {
     await waitFor(async () => (await phase()) !== 'rankUp', 4000, 'to leave rankUp');
   });
 
-  // rank 4 by the test tweak; it must light DEV
+  // ---------- trees, badge, class pick (CONTRACT-fk4) ----------
+  await step('badge of free points on the profile button', 40000, async () => {
+    await drive("c.phase === 'map' && s.rank === 2", 'the rank 2 map');
+    const n = await page.evaluate(() => window.__fk.career.strip().points);
+    must(n > 0, 'no free points after a rank up: ' + n);
+    must((await badgeText()).includes(String(n)), `badge "${await badgeText()}" for ${n} points`);
+    return n + ' free';
+  });
+  await step('trees overlay: buy a node', 25000, async () => {
+    const before = await prog();
+    await openTrees();
+    await tap('^Artist\\b');
+    await tap('^a1$|^Whip(?![a-z])');
+    await tap('^buy for');
+    await waitFor(async () => (await prog()).nodes.includes('a1'), 4000, 'Whip to be bought');
+    must((await prog()).points === before.points - 1, `points ${before.points} to ${(await prog()).points}`);
+    must((await trees()).trees[0].nodes[0].owned === true, 'treesVM does not show a1 as owned');
+    await clean();
+    await fits('trees');
+  });
+  await step('trees overlay: reset takes two taps', 20000, async () => {
+    const before = await prog();
+    must(before.respecs >= 1, 'no respec after a rank up: ' + before.respecs);
+    await tap('^reset all');
+    must((await prog()).nodes.includes('a1'), 'one tap already respecced');
+    await tap('^tap again');
+    await waitFor(async () => !(await prog()).nodes.length, 4000, 'the nodes to clear');
+    const after = await prog();
+    must(after.points === before.points + 1 && after.respecs === before.respecs - 1, JSON.stringify({ before, after }));
+  });
+  await step('bought nodes survive a reload', 45000, async () => {
+    await tap('^a1$|^Whip(?![a-z])');
+    await tap('^buy for');
+    await waitFor(async () => (await prog()).nodes.includes('a1'), 4000, 'Whip to be bought again');
+    const before = await prog();
+    await closeOverlay();
+    const n = await page.evaluate(() => window.__fk.career.strip().points);
+    must(n > 0 ? (await badgeText()).includes(String(n)) : !/\d/.test(await badgeText()), `badge "${await badgeText()}" for ${n} points`);
+    await resumes();
+    must(JSON.stringify(await prog()) === JSON.stringify(before), 'prog changed over a reload');
+  });
+  await step('rank 3: class pick after the reward', 60000, async () => {
+    await winTrial();
+    must((await state()).rank === 3, 'rank ' + (await state()).rank);
+    await takeReward();
+    await phaseIn(['classPick'], 4000);
+    const v = await view();
+    must(v.options.map((o) => o.id).join() === 'artist,cannon,ice', JSON.stringify(v.options.map((o) => o.id)));
+    await clean();
+    await fits('classPick');
+  });
+  await step('reload resumes: classPick', 30000, resumes);
+  await step('class pick with a real tap', 15000, async () => {
+    const o = (await view()).options[1];
+    await tap('^' + esc(o.name));
+    await tryTap('^(choose|confirm|take|pick)', 500);
+    await waitFor(async () => (await phase()) !== 'classPick', 4000, 'to leave the class pick');
+    must((await prog()).cls === o.id, 'class ' + (await prog()).cls);
+    const t = await trees();
+    must(t.cls === o.id && !t.classDue, JSON.stringify({ cls: t.cls, due: t.classDue }));
+    return o.name;
+  });
+}
+
+async function rank4Part() {
+  await open({ 'fk1:tweaks': JSON.stringify({ startRank: 4 }) });
+  if (!(await booted())) return;
   await step('tweak startRank 4: DEV badge, offers', 40000, async () => {
-    await page.evaluate(() => { localStorage.setItem('fk1:tweaks', JSON.stringify({ startRank: 4 })); });
-    await page.reload({ timeout: 20000 });
-    await ready();
     await newCareer();
     await phaseIn(['offers'], 5000);
     must((await state()).rank === 4, 'rank ' + (await state()).rank);
@@ -420,7 +519,7 @@ async function flow() {
     must(sig && sig.name === NAME && sig.traits.length === 2, JSON.stringify(sig));
   });
   await step('signature name at the next kick', 45000, async () => {
-    await drive("c.phase === 'kick' && s.kickNode.type !== 'train'", 'a match kick');
+    await drive("c.phase === 'kick' && !s.kickNode.drill", 'a match kick');
     const shots = (await view()).shots;
     must(shots.some((s) => s.name === NAME), JSON.stringify(shots));
     await aimReady();
@@ -436,6 +535,50 @@ async function flow() {
   await step('careerEnd fits', 15000, () => fits('careerEnd'));
 }
 
-const badgeLit = () => page.evaluate(() => { const n = document.querySelector('#devBadge'); return !!n && !n.hidden; });
-setTimeout(() => { console.log('FAIL watchdog :: run over 500 s'); process.exit(1); }, 500000).unref();
+async function v2Part() {
+  await open({ 'fk1:career': V2_SAVE });
+  if (!(await booted())) return;
+  await step('a v2 save loads', 20000, async () => {
+    await tap('^continue', 6000);
+    await phaseIn(['map'], 5000);
+    const s = await page.evaluate(() => { const s = window.__fk.career.state; return { v: s.v, skills: s.skills, points: s.points, prog: s.prog, types: s.map.rows.flat().map((n) => n.type), toasts: window.__toasts }; });
+    must(s.v === 3, 'v ' + s.v);
+    must(s.skills === undefined && s.points === undefined, 'old skills still there');
+    must(s.prog.level === 5 && s.prog.points === 5 && s.prog.cls === null, JSON.stringify(s.prog));
+    must(!s.types.includes('train'), 'a training node is still on the map');
+    must(!s.toasts.some((t) => /could not be read|retired/i.test(t)), JSON.stringify(s.toasts));
+    await clean();
+  });
+  await step('reload resumes: migrated save', 30000, resumes);
+  await step('migrated career plays on to the training ground', 45000, async () => {
+    await drive("c.phase === 'hub'", 'the training ground');
+    await clean();
+  });
+}
+
+async function screensPart() {
+  await open();
+  if (!(await booted())) return;
+  for (const name of ['hub', 'drillEnd', 'classPick']) {
+    await step(`${name} is clean and fits`, 30000, async () => {
+      await goto(name);
+      must((await phase()) === name, 'phase ' + (await phase()));
+      await clean();
+      await fits(name);
+    });
+  }
+  await step('trees tabs are clean and fit', 60000, async () => {
+    await goto('trees');
+    await waitFor(() => page.evaluate(() => window.__fk.ui.overlay === 'trees'), 3000, 'the trees overlay');
+    for (const tab of ['Artist', 'Cannon', 'Ice', 'Life']) {
+      await tap(`^${tab}\\b`);
+      await clean();
+      await fits('trees ' + tab);
+    }
+  });
+}
+
+const PARTS = [arcPart, rank4Part, v2Part, screensPart];
+
+setTimeout(() => { console.log('FAIL watchdog :: run over ' + (OF > 1 ? 700 : 900) + ' s'); process.exit(1); }, OF > 1 ? 700000 : 900000).unref();
 main().catch((e) => { console.log('FAIL e2e-career :: ' + ((e && e.stack) || e)); process.exit(1); });

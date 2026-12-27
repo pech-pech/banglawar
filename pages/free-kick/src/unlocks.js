@@ -11,7 +11,7 @@ export const UNLOCKS = [
   U('extra_form', 'Thick Skin', 13, 'form', '+1 max form for the whole career'),
   U('agent', 'A Better Agent', 18, 'club', 'First free agent offers come from 1 tier higher'),
   U('clean_deck', 'Quiet Summer', 10, 'deck', 'Start deck: 2 fewer Trouble, 1 extra Mentor'),
-  U('wild_pool', 'Postage Stamp', 22, 'perk', 'Adds 1 new wild perk to the perk offers'),
+  U('wild_pool', 'Stamp Collector', 22, 'perk', 'Adds the Stamp Collector wild perk to the offers'),
 ];
 export const unlockById = (id) => UNLOCKS.find((u) => u.id === id) || null;
 

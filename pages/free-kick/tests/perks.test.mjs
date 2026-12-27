@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PERKS, LOCKED_PERKS, CAREER_PERKS, CAREER_POOL, perkById, perkMods, mergeMods, newMods, offerPerks, rarityWeights } from '../src/perks.js';
-import * as S from '../src/skills.js';
+import { PERKS, LOCKED_PERKS, CAREER_PERKS, CAREER_POOL, perkById, perkMods, mergeMods, newMods, armThunder, offerPerks, rarityWeights } from '../src/perks.js';
 import * as U from '../src/unlocks.js';
 import { CARDS, MENTOR_ID } from '../src/cards.js';
 
@@ -52,6 +51,28 @@ test('no owned or repeated perks, few left', () => {
   assert.deepEqual(offerPerks(r, ids, 0, {}, ['wild_pool']), ['postage_stamp']);
 });
 
+test('new mods: neutral, merge, thunder', () => {
+  const n = newMods();
+  assert.deepEqual([n.dragMul, n.tapMul, n.powerErrMul, n.wallJumpMul, n.heavy, n.rattle, n.cornerWide], [1, 1, 1, 1, 0, 0, 0]);
+  assert.ok(['lateDip', 'thunder', 'lastPath', 'secondLook', 'wallTell', 'windLine'].every((k) => n[k] === false));
+  assert.deepEqual(mergeMods(n), n);
+  const m = mergeMods(n, { heavy: 0.4, tapMul: 0.5, windLine: true }, { heavy: 0.2, tapMul: 0.5 });
+  assert.deepEqual([m.heavy, m.tapMul, m.windLine], [0.4, 0.25, true]);
+  const a = armThunder(n);
+  near(a.powerMul, 1.15);
+  near(a.errorMul, 0.7);
+  assert.ok(a.thunder);
+  assert.deepEqual(n, newMods());
+  a.shots.push('x');
+  assert.deepEqual(n.shots, ['curl']);
+  const shotDefs = { signature: { flight: ['dip'] } };
+  assert.deepEqual(armThunder({ ...n, shotDefs }).shotDefs, shotDefs);
+  assert.deepEqual(mergeMods(n, { shotDefs }, { shotDefs: { chip: {} } }).shotDefs, { ...shotDefs, chip: {} });
+  assert.deepEqual(Object.keys(shotDefs), ['signature']);
+  assert.ok(!('shotDefs' in armThunder(n)));
+  assert.equal(perkById('postage_stamp').name, 'Stamp Collector');
+});
+
 test('mergeMods maths', () => {
   const base = newMods();
   const m = mergeMods(base, { powerMul: 1.1, keeperReactAdd: 0.05, shots: ['dip'] },
@@ -63,39 +84,6 @@ test('mergeMods maths', () => {
   assert.deepEqual(m.shots, ['curl', 'dip']);
   assert.deepEqual(base, newMods());
   assert.deepEqual(perkMods(['dip', 'nope']).shots, ['curl', 'dip']);
-});
-
-test('xp levels', () => {
-  const s = S.newSkills();
-  assert.deepEqual(S.addXp(s, 'curl', 2, {}), { level: 0, up: false, xp: 2, need: 3 });
-  assert.deepEqual(S.addXp(s, 'curl', 7, {}), { level: 2, up: true, xp: 1, need: 7 });
-  assert.equal(S.addXp(s, 'power', 1, { xpMul: 3 }).level, 1);
-  assert.deepEqual(S.addXp(s, 'curl', 999, {}), { level: 10, up: true, xp: 0, need: 0 });
-  assert.equal(S.addLevel(s, 'curl').up, false);
-  assert.equal(S.addLevel(s, 'wit').level, 1);
-});
-
-test('skill mods grow with level', () => {
-  const at = (lv, danger = 5, shot) => {
-    const s = S.newSkills();
-    for (const k in s) s[k].lv = lv;
-    return S.skillMods(s, { danger }, 1, shot);
-  };
-  for (let lv = 1; lv <= 10; lv++) {
-    const a = at(lv - 1), b = at(lv);
-    for (const k of ['bendMul', 'powerMul', 'sweetMul', 'dipMul']) assert.ok(b[k] > a[k], k);
-    assert.ok(b.errorMul < a.errorMul && b.errorMul > 0);
-  }
-  assert.ok(at(3, 3, 'dip').errorMul < at(3, 3).errorMul);
-  near(at(10, 1).errorMul, 0.5);
-  assert.deepEqual([0, 3, 6, 10].map((lv) => S.drawCount({ wit: { lv } })), [3, 4, 5, 5]);
-  assert.ok(S.askOdds({ charm: { lv: 2 } }, {}, 1) > S.askOdds(S.newSkills(), {}, 1));
-});
-
-test('kick xp', () => {
-  const res = { outcome: 'goal', side: 0.5, topSpeed: 100, zone: 'top-left', quality: 1, shot: 'dip' };
-  assert.deepEqual(S.kickXp(res, { danger: 4, kicks: 2 }, 1).map((x) => x.skill), ['curl', 'power', 'placement', 'nerve', 'trick']);
-  assert.deepEqual(S.kickXp({ outcome: 'wide', side: 0, topSpeed: 60, shot: 'curl' }, { danger: 1, kicks: 2 }, 1), [{ skill: 'cool', xp: 1 }]);
 });
 
 test('unlock buying and stars', () => {

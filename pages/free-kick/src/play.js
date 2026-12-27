@@ -5,10 +5,15 @@ import { predict, windNow } from './physics.js';
 import { createKeepers, createWall } from './keeper.js';
 import { createKickSim, autoInput } from './kicksim.js';
 import { createAfter } from './after.js';
+import { armThunder as thunderMods } from './perks.js';
+import { judge } from './drills.js';
 
 const lerp = (a, b, k) => a + (b - a) * k;
 
-export function createPlay({ eng, world, T, audio, hud, controls, reduced = () => false, onResult, onDone }) {
+const DRILL_SETTLE = 0.9, LEAN_SHOW = 0.5; // s
+const HIT_WORD = { 0: 'bad', 0.5: 'info', 1: 'good' };
+
+export function createPlay({ eng, world, T, audio, hud, controls, moves = null, left = () => !!controls?.state?.left, reduced = () => false, onResult, onDone }) {
   const { ball, fx, cam, stadium } = world;
   let state = 'idle', t = 0, setup = null, demo = false, run = 0;
   let node, mods, r, keepers = [], wall = null, sim = null, input = null, result = null, shot = 'curl';
@@ -17,12 +22,67 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
   const prev = [0, 0, 0], ctx = { ball: vis.p, vel: vis.v, aim: null, power: 0, state, node: null, result: null, progress: 0, focus: null, keeper: null, wall: [], press: false };
   let freeze = 0, deck = 0; // hit-stop seconds left; bottom deck height the camera knows
   const seen = { net: false };
+  let clock = 0;                                  // s since the aim began, runs on through the flight (moving targets use it)
+  let armed = false, hot = null;                  // Thunderbolt switched on, and the mods it gives
+  let lastPath = null, pathKey = null;            // the last kick of this node, kept across its tries (Aim Ghost)
+  let leanT = 0, wasPress = false, hooped = false; // Second Look time left; the ball is through the hoop
   const quietAudio = { sfx() {}, swell() {}, setRain() {}, setCrowd() {} };
   const snd = () => (demo || !audio ? quietAudio : audio);
   const to = (s) => { state = s; t = 0; ctx.state = s; };
   /** The wind that really acts on the shot in hand (skills and perks counted). */
   function showWind() {
     hud.setWind(windNow(node, setup?.modsFor?.(shot) || mods, T));
+  }
+  const drill = () => (demo ? null : node?.drill || null);
+
+  // ---- special moves and pitch aids (skill trees) ----------------------------------------------------------------------------
+  /** Thunderbolt on or off, only while aiming. Returns the state it ended in. */
+  function armThunder(on) {
+    if (state !== 'aim' || demo) return armed;
+    armed = !!on && !!mods?.thunder;
+    hot = armed ? thunderMods(mods) : null;
+    if (aim) onAim(aim); // the drawn line follows at once
+    return armed;
+  }
+  /** Late Dip: one tap in flight, the ball drops. */
+  function dip() {
+    if (state !== 'flight' || demo || !sim?.dipReady || !sim.dip?.()) return false;
+    snd().sfx('deal');
+    ball.setGlow?.(1); setTimeout(() => ball.setGlow?.(0), 220);
+    return true;
+  }
+  const mv = { mode: 'hidden', thunder: false, armed: false, dip: false, left: false };
+  function showMoves() {
+    if (!moves) return;
+    mv.mode = demo || (state !== 'aim' && state !== 'runup' && state !== 'flight') ? 'hidden' : state === 'flight' ? 'flight' : 'aim';
+    mv.thunder = state === 'aim' && !!mods?.thunder;
+    mv.armed = armed;
+    mv.dip = mv.mode === 'flight' ? !!sim?.dipReady : !!mods?.lateDip; // before the strike: a small reminder
+    mv.left = !!left();
+    moves.set(mv);
+  }
+  const wl = { from: [0, 0, 0], x: 0, z: 0 }, kl = { x: 0, lean: 0 }, aidSet = { lastPath: null, wallTell: null, windLine: null, keeperLean: null };
+  function showAids(dt) {
+    const s = controls?.state, press = !!s && (s.press || s.phase === 'power');
+    if (press && !wasPress && state === 'aim' && mods.secondLook) leanT = LEAN_SHOW;
+    wasPress = press;
+    const k = leanT > 0 ? keepers[0]?.state : null;
+    if (k) { leanT -= dt; kl.x = k.x; kl.lean = k.lean; }
+    aidSet.keeperLean = k ? kl : null;
+    aidSet.lastPath = mods.lastPath ? lastPath : null;
+    aidSet.wallTell = mods.wallTell && wall?.players.length ? wall.players : null;
+    if (mods.windLine) { const w = windNow(node, mods, T); wl.x = w.x; wl.z = w.z; wl.from[0] = node.ball.x; wl.from[2] = node.ball.z; }
+    aidSet.windLine = mods.windLine && Math.hypot(wl.x, wl.z) > 0.3 ? wl : null;
+    world.aids?.set?.(aidSet);
+  }
+  /** Keeps the flight as a point list, up to the first thing the ball met. */
+  function keepPath() {
+    const f = sim.frames, met = sim.events.find((e) => e.type !== 'ground');
+    let n = f.length;
+    if (met) { n = f.findIndex((q) => q.t > met.t); if (n < 0) n = f.length; }
+    const pts = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) pts.set(f[i].p, i * 3);
+    lastPath = n > 1 ? { pts, n } : null;
   }
   function tellDeck() { const h = controls?.deckHeight; if (h > 0 && h !== deck) { deck = h; cam.setDeck?.(h); } }
 
@@ -34,6 +94,12 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     controls?.enable(false);
     demo = !!opts.demo;
     setup = next; ({ node, mods } = next);
+    armed = false; hot = null; clock = 0; leanT = 0; wasPress = false; hooped = false;
+    const key = node.drill ? `drill ${node.drill.id}` : `${node.id} ${node.seed}`;
+    const again = node.drill || pathKey === key;
+    if (demo || !again || (next.tryNo || 1) <= 1) lastPath = null;
+    pathKey = demo ? null : key;
+    world.aids?.hide?.(); showMoves();
     await world.setKick(next);
     if (mine !== run) return;
     r = rng(hash32(node.seed >>> 0, next.tryNo || 1, demo ? run : 0));
@@ -44,17 +110,19 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     place(node.ball.x, C.BALL_R, node.ball.z);
     ctx.node = node; ctx.result = null; ctx.power = 0; ctx.aim = null;
     ball.ghost.hide();
+    if (drill()) world.props?.show?.(node); else world.props?.hide?.();
     eng.post.setFocus?.(0, 0); eng.post.setGrade?.(demo ? 'menu' : 'match');
-    snd().setRain((node.rain || 0) * T.rainMul); snd().setCrowd(0.35 + node.danger * 0.09);
-    stadium.setCrowdMood?.(0.3 + node.danger * 0.1);
+    snd().setRain((node.rain || 0) * T.rainMul); snd().setCrowd(drill() ? 0.08 : 0.35 + node.danger * 0.09); // nobody buys a ticket for training
+    stadium.setCrowdMood?.(drill() ? 0.1 : 0.3 + node.danger * 0.1);
     if (demo) { to('aim'); cam.to('menu', { node }); return; }
     showWind(); tellDeck();
-    if (opts.intro && !reduced()) { hud.setMode('hidden'); cam.to('intro', { node }); to('intro'); } else startAim();
+    if (opts.intro && !drill() && !reduced()) { hud.setMode('hidden'); cam.to('intro', { node }); to('intro'); } else startAim();
   }
   function place(x, y, z) { vis.p[0] = prev[0] = x; vis.p[1] = prev[1] = y; vis.p[2] = prev[2] = z; vis.v.fill(0); vis.w.fill(0); }
 
   function startAim() {
     to('aim');
+    clock = 0;
     cam.to('aim', { node });
     hud.setMode('aim');
     snd().sfx('whistle');
@@ -66,7 +134,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     aim = part; ctx.aim = part; ctx.power = part?.power || 0;
     if (!part || part.yaw == null) { ball.ghost.hide(); return; }
     const full = { yaw: 0, pitch: 0.24, power: 0.7, side: 0, top: 0, quality: 1, shot, ...part };
-    line = predict(full, node, mods, T, Math.min(1, T.aimPreview * (mods.aimPreview ?? 1)));
+    line = predict(full, node, hot || mods, T, Math.min(1, T.aimPreview * (mods.aimPreview ?? 1)));
     if (line && line.length > 5) ball.ghost.show(line, (line.length / 3) | 0); else ball.ghost.hide();
   }
   function setShot(id) { if (id === shot || !mods?.shots.includes(id)) return; shot = id; controls?.setShot(id); if (!demo && node) showWind(); }
@@ -78,6 +146,8 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     input = { yaw: 0, pitch: 0.24, power: 0.75, side: 0, top: 0, quality: 0.8, shot, ...inp };
     if (!mods.shots.includes(input.shot)) input.shot = shot;
     mods = setup.modsFor?.(input.shot) || mods; // skills that only help the chosen shot
+    input.thunder = armed && !!mods.thunder; // the sim adds its power itself
+    hot = input.thunder ? thunderMods(mods) : null;
     controls?.enable(false);
     ball.ghost.hide();
     if (!demo) { hud.setMode('flight'); cam.to('strike', { node, input }); }
@@ -94,6 +164,8 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
   function strike() {
     if (struck) return;
     struck = true;
+    input.clock = clock;
+    world.aids?.hide?.();
     sim = createKickSim({ node, input, mods, T, r, keepers, wall });
     acc = 0; calm = 0; held = 0; seen.net = false;
     impact();
@@ -112,8 +184,9 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     ball.trail.start(trailOf()); ball.spray?.(wet > 0.3);
     fx.strikeFlash?.(p, pw, wet); fx.turfSpray?.(p, v);
     snd().sfx('boot', { power: pw, wet: node.wet });
+    if (input.thunder) snd().sfx('thunder');
     if (calmly) return;
-    cam.shake?.(0.02 + pw * 0.04, 0.22);
+    if (input.thunder) { cam.shake?.(0.14, 0.5); eng.post.flash?.(0.35); } else cam.shake?.(0.02 + pw * 0.04, 0.22);
     if (demo) return;
     cam.punch?.(pw);
     if (T.vibrate > 0) try { globalThis.navigator?.vibrate?.(T.vibrate); } catch { /* not allowed */ }
@@ -130,7 +203,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
       case 'goal': break;
       case 'net':
         stadium.netImpulse?.(e.p, e.v || vis.v); s.sfx('net', { power: k });
-        if (!seen.net) { seen.net = true; ball.trail.stop?.(); fx.goalBurst?.(e.p); if (!replay) { stadium.cheer?.(1); s.swell('goal'); if (!reduced()) eng.post.flash?.(0.25); } }
+        if (!seen.net) { seen.net = true; ball.trail.stop?.(); fx.goalBurst?.(e.p); if (!replay && !drill()) { stadium.cheer?.(1); s.swell('goal'); if (!reduced()) eng.post.flash?.(0.25); } }
         break;
       default:
     }
@@ -194,11 +267,30 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     const goal = result.outcome === 'goal', near = result.outcome === 'post' || result.outcome === 'saved';
     ball.trail.stop?.();
     if (result.outcome === 'saved') for (const k of keepers) k.state.saved = true;
+    if (sim.frames.length > 1 && !demo) keepPath();
+    if (drill()) { finishDrill(); return; }
     if (!goal) { snd().swell(near ? 'gasp' : 'groan'); stadium.groan?.(near ? 1 : 0.75); stadium.setCrowdMood?.(0.25); }
     if (!demo) { onResult?.(result, input, sim); }
     react(goal);
     if (!demo) cam.to(goal ? 'result_goal' : 'result_save', { node, result });
     to('settle');
+  }
+  /** Training: a word and a coloured pip, no camera show, straight on to the next ball. */
+  function finishDrill() {
+    const d = result.drill || { hit: 0, text: '' };
+    if (d.hit > 0) snd().sfx(d.hit === 1 ? 'level' : 'keep');
+    if (!hooped) world.props?.hit?.(d.hit, d.hit > 0 ? sim.events.find((e) => e.type === 'bar' || e.type === 'post')?.p : undefined);
+    hud.drillHit?.(d.hit);
+    if (d.text) hud.flashText(d.text, HIT_WORD[d.hit] || 'info');
+    onResult?.(result, input, sim);
+    to('settle');
+  }
+  /** The hoop rings as the ball goes through, not when the kick is over. */
+  function watchHoop() {
+    if (hooped || node.drill?.id !== 'hoops') return;
+    if (judge(node, { frames: sim.frames, events: sim.events, outcome: null, clock: input.clock })?.hit !== 1) return;
+    hooped = true;
+    world.props?.hit?.(1);
   }
   function react(goal) {
     const a = world.kicker.anim, alt = r.chance(0.5);
@@ -265,6 +357,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
   function end() {
     eng.post.setGrade?.('match'); eng.post.setFocus?.(0, 0);
     if (demo) { to('idle'); begin(setup, { demo: true }); return; }
+    if (drill()) { hud.setMode('hidden'); to('done'); showMoves(); onDone?.(result); return; }
     held = 1; // a caught ball is still in the gloves after the replay
     if (rp) { rp = null; cam.to(result.outcome === 'goal' ? 'result_goal' : 'result_save', { node, result, cut: true, celebrate: true }); react(result.outcome === 'goal'); }
     fx.confetti?.(false);
@@ -276,7 +369,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     if (state === 'intro') startAim();
     else if (state === 'replay' || state === 'settle') end();
   }
-  function stop() { run++; to('idle'); controls?.enable(false); ball.ghost.hide(); ball.trail.clear?.(); fx.confetti?.(false); hud?.setMode('hidden'); }
+  function stop() { run++; to('idle'); armed = false; hot = null; lastPath = null; showMoves(); world.aids?.hide?.(); world.props?.hide?.(); controls?.enable(false); ball.ghost.hide(); ball.trail.clear?.(); fx.confetti?.(false); hud?.setMode('hidden'); }
 
   // ---- frame -----------------------------------------------------------------------------------------------------------------
   function update(real, time) {
@@ -291,6 +384,7 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     t += dt;
     animDt = dt;
     if (node && state !== 'loading') {
+      if (state === 'aim' || state === 'runup' || state === 'flight' || state === 'settle') clock += dt;
       if (state === 'intro' && t > 2.25) startAim();
       if (state === 'aim' || state === 'intro' || state === 'runup') {
         for (const k of keepers) k.preKick(dt, input || aim);
@@ -311,7 +405,10 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
       } else if (state === 'flight' || state === 'settle') {
         playOn(dt);
         if (state === 'flight') {
+          if (drill()) watchHoop();
           if (decided(dt)) finish();
+        } else if (drill()) {
+          if (t > DRILL_SETTLE) end();
         } else if (t > (result.outcome === 'goal' ? 2.6 : 1.7)) {
           const show = T.replayOn > 0.5 && !demo && !reduced() && ['goal', 'saved', 'post'].includes(result.outcome);
           if (show) startReplay(); else end();
@@ -322,6 +419,9 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
   }
   function frame(real, dt, time) {
     if (!dt) animDt = 0;
+    if (!demo && node && (state === 'aim' || state === 'runup')) showAids(dt);
+    if (drill() && state !== 'loading' && state !== 'idle') world.props?.update?.(node, clock, wall?.players || none, dt);
+    showMoves();
     ctx.press = state === 'aim' && !demo && !!controls?.state?.press;
     ctx.wall = state === 'replay' ? mixState.wall : wall?.players || none;
     const lead = state === 'replay' ? mixState.k[0] : keepers[0]?.state;
@@ -343,6 +443,6 @@ export function createPlay({ eng, world, T, audio, hud, controls, reduced = () =
     return false;
   }
 
-  return { begin, kick, skip, stop, setShot, onAim, update, get state() { return state; }, get shot() { return shot; }, get node() { return node; }, get mods() { return mods; },
+  return { begin, kick, skip, stop, setShot, onAim, update, armThunder, dip, get armed() { return armed; }, get clock() { return clock; }, get state() { return state; }, get shot() { return shot; }, get node() { return node; }, get mods() { return hot || mods; },
     get result() { return result; }, get input() { return input; }, get demo() { return demo; }, get sim() { return sim; }, get wall() { return wall; }, get keepers() { return keepers; } };
 }
