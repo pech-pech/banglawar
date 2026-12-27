@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, step, predict, classify, autoInput, envFor } from '../src/physics.js';
+import { launch, step, predict, classify, autoInput, envFor, windNow } from '../src/physics.js';
 import { createKickSim } from '../src/kicksim.js';
 
 const T = { gravity: 9.81, drag: 0.22, magnus: 1, maxSpeed: 34, minSpeed: 14, spinMax: 70, knuckle: 1, bounce: 0.55, wetSlow: 0.35,
@@ -153,4 +153,51 @@ test('autoInput goal rates, 22 m, 4 wall, no keeper', () => {
   // autoInput stands in for a human: even skill 1 keeps a floor of error, so it is good but not perfect
   assert.ok(rates[1] >= 0.6 && rates[1] <= 0.95, `${rates[1]}`);
   assert.ok(rates[0.2] < rates[0.5] && rates[0.5] < rates[0.9]);
+});
+
+test('wind is steady through a kick, and windNow is what acts', () => {
+  const n = node({ wind: { x: 6, z: -1 } });
+  const env = envFor(n, { windMul: 0.5 });
+  const s = launch(kick(), n, {}, T, null);
+  for (let i = 0; i < 240 && s.alive; i++) step(s, 1 / 120, env, T);
+  assert.deepEqual(env.wind, [6, 0, -1]);
+  assert.deepEqual(n.wind, { x: 6, z: -1 });
+  assert.deepEqual(windNow(n, { windMul: 0.5 }, { ...T, windMul: 2 }), { x: 6, z: -1 });
+  assert.deepEqual(windNow(n, undefined, T), { x: 6, z: -1 });
+});
+
+test('storm ball keeps more pace off the gloves', () => {
+  const hit = (type) => {
+    const n = node({ type });
+    const env = envFor(n, {});
+    env.colliders.keeper = [{ a: [0.2, 1, 5], b: [0.2, 1, 5], r: 0.19, hands: true }];
+    const s = launch(kick(), n, {}, T, null);
+    s.p = [0, 1, 5.5]; s.v = [0, 0, -20]; s.w = [0, 0, 0];
+    for (let i = 0; i < 6; i++) step(s, 1 / 120, env, T);
+    return s.v[2];
+  };
+  assert.ok(hit('storm') < hit('league'), 'storm ball carries on toward goal');
+});
+
+const DEF = {
+  dip: { speed: 1, side: 0.45, base: 0.75, gain: 0.45, lean: 0, flight: ['dip'] },
+  knuckle: { speed: 1, side: 0.04, base: 0, gain: 0.05, lean: 0, flight: ['knuckle'], wobble: 1 },
+  driver: { speed: 1.12, side: 0.3, base: 0.1, gain: 0.35, lean: 0, flight: ['driver'] },
+};
+
+test('a custom shot equal to a built in one flies identically', () => {
+  for (const id of ['dip', 'knuckle', 'driver']) {
+    const mods = { shotDefs: { mine: DEF[id] } };
+    const input = kick({ side: 0.3, top: 0.4, pitch: 0.3, power: 0.8 });
+    assert.deepEqual(predict({ ...input, shot: 'mine' }, node(), mods, T), predict({ ...input, shot: id }, node(), {}, T), id);
+  }
+});
+
+test('custom driver keeps the pitch cap; no shotDefs changes nothing', () => {
+  const mods = { shotDefs: { mine: DEF.driver } };
+  const s = launch(kick({ shot: 'mine', pitch: 0.5 }), node(), mods, T, null);
+  assert.ok(Math.abs(Math.asin(s.v[1] / Math.hypot(...s.v)) - 0.12) < 1e-9);
+  assert.equal(s.shot, 'mine');
+  assert.deepEqual(predict(kick({ shot: 'dip' }), node(), { shotDefs: {} }, T), predict(kick({ shot: 'dip' }), node(), {}, T));
+  assert.equal(launch(kick({ shot: 'nope' }), node(), {}, T, null).shot, 'curl');
 });

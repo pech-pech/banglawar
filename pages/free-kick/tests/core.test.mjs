@@ -5,7 +5,7 @@ import { rng, hash32 } from '../src/rng.js';
 import { save } from '../src/save.js';
 import { buildReport } from '../src/report.js';
 
-const KEYS = 'gravity drag magnus maxSpeed minSpeed spinMax knuckle bounce wetSlow inputError aimPreview dragSens tapSpeed sweet keeperSkill keeperReact keeperReach keeperRead wallJump wallCountAdd windMul rainMul form rows payMul xpMul rareOdds shopPrice askOdds clauseEase troubleMul seasons camDist camHeight camSide camFov camTilt replaySlow replayOn timeScale showFps'.split(' ');
+const KEYS = 'gravity drag magnus maxSpeed minSpeed spinMax knuckle bounce wetSlow inputError aimPreview dragSens tapSpeed sweet sweetLeague tapDanger dragEase dragDead keeperSkill keeperReact keeperReach keeperRead wallJump wallCountAdd windMul rainMul form rows payMul xpMul rareOdds shopPrice askOdds clauseEase troubleMul seasons camDist camHeight camSide camFov camTilt hitStop punch vibrate kickLean keeperTell wallLife netBulge crowdWave flightWide pushIn lowCam replaySlow replayOn timeScale showFps'.split(' ');
 
 test('tweaks: exact keys, defaults in range, live singleton', () => {
   assert.deepEqual(TWEAKS.map((t) => t.key), KEYS);

@@ -1,29 +1,40 @@
-// Kick controls: (A) drag like a bow, (B) three timing taps. DOM only, draws into hud.meters, listens on hud.pad.
+// Kick controls: (A) drag like a bow, (B) three timing taps. Input, aim solving and the marks on the pitch live here;
+// the thumb deck (chips, ball pad, lift ring, meters, buttons) is deck.js. Draws into hud.meters, listens on hud.pad.
 import { launch, step as physStep, envFor } from './physics.js';
+import { createDeck } from './deck.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 
-const CANCEL = 0.08;          // drag power below this = no kick
+const CANCEL = 0.08;          // finger travel below this share of a full pull = no kick
 const YAW_GAIN = 0.7;         // rad of yaw per pad width of sideways pull
 const YAW_MAX = 0.6;
 const WALL_CLEAR = 2.3;       // ball height 9.15 m out that goes over a standing head
-const LIFT_RANGE = 0.09;      // rad added by the lift strip at its ends
+const GOOD = 0.1;             // half width of the gold power band of a drag, round refPower
+const LIFT_RANGE = 0.09;      // rad added by the lift ring at its ends
 const SWEET = 0.9;            // centre of the tap power window (bar value)
 const AIM_PERIOD = 5.2, POWER_PERIOD = 1.5, SPIN_PERIOD = 1.7; // s at tapSpeed 1
 
 // physics power that suits a distance: a 60 to 80 % pull
 export const refPower = (d) => clamp(0.66 + (d - 22) * 0.008, 0.6, 0.8);
 
-export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
+// Finger travel 0..1 -> power 0..1. k 0 = straight line; k 1 = fast to 60 %, slow and exact from 60 to 90 % (59 % of the travel).
+const bend = (f) => { const u = f - 0.617; return 0.3 * u + 2.404 * u * u * u; };
+export const easePower = (f, k = 1) => {
+  f = clamp(f, 0, 1); k = clamp(k, 0, 1);
+  return clamp(f * (1 - k) + k * (bend(f) - bend(0)) / (bend(1) - bend(0)), 0, 1);
+};
+
+export function createControls({ pad, hud, T, getContext, onAim, onKick, onShot, onUi, names = {} }) {
   const doc = pad.ownerDocument, win = doc.defaultView;
   const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
   let scheme = 'drag', enabled = false, shot = null, phase = 'idle';
   let drag = null;                       // { id, sx, sy, x, y, full, samples }
-  let side = 0, top = 0, lift = 0;       // drag: dial and strip, stay set
+  let side = 0, top = 0, lift = 0;       // drag: ball pad and lift ring, kept from kick to kick
   let t = 0, bar = 0, needle = 0, goalX = 0, goalY = 1.2;
   let picked = null;                     // taps: { x, y, bar, quality }
-  let dialId = null, liftId = null, tickTimer = 0, since = 0, tickEl = null;
+  let tickTimer = 0, since = 0, tickEl = null, deckH = 0;
+  let rr = { left: 0, top: 0, width: 1, height: 1 }; // the overlay box, read on enable, resize and press only
 
   const el = (tag, cls, parent, text) => {
     const e = doc.createElement(tag);
@@ -45,62 +56,29 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
 
   const root = el('div', 'fkc', hud.meters);
   root.dataset.scheme = scheme;
-  const over = svg('svg', { class: 'fkc-over', 'aria-hidden': 'true' }, root);
+  const deck = createDeck(root, {
+    onShot: pickShot, onSpin: setSpin, onLift: setLift, onBack: goBack, onTap: deckTap,
+    onMore: () => { if (enabled && !drag) onUi && onUi('openMore', {}); }, // admin default: command name for the More sheet
+  });
+  const over = svg('svg', { class: 'fkc-over', 'aria-hidden': 'true', style: 'z-index:4' }, root);
 
   // taps: faint figure-8 and reticle
-  const path8 = svg('path', { class: 'fkc-path' }, over);
+  const path8 = svg('path', { class: 'fkc-path', fill: 'none' }, over);
+  // aim line on the grass, from the ball the way it will start
+  const aimEl = svg('g', { class: 'fkc-aim', fill: 'none', stroke: '#19c3b1', 'stroke-width': 2.5 }, over);
+  const aimLine = svg('line', { 'stroke-dasharray': '9 6' }, aimEl);
+  const aimHead = svg('path', { d: 'M0 -9L6 5H-6Z', fill: '#19c3b1', stroke: 'none' }, aimEl);
   const mark = svg('g', { class: 'fkc-mark' }, over);
   svg('circle', { r: 13 }, mark);
   svg('path', { d: 'M-20 0H-7M7 0H20M0-20V-7M0 7V20' }, mark);
 
-  // drag: rubber band, power arc, aim caret
-  const band = svg('line', { class: 'fkc-band' }, over);
+  // drag: rubber band from the press point to the thumb, caret under the goal where the line meets it
   const caret = svg('g', { class: 'fkc-caret' }, over);
   svg('path', { d: 'M0 3L-9 18H9Z' }, caret);
-  const arc = svg('g', { class: 'fkc-arc' }, over);
-  const R = 54, A0 = 150, SPAN = 240;
-  const arcPath = (a, b) => {
-    const p = (f) => { const r = (A0 + SPAN * f) * Math.PI / 180; return `${(R * Math.cos(r)).toFixed(1)} ${(R * Math.sin(r)).toFixed(1)}`; };
-    return b - a < 0.001 ? '' : `M${p(a)}A${R} ${R} 0 ${(b - a) * SPAN > 180 ? 1 : 0} 1 ${p(b)}`;
-  };
-  svg('path', { class: 'fkc-arc-bg', d: arcPath(0, 1) }, arc);
-  const arcGood = svg('path', { class: 'fkc-arc-good' }, arc);
-  const arcFill = svg('path', { class: 'fkc-arc-fill' }, arc);
-  const arcPct = svg('text', { class: 'fkc-pct', 'text-anchor': 'middle', y: 8 }, arc);
-  const arcSub = svg('text', { class: 'fkc-sub', 'text-anchor': 'middle', y: -R - 14 }, arc);
-  const thumb = svg('circle', { class: 'fkc-thumb', r: 20 }, over);
-
-  const hint = el('div', 'fkc-hint', root);
-
-  // lift strip
-  const strip = el('div', 'fkc-lift', root); strip.id = 'liftStrip';
-  strip.setAttribute('role', 'slider'); strip.setAttribute('aria-label', 'Lift');
-  el('span', 'fkc-lift-t', strip, 'Lift');
-  const track = el('div', 'fkc-lift-track', strip);
-  const knob = el('div', 'fkc-lift-knob', track);
-  const liftVal = el('span', 'fkc-lift-v', strip);
-
-  // spin dial
-  const dialBox = el('div', 'fkc-dialbox', root);
-  const dialText = el('div', 'fkc-dialtext', dialBox);
-  const dialSide = el('span', '', dialText), dialTop = el('span', '', dialText);
-  const dial = el('div', 'fkc-dial', dialBox); dial.id = 'spinDial';
-  dial.setAttribute('role', 'slider'); dial.setAttribute('aria-label', 'Spin: where the boot meets the ball');
-  const ballPic = svg('svg', { viewBox: '-60 -60 120 120', 'aria-hidden': 'true' }, dial);
-  svg('circle', { class: 'fkc-ball', r: 57 }, ballPic);
-  svg('path', { class: 'fkc-ball-mark', d: 'M0-17L16-5L10 14H-10L-16-5ZM0-17V-55M16-5L53-18M10 14L33 46M-10 14L-33 46M-16-5L-53-18' }, ballPic);
-  svg('path', { class: 'fkc-ball-axis', d: 'M-57 0H57M0-57V57' }, ballPic);
-  const dot = svg('circle', { class: 'fkc-dot', r: 11 }, ballPic);
-
-  // taps panel
-  const panel = el('div', 'fkc-taps', root);
-  const step = el('div', 'fkc-step', panel);
-  const meter = el('div', 'fkc-meter', panel);
-  const sweetEl = el('div', 'fkc-sweet', meter);
-  const fill = el('div', 'fkc-fill', meter);
-  const pin = el('div', 'fkc-pin', meter);
-  const meterL = el('span', 'fkc-ml', meter), meterR = el('span', 'fkc-mr', meter), meterC = el('span', 'fkc-mc', meter);
-  const back = el('button', 'fkc-back', root, 'Back'); back.type = 'button';
+  const anchor = svg('circle', { class: 'fkc-anchor', r: 13, fill: 'none', stroke: '#f2ead8', 'stroke-width': 2.5 }, over);
+  const band = svg('line', { class: 'fkc-band' }, over);
+  const thumb = svg('circle', { class: 'fkc-thumb', r: 24 }, over);
+  const thumbDot = svg('circle', { class: 'fkc-thumbdot', r: 6, fill: '#f2ead8' }, over);
 
   const live = el('div', 'fkc-live', root); live.setAttribute('aria-live', 'polite');
 
@@ -147,7 +125,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
     const wall = !!(n.wall && n.wall.count > 0) && !m.ghostWall;
     const key = [g.bx, g.bz, n.seed, n.wet, n.wind && n.wind.x, n.wind && n.wind.z, wall, m.powerMul, m.bendMul, m.dipMul, m.magnet, m.doubleCurve, m.windMul,
       T.gravity, T.drag, T.magnus, T.knuckle, T.minSpeed, T.maxSpeed, T.spinMax, T.windMul,
-      input.shot, input.power.toFixed(2), input.yaw.toFixed(2), (input.side || 0).toFixed(1), height.toFixed(2), tx == null ? '' : tx.toFixed(2)].join();
+      input.shot, m.shotDefs ? JSON.stringify(m.shotDefs) : '', input.power.toFixed(2), input.yaw.toFixed(2), (input.side || 0).toFixed(1), height.toFixed(2), tx == null ? '' : tx.toFixed(2)].join();
     let hit = cache.get(key);
     if (hit) return hit;
     let pitch = 0.27, yaw = input.yaw, end;
@@ -194,10 +172,12 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
 
   // ---- outputs ----
   function dragInput(c) {
-    const g = geo(c), rect = pad.getBoundingClientRect();
+    const g = geo(c);
     const dx = drag.x - drag.sx, dy = drag.y - drag.sy;
-    const power = dy > 0 ? clamp(Math.hypot(dx, dy) / drag.full, 0, 1) : 0;
-    const straight = -dx / Math.max(280, Math.min(rect.width, 520)) * YAW_GAIN;
+    const dead = clamp(num(T.dragDead, 6), 0, 40);
+    const pull = dy > 0 ? clamp((Math.hypot(dx, dy) - dead) / (drag.full - dead), 0, 1) : 0;
+    const power = pull < CANCEL ? 0 : easePower(pull, num(T.dragEase, 1));   // travel, not power, decides a cancel: easing must not shrink that zone
+    const straight = -dx / Math.max(280, Math.min(rr.width, 520)) * YAW_GAIN;
     const yaw = clamp(straight, -YAW_MAX, YAW_MAX);
     return { ...dragKick(c, yaw, power), _d: g.d };
   }
@@ -223,12 +203,12 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
       quality: picked && picked.quality != null ? picked.quality : 1 };
   }
 
-  const sweetHalf = (c) => clamp(num(T.sweet, 0.12) * num(c.mods && c.mods.sweetMul, 1), 0.03, 0.5) / 2;
+  const sweetBase = (c) => (c.node && c.node.type === 'league' ? num(T.sweetLeague, 0.16) : num(T.sweet, 0.12));
+  const sweetHalf = (c) => clamp(sweetBase(c) * num(c.mods && c.mods.sweetMul, 1), 0.03, 0.5) / 2;
 
   function fire(input, x, y) {
     phase = 'done';
     releaseTick(x, y);
-    try { win.navigator.vibrate && win.navigator.vibrate(12); } catch { /* not allowed */ }
     txt(live, `Kick, power ${Math.round(input.power * 100)} percent`);
     render();
     onKick && onKick(input);
@@ -249,8 +229,6 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
     const d = drag; drag = null;
     if (d) { try { pad.releasePointerCapture(d.id); } catch { /* gone */ } }
     picked = null; t = 0; bar = 0; needle = 0;
-    const chips = doc.querySelector('.fkh-shots');
-    root.style.setProperty('--fkc-chips', `${Math.max(60, chips ? chips.offsetHeight + 4 : 0)}px`);
     phase = scheme === 'taps' ? 'aim' : 'ready';
     if (tellAim && onAim) onAim(null);
     advance(0);
@@ -264,7 +242,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
     e.preventDefault();
     if (scheme === 'taps') { if (e.isPrimary !== false) tap(e.clientX, e.clientY); return; }
     if (drag || phase !== 'ready') return;
-    const r = pad.getBoundingClientRect();
+    const r = rr = root.getBoundingClientRect();
     // full power at 38 % of pad height; shorter only when the press is too near the screen foot
     const want = 0.38 * r.height / clamp(num(T.dragSens, 1), 0.4, 2.5);
     const full = Math.max(90, Math.min(want, Math.max(170, win.innerHeight - e.clientY - 6)));
@@ -321,7 +299,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
     if (scheme === 'taps' && phase !== 'done') {
       const c = ctx();
       const danger = num(c.node && c.node.danger, 1);
-      t += dt * clamp(num(T.tapSpeed, 1), 0.4, 2.5) * (1 + 0.09 * (danger - 1));
+      t += dt * clamp(num(T.tapSpeed, 1), 0.4, 2.5) * (1 + clamp(num(T.tapDanger, 0.045), 0, 0.5) * (danger - 1));
       if (phase === 'aim') {
         const a = t / AIM_PERIOD * Math.PI * 2 + 0.9;
         goalX = 3.3 * Math.sin(a); goalY = 1.4 + 0.65 * Math.sin(2 * a);
@@ -338,51 +316,62 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
 
   // ---- drawing ----
   const sideWord = (v) => (Math.abs(v) < 0.08 ? 'No curl' : `Curl ${v > 0 ? 'right' : 'left'} ${Math.round(Math.abs(v) * 100)}%`);
-  const topWord = (v) => (Math.abs(v) < 0.08 ? 'Auto arc' : `${v > 0 ? 'Dip' : 'Float'} ${Math.round(Math.abs(v) * 100)}%`);
+
+  const pct = (v) => Math.round(v * 100);
+  function spinText() {      // short: it must stay on one line of the 344 px deck; the pad and ring show all three
+    const a = [];
+    if (Math.abs(side) >= 0.08) a.push(`Curl ${side > 0 ? 'R' : 'L'} ${pct(Math.abs(side))}`);
+    if (Math.abs(lift) >= 0.05) a.push(`Lift ${lift > 0 ? '+' : '-'}${pct(Math.abs(lift))}`);
+    if (Math.abs(top) >= 0.08) a.push(`${top > 0 ? 'Dip' : 'Float'} ${pct(Math.abs(top))}`);
+    return a.slice(0, 2).join(', ') || 'No curl, auto lift';
+  }
+  // A fresh object each frame, so the deck may keep the last one to compare.
+  function deckVm(c, i) {
+    const taps = scheme === 'taps', half = sweetHalf(c), ref = refPower(geo(c).d);
+    const sweet = [SWEET - half, Math.min(1, SWEET + half)], good = [ref - GOOD, ref + GOOD];
+    const step = phase === 'power' ? 2 : phase === 'spin' ? 3 : 1, nd = Math.abs(needle) < 0.08 ? 0 : needle;
+    const vm = { mode: taps ? 'taps' : i ? 'pull' : 'idle', shots: c.shots && c.shots.length ? c.shots : ['curl'], shot: shotId(c), names: names || {},
+      side, top, lift, power: taps ? (step === 1 ? 0 : step === 2 ? bar : picked ? picked.bar : 0) : i ? i.power : 0,
+      good: taps ? sweet : good, inGood: false, hint: '', sideText: '', step, bar, needle, sweet, tapText: '', tapSub: '',
+      left: !!c.left, reduced: !!c.reduced, canBack: taps && step > 1 };
+    if (taps) {
+      vm.inGood = step === 2 && Math.abs(bar - SWEET) <= half;
+      vm.hint = ['Tap when the marker is on target', 'Tap in the gold window', 'Tap to set curl and kick'][step - 1];
+      vm.tapText = ['Tap to set aim', 'Tap to set power', 'Tap to kick'][step - 1];
+      vm.tapSub = step === 1 ? 'marker on target' : step === 2 ? `gold window ${pct(sweet[0])} to ${pct(sweet[1])}%` : sideWord(nd);
+      vm.sideText = step === 3 ? sideWord(nd) : '';
+    } else {
+      vm.inGood = !!i && i.power >= CANCEL && Math.abs(i.power - ref) <= GOOD;
+      vm.hint = !i ? 'Pull back from ball' : i.power < CANCEL ? 'Release to cancel' : `Good power ${pct(good[0])} to ${pct(good[1])}%`;
+      vm.sideText = i && i.power < CANCEL ? vm.hint : spinText();
+    }
+    return vm;
+  }
 
   function render() {
     if (!enabled) return;
     const c = ctx();
     root.classList.toggle('fkc-left', !!c.left);
     root.classList.toggle('fkc-still', !!c.reduced);
-    const rr = root.getBoundingClientRect();
     const proj = (x, y, z) => {
       const p = c.project && c.project(x, y, z);
       return p && isFinite(p.x) && isFinite(p.y) ? { x: p.x - rr.left, y: p.y - rr.top } : null;
     };
-    const taps = scheme === 'taps';
-    show(strip, !taps); show(dialBox, !taps); show(panel, taps && phase !== 'done');
-    show(back, taps && (phase === 'power' || phase === 'spin'));
+    const taps = scheme === 'taps', pulling = !taps && phase === 'pull' && drag;
+    const i = pulling ? dragInput(c) : null, ok = !!i && i.power >= CANCEL;
+    if (phase !== 'done') deck.render(deckVm(c, i));
 
     // drag
-    const pulling = !taps && phase === 'pull' && drag;
-    show(band, pulling); show(arc, pulling); show(thumb, pulling); show(caret, false);
-    show(hint, !taps && phase === 'ready');
-    if (!taps) {
-      txt(hint, 'Pull back, release to kick');
-      set(dot, { cx: (side * 46).toFixed(1), cy: (-top * 46).toFixed(1) });
-      txt(dialSide, sideWord(side)); txt(dialTop, topWord(top));
-      knob.style.top = `${(1 - lift) * 50}%`;
-      txt(liftVal, Math.abs(lift) < 0.05 ? 'Auto' : `${lift > 0 ? '+' : '-'}${Math.round(Math.abs(lift) * 100)}`);
-      strip.setAttribute('aria-valuenow', Math.round(lift * 100));
-    }
+    show(band, pulling); show(anchor, pulling); show(thumb, pulling); show(thumbDot, pulling);
     if (pulling) {
-      const i = dragInput(c), ax = drag.sx - rr.left, ay = drag.sy - rr.top, fx = drag.x - rr.left, fy = drag.y - rr.top;
-      const ok = i.power >= CANCEL, ref = refPower(i._d), good = Math.abs(i.power - ref) <= 0.1;
+      const ax = drag.sx - rr.left, ay = drag.sy - rr.top, fx = drag.x - rr.left, fy = drag.y - rr.top;
       set(band, { x1: ax, y1: ay, x2: fx, y2: fy });
-      set(thumb, { cx: fx, cy: fy });
-      set(arc, { transform: `translate(${clamp(ax, 70, rr.width - 70)} ${clamp(ay, 100, rr.height - 50)})` });
-      set(arcGood, { d: arcPath(clamp(ref - 0.1, 0, 1), clamp(ref + 0.1, 0, 1)) });
-      set(arcFill, { d: arcPath(0, i.power) });
-      arc.classList.toggle('fkc-good', good); arc.classList.toggle('fkc-off', !ok);
-      txt(arcPct, `${Math.round(i.power * 100)}%`);
-      txt(arcSub, !ok ? 'Release to cancel' : sideWord(side));
-      if (ok) {
-        const g = geo(c), hx = clamp(goalHit(g, i.yaw), -9, 9);
-        const m = proj(hx, 0, 0);
-        if (m) { show(caret, true); set(caret, { transform: `translate(${m.x} ${m.y})` }); }
-      }
-    }
+      set(anchor, { cx: ax, cy: ay }); set(thumb, { cx: fx, cy: fy }); set(thumbDot, { cx: fx, cy: fy });
+      over.classList.toggle('fkc-off', !ok);
+    } else over.classList.remove('fkc-off');
+    const g = geo(c), foot = ok ? proj(clamp(goalHit(g, i.yaw), -9, 9), 0, 0) : null;
+    show(caret, !!foot);
+    if (foot) set(caret, { transform: `translate(${foot.x} ${foot.y})` });
 
     // taps
     const aiming = taps && phase === 'aim', chosen = taps && (phase === 'power' || phase === 'spin') && picked;
@@ -398,55 +387,65 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
       }
       set(path8, { d });
     }
-    if (taps && phase !== 'done') {
-      root.dataset.phase = phase;
-      txt(step, phase === 'aim' ? '1 of 3: tap to set aim' : phase === 'power' ? '2 of 3: tap in the gold window' : '3 of 3: tap to set curl');
-      const pw = phase === 'power', sp = phase === 'spin';
-      show(meter, !aiming);
-      const half = sweetHalf(c);
-      show(sweetEl, pw); show(fill, pw);
-      sweetEl.style.left = `${(SWEET - half) * 100}%`; sweetEl.style.width = `${Math.min(1 - SWEET + half, 2 * half) * 100}%`;
-      fill.style.width = `${bar * 100}%`;
-      pin.style.left = `${(sp ? (needle + 1) / 2 : bar) * 100}%`;
-      meter.classList.toggle('fkc-in', pw && Math.abs(bar - SWEET) <= half);
-      txt(meterL, sp ? 'Left' : ''); txt(meterR, sp ? 'Right' : '');
-      txt(meterC, sp ? sideWord(Math.abs(needle) < 0.08 ? 0 : needle) : `Power ${Math.round(bar * 100)}%`);
+
+    // aim line: the first 6 m on the grass
+    let a = null, b = null;
+    if (ok || chosen) {
+      const yaw = ok ? i.yaw : yawTo(g, picked.x), len = Math.min(6, g.d * 0.4);
+      const dx = g.ux * Math.cos(yaw) - g.uz * Math.sin(yaw), dz = g.uz * Math.cos(yaw) + g.ux * Math.sin(yaw);
+      a = proj(g.bx, 0, g.bz); b = proj(g.bx + dx * len, 0, g.bz + dz * len);
+    }
+    show(aimEl, !!(a && b));
+    if (a && b) {
+      set(aimLine, { x1: a.x, y1: a.y, x2: b.x, y2: b.y });
+      set(aimHead, { transform: `translate(${b.x} ${b.y}) rotate(${(Math.atan2(b.x - a.x, a.y - b.y) * 180 / Math.PI).toFixed(1)})` });
     }
   }
 
-  // ---- dial and strip ----
-  function grab(node, getId, setId, apply) {
-    const on = (e) => {
-      if (!enabled || phase === 'done' || getId() !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      e.preventDefault(); e.stopPropagation();
-      setId(e.pointerId);
-      try { node.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
-      apply(e); changed();
-    };
-    const mv = (e) => { if (e.pointerId !== getId()) return; e.preventDefault(); e.stopPropagation(); apply(e); changed(); };
-    const off = (e) => { if (e.pointerId !== getId()) return; e.stopPropagation(); setId(null); };
-    node.addEventListener('pointerdown', on);
-    node.addEventListener('pointermove', mv);
-    for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) node.addEventListener(n, off);
-  }
+  // ---- deck ----
+  const usable = () => enabled && phase !== 'done' && phase !== 'idle';
   function changed() {
     if (drag && onAim) { const i = dragInput(ctx()); onAim(i.power >= CANCEL ? strip_(i) : null); }
+    else if (picked && onAim) onAim(tapInput(ctx()));
     render();
   }
-  grab(dial, () => dialId, (v) => { dialId = v; }, (e) => {
-    const r = dial.getBoundingClientRect(), k = r.width / 2 * 0.8;
-    let x = (e.clientX - r.left - r.width / 2) / k, y = -(e.clientY - r.top - r.height / 2) / k;
-    const l = Math.hypot(x, y);
-    if (l > 1) { x /= l; y /= l; }
+  function pickShot(id) {
+    if (!usable() || !id) return;
+    shot = id;
+    onShot && onShot(id);
+    changed();
+  }
+  function setSpin(x, y) {
+    if (!usable()) return;
+    x = num(x, side); y = num(y, top);
+    const l = Math.max(1, Math.hypot(x, y));
+    x /= l; y /= l;
     side = Math.abs(x) < 0.14 ? 0 : x; top = Math.abs(y) < 0.14 ? 0 : y;
-  });
-  grab(strip, () => liftId, (v) => { liftId = v; }, (e) => {
-    const r = track.getBoundingClientRect();
-    const v = clamp(1 - 2 * (e.clientY - r.top) / r.height, -1, 1);
+    changed();
+  }
+  function setLift(v) {
+    if (!usable()) return;
+    v = clamp(num(v, lift), -1, 1);
     lift = Math.abs(v) < 0.12 ? 0 : v;
-  });
-  back.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (enabled) reset(true); });
-  back.addEventListener('click', (e) => { if (e.detail === 0 && enabled) reset(true); });
+    changed();
+  }
+  function goBack() { if (usable() && scheme === 'taps' && phase !== 'aim') reset(true); }
+  function deckTap() {
+    if (!usable() || scheme !== 'taps') return;
+    const b = root.querySelector('#fkTap'), r = (b || root).getBoundingClientRect();
+    tap(r.left + r.width / 2, r.top + r.height / 2);
+  }
+  function measure() {      // never while pulling: the camera must not move when the deck slims down
+    if (!enabled || phase === 'pull') return;
+    rr = root.getBoundingClientRect();
+    const h = num(deck.height && deck.height(), 0);
+    if (h > 0) deckH = h;
+  }
+  if (win.ResizeObserver) {
+    const ro = new win.ResizeObserver(measure);
+    ro.observe(root); if (deck.el) ro.observe(deck.el);
+  }
+  win.addEventListener('resize', measure);
 
   const stop = (e) => { if (enabled) e.preventDefault(); };
   pad.classList.add('fkc-pad');
@@ -458,10 +457,16 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
   for (const n of [pad, root]) for (const ev of ['contextmenu', 'selectstart', 'dragstart']) n.addEventListener(ev, stop);
   pad.addEventListener('touchmove', stop, { passive: false });
   win.addEventListener('blur', () => { if (drag) reset(true); });
+  let tabbed = false;      // :focus-visible turns true on any key, even after a tap on a chip, so keep our own flag
+  win.addEventListener('pointerdown', () => { tabbed = false; }, true);
   win.addEventListener('keydown', (e) => {
-    if (!enabled || phase === 'done') return;
+    if (e.code === 'Tab') tabbed = true;
+    if (!enabled || phase === 'done' || e.defaultPrevented) return;
     if (e.code === 'Escape' && (drag || phase === 'power' || phase === 'spin')) return reset(true);
     if (e.code !== 'Space' || e.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    // a button outside the deck, or a deck button reached with Tab, keeps its own Space
+    const btn = e.target.closest && e.target.closest('button,[role=button],[role=switch]');
+    if (btn && btn.id !== 'fkTap' && (!root.contains(btn) || tabbed)) return;
     e.preventDefault();
     const r = pad.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height * 0.66;
     if (scheme === 'taps') return tap(x, y);
@@ -476,7 +481,8 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
       s = s === 'taps' ? 'taps' : 'drag';
       if (s === scheme) return;
       scheme = s; root.dataset.scheme = s;
-      if (enabled && phase !== 'done') reset(true); else phase = s === 'taps' ? 'aim' : 'ready';
+      if (enabled && phase !== 'done') reset(true); else if (enabled) phase = 'done'; else phase = 'idle';
+      measure();
     },
     setShot(id) { shot = id || null; },
     enable(on) {
@@ -484,19 +490,21 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick }) {
       if (on === enabled && !(on && phase === 'done')) return;
       enabled = on;
       root.style.display = on ? '' : 'none';
-      if (on) reset(false);
+      if (on) { rr = root.getBoundingClientRect(); reset(false); measure(); }
       else {
         const busy = drag || phase === 'power' || phase === 'spin';
-        const d = drag; drag = null; dialId = liftId = null;
+        const d = drag; drag = null;
         if (d) { try { pad.releasePointerCapture(d.id); } catch { /* gone */ } }
         if (busy && phase !== 'done' && onAim) onAim(null);
         phase = 'idle';
       }
     },
-    update(dt) { if (enabled) advance(clamp(num(dt, 0), 0, 0.1)); },
+    /** opts.names: { id: label } for the chips, kept until the next one is given */
+    update(dt, opts) { if (opts && opts.names) names = opts.names; if (enabled) advance(clamp(num(dt, 0), 0, 0.1)); },
     get scheme() { return scheme; },
+    get deckHeight() { return deckH || num(deck.height && deck.height(), 0); },
     get state() {
-      return { scheme, enabled, phase, side, top, lift, shot, bar, needle, aim: { x: goalX, y: goalY },
+      return { scheme, enabled, phase, press: !!drag, side, top, lift, shot, bar, needle, aim: { x: goalX, y: goalY },
         power: drag ? dragInput(ctx()).power : scheme === 'taps' ? bar : 0 };
     },
   };

@@ -170,6 +170,7 @@ export function createFx(eng, { quality = 'med', seed = 7 } = {}) {
   const one = (pool, x, y, z, life, c, size, shp, delay = 0) => pool.emit(x, y, z, 0, 0, 0, life, c[0], c[1], c[2], size, 0, 1, 0, shp, delay);
 
   const GOLD = [1.4, 0.95, 0.35], WHITE = [1.3, 1.25, 1.1], HOT = [1.6, 1.2, 0.6], TEAL = [0.15, 1.1, 1.0];
+  const FLASH = [0.7, 0.62, 0.42], FLASH_RING = [0.18, 0.2, 0.24];
   const WATER = [0.55, 0.68, 0.85], GRASS = [0.09, 0.24, 0.07], MUD = [0.13, 0.085, 0.045];
 
   return {
@@ -215,12 +216,23 @@ export function createFx(eng, { quality = 'med', seed = 7 } = {}) {
       spray(solid, (12 * k) | 0, x, y, z, bx, 1.6, bz, 0.3, 1.5, 0.35, 0.7, MUD, 0.06, 9.8, 0.8, 0, CHUNK);
       spray(solid, (30 * k) | 0, x, y, z, bx, 1.8, bz, 0.5, 2.6, 0.3, 0.7, WATER, 0.022, 9.8, 1, 0.025, DOT);
     },
-    strikeFlash(p) {
+    strikeFlash(p, power = 0.75, wet = 1) {
       const x = X(p), y = Y(p), z = Z(p);
-      // small and very short: the ball must stay readable
-      one(glow, x, y, z, 0.1, [0.9, 0.8, 0.55], 0.55, FLARE);
-      glow.emit(x, 0.02, z, 0, 0, 0, 0.35, 0.22, 0.3, 0.42, 1.1, 0, 1, 0, FLAT_RING);
-      spray(glow, (12 * k) | 0, x, y, z, 0, 0.3, -1, 1, 3.5, 0.15, 0.3, GOLD, 0.014, 3, 3, 0.05, DOT);
+      const pw = Math.min(1, Math.max(0, Number.isFinite(power) ? power : 0.75));
+      const w = Math.min(1, Math.max(0, Number(wet) || 0));
+      // small and very short: the ball must stay readable. The quads sit at the ball centre,
+      // so depth test keeps them off the ball's face: only the rays and rings show round it.
+      one(glow, x, y, z, 0.08 + 0.04 * pw, FLASH, 0.38 + 0.26 * pw, FLARE);
+      one(glow, x, y, z, 0.17, FLASH_RING, 0.45 + 0.3 * pw, RING);
+      glow.emit(x, 0.02, z, 0, 0, 0, 0.35, 0.22, 0.3, 0.42, 0.9 + 0.6 * pw, 0, 1, 0, FLAT_RING);
+      spray(glow, ((8 + 10 * pw) * k) | 0, x, y, z, 0, 0.3, -1, 1, 2 + 2.5 * pw, 0.14, 0.28, GOLD, 0.014, 3, 3, 0.05, DOT);
+      // wet spray ring: drops thrown outward in an even circle off the grass
+      const drops = ((14 + 16 * pw) * k * (0.4 + 0.6 * w)) | 0;
+      for (let i = 0; i < drops; i++) {
+        const a = ((i + r() * 0.6) / drops) * Math.PI * 2, sp = (1.3 + 1.5 * pw) * (0.8 + 0.4 * r());
+        solid.emit(x, 0.05, z, Math.cos(a) * sp, 0.6 + r() * 0.8, Math.sin(a) * sp, 0.2 + r() * 0.16,
+          WATER[0], WATER[1], WATER[2], 0.018 + r() * 0.012, 7, 2, 0.03, DOT);
+      }
     },
     confetti(on) {
       if (on && !confOn && conf.uOn.value <= 0) conf.uTime.value = 0;

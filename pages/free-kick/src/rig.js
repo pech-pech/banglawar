@@ -1,6 +1,6 @@
 // rig.js — code-made footballer: one SkinnedMesh, smooth weights, pose API + two-bone IK.  (owner: maker `rig`)
 import * as THREE from 'three';
-import { attribute, texture, uv, uniform, float, vec3, normalView, positionViewDirection } from 'three/tsl';
+import { attribute, texture, uv, uniform, float, vec2, vec3, mix, smoothstep, step, length, normalView, positionViewDirection } from 'three/tsl';
 
 // ---------------------------------------------------------------- POSE API (stable)
 export const POSE_DOC = `
@@ -29,7 +29,7 @@ JOINTS (L/R are the player's own left/right). flex + = anatomical flexion. abduc
 IK (call AFTER setPose, world space): player.solveLegIK('L'|'R', ankleTarget, kneeHintDir?)  — ankle goes to target, knee points along
   kneeHintDir (default: pelvis forward); the foot keeps the world orientation the pose gave it. Ankle height when foot flat = player.ankleHeight.
   player.solveArmIK('L'|'R', wristTarget, elbowHintDir?) — default elbow points back, down and out.
-  player.lookAt(worldPoint, weight 0..1) turns neck+head. targets: THREE.Vector3 or [x,y,z].
+  player.lookAt(worldPoint, weight 0..1) turns neck+head, eyes lead. targets: THREE.Vector3 or [x,y,z].
 player.dims (world metres, scaled): { height, hipHeight, thigh, shin, ankle, upperArm, foreArm, hand, foot }.
 `;
 export const REST_HIPS_Y = 0.97;
@@ -210,6 +210,8 @@ const P = (x, y, z) => new THREE.Vector3(x, y, z);
 const AT = { shirt: [0, 0, 1024, 384], face: [0, 384, 512, 512], cloth: [512, 384, 512, 512], hair: [512, 896, 512, 128], white: [0, 960, 64, 64] };
 const atUV = (r, u, v) => [(AT[r][0] + u * AT[r][2]) / 1024, 1 - (AT[r][1] + v * AT[r][3]) / 1024];
 const WUV = atUV('white', 0.5, 0.5);
+// eyes in atlas px: centres at x 256 -+ EYE.dx, iris drawn by the shader so it can turn (uniform `gaze`, px)
+const EYE = { dx: 31, y: 384 + (1.84 - 1.7115) / 0.26 * 512, rx: 13.5, ry: 7.6 };
 
 function makeLook(o) {
   const r = mulberry((o.seed * 2654435761) >>> 0 || 7);
@@ -282,28 +284,31 @@ function paintAtlas(L, size) {
   c.save(); c.beginPath(); c.rect(0, 384, 512, 512); c.clip();
   c.fillStyle = L.skin; c.fillRect(0, 384, 512, 512);
   const FY = (m) => 384 + (1.84 - m) / 0.26 * 512, FX = (t) => 256 + t / (Math.PI * 2) * 512;
-  for (let i = 0; i < 900; i++) soft(r() * 512, 384 + r() * 512, 2 + r() * 4, 3 + r() * 6, r() < 0.5 ? 'rgba(90,30,20,.09)' : 'rgba(255,230,200,.08)');
+  for (let i = 0; i < 500; i++) soft(r() * 512, 384 + r() * 512, 3 + r() * 6, 5 + r() * 9, r() < 0.5 ? 'rgba(120,45,30,.045)' : 'rgba(255,225,195,.05)');
   const hairDark = L.hair;
+  soft(FX(0), FY(1.752), 60, 46, 'rgba(255,226,200,.10)');                           // forehead light
   for (const s of [-1, 1]) {
-    const ex = FX(s * 0.38), ey = FY(1.7115);
-    soft(ex, ey - 3, 24, 22, 'rgba(70,25,20,.32)');
-    soft(FX(s * 0.72), FY(1.682), 26, 30, 'rgba(190,60,50,.20)');
-    c.fillStyle = '#e9e2da'; c.beginPath(); c.ellipse(ex, ey, 11.5, 7.5, 0, 0, 7); c.fill();
-    c.fillStyle = '#3a2416'; c.beginPath(); c.ellipse(ex - s * 1, ey, 4.6, 8, 0, 0, 7); c.fill();
-    c.fillStyle = '#0b0806'; c.beginPath(); c.ellipse(ex - s * 1, ey, 2.2, 4.2, 0, 0, 7); c.fill();
-    c.fillStyle = '#ffffff'; c.fillRect(ex - s * 1 - 2, ey - 4, 2, 3);
-    c.strokeStyle = '#2a140e'; c.lineWidth = 4.5; c.beginPath(); c.moveTo(ex - 13, ey); c.quadraticCurveTo(ex, ey - 13, ex + 13, ey - 1); c.stroke();
-    c.strokeStyle = 'rgba(80,35,25,.55)'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(ex - 11, ey + 3); c.quadraticCurveTo(ex, ey + 11, ex + 11, ey + 3); c.stroke();
-    c.strokeStyle = hairDark; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath(); c.moveTo(FX(s * 0.14), FY(1.729)); c.quadraticCurveTo(FX(s * 0.36), FY(1.7395), FX(s * 0.62), FY(1.7295)); c.stroke();
-    soft(FX(s * 0.085), FY(1.695), 5, 34, 'rgba(100,40,25,.28)');
-    soft(FX(s * 0.095), FY(1.6685), 6, 5, 'rgba(40,10,5,.8)');
-    soft(FX(s * 1.62), FY(1.71), 14, 40, 'rgba(120,40,30,.35)');
+    const ex = 256 + s * EYE.dx, ey = EYE.y;
+    soft(ex, ey - 2, 27, 21, 'rgba(90,35,25,.17)');
+    soft(FX(s * 0.66), FY(1.677), 34, 36, 'rgba(200,70,55,.15)');                    // cheek warmth
+    c.fillStyle = '#ddd3ca'; c.beginPath(); c.ellipse(ex, ey, EYE.rx, EYE.ry, 0, 0, 7); c.fill();
+    soft(ex, ey - 6, 15, 6, 'rgba(70,30,20,.35)');                                   // lid shadow on the white
+    c.lineCap = 'round';
+    c.strokeStyle = 'rgba(45,22,14,.9)'; c.lineWidth = 3; c.beginPath(); c.ellipse(ex, ey, EYE.rx, EYE.ry, 0, Math.PI, Math.PI * 2); c.stroke();
+    c.strokeStyle = 'rgba(90,40,28,.35)'; c.lineWidth = 2; c.beginPath(); c.ellipse(ex, ey, EYE.rx - 1, EYE.ry, 0, 0.15, Math.PI - 0.15); c.stroke();
+    c.strokeStyle = 'rgba(80,35,22,.3)'; c.lineWidth = 2.5; c.beginPath(); c.ellipse(ex, ey - 4, EYE.rx + 2, EYE.ry + 2, 0, Math.PI * 1.12, Math.PI * 1.88); c.stroke();
+    c.strokeStyle = hairDark; c.globalAlpha = 0.82; c.lineWidth = 6.5;
+    c.beginPath(); c.moveTo(FX(s * 0.17), FY(1.7268)); c.quadraticCurveTo(FX(s * 0.38), FY(1.7345), FX(s * 0.6), FY(1.7272)); c.stroke(); c.globalAlpha = 1;
+    soft(FX(s * 0.1), FY(1.695), 5, 30, 'rgba(110,45,28,.17)');                      // nose side
+    soft(FX(s * 0.12), FY(1.6678), 3.5, 2.8, 'rgba(70,25,15,.4)');                   // nostril
+    soft(FX(s * 1.62), FY(1.71), 14, 40, 'rgba(120,40,30,.28)');
   }
-  soft(FX(0), FY(1.664), 18, 7, 'rgba(80,30,20,.35)');
-  const lx = 27, ly = FY(1.6515);
-  c.fillStyle = 'rgba(150,62,58,.75)'; c.beginPath(); c.moveTo(256 - lx, ly); c.quadraticCurveTo(247, ly - 11, 256, ly - 7); c.quadraticCurveTo(265, ly - 11, 256 + lx, ly); c.quadraticCurveTo(256, ly + 17, 256 - lx, ly); c.fill();
-  c.strokeStyle = 'rgba(60,18,14,.85)'; c.lineWidth = 3; c.beginPath(); c.moveTo(256 - lx, ly); c.quadraticCurveTo(256, ly + 3, 256 + lx, ly); c.stroke();
-  soft(256, FY(1.6385), 26, 9, 'rgba(70,25,15,.30)');
+  soft(FX(0), FY(1.685), 6, 20, 'rgba(255,225,200,.14)');
+  soft(FX(0), FY(1.664), 15, 5, 'rgba(90,35,22,.20)');
+  const lx = 28, ly = FY(1.6515);
+  c.fillStyle = 'rgba(160,68,62,.6)'; c.beginPath(); c.moveTo(256 - lx, ly - 2); c.quadraticCurveTo(245, ly - 9, 256, ly - 6); c.quadraticCurveTo(267, ly - 9, 256 + lx, ly - 2); c.quadraticCurveTo(256, ly + 19, 256 - lx, ly - 2); c.fill();
+  c.strokeStyle = 'rgba(75,26,20,.7)'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(256 - lx, ly - 2); c.quadraticCurveTo(256, ly + 5, 256 + lx, ly - 2); c.stroke();
+  soft(256, FY(1.636), 24, 8, 'rgba(80,30,18,.18)');
   if (L.beard > 0) {
     for (const t of [-1, -0.6, -0.2, 0.2, 0.6, 1]) soft(FX(t * 1.05), FY(1.622 + 0.022 * t * t), 36, 34, `rgba(30,18,12,${0.16 * L.beard})`);
     c.fillStyle = hairDark;
@@ -335,22 +340,23 @@ const HEAD = [[1.596, .016, .050, .012], [1.602, .030, .076, .026], [1.612, .047
   [1.652, .065, .089, .076], [1.668, .068, .088, .086], [1.688, .071, .086, .094], [1.712, .074, .087, .101], [1.732, .077, .092, .104],
   [1.755, .077, .090, .105], [1.782, .071, .080, .098], [1.802, .058, .064, .081], [1.816, .042, .046, .060], [1.826, .025, .028, .036], [1.832, .002, .002, .002]];
 const HEAD_Z = 0.008;
+const HEAD_WIDE = (y) => 1.08 + 0.08 * gauss(y - 1.645, 0.04);   // fuller cheeks and jaw
 function headPoint(t, y, out) {
   let i = 0; while (i < HEAD.length - 2 && HEAD[i + 1][0] < y) i++;
   const a = HEAD[i], b = HEAD[i + 1], k = Math.max(0, Math.min(1, (y - a[0]) / (b[0] - a[0])));
-  const rx = lerp(a[1], b[1], k), rf = lerp(a[2], b[2], k), rb = lerp(a[3], b[3], k);
+  const rx = lerp(a[1], b[1], k) * HEAD_WIDE(y), rf = lerp(a[2], b[2], k), rb = lerp(a[3], b[3], k);
   const s = Math.sin(t), c = Math.cos(t);
   let x = Math.sign(s) * Math.pow(Math.abs(s), 0.88) * rx, z = -Math.sign(c) * Math.pow(Math.abs(c), 0.88) * (c > 0 ? rf : rb);
   let d = 0; const at = Math.abs(angd(t, 0));
-  d += 0.0065 * gauss(at - 0.36, 0.3) * gauss(y - 1.732, 0.009);                  // brow
-  d -= 0.0105 * gauss(at - 0.38, 0.19) * gauss(y - 1.711, 0.010);                  // eye socket
-  d += 0.0050 * gauss(at - 0.72, 0.3) * gauss(y - 1.688, 0.014);                   // cheekbone
-  d -= 0.0040 * gauss(at - 0.75, 0.3) * gauss(y - 1.645, 0.014);
-  d += 0.0075 * gauss(at, 0.3) * gauss(y - 1.617, 0.011);                          // chin
-  d += 0.0060 * gauss(at - 1.35, 0.3) * gauss(y - 1.628, 0.014);                   // jaw angle
-  d += 0.0045 * gauss(at, 0.24) * (gauss(y - 1.6565, 0.004) + gauss(y - 1.646, 0.0045)) - 0.003 * gauss(at, 0.3) * gauss(y - 1.6515, 0.0025);
-  const np = y < 1.668 ? 0 : y < 1.678 ? sm(1.668, 1.678, y) : 1 - 0.85 * sm(1.678, 1.724, y);
-  d += 0.024 * np * gauss(t, 0.11 + 0.06 * gauss(y - 1.678, 0.008));               // nose
+  d += 0.0036 * gauss(at - 0.36, 0.36) * gauss(y - 1.731, 0.012);                  // brow
+  d -= 0.0058 * gauss(at - 0.38, 0.24) * gauss(y - 1.711, 0.012);                  // eye socket
+  d += 0.0038 * gauss(at - 0.68, 0.38) * gauss(y - 1.684, 0.019);                   // cheekbone
+  d -= 0.0008 * gauss(at - 0.75, 0.3) * gauss(y - 1.645, 0.014);
+  d += 0.0050 * gauss(at, 0.4) * gauss(y - 1.617, 0.011);                          // chin
+  d += 0.0035 * gauss(at - 1.35, 0.3) * gauss(y - 1.628, 0.014);                   // jaw angle
+  d += 0.0032 * gauss(at, 0.26) * (gauss(y - 1.6565, 0.004) + gauss(y - 1.646, 0.0045)) - 0.003 * gauss(at, 0.3) * gauss(y - 1.6515, 0.0025);
+  const np = y < 1.681 ? sm(1.657, 1.681, y) : 1 - 0.85 * sm(1.681, 1.724, y);
+  d += 0.0155 * np * gauss(t, 0.14 + 0.07 * gauss(y - 1.678, 0.008));               // nose
   return out.set(x + s * d, y, HEAD_Z + z - c * d);
 }
 
@@ -456,13 +462,13 @@ function buildBody(rig, o) {
   {
     const ys = [1.596, 1.599, 1.605, 1.612, 1.622, 1.632, 1.641, 1.646, 1.6515, 1.657, 1.664, 1.671, 1.678, 1.687, 1.698, 1.706, 1.712, 1.719, 1.726, 1.733, 1.744, 1.76, 1.776, 1.792, 1.806, 1.817, 1.826, 1.832];
     const rings = hi ? ys : ys.filter((_, i) => i === ys.length - 1 || (lo ? i % 3 === 0 || i === 13 : i % 2 === 0 || i === 11 || i === 13));
-    const n = seg(36), thetaOf = (u) => { const t = u * 2 - 1; return Math.PI * (0.42 * t + 0.58 * t * t * t); };
+    const n = seg(42), thetaOf = (u) => { const t = u * 2 - 1; return Math.PI * (0.42 * t + 0.58 * t * t * t); };
     loft(n, rings, (y, th, out) => headPoint(th, y, out),
       (y, th) => [atUV('face', th / 6.2832 + 0.5, (1.84 - y) / 0.26), WHITE, S.skin, y < 1.612 && Math.abs(th) > 1.5 ? { head: 0.75, neck: 0.25 } : headW], 0, thetaOf);
     // ears
     for (const s of [-1, 1]) {
       const er = [[0, .026, .017], [.008, .033, .021], [.014, .030, .019], [.013, .018, .011], [.009, .002, .002]];
-      loft(lo ? 6 : 10, er, (r, th, out) => out.set(s * (0.069 + r[0] + 0.006 * Math.cos(th) * (r[0] > 0.01 ? 1 : 0.4)), 1.706 + Math.cos(th) * r[1], 0.017 + Math.sin(th) * r[2] + Math.cos(th) * 0.006),
+      loft(lo ? 6 : 10, er, (r, th, out) => out.set(s * (0.075 + r[0] + 0.006 * Math.cos(th) * (r[0] > 0.01 ? 1 : 0.4)), 1.706 + Math.cos(th) * r[1], 0.017 + Math.sin(th) * r[2] + Math.cos(th) * 0.006),
         (r) => [WUV, r[0] === .009 || r[0] === .013 ? col(L.skin).multiplyScalar(0.62) : texSkin, S.skin, headW]);
     }
     // hair
@@ -597,23 +603,31 @@ function buildBody(rig, o) {
       (r, th) => [WUV, G && Math.sin(th) < -0.35 ? C.latex : skinC, surfH, r[0] < 0.56 ? { ['hand' + sd]: 0.6, ['foreArm' + sd]: 0.4 } : hw]);
     if (G) loft(seg(16), [[.522, .026, .034], [.535, .030, .040], [.566, .030, .043], [.575, .022, .038]], (r, th, out) => place(out.set(s * Math.sin(th) * r[1], -r[0], -Math.cos(th) * r[2])),
       (r) => [WUV, r[0] > 0.53 && r[0] < 0.57 ? C.trim : C.latex, S.glove, armW(r[0])]);
-    const digit = (base, dir, len, rad, curl) => {
-      const pts = [0, 0.34, 0.68, 0.92, 1], a = P(), side = P(), up2 = P();
-      loft(lo ? 5 : 6, pts, (t, th, out) => {
-        const inward = curl * t * t * len;                       // curl toward the palm side
-        a.set(s * (base[0] - inward), -(base[1] + dir[1] * len * t - curl * t * t * len * 0.35), base[2] + dir[2] * len * t);
-        const rr = rad * g * (t > 0.95 ? 0.35 : 1 - t * 0.25);
-        side.set(1, 0, 0); up2.set(0, -dir[2], -dir[1]).normalize();
-        out.copy(a).addScaledVector(side, Math.sin(th) * rr).addScaledVector(up2, Math.cos(th) * rr);
+    // a finger: three bones' worth of bend toward the palm (angles in radians from straight down), seen as one tube
+    const digit = (base, dir, len, rad, bend, n, pts) => {
+      const c = P(), up2 = P(), cut = [0, 0.45, 0.76, 1];
+      loft(n, pts, (t, th, out) => {
+        c.set(base[0], base[1], base[2]);
+        let ang = 0, ahead = 0;
+        for (let k = 0; k < 3; k++) {
+          ang += bend[k];
+          const l = Math.max(0, Math.min(t, k < 2 ? cut[k + 1] : t) - cut[k]) * len;
+          c.x -= Math.sin(ang) * l; c.y += Math.cos(ang) * l * dir[1]; c.z += l * dir[2];
+          if (t > cut[k] + 1e-3) ahead = ang;
+        }
+        const rr = rad * g * (t > 1 ? 0.01 : t > 0.95 ? 0.7 : 1 - t * 0.14);     // t > 1 closes the tip
+        up2.set(0, -dir[2], dir[1]).normalize();
+        out.set(s * (c.x + Math.cos(th) * Math.cos(ahead) * rr), -(c.y - Math.cos(th) * Math.sin(ahead) * rr * dir[1]), c.z);
+        out.x += s * Math.cos(th) * up2.x; out.y -= Math.sin(th) * up2.y * rr; out.z += Math.sin(th) * up2.z * rr;
         return place(out);
-      }, (t, th) => [WUV, G && Math.sin(th) * s < -0.3 ? C.latex : G && t > 0.9 ? C.trim : skinC, surfH, hw]);
+      }, (t, th) => [WUV, G && Math.cos(th) < -0.3 ? C.latex : G && t > 1.01 ? C.trim : skinC, surfH, hw]);
     };
-    if (!hi) digit([0, .642, -.002], [0, 1, 0], .078, .022, 0.3);
-    else {
-      const F = [[-.029, .080], [-.010, .090], [.0095, .085], [.028, .068]];
-      for (const [z, len] of F) digit([0, .640, z * (G ? 1.25 : 1)], [0, 1, z * 0.8], len * (G ? 1.08 : 1), .0098, 0.34);
-    }
-    digit([.006, .578, -.033 * g], [0, 0.78, -0.62], .066 * (G ? 1.12 : 1), .0128, 0.25);
+    // relaxed curl, more toward the little finger; keeper gloves stay more open
+    const F = [[-.029, .079, .22, .44], [-.0095, .088, .27, .54], [.0098, .083, .33, .62], [.028, .066, .40, .70]];
+    const open = G ? 0.55 : 1;
+    for (const [z, len, mcp, pip] of F) digit([0, .640, z * (G ? 1.28 : 1)], [0, 1, z * (G ? 1.6 : 0.5)], len * (G ? 1.08 : 1), lo ? .0105 : .0099,
+      [mcp * open, pip * open, pip * 0.6 * open], hi ? 6 : lo ? 3 : 4, hi ? [0, .45, .76, .93, 1, 1.05] : lo ? [0, .55, 1] : [0, .45, .76, 1, 1.06]);
+    digit([.005, .578, -.030 * g], [0, 0.82, -0.56], .066 * (G ? 1.14 : 1), .0128, [0.12, 0.24, 0.2], lo ? 4 : 6, lo ? [0, .55, 1] : [0, .45, .76, 1, 1.06]);
   }
 
   const geometry = new THREE.BufferGeometry();
@@ -635,11 +649,21 @@ function buildBody(rig, o) {
   const wet = uniform(0.6);
   const material = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const sf = attribute('surf', 'vec2'), w = wet.mul(sf.y);
-  material.colorNode = texture(tex, uv()).rgb.mul(attribute('color', 'vec3')).mul(float(1).sub(w.mul(0.2)));
+  const gaze = uniform(new THREE.Vector2());
+  const px = uv().x.mul(1024), py = float(1).sub(uv().y).mul(1024);
+  const eyeP = vec2(px.sub(step(256, px).mul(EYE.dx * 2).add(256 - EYE.dx)), py.sub(EYE.y));
+  const irisP = eyeP.sub(gaze);
+  const disc = (p, rx, ry) => float(1).sub(smoothstep(0.85, 1.15, length(p.div(vec2(rx, ry)))));
+  const inEye = disc(eyeP, EYE.rx - 0.8, EYE.ry - 0.8);
+  let base = texture(tex, uv()).rgb;
+  base = mix(base, vec3(0.045, 0.018, 0.008), disc(irisP, 6.6, 10).mul(inEye));
+  base = mix(base, vec3(0.004), disc(irisP, 3.1, 5).mul(inEye));
+  base = mix(base, vec3(0.85), disc(irisP.add(vec2(2.2, 3.2)), 1.7, 2.6).mul(inEye));
+  material.colorNode = base.mul(attribute('color', 'vec3')).mul(float(1).sub(w.mul(0.2)));
   material.roughnessNode = sf.x.mul(float(1).sub(w.mul(0.55)));
   const rim = float(1).sub(normalView.dot(positionViewDirection).clamp(0, 1)).pow(3);
   material.emissiveNode = vec3(0.45, 0.65, 1).mul(rim).mul(w.mul(0.07).add(0.012));
-  return { geometry, material, texture: tex, wet, look: L };
+  return { geometry, material, texture: tex, wet, gaze, look: L };
 }
 
 // ---------------------------------------------------------------- PLAYER
@@ -660,7 +684,7 @@ export function createPlayer(eng, opts = {}) {
   scaleNode.updateMatrixWorld = function (force) { syncHelpers(b); umw.call(this, force); };
   const s = height / REF_H;
 
-  function setPose(pose) { applyPose(rig, pose); baseNeck.copy(b.neck.quaternion); baseHead.copy(b.head.quaternion); syncHelpers(b); }
+  function setPose(pose) { applyPose(rig, pose); body.gaze.value.set(0, 0); baseNeck.copy(b.neck.quaternion); baseHead.copy(b.head.quaternion); syncHelpers(b); }
   function solveLegIK(side, target, kneeHint) {
     const up = b['thigh' + side], low = b['shin' + side], foot = b['foot' + side];
     foot.updateWorldMatrix(true, false); foot.getWorldQuaternion(_footQ);
@@ -678,12 +702,15 @@ export function createPlayer(eng, opts = {}) {
   }
   function lookAt(p, w = 1) {
     b.neck.quaternion.copy(baseNeck); b.head.quaternion.copy(baseHead);
+    body.gaze.value.set(0, 0);
     if (!(w > 0)) return;
     b.chest.updateWorldMatrix(true, false);
     const local = toVec(_target, p); b.chest.worldToLocal(local); local.y -= 0.42; local.z -= 0.0;
     const yaw = Math.max(-1.1, Math.min(1.1, Math.atan2(-local.x, -local.z)));
     const pit = Math.max(-0.6, Math.min(0.55, Math.atan2(local.y, Math.hypot(local.x, local.z))));
     _qa.setFromAxisAngle(AXIS_Y, yaw * 0.45 * w).multiply(_qb.setFromAxisAngle(AXIS_X, pit * 0.45 * w));
+    // eyes take what the head leaves (atlas px; +x = player's right, +y = down)
+    body.gaze.value.set(Math.max(-5.5, Math.min(5.5, -yaw * w * 9)), Math.max(-2.5, Math.min(2.5, -pit * w * 8)));
     b.neck.quaternion.slerp(_qa, 0.45 * w); b.head.quaternion.slerp(_qa, 0.55 * w);
   }
   function setWet(v) { body.wet.value = Math.max(0, Math.min(1, v)); }

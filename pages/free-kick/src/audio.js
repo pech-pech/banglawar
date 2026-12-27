@@ -4,9 +4,9 @@
 //                                   mute(bool), update(dt), dispose, unlocked, context }
 //
 // sfx names (opts: { power:0..1, gain, pan:-1..1, dist:metres, at:seconds from now }):
-//   boot      boot on ball, weight and snap follow opts.power
+//   boot      boot on ball, weight, low thump and snap follow opts.power; opts.wet (true or 0..1) adds spray
 //   post      post / bar ping
-//   net       net swish
+//   net       heavy thud into the net, then the swish (opts.power)
 //   glove     keeper glove slap
 //   wall      ball into the wall, dull thud
 //   whistle   referee whistle (opts.long)
@@ -266,6 +266,9 @@ export function createAudio(settings = {}, opts = {}) {
       tone(out, t, { f: 130 + 90 * p, to: 46, peak: 0.45 + 0.4 * p, dur: 0.16 + 0.12 * p, glideT: 0.11 });
       noise(out, t, { type: 'lowpass', f: 900 + 3200 * p, q: 0.8, peak: 0.3 + 0.5 * p, dur: 0.07 + 0.03 * p });
       noise(out, t, { f: 2600, q: 2.5, peak: 0.1 + 0.35 * p, attack: 0.002, dur: 0.028 });
+      tone(out, t, { f: 92 + 16 * p, to: 48, peak: 0.25 + 0.55 * p, attack: 0.006, dur: 0.18 + 0.16 * p }); // low thump, felt more than heard
+      const wet = clamp(Number(o.wet) || 0, 0, 1);
+      if (wet > 0.05) noise(out, t + 0.008, { f: 4200, to: 1700, q: 1.1, peak: (0.08 + 0.2 * p) * wet, attack: 0.008, dur: 0.14 });
       duck(t, 0.55, 0.25, [crowdDuck]);
     },
     post(out, t) {
@@ -273,7 +276,10 @@ export function createAudio(settings = {}, opts = {}) {
       noise(out, t, { type: 'highpass', f: 2500, peak: 0.25, dur: 0.02 });
       duck(t, 0.45, 0.4, [crowdDuck, rainDuck]);
     },
-    net(out, t) {
+    net(out, t, o) {
+      const p = clamp(num(o.power, 0.7), 0, 1);
+      tone(out, t, { f: 98, to: 44, peak: 0.4 + 0.35 * p, attack: 0.006, dur: 0.26 + 0.1 * p }); // the ball's weight in the net
+      noise(out, t, { buf: pink, type: 'lowpass', f: 380, peak: 0.45 + 0.3 * p, attack: 0.005, dur: 0.2 });
       noise(out, t, { f: 5200, to: 1500, q: 0.9, peak: 0.45, attack: 0.025, dur: 0.55 });
       noise(out, t, { type: 'highpass', f: 3500, peak: 0.12, attack: 0.03, dur: 0.35 });
       for (let i = 0; i < 6; i++) noise(out, t + 0.04 + i * 0.045, { f: range(2200, 5000), q: 3, peak: 0.28 * (1 - i / 7), attack: 0.006, dur: 0.045 });

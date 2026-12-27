@@ -161,6 +161,9 @@ export function createBall(eng, { quality = 'high' } = {}) {
   const pos = new THREE.Vector3(0, R, 0), prev = new THREE.Vector3(0, R, 0), vel = new THREE.Vector3(), pVel = new THREE.Vector3();
   const spin = new THREE.Vector3(), axis = new THREE.Vector3(), sqAxis = new THREE.Vector3(0, 1, 0), UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
   let sqT = 1, sqAmp = 0, fed = false;
+  // strike squash: its own clock on ball time, so a hit-stop holds the squashed shape on screen
+  const ST_SQUASH = 0.075, ST_END = 0.125;
+  let stT = 1, stAmp = 0, idle = 0;
 
   const still = () => !!(typeof eng.reduced === 'function' ? eng.reduced() : eng.reduced);
 
@@ -235,9 +238,15 @@ export function createBall(eng, { quality = 'high' } = {}) {
     shadow.visible = mesh.visible && pos.z > -2.2;
   }
 
+  function strikeK() {
+    if (stT >= ST_END) return 0;
+    if (stT < ST_SQUASH) { const u = stT / ST_SQUASH; return stAmp * (1 - u * u); }
+    return -0.22 * stAmp * Math.sin(Math.PI * (stT - ST_SQUASH) / (ST_END - ST_SQUASH)); // small stretch on the way out
+  }
+
   function squash(dt) {
-    sqT += dt;
-    const k = sqT < 0.2 ? sqAmp * Math.cos(sqT * 34) * Math.exp(-sqT * 18) : 0;
+    sqT += dt; stT += dt;
+    const k = stT < ST_END ? strikeK() : sqT < 0.2 ? sqAmp * Math.cos(sqT * 34) * Math.exp(-sqT * 18) : 0;
     qt.setFromUnitVectors(UP, sqAxis);
     squashG.quaternion.copy(qt); unG.quaternion.copy(qt).invert();
     if (k) squashG.scale.set(1 + k * 0.55, 1 - k, 1 + k * 0.55); else squashG.scale.copy(ONE);
@@ -264,6 +273,9 @@ export function createBall(eng, { quality = 'high' } = {}) {
 
   // runs every engine frame: particles and arc; the trail ages here only when nobody is feeding the ball
   const onUpdate = dt => {
+    // a strike nobody feeds afterwards still lets go (longer than the largest hit-stop)
+    idle = fed ? 0 : idle + dt;
+    if (stT < ST_END && idle > 0.25) squash(dt);
     if (!fed) { clock += dt; drawTrail(); }
     fed = false;
     if (spraying && !still()) { acc += dt * M * 1.6; const n = acc | 0; acc -= n; if (n) emit(n, 0.6, 0.25); }
@@ -290,7 +302,8 @@ export function createBall(eng, { quality = 'high' } = {}) {
       v1.copy(vel).sub(pVel);
       const dvl = v1.length();
       if (!jumped && dvl > 3.5 && dt > 0) {
-        sqAxis.copy(v1).divideScalar(dvl); sqT = 0; sqAmp = Math.min(0.3, dvl * 0.011) * (still() ? 0.3 : 1);
+        sqAxis.copy(v1).divideScalar(dvl);
+        if (stT >= ST_END) { sqT = 0; sqAmp = Math.min(0.3, dvl * 0.011) * (still() ? 0.3 : 1); } // the strike squash owns its window
         if (!still()) emit(Math.min(M >> 1, dvl * 3 | 0), 1.6, 0.15);
       }
       pVel.copy(vel);
@@ -309,7 +322,7 @@ export function createBall(eng, { quality = 'high' } = {}) {
       get3(p, pos); if (pos.y < R) pos.y = R;
       prev.copy(pos); vel.set(0, 0, 0); pVel.set(0, 0, 0); spin.set(0, 0, 0);
       count = 0; emitting = false; spraying = false; ribbon.visible = false;
-      dl.fill(0); dLive = M; updateDrops(0); sqT = 1; squash(0);
+      dl.fill(0); dLive = M; updateDrops(0); sqT = 1; stT = 1; squash(0);
       ball.quaternion.identity(); glow.value = 0; mesh.visible = true; place();
     },
     trail: {
@@ -321,6 +334,15 @@ export function createBall(eng, { quality = 'high' } = {}) {
       clear() { emitting = false; halo.visible = false; glow.value = 0; count = 0; ribbon.visible = false; }
     },
     spray(on) { spraying = !!on; },
+    // boot contact: flatten along the kick at once. dir is optional; default is the ball velocity, else towards goal.
+    strike(power = 0.75, dir) {
+      const p = Math.min(1, Math.max(0, Number.isFinite(power) ? power : 0.75));
+      if (dir) get3(dir, sqAxis); else if (vel.lengthSq() > 1) sqAxis.copy(vel); else sqAxis.set(-pos.x, 0, -pos.z);
+      if (sqAxis.lengthSq() < 1e-6) sqAxis.set(0, 0, -1);
+      sqAxis.normalize();
+      stT = 0; sqT = 1; idle = 0; stAmp = (0.2 + 0.18 * p) * (still() ? 0.3 : 1);
+      squash(0);
+    },
     setGlow(v) { glow.value = v === true ? 1 : +v || 0; },
     ghost: {
       // points: Float32Array xyz; count = number of points
