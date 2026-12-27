@@ -81,8 +81,8 @@ function pips(danger) {
 // "Goals 2 of 3", or what stands in for it once there are none left to chase.
 function rankLine(k) {
   if (k.last || k.n >= 6) return 'Farewell season';
-  if (k.ready) return 'Trial open';
-  return `Goals ${k.met ?? 0} of ${k.need ?? 3}`;
+  if (k.ready) return 'Trial ready';
+  return `Goals ${Math.min(k.met ?? 0, k.need ?? 3)} of ${k.need ?? 3}`;
 }
 // Compact rank button in the map head. Opens the rank card.
 function rankBar(k, ctx) {
@@ -180,17 +180,18 @@ function map(vm, ctx) {
 // The season-end trial kick: a gold trophy above the boss, locked until enough goals are met.
 function trialNode(n, x, y, { can, here, rank, ctx }) {
   const locked = !!n.locked && !here && !n.done;
-  const need = rank ? `${rank.met ?? 0} of ${rank.need ?? 3} goals` : '';
-  const sub = locked ? (n.sub || need || 'Locked') : n.done ? 'Taken' : (n.sub || 'Open. Take the kick');
+  const waiting = locked && !!rank?.ready; // goals are in, only the boss is left
+  const need = rank ? `${Math.min(rank.met ?? 0, rank.need ?? 3)} of ${rank.need ?? 3} goals` : '';
+  const sub = locked ? (n.sub || (waiting ? 'Open after the boss' : need) || 'Locked') : n.done ? 'Taken' : (n.sub || 'Open. Take the kick');
   const word = n.name || 'Trial Kick';
-  const cls = `lf-node lf-t-trial${locked ? ' locked' : ' lit'}${can ? ' can' : ''}${here ? ' here' : ''}`;
+  const cls = `lf-node lf-t-trial${waiting ? ' waiting' : locked ? ' locked' : ' lit'}${can ? ' can' : ''}${here ? ' here' : ''}`;
   const kids = [
-    h('span', { class: 'lf-disc' }, icon('trophy', 40), locked ? h('span', { class: 'lf-lock' }, icon('lock', 18)) : null),
+    h('span', { class: 'lf-disc' }, icon('trophy', 40), locked && !waiting ? h('span', { class: 'lf-lock' }, icon('lock', 18)) : null),
     h('span', { class: 'lf-word' }, word),
     h('span', { class: 'lf-trialsub' }, sub),
     here ? h('span', { class: 'lf-you' }, 'You') : null,
   ];
-  const props = { class: cls, attrs: { style: `left:${x}%;top:${y - TRIAL_C}px;--c:#f2b84b`, 'data-id': n.id, 'aria-label': `${word}, ${locked ? `locked, ${sub}` : sub}` } };
+  const props = { class: cls, attrs: { style: `left:${x}%;top:${y - TRIAL_C}px;--c:#f2b84b`, 'data-id': n.id, 'aria-label': `${word}, ${locked && !waiting ? `locked, ${sub}` : sub}` } };
   return can && !locked ? tap(props, () => ctx.act('go', { id: n.id }), kids) : h('div', props, kids);
 }
 

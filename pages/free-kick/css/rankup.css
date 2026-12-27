@@ -110,3 +110,5 @@
 @keyframes ru-draw { from { stroke-dashoffset: 1; } }
 .ru.reduced *, .reduced .ru * { animation: none !important; transition: none !important; }
 @media (prefers-reduced-motion: reduce) { .ru * { animation: none !important; transition: none !important; } }
+
+.ru-hero .ru-tab, .ru-sub { text-wrap: balance; }

@@ -95,7 +95,7 @@ function badge(rank, size) {
   if (typeof b === 'string') n.innerHTML = b; else if (b) n.append(b);
   return n;
 }
-const metLine = (r) => (finite(r?.met) && finite(r?.need) ? `${r.met} of ${r.need} goals met` : '');
+const metLine = (r) => (r?.last ? '' : r?.metText ? `${r.metText} met` : finite(r?.met) && finite(r?.need) ? `${Math.min(r.met, r.need)} of ${r.need} goals met` : '');
 const rankTitle = (r) => [finite(r?.n) ? `Rank ${r.n}` : '', r?.name || ''].filter(Boolean).join(': ');
 const rankRow = (r, size, ...lines) => h('div', 'cr-rankrow', badge(r, size),
   h('div', 'cr-rankrow-id', t('b', 'cr-h2', rankTitle(r)), lines.filter(Boolean).map((l) => t('span', 'cr-note', l))));

@@ -41,12 +41,11 @@
 .rk-clause.on .rk-mark { background: var(--gold); border-color: var(--gold); color: var(--navy); }
 .rk-clause-text { display: block; }
 
-@media (max-width: 599px) {
-  .rk-home-split .rk-col-a { display: contents; }
-  .rk-home-goals { order: 1; }
-  .rk-home-split .rk-teaser { order: 2; }
-}
 .rk-clauses { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+
+/* the unpicked Sign stays readable */
+.screen.rk .cr-foot button:disabled { opacity: 1; filter: none; background: #1d2c47; border-color: rgba(242,234,216,.4); color: #f2ead8; box-shadow: none; }
+.screen.rk .cr-foot button:disabled .btn-sub { opacity: 1; font-size: 14px; }
 
 /* rank card */
 .rk-hero { padding: 4px 0; }
@@ -55,7 +54,7 @@
 .rk-ladder li { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border: 2px solid transparent; border-radius: 6px; text-align: center; font: 700 13px/1.2 var(--cond); text-transform: uppercase; }
 .rk-ladder li.on { border-color: var(--gold); background: rgba(242,184,75,.2); color: var(--gold); }
 .rk-ladder li.ahead { color: var(--soft); }
-.rk-ladder li.ahead .rk-badge { opacity: .38; filter: grayscale(.7); }
+.rk-ladder li.ahead .rk-badge { opacity: .8; filter: grayscale(.25); }
 
 @media (min-width: 440px) { .rk .rk-ladder { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; } }
 @media (min-width: 600px) {
