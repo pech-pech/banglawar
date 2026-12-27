@@ -145,3 +145,11 @@ test('rewards, stars, score, view', () => {
     assert.ok(!/undefined|NaN/.test(JSON.stringify(vm)));
   }
 });
+
+test('money goals read as money, in the text and in the progress', () => {
+  const g = { id: 'money', target: 1000, progress: 400, done: false };
+  assert.equal(R.goalText(g), 'Earn £1,000');
+  assert.equal(R.goalVM(g).progressText, '£400 of £1,000');
+  assert.equal(R.goalVM({ ...g, done: true }).progressText, 'Met');
+  assert.equal(R.goalVM({ id: 'goals', target: 4, progress: 2, done: false }).progressText, '2 of 4');
+});

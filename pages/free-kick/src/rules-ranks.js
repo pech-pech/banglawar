@@ -67,6 +67,7 @@ export const shotsForRank = (n) => {
 // ---------- goals ----------
 const BOSSES = { octopus: 'The Octopus', reader: 'The Reader', twins: 'The Twins' };
 const many = (n, one, more) => (n === 1 ? one : more);
+export const money = (n) => `£${Math.round(n).toLocaleString('en-GB')}`;
 const kicks = (n) => many(n, 'free kick', 'free kicks');
 const G = (id, icon, minRank, text, extra) => ({ id, icon, minRank, text, ...extra });
 
@@ -78,7 +79,7 @@ export const GOALS = [
   G('streak', 'fire', 1, (g) => `Win ${g.target} kick matches in a row`),
   G('clauses', 'talk', 3, (g) => `Meet ${g.target} contract ${many(g.target, 'clause', 'clauses')}`),
   G('fame', 'star', 1, (g) => `Reach ${g.target} fame`),
-  G('money', 'bag', 1, (g) => `Earn ${g.target} at this rank`),
+  G('money', 'bag', 1, (g) => `Earn ${money(g.target)}`),
   G('form', 'heart', 1, (g) => `End a season with ${g.target} form or more`),
   G('set', 'gear', 1, (g) => `Complete ${g.target} life card ${many(g.target, 'set', 'sets')}`),
   G('storm', 'storm', 4, (g) => `Score ${g.target} in heavy rain`),
@@ -152,9 +153,15 @@ export function feedGoals(goals, ev) {
 }
 
 export const goalText = (g) => goalDef(g?.id)?.text(g) || '';
+const goalSoFar = (g) => {
+  if (g.done) return 'Met';
+  const show = g.id === 'money' ? money : String;
+  return `${show(Math.min(g.progress, g.target))} of ${show(g.target)}`;
+};
 export const goalVM = (g) => ({
   id: g.id, icon: goalDef(g.id)?.icon || 'ball', text: goalText(g),
   progress: Math.min(g.progress, g.target), target: g.target, done: !!g.done,
+  progressText: goalSoFar(g),
 });
 export const goalsNeeded = (T) => clamp(Math.round(num(T?.goalsNeed, 3)), 1, 5);
 export const goalsMet = (goals) => (goals || []).filter((g) => g.done).length;
@@ -275,24 +282,49 @@ export const rankStars = (rank) => BALANCE.stars.slice(0, rankNum(rank)).reduce(
 const count = (v) => (Array.isArray(v) ? v.length : num(v, 0));
 export const careerScore = (s) => num(s?.topRank, 1) * 100 + count(s?.careerStats?.goals) + count(s?.careerStats?.clauses) + count(s?.careerStats?.sets);
 
+/** How the rank goals stand. `met` never passes `need`; `metAll` is the true count. ready = enough goals, open = the boss is played too. */
+export function goalStatus(state, T) {
+  const last = rankNum(state?.rank) === 6;
+  const need = goalsNeeded(T);
+  const metAll = goalsMet(state?.rankGoals);
+  const met = Math.min(need, metAll);
+  const ready = !last && metAll >= need;
+  const open = ready && !!state?.trialOpen;
+  const metText = last ? `${metAll} ${many(metAll, 'goal', 'goals')} met` : `${met} of ${need} goals`;
+  const trialStatus = last ? '' : open ? 'Open. Take the kick' : ready ? 'Open after the boss' : metText;
+  const goalsHint = last ? 'Every goal met is 1 legacy star.' : open || ready ? trialStatus : `Meet ${need} to open the trial kick`;
+  return { need, met, metAll, ready, open, metText, trialStatus, goalsHint };
+}
+
+/** Every shot the player has now: rank shots, then shots from this season's perks (season: true). */
+function shotList(state, n, sig) {
+  const mine = shotsForRank(n);
+  const fromPerks = (state?.perks || []).map((id) => perks.perkById(id)?.shot).filter(Boolean);
+  return SHOT_ORDER.filter((id) => mine.includes(id) || (fromPerks.includes(id) && !(n === 6 && id === 'banana'))) // a Legend has 6 already
+    .map((id) => ({
+      id, name: id === 'signature' && sig ? sig : SHOT_NAMES[id],
+      season: !mine.includes(id) && !(state.owned || []).includes(`start_${id}`), // an unlocked start shot comes back every season
+    }));
+}
+
 export function rankVM(state, T) {
   const n = rankNum(state?.rank);
   const rk = RANKS[n - 1];
   const next = RANKS[n] || null;
   const goals = state?.rankGoals || [];
-  const need = goalsNeeded(T);
-  const met = goalsMet(goals);
   const fails = num(state?.trialFails, 0);
   const tries = next ? trialTries(n, fails, T) : 0;
   const t = BALANCE.trial[n - 1];
   const sig = state?.signature ? cleanSigName(state.signature.name) : null;
+  const list = shotList(state, n, sig);
   return {
-    n, name: rk.name, where: rk.where, need, met, ready: met >= need, last: n === 6, fails, tries,
+    n, name: rk.name, where: rk.where, ...goalStatus(state, T), last: n === 6, fails, tries,
     goals: goals.map(goalVM),
     opens: [...rk.opens],
     next: next ? { n: next.n, name: next.name, opens: [...next.opens] } : null,
     trialText: t ? `Trial kick: ${t.d} m, a wall of ${t.wall}, ${t.name}. ${tries} ${many(tries, 'try', 'tries')}.` : 'No trial left. Just the legend business.',
-    shots: shotsForRank(n).map((s) => (s === 'signature' && sig ? sig : SHOT_NAMES[s])),
+    shots: list.map((s) => (s.season ? `${s.name} (this season)` : s.name)),
+    shotList: list,
     signature: sig,
     wallTrait: WALL_TRAITS.find((w) => w.id === state?.wallTrait)?.name || null,
   };

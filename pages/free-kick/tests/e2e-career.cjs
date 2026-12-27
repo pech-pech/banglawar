@@ -232,8 +232,7 @@ async function takeReward() {
   await settle();
   const v = await view();
   if (!v.cards.length) return tap('^continue');
-  await tap(esc(v.cards[0].name));
-  await tryTap('^(take|pick|choose|confirm|keep)', 500);
+  await tap(esc(v.cards[0].name));   // the card is the button: a follow-up "Choose" tap would hit the next screen
 }
 async function rankCardOpensAndCloses(pattern) {
   await tap(pattern);
