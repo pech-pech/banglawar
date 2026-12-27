@@ -206,7 +206,7 @@
 .cr-terms:empty { display: none; }
 .cr-final { align-items: center; text-align: center; gap: 4px; }
 .cr-final .cr-title { color: var(--gold); }
-.cr-score { font: 800 72px/1 var(--cond); margin-top: 8px; }
+.cr-score { display: block; font: 800 72px/1.2 var(--cond); margin: 4px 0; }
 .cr-free { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 12px; }
 .cr-free .cr-club-mid { gap: 3px; padding-top: 8px; }
 .cr-free .cr-motto, .cr-free .cr-club-mid > .cr-note:not(.cr-gold) { display: none; }

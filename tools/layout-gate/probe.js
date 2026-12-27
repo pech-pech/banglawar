@@ -193,6 +193,18 @@
       }
     });
 
+    // Text scrolled out of its own scroller is not painted, so it cannot overlap or sit under anything.
+    function scrolledOut(el, b) {
+      var cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+      for (var n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+        var ns = cs(n), sy = /auto|scroll/.test(ns.overflowY), sx = /auto|scroll/.test(ns.overflowX);
+        if (!sy && !sx) continue;
+        var nr = rect(n);
+        if ((sy && (cy < nr.top || cy > nr.bottom)) || (sx && (cx < nr.left || cx > nr.right))) return true;
+      }
+      return false;
+    }
+
     // ---- text-overlap + dup-label (O(n^2) over capped boxes)
     for (var p = 0; p < tbs.length; p++) {
       for (var q = p + 1; q < tbs.length; q++) {
@@ -205,7 +217,7 @@
         }
         var o = inter(A.b, B.b);
         if (!fa !== !fb) continue; // exactly one side in a fixed/sticky bar: content scrolls out from under it (see under-bar)
-        if (o > 0 && o > opt.overlapFrac * Math.min(area(A.b), area(B.b))) {
+        if (o > 0 && o > opt.overlapFrac * Math.min(area(A.b), area(B.b)) && !scrolledOut(A.e, A.b) && !scrolledOut(B.e, B.b)) {
           add('text-overlap', 'HARD', '"' + A.s.slice(0, 18) + '" x "' + B.s.slice(0, 18) + '"', A.e, A.b, B.e);
         }
       }
@@ -389,7 +401,7 @@
           if (cx < 0 || cy < 0 || cx >= W || cy >= H) return;
           var hit = document.elementFromPoint(cx, cy);
           var bar = hit && fx(hit);
-          if (!bar || bar.contains(el) || el.contains(bar)) return;
+          if (!bar || bar.contains(el) || el.contains(bar) || scrolledOut(el, r)) return;
           seenEl.add(el);
           add('under-bar', 'HARD', what + ' "' + label + '" stays under fixed/sticky ' + sel(bar) + ' at max scroll', el, r);
         }
