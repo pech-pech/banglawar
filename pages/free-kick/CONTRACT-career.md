@@ -83,3 +83,6 @@ ui-career.js: brief trial block, offers/bargain/seasonEnd/careerEnd/profile addi
 with rankBadge(rank,30), club name, money + form, tap = openRank, aria "Rank card"; NO_STRIP gains rankUp, signature. main.js: ui command 'openRank' -> openOverlay('rankCard', career.rankCard()), retireOldCareer at boot with toast "Your old career retired. +N legacy stars.",
 save v2, seams `world?.stadium.setCrowdFill?.(rank crowd)` at render and beginKick (title/demo = 1), `stadium.setBanner?.(name)`, `stadium.setFlares?.(on)` for Legend, shot labels, test states.
 Look: same as ui-career (navy glass panels, gold tabs, teal, cream, condensed caps). Read css/career.css + the mock screens' code first and reuse variables. Must fit 344x882, 475x638, 624x912, 704x783: no horizontal scroll, no overlap, text >= 13 px.
+
+## Addendum at the final tune
+Season cap default is 8, not 10 (bots: skilled Legend 77 % at 10, 33 % at 8). Bot table: tests/bots-final.txt.

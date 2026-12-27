@@ -84,7 +84,7 @@ test('report: at most 60 lines, holds tweaks and kicks', () => {
 });
 
 test('tweaks: career ladder defaults', () => {
-  const want = { seasons: 10, goalsNeed: 3, goalMul: 1, trialEase: 1, trialTriesAdd: 0, homePay: 1, startRank: 1 };
+  const want = { seasons: 8, goalsNeed: 3, goalMul: 1, trialEase: 1, trialTriesAdd: 0, homePay: 1, startRank: 1 };
   for (const [k, v] of Object.entries(want)) assert.equal(DEFAULTS[k], v, k);
   assert.equal(TWEAKS.find((t) => t.key === 'seasons').max, 10);
 });

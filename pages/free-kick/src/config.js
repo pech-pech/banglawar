@@ -51,7 +51,7 @@ export const TWEAKS = Object.freeze([
     ['askOdds', 'Asking odds', 1, 0, 2, 0.05],
     ['clauseEase', 'Clause ease', 1, 0.5, 2, 0.05],
     ['troubleMul', 'Trouble strength', 1, 0, 3, 0.05],
-    ['seasons', 'Seasons (cap)', 10, 1, 10, 1],
+    ['seasons', 'Seasons (cap)', 8, 1, 10, 1],
     ['goalsNeed', 'Goals to open trial', 3, 1, 5, 1],
     ['goalMul', 'Rank goal size', 1, 0.5, 2, 0.1],
     ['trialEase', 'Trial ease', 1, 0.5, 2, 0.05],
