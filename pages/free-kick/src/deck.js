@@ -1,7 +1,7 @@
 // Thumb deck DOM (idle deck, pull strip, 3 taps). Pure view: render(vm) every frame, writes only what changed. See CONTRACT-fk2.md.
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const NS = 'http://www.w3.org/2000/svg';
-const LABELS = { curl: 'Curl', knuckle: 'Knuckle', dip: 'Dip', driver: 'Power', banana: 'Banana' };
+const LABELS = { curl: 'Curl', knuckle: 'Knuckle', dip: 'Dip', driver: 'Power', banana: 'Banana', chip: 'Chip' };
 const ICONS = {
   curl: '<path d="M4 18C3 8 10 3 19 5"/><path d="M15 1l5 4-5 4"/>',
   driver: '<path d="M2 10h18M14 4l6 6-6 6M2 4h7M2 16h7"/>',
