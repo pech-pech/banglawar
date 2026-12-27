@@ -4,6 +4,7 @@
 // Every level has the tail-camera air (bus 'hold') and the same notes for break and bounce.
 // Chain: voices -> mix (+ hall or open-air reverb) -> compressor -> trim -> soft ceiling (< .87) -> volume.
 import { mulberry32, clamp, OUTDOOR, NEW_WORLD, LEVEL, WORLD } from './layout.js';
+import { makeLookSound } from './look-audio.js';
 
 const MAX_VOICES = 24;
 const SR = 44100;                         // rate of the synthesised samples (the context resamples)
@@ -730,6 +731,7 @@ export function createAudio(ctx, opts = {}) {
   let lastV = 0, sinceBounce = 9;
   function steerAir(tc) {
     const t = ac.currentTime, v = flying ? pace() : 1;
+    if (loopV) loopV.src.playbackRate.setTargetAtTime(clamp(0.65 + 0.35 * v, 0.6, 1.3), t, tc);   // slow motion lowers it
     if (fireG) {
       burning = flying && !!ctx?.flight?.burn;
       fireG.gain.setTargetAtTime(burning ? (held ? 0.13 : 0.075) : 0, t, burning ? 0.12 : 0.06);
@@ -765,7 +767,39 @@ export function createAudio(ctx, opts = {}) {
     const tc = held ? 0.1 : 0.13;              // in by .3 s, back by .4 s
     steerAir(tc); muffle(tc);
   }
+  // ---- projectile looks (look-audio.js): the look is the one that left the string; samples made on first use
+  const lookSets = new Map();
+  let shot = null, loopV = null;                // the set of the arrow in the air, and its running loop
+  function lookSet() {
+    const id = ctx?.api?.looks?.shot;
+    if (!id || id === 'classic') return null;
+    if (!lookSets.has(id)) lookSets.set(id, makeLookSound(id, { buffer, partial, noise, glide, loop: loopBuffer }, mulberry32));
+    return lookSets.get(id);
+  }
+  const accent = (name, pan, prio) => { if (shot) play(shot[name][0], { gain: shot[name][1], rate: R(0.95, 1.05), pan, prio, rev: shot.rev }); };
+  function startLoop() {                        // a looping voice of play(): mute, volume and the cap hold for it too
+    endLoop();
+    const v = shot?.loop && play(shot.loop[0], { gain: shot.loop[1], prio: 6, rev: shot.rev * 0.5 });
+    if (!v) return;
+    v.src.loop = true; v.end = Infinity;
+    v.g.gain.value = 0;
+    v.g.gain.setValueAtTime(0, v.start);
+    v.g.gain.setTargetAtTime(v.level, v.start, 0.07);
+    loopV = v;
+  }
+  function endLoop(now = false) {               // now: no fade, for a page that hides or a world that stops
+    const v = loopV;
+    if (!v) return;
+    loopV = null;
+    const t = ac.currentTime;
+    v.g.gain.cancelScheduledValues(t);
+    if (now) v.g.disconnect();
+    else { v.g.gain.setValueAtTime(v.g.gain.value, t); v.g.gain.linearRampToValueAtTime(0, t + 0.18); }
+    try { v.src.stop(now ? t : t + 0.2); } catch { /* already stopped */ }
+    v.end = now ? t : t + 0.2;
+  }
   function land() {                             // the flight is over: nothing of it keeps sounding
+    endLoop();
     if (!flying) return;
     flying = false;
     if (!live()) return;
@@ -779,6 +813,7 @@ export function createAudio(ctx, opts = {}) {
     if (!live()) return;
     pull = clamp(fin(pull, 0), 0, 1);
     const t = ac.currentTime;
+    if (!drawing) lookSet();                    // made at the first pull, so the release has no hitch
     drawing = true;
     hum.gain.setTargetAtTime(0.05 * Math.pow(pull, 1.3), t, 0.05);
     for (const { o, m } of humOsc) o.frequency.setTargetAtTime(D4 * m * semi(12 * pull), t, 0.06);   // glass hum rises an octave
@@ -805,6 +840,7 @@ export function createAudio(ctx, opts = {}) {
     else if (OUTDOOR) play(S.tick, { gain: e.kind === 'block' ? 0.24 : 0.19, rate: (e.kind === 'block' ? 1.15 : 1) * R(0.9, 1.1), pan, prio: 5, rev: 0.4 });
     else play(S.knock, { gain: e.kind === 'block' ? 0.2 : 0.14, rate: e.kind === 'near' ? 1.7 : e.kind === 'block' ? 1.35 : R(0.9, 1.1), pan, prio: 5, rev: 0.5 });
     if (held) doppler(pan);
+    accent('bounce', pan, 6);
     play(S.bell, { gain: 0.3, rate: semi(degree(d)), pan, prio: 7, rev: 1.1 });
     if (d >= 4) play(S.bell, { gain: 0.09, rate: semi(degree(d + 4)), pan: -pan, when: 0.07, prio: 4, rev: 1.3 });
   }
@@ -841,6 +877,7 @@ export function createAudio(ctx, opts = {}) {
         (OUTDOOR ? 0.075 : 0.125) * (1 - 0.75 * u) * R(0.45, 1), clamp(pan + R(-0.55, 0.55) * (0.3 + u), -1, 1));
     }
     if (last) play(S.thud, { gain: 0.5, when: 0.0, prio: 9, rev: 0.35 });
+    accent('hit', pan, 7);
     if (NEW_WORLD) play(S.hush, { gain: WS.hush, rate: R(0.9, 1.1), pan: pan * 0.6, when: 0.22, prio: 2, rev: 0.4 });
     else if (OUTDOOR) play(S.grass[0], { gain: 0.05, rate: R(1.3, 1.7), pan, when: 0.2, prio: 1, rev: 0.2 });
     else {
@@ -1050,9 +1087,13 @@ export function createAudio(ctx, opts = {}) {
     const p = clamp(fin(e.pull, 0.8), 0, 1);
     slack(0.03); swellDone = false;
     // a slower arrow leaves lower and longer; the flight air then lasts as long as the flight
-    play(S.thrum, { gain: 0.2 + 0.16 * p, rate: 0.82 + 0.18 * p, prio: 7, rev: 0.5 });
-    play(S.whoosh, { gain: 0.08 + 0.08 * p, rate: 0.62 + 0.26 * p, when: 0.02, prio: 6, rev: 0.7 });
+    shot = live() ? lookSet() : null;
+    const bow = shot ? 0.5 : 1;                 // with a look the bow's own twang steps back
+    play(S.thrum, { gain: (0.2 + 0.16 * p) * bow, rate: 0.82 + 0.18 * p, prio: 7, rev: 0.5 });
+    play(S.whoosh, { gain: (0.08 + 0.08 * p) * bow, rate: 0.62 + 0.26 * p, when: 0.02, prio: 6, rev: 0.7 });
+    accent('launch', 0, 7);
     flying = true; airT = 0; lastV = 0;
+    startLoop();
     if (live()) steerAir(0.08);
   });
   on('hold', (e) => hold(e?.on));
@@ -1113,13 +1154,16 @@ export function createAudio(ctx, opts = {}) {
     stopped = true;
     for (const n of gestures) { try { top?.removeEventListener(n, wake, { capture: true }); } catch { /* gone */ } }
     top = null;
+    endLoop(true);
+    for (const v of voices) { try { v.src.stop(); } catch { /* already stopped */ } }
+    voices.length = 0;
     if (ac && !offline) ac.close?.().catch(() => {});
   }
   function resume() {
     if (offline) return Promise.resolve(true);
     if (!Ctor || stopped || document.hidden || (realm && !shown())) return Promise.resolve(false);
     try {
-      if (!ac || ac.state === 'closed') { voices.length = layers.length = 0; build(new Ctor({ latencyHint: 'interactive' })); }
+      if (!ac || ac.state === 'closed') { voices.length = layers.length = 0; loopV = null; build(new Ctor({ latencyHint: 'interactive' })); }
       if (ac.state === 'running') return Promise.resolve(true);
       return ac.resume().then(() => {
         lastAc = ac.currentTime;
@@ -1140,7 +1184,7 @@ export function createAudio(ctx, opts = {}) {
     }
     document.addEventListener('visibilitychange', () => {
       if (!ac) return;
-      if (document.hidden) ac.suspend().catch(() => {});
+      if (document.hidden) { endLoop(true); ac.suspend().catch(() => {}); }
       else resume();
     });
   }
@@ -1156,6 +1200,6 @@ export function createAudio(ctx, opts = {}) {
     resume,
     stop,
     tinkle,
-    debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, burning, lamps, ac, nodes, samples: S }),
+    debug: () => ({ state: ac?.state ?? 'none', muted, volume, target: muted ? 0 : volume, voices: voices.length, peakVoices, stolen, dropped, queued: qLive, burning, lamps, ac, nodes, samples: S, looping: !!loopV, lookSets }),
   };
 }

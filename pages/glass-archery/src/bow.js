@@ -317,7 +317,7 @@ export function createBow(ctx) {
   const S = { spare: null, auto: true, manual: null, pull: 0, vel: 0, evPull: 0, evAge: 9, aimK: 0, yaw: 0, dim: 1, shake: 9, wake: 0, kick: 0, kickV: 0,
     third: ctx.view === 'third' ? 1 : 0, nock: 0, mode: 'nock', end: 0, flex: 0, tip0: 0.3, lineK: 0, spin: 0, born: 0, lastS: 0, tier: 2 };
   const left = () => S.spare ?? ctx.tw('arrows') ?? 4;
-  const out = { pos: new THREE.Vector3(BOW.x, AH, BOW.z), dir: new THREE.Vector3(0, 0, -1), visible: true }, grip = new THREE.Vector3(BOW.x, AH, BOW.z);
+  const out = { pos: new THREE.Vector3(BOW.x, AH, BOW.z), dir: new THREE.Vector3(0, 0, -1), yaw: 0, visible: true }, grip = new THREE.Vector3(BOW.x, AH, BOW.z);
   const fan = Array.from({ length: MAX_ARROWS }, () => ({ k: 0, a: 0 }));
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), eu = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), p2 = new THREE.Vector3(), sc = new THREE.Vector3();
   const p3 = new THREE.Vector3(), q3 = new THREE.Quaternion(), qUp = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2), axZ = new THREE.Vector3(0, 0, 1);
@@ -405,7 +405,11 @@ export function createBow(ctx) {
     g.len = strait.len = Math.min(tx, tz); return strait;
   }
 
+  /** Path length of the tip in flight f: it leaves the string a little ahead of f.s. */
+  const tipS = (f) => Math.min(f.path.len, f.s + S.tip0 * Math.exp(-f.s / 0.9));
   function update(dt) {
+    /* a projectile look (looks.js) draws the shot: no arrow, no halo, no spare arrows here */
+    const lk = ctx.api.looks, look = !!lk && lk.shot !== 'classic', tint = look ? lk.color : ARCANE;
     const t = ctx.time, aim = ctx.flight ? null : (ctx.aim || S.manual), calm = ctx.reduced ? 0.25 : 1;
     S.third = damp(S.third, ctx.view === 'third' ? 1 : 0, 6, dt); uThird.value = S.third;
     uT.value = t; S.evAge += dt; S.shake += dt;
@@ -432,29 +436,29 @@ export function createBow(ctx) {
       if (S.mode === 'nock') { S.mode = 'fly'; S.tip0 = 0.25; }
       if (S.mode === 'fly') {
         live = true; S.spin += dt * (ctx.hold ? 4.5 : 16);   // slow enough to watch the vanes turn from the tail
-        const s = Math.min(f.path.len, f.s + S.tip0 * Math.exp(-f.s / 0.9)); at(f.path, s, tp); p.set(tp.x, AH, tp.z);
+        const s = tipS(f); at(f.path, s, tp); p.set(tp.x, AH, tp.z);
         let yaw = yawOf(tp.dx, tp.dz); const g = f.path.segs[tp.seg];
         if (tp.seg > 0) { const o = f.path.segs[tp.seg - 1], k = smooth(0, 1.05, s - g.s0), y0 = yawOf(o.dx, o.dz); yaw = y0 + wrap(yaw - y0) * k; }   // tail swings round, stays out of the wall
-        q.setFromEuler(eu.set(0, yaw, S.spin)); put(0, p, q, 1, 1.7, 0, S.flex, f.s * 3.2);
-        out.pos.copy(p); out.dir.set(tp.dx, 0, tp.dz);
-        const hot = FIRES && (f.burn || burning); if (FIRES) fire(dt, hot); lit = true; ctx.glowHold?.(0, p, hot ? HOTLIGHT : ARCANE, hot ? 4.2 + 0.6 * Math.sin(t * 31) * calm : 3.2, hot ? 3.8 : 3.2);
+        q.setFromEuler(eu.set(0, yaw, S.spin)); put(0, p, q, look ? 0 : 1, 1.7, 0, S.flex, f.s * 3.2);
+        out.pos.copy(p); out.dir.set(tp.dx, 0, tp.dz); out.yaw = yaw;
+        const hot = FIRES && (f.burn || burning); if (FIRES) fire(dt, hot); lit = true; ctx.glowHold?.(0, p, hot ? HOTLIGHT : tint, hot ? 4.2 + 0.6 * Math.sin(t * 31) * calm : 3.2, hot ? 3.8 : 3.2);
       }
     } else if (S.mode === 'fly' && S.evAge > 9.1) { S.mode = 'end'; S.end = 0; }
     if (S.mode === 'end') {
       S.end += dt; const k = S.end / 0.4;
-      if (k < 1) { live = true; p.copy(out.pos); q.setFromEuler(eu.set(0, yawOf(out.dir.x, out.dir.z), S.spin)); put(0, p, q, 1, 1.7 + k, k, S.flex, S.end * 40); ctx.glowHold?.(0, p, FIRES && uBurn.value > 0.3 ? HOTLIGHT : ARCANE, 3.2 * (1 - k), 3.2); }
+      if (k < 1) { live = true; p.copy(out.pos); q.setFromEuler(eu.set(0, yawOf(out.dir.x, out.dir.z), S.spin)); put(0, p, q, look ? 0 : 1, 1.7 + k, k, S.flex, S.end * 40); ctx.glowHold?.(0, p, FIRES && uBurn.value > 0.3 ? HOTLIGHT : tint, 3.2 * (1 - k), 3.2); }
       else if (!f) { S.mode = 'nock'; S.nock = 0; }
     }
     if (FIRES && !lit) { burning = false; if (S.mode === 'nock') uBurn.value = 0; fire(dt, false); }
     const canNock = S.mode === 'nock' && n > 0 && ctx.state !== 'end';
-    const inFan = clamp(canNock ? n - 1 : n, 0, MAX_ARROWS - 1);
+    const inFan = look ? 0 : clamp(canNock ? n - 1 : n, 0, MAX_ARROWS - 1);
     if (canNock) {
       live = true; S.nock = Math.min(1, S.nock + dt * (aim || S.evAge < 0.2 ? 9 : 2.4));
       const k = smooth(0, 1, S.nock);
       p.set(0, 0, nockZ(S.pull) - ARROW).applyMatrix4(root.matrix); q.setFromEuler(eu.set(0, 0, 0)).premultiply(root.quaternion);
-      if (k < 1) { fanPose(Math.max(0, inFan), inFan + 1, t, p2, q2); p.lerpVectors(p2, p, k); p.y += Math.sin(k * Math.PI) * 0.35; q2.slerp(q, k); q.copy(q2); }
-      put(0, p, q, lerp(0.95, 1, k), (0.55 + 1.15 * uPull.value) * lerp(0.6, 1, k) * (0.4 + 0.6 * S.dim), 0, S.flex * (S.shake < 1 ? 1 : 0), t * 40);
-      out.pos.copy(p); out.dir.set(dx, 0, dz); ctx.glowHold?.(0, p, ARCANE, 0.25 + 1.3 * uPull.value, 2.4);
+      if (k < 1 && !look) { fanPose(Math.max(0, inFan), inFan + 1, t, p2, q2); p.lerpVectors(p2, p, k); p.y += Math.sin(k * Math.PI) * 0.35; q2.slerp(q, k); q.copy(q2); }
+      put(0, p, q, look ? 0 : lerp(0.95, 1, k), (0.55 + 1.15 * uPull.value) * lerp(0.6, 1, k) * (0.4 + 0.6 * S.dim), 0, S.flex * (S.shake < 1 ? 1 : 0), t * 40);
+      out.pos.copy(p); out.dir.set(dx, 0, dz); out.yaw = S.yaw; ctx.glowHold?.(0, p, tint, 0.25 + 1.3 * uPull.value, 2.4);
     }
     if (!live) { put(0, out.pos, q, 0, 0, 1, 0, 0); ctx.glowHold?.(0, out.pos, ARCANE, 0, 2); }
     out.visible = live;
@@ -464,13 +468,13 @@ export function createBow(ctx) {
       const o = fan[i]; o.k = damp(o.k, i < inFan ? 1 : 0, i < inFan ? 7 : 40, dt); if (o.k < 0.02) continue;
       fanPose(i, Math.max(inFan, 1), t, p, q); put(c++, p, q, 0.95 * o.k, 0.55 + 0.06 * Math.sin(t * 2 + i), 0, 0, 0, clamp(7 / Math.max(1, inFan), 0.5, 1));
     }
-    arrows.count = halo.count = c; arrows.instanceMatrix.needsUpdate = true; fx.needsUpdate = true;
+    arrows.count = halo.count = c; arrows.visible = halo.visible = !look || c > 1; arrows.instanceMatrix.needsUpdate = true; fx.needsUpdate = true;
     ctx.glowHold?.(1, grip, ARCANE, (0.35 + 2.2 * uPull.value + 1.5 * S.wake) * S.dim, 2.6);
     aimLine(aim, dt);
   }
   update(1 / 60);
   return {
-    update, arrow: out, grip,
+    update, arrow: out, grip, tipS, get pull() { return clamp(S.pull, 0, 1); },
     setTier(t) { S.tier = t; bow.castShadow = arrows.castShadow = t > 0; },
     setAim(a) { S.manual = a || null; },
     setSpare(n) { S.spare = Math.max(0, Math.min(9, n | 0));     /* 9 drawn at most (triangle budget), the HUD has the number */ S.auto = false; },
