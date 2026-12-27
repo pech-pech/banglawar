@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { C, TWEAKS, DEFAULTS, tweaks, isDev } from '../src/config.js';
 import { rng, hash32 } from '../src/rng.js';
-import { save } from '../src/save.js';
+import { save, retireOldCareer } from '../src/save.js';
 import { buildReport } from '../src/report.js';
 
-const KEYS = 'gravity drag magnus maxSpeed minSpeed spinMax knuckle bounce wetSlow inputError aimPreview dragSens tapSpeed sweet keeperSkill keeperReact keeperReach keeperRead wallJump wallCountAdd windMul rainMul form rows payMul xpMul rareOdds shopPrice askOdds clauseEase troubleMul seasons camDist camHeight camSide camFov camTilt replaySlow replayOn timeScale showFps'.split(' ');
+const KEYS = 'gravity drag magnus maxSpeed minSpeed spinMax knuckle bounce wetSlow inputError aimPreview dragSens tapSpeed sweet keeperSkill keeperReact keeperReach keeperRead wallJump wallCountAdd windMul rainMul form rows payMul xpMul rareOdds shopPrice askOdds clauseEase troubleMul seasons goalsNeed goalMul trialEase trialTriesAdd homePay startRank camDist camHeight camSide camFov camTilt replaySlow replayOn timeScale showFps'.split(' ');
 
 test('tweaks: exact keys, defaults in range, live singleton', () => {
   assert.deepEqual(TWEAKS.map((t) => t.key), KEYS);
@@ -81,4 +81,43 @@ test('report: at most 60 lines, holds tweaks and kicks', () => {
   assert.match(out, /12\. goal top-left curl/);
   assert.match(out, /344x882 @2/);
   assert.ok(buildReport().includes('all default'));
+});
+
+test('tweaks: career ladder defaults', () => {
+  const want = { seasons: 10, goalsNeed: 3, goalMul: 1, trialEase: 1, trialTriesAdd: 0, homePay: 1, startRank: 1 };
+  for (const [k, v] of Object.entries(want)) assert.equal(DEFAULTS[k], v, k);
+  assert.equal(TWEAKS.find((t) => t.key === 'seasons').max, 10);
+});
+
+test('retireOldCareer: old saves are banked once, new ones are kept', () => {
+  const stars = (s) => ({ stars: s.fame / 25, lines: [] });
+  const fresh = () => ({ stars: 2, careers: 1, owned: [] });
+  let meta = fresh();
+  save.set('career', { v: 1, fame: 75 });
+  assert.deepEqual(retireOldCareer(save, meta, stars), { stars: 3 });
+  assert.equal(meta.stars, 5);
+  assert.equal(meta.careers, 2);
+  assert.deepEqual(save.get('meta', null), meta);
+  assert.equal(save.get('career', null), null);
+  assert.equal(retireOldCareer(save, meta, stars), null); // no save
+  assert.equal(meta.stars, 5);
+  for (const v of [2, 3]) {
+    meta = fresh();
+    save.set('career', { v, fame: 75 });
+    assert.equal(retireOldCareer(save, meta, stars), null);
+    assert.deepEqual(save.get('career', null), { v, fame: 75 });
+    assert.deepEqual(meta, fresh());
+  }
+  save.del('career');
+  const data = new Map([['fk1:career', '{nope']]);
+  globalThis.localStorage = { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+  meta = fresh();
+  assert.deepEqual(retireOldCareer(save, meta, stars), { stars: 0 });
+  assert.equal(data.has('fk1:career'), false);
+  assert.deepEqual(meta, fresh());
+  delete globalThis.localStorage;
+  save.set('career', { v: 1 }); // a star count that throws must not stop the game
+  assert.deepEqual(retireOldCareer(save, fresh(), () => { throw new Error('bad'); }), { stars: 0 });
+  assert.equal(save.get('career', null), null);
+  save.del('meta');
 });

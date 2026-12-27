@@ -5,18 +5,45 @@ import { DEFAULTS } from './config.js';
 import { SKILLS, MAX_LV, DANGER_STEP, newSkills, addXp, addLevel, kickXp, skillMods, askOdds, drawCount, wageMul, trainXpMul, formBonus, curseMul, skillVM as skillView } from './skills.js';
 import { PERKS, offerPerks, mergeMods, perkMods, perkById } from './perks.js';
 import { starsFor, applyStart, startPerks, newMeta } from './unlocks.js';
-import { CLUBS, offerClubs } from './clubs.js';
+import { CLUBS, HOME, clubById, offerClubs } from './clubs.js';
 import { offerClauses, makeClause, feedClauses, clauseText, clauseById } from './clauses.js';
 import { CARDS, START_DECK, SETS, checkSet, draw, keep, applyDeck, cardById, optionChips, deckNotes } from './cards.js';
 import { makeSeason, nodeInfo, trainNode } from './map.js';
+import {
+  rankAt, shotsForRank, SHOT_ORDER, SHOT_NAMES, offerGoals, feedGoals, goalText, goalVM, goalsNeeded, goalsMet, trialTries, trialNode,
+  WALL_TRAITS, applyWallTrait, SIG_TRAITS, SIG_DEFAULT_NAME, cleanSigName, shotDefs, rankRewards, careerScore, rankVM,
+} from './rules-ranks.js';
 
 const KICK_TYPES = ['league', 'keeper', 'storm', 'long', 'boss'];
 const SUITS = ['Money', 'Body', 'Mind', 'Fame', 'Trouble'];
-const SHOTS = ['curl', 'knuckle', 'dip', 'driver', 'banana'];
+const BOSS_ORDER = ['octopus', 'reader', 'twins']; // same fixed order as map.js
+const TOP = 6; // Legend
+const FREE_AGENT = 4; // from this rank on clubs make offers
+const CAPTAIN = 5;
+const ARMBAND = 150;
+const MAX_SHOTS = 6;
 const BOSS = {
   octopus: { name: 'The Octopus', text: 'Arms from here to the car park. Keep it in the corners.' },
   reader: { name: 'The Reader', text: 'Reads spin early. Takes a while to read a dip.' },
   twins: { name: 'The Twins', text: 'Two keepers, half a goal each. Find the argument in the middle.' },
+};
+const TRIAL_KEEPER_TEXT = 'Paid to say no. Bring your best.';
+const RANK_UP = { // by the rank just reached: [headline, sub]
+  2: ['Somebody wrote your name down', 'In pencil, but still.'],
+  3: ['Your name is on the team sheet', 'Spelled almost right.'],
+  4: ['You are a free agent', 'The phone has started making noises.'],
+  5: ['The armband fits', 'It is slightly damp. Nobody will say why.'],
+  6: ['They are singing about you', 'The tune is stolen. The feeling is real.'],
+};
+const HOME_TEXT = { // by rank: [headline, sub]
+  1: ['Lantern Town need a kicker', 'The pay is small. The kettle is warm.'],
+  2: ['The reserves will have you', 'A better peg in a colder room.'],
+  3: ['A first team contract', 'It comes with one clause. Pick the one you can live with.'],
+};
+const ENDINGS = { // reason: [title, text]
+  form: ['Contract torn up', 'Form hit 0. The club wishes you well, quietly.'],
+  complete: ['Hung up the boots', 'You left on your own two legs.'],
+  legend: ['A legend retires', 'One full season at the top. The statue is on order.'],
 };
 const DRILLS = {
   curl: { shot: 'curl', text: 'Bend it round the cardboard defenders.' },
@@ -46,7 +73,8 @@ const perkVM = (id) => {
   const p = perkById(id);
   return p ? { id: p.id, name: p.name, rarity: p.rarity, kind: p.kind, text: p.text, icon: p.icon } : null;
 };
-const blankStats = () => ({ kicks: 0, goals: 0, won: 0, lost: 0, topSpeed: 0, bestBend: 0, bosses: 0, trainHits: 0, clauses: 0, clausesMissed: 0, wages: 0 });
+const blankStats = () => ({ kicks: 0, goals: 0, won: 0, lost: 0, topSpeed: 0, bestBend: 0, bosses: 0, trainHits: 0, clauses: 0, clausesMissed: 0, wages: 0, sets: 0, goalsMet: 0 });
+const triesText = (n) => `${n} ${n === 1 ? 'try' : 'tries'}`;
 
 export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {}) {
   const T = tIn || DEFAULTS;
@@ -70,21 +98,30 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   };
 
   // ---------- small helpers ----------
-  const club = () => (s.contract ? CLUBS.find((c) => c.id === s.contract.clubId) : null);
+  const club = () => (s.contract ? clubById(s.contract.clubId) : null);
+  const rank = () => rankAt(s.rank);
+  const isHome = () => s.rank < FREE_AGENT;
+  const firstAgent = () => !s.history.some((h) => h.club !== HOME.name);
+  const rankShots = () => shotsForRank(s.rank).filter((x) => x !== 'signature' || s.signature);
+  const allPerks = () => [...new Set([...s.perks, ...s.careerPerks])];
+  // what no perk offer should show again; a Legend has 6 shots already, so no Banana
+  const taken = () => [...allPerks(), ...rankShots(), ...(s.rank === TOP ? ['banana'] : [])];
+  const rankShort = () => ({ n: s.rank, name: rank().name });
   const lv = (id) => (s.skills[id] ? s.skills[id].lv : 0);
   const allNodes = () => (s.map ? s.map.rows.flat() : []);
   const findNode = (id) => allNodes().find((n) => n.id === id) || null;
-  const lastRow = () => (s.map ? s.map.rows.length - 1 : 0);
+  const seasonRows = () => (s.map ? s.map.rows.filter((row) => row[0].type !== 'trial').length : t('rows'));
 
   function reachableIds() {
     if (!s.map) return [];
     if (!s.map.pos) return s.map.start.slice();
     const n = findNode(s.map.pos);
-    return n ? n.next.slice() : [];
+    return n ? n.next.filter((id) => !findNode(id)?.locked) : [];
   }
 
-  function addMoney(n) {
+  function addMoney(n, ev) {
     s.money = Math.max(0, Math.round(s.money + n));
+    if (n > 0) feedRank({ type: 'money', gain: Math.round(n) }, ev);
   }
 
   function changeFame(n, ev) {
@@ -101,8 +138,18 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     s.form = clamp(s.form + n, 0, s.formMax);
   }
 
-  // Feeds contract clauses; returns the ids that moved.
+  // Feeds the personal rank goals. Trial kicks never come here.
+  function feedRank(event, ev) {
+    for (const g of feedGoals(s.rankGoals, event)) {
+      s.careerStats.goalsMet += 1;
+      s.seasonStats.goalsMet += 1;
+      if (ev) ev.push({ type: 'goal', text: `Rank goal met: ${goalText(g)}` });
+    }
+  }
+
+  // Feeds rank goals and contract clauses; returns the clause ids that moved.
   function feed(event, ev) {
+    feedRank(event, ev);
     if (!s.contract) return [];
     const before = s.contract.clauses.map((c) => ({ p: c.progress, d: !!c.done, f: !!c.failed }));
     feedClauses(s.contract.clauses, event);
@@ -156,12 +203,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   }
 
   function modsFor(node, tryNo, shot) {
-    const m = mergeMods(skillMods(s.skills, node, tryNo, shot), perkMods(s.perks), ...setMods());
+    const m = mergeMods(skillMods(s.skills, node, tryNo, shot), perkMods(allPerks()), ...setMods());
     // danger pressure; skillMods already takes Nerve's share off this
     m.errorMul *= 1 + DANGER_STEP * Math.max(0, num(node?.danger, 1) - 1);
-    const shots = new Set(['curl', ...(m.shots || [])]);
+    const shots = new Set([...rankShots(), ...(m.shots || [])]);
     if (node && node.drillShot) shots.add(node.drillShot);
-    m.shots = SHOTS.filter((x) => shots.has(x));
+    m.shots = SHOT_ORDER.filter((x) => shots.has(x));
+    if (m.shots.length > MAX_SHOTS) m.shots = m.shots.filter((x) => x !== 'banana');
+    m.shotDefs = shotDefs(s.signature);
     return m;
   }
 
@@ -169,6 +218,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const n = s.kickNode;
     if (!n) return 1;
     if (n.type === 'train') return 1;
+    if (n.trial) return Math.max(1, n.kicks || 1); // set by rank and failed trials only, no perk adds to it
     return Math.max(1, (n.kicks || 1) + Math.round(modsFor(n, 1).extraTry || 0));
   }
 
@@ -187,7 +237,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   const liveVM = (c) => ({ text: clauseText(c), progress: c.progress, target: c.target, bonus: payOf(c), done: met(c) });
 
   function liveFor(node) {
-    if (!s.contract) return [];
+    if (!s.contract || node.trial) return []; // the contract is settled before a trial
     // Which open clauses would move on a dream kick from here.
     return s.contract.clauses.filter((c) => {
       if (c.done || c.failed) return false;
@@ -205,14 +255,26 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   }
 
   // ---------- phase entry ----------
+  function enterContract() {
+    if (isHome()) enterHome();
+    else enterOffers();
+  }
+
+  // Ranks 1 to 3: one contract at the home club, nothing to haggle over.
+  function enterHome() {
+    s.phase = 'home';
+    s.homeWage = step5(HOME.wage * rank().wageMul * wageMul(s.skills) * t('payMul') * num(t('homePay'), 1));
+    s.homeClauses = rank().clauses > 0 ? clauseDefs(roll(), HOME, 3, []).map((d) => freshClause(d, 1)) : null;
+  }
+
   function enterOffers() {
     s.phase = 'offers';
-    const ids = offerClubs(roll(), s.rep, s.season, s.owned).map(idOf);
+    const ids = s.rank === TOP ? CLUBS.map(idOf).reverse() : offerClubs(roll(), s.rep, firstAgent(), s.owned).map(idOf);
     s.offers = ids.map((id) => {
-      const cl = CLUBS.find((c) => c.id === id);
-      const defs = clauseDefs(roll(), cl, 3, []);
+      const cl = clubById(id);
+      const defs = clauseDefs(roll(), cl, rank().clauses, []);
       const clauses = defs.map((d, i) => freshClause(d, i === 0 && cl.tier > 1 ? 2 : 1));
-      const wage = step5(cl.wage * wageMul(s.skills) * t('payMul'));
+      const wage = step5(cl.wage * rank().wageMul * wageMul(s.skills) * t('payMul'));
       return { clubId: id, wage, clauses };
     });
   }
@@ -229,21 +291,45 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   function buildMap() {
     const cl = club();
-    const made = makeSeason({ r: roll(), season: s.season, club: cl, T });
+    const made = makeSeason({ r: roll(), season: s.season, club: cl, T, level: rank().level, gates: rank().gates });
     const rows = clone(made.rows);
+    const trial = s.rank < TOP ? trialNode(roll(), s.rank, T) : null;
+    if (trial) {
+      for (const boss of rows[rows.length - 1]) boss.next = ['trial'];
+      rows.push([{ ...clone(trial), id: 'trial', type: 'trial', trial: true, row: rows.length, col: 0, next: [], locked: true }]);
+    }
     const start = (made.start || rows[0]).map(idOf);
     s.map = { rows, pos: null, done: [], start };
   }
 
-  function enterNode(node) {
+  // One signature for home and free agent contracts.
+  function signFor(contract) {
+    s.contract = contract;
+    s.bargain = null;
+    s.offers = null;
+    s.homeClauses = null;
+    feed({ type: 'fame', value: s.fame }); // an already famous name meets fame clauses on day one
+    buildMap();
+    s.phase = 'map';
+    return ok([{ type: 'sign', text: `Signed for ${club().name}. Smile for the scarf.` }]);
+  }
+
+  function enterNode(node, ev) {
     s.map.pos = node.id;
     s.node = node.id;
+    if (node.type === 'trial') {
+      s.kickNode = applyWallTrait(clone(node), s.wallTrait);
+      s.kickNode.kicks = trialTries(s.rank, s.trialFails, T);
+      s.tryNo = 1;
+      s.phase = 'brief';
+      return;
+    }
     const wage = s.contract.wage;
-    addMoney(wage);
+    addMoney(wage, ev);
     s.seasonStats.wages += wage;
     if (KICK_TYPES.includes(node.type)) {
       // the club's quality is already baked into the node by map.js
-      s.kickNode = clone(node);
+      s.kickNode = applyWallTrait(clone(node), s.wallTrait);
       s.tryNo = 1;
       s.phase = 'brief';
     } else if (node.type === 'train') {
@@ -265,7 +351,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     else s.phase = 'rest';
   }
 
-  function afterNode() {
+  function afterNode(ev) {
     if (s.node && s.map && !s.map.done.includes(s.node)) s.map.done.push(s.node);
     const n = findNode(s.node);
     s.kickNode = null;
@@ -274,11 +360,80 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     s.talk = null;
     s.life = null;
     if (s.form <= 0) enterCareerEnd('form');
-    else if (!n || n.row >= lastRow() || !n.next.length) enterSeasonEnd();
-    else s.phase = 'map';
+    else if (n && n.type === 'trial') enterSeasonEnd();
+    else if (!n || n.type === 'boss' || !n.next.length) {
+      settleSeason(ev);
+      if (s.trialOpen) s.phase = 'map';
+      else enterSeasonEnd();
+    } else s.phase = 'map';
   }
 
-  const oddsNow = () => clamp(askOdds(s.skills, T, club() ? club().tier : 1), 0, 1);
+  // The boss is done: pay the contract, count the season towards the rank, maybe unlock the trial.
+  function settleSeason(ev) {
+    const from = s.rep;
+    let bonus = 0;
+    let done = 0;
+    const clauses = s.contract.clauses.map((c) => {
+      const yes = met(c);
+      if (yes) {
+        done += 1;
+        bonus += payOf(c);
+      }
+      return { text: clauseText(c), done: yes, bonus: payOf(c) };
+    });
+    const missed = clauses.length - done;
+    addMoney(bonus, ev);
+    if (bonus && ev) ev.push({ type: 'clause', text: `Contract bonus paid: ${money(bonus)}` });
+    // a home contract without clauses moves no reputation
+    if (clauses.length) changeRep(done * 8 - missed * 9 + (s.seasonStats.bosses > 0 ? 5 : 0));
+    s.seasonStats.clauses = done;
+    s.seasonStats.clausesMissed = missed;
+    s.careerStats.clauses += done;
+    s.careerStats.clausesMissed += missed;
+    s.settled = { clauses, bonus, done, missed, from };
+    feedRank({ type: 'season', form: s.form, clauses: done }, ev);
+    const trial = findNode('trial');
+    if (trial && goalsMet(s.rankGoals) >= goalsNeeded(T)) {
+      trial.locked = false;
+      s.trialOpen = true;
+      if (ev) ev.push({ type: 'rank', text: 'The trial kick is open.' });
+    }
+  }
+
+  // ---------- rank up ----------
+  const bossOf = (season) => BOSS_ORDER[(season - 1) % BOSS_ORDER.length];
+  const newGoals = (season) => offerGoals(roll(), s.rank, T, {
+    fame: s.fame, bossId: bossOf(season), shots: [...new Set([...rankShots(), ...startPerks(s.owned)])],
+  });
+
+  function promote() {
+    if (!s.map.done.includes('trial')) s.map.done.push('trial');
+    s.kickNode = null;
+    s.rank += 1;
+    s.topRank = Math.max(s.topRank, s.rank);
+    s.rankSeason = 1;
+    s.trialFails = 0;
+    s.trialOpen = false;
+    s.trialEnd = 'won';
+    s.rankLog.push({ rank: s.rank, season: s.season });
+    s.rankGoals = newGoals(s.season + 1);
+    s.rewards = rankRewards(roll(), s.careerPerks);
+    s.phase = 'rankUp';
+  }
+
+  function afterReward() {
+    s.rewards = null;
+    if (s.rank === CAPTAIN) s.phase = 'wallTrait';
+    else if (s.rank === TOP) s.phase = 'signature';
+    else enterSeasonEnd();
+  }
+
+  const legendDone = () => s.rank === TOP && s.trialEnd !== 'won';
+  const isLastSeason = () => legendDone() || s.season >= t('seasons');
+
+  // a Legend names the price: every ask is a yes
+  const oddsFor = (cl) => (s.rank === TOP ? 1 : clamp(askOdds(s.skills, T, cl ? cl.tier : 1), 0, 1));
+  const oddsNow = () => oddsFor(club());
 
   function enterTalk() {
     const r = roll();
@@ -290,7 +445,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const next = makeClause(c.def, c.tier + 1, s.season, T);
       opts.push({ id: 'raise', clause: c.id, title: 'Raise the bar', text: `${clauseText(next)}. Paid accordingly.`, chips: [{ text: `Bonus ${money(payOf(next))}`, good: true }, { text: 'Harder target', good: false }] });
     }
-    if (clauses.length < 4) {
+    if (clauses.length <= rank().clauses) { // one more than the rank slots
       const [def] = clauseDefs(roll(), club(), 1, clauses.map((c) => c.def));
       if (def) {
         const c = makeClause(def, 1, s.season, T);
@@ -310,8 +465,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const price = (p) => step5(p * (1 + PRICE_RISE * (s.season - 1)) * t('shopPrice'));
     // two ordinary perks and, while one is left, a wild one to want
     const notWild = PERKS.filter((p) => p.rarity !== 'wild').map((p) => p.id);
-    const stock = offerPerks(roll(), s.perks, 0.2, T, s.owned);
-    const wild = offerPerks(roll(), [...s.perks, ...notWild], 0, T, s.owned)[0];
+    const stock = offerPerks(roll(), taken(), 0.2, T, s.owned);
+    const wild = offerPerks(roll(), [...taken(), ...notWild], 0, T, s.owned)[0];
     const shelf = wild ? [...stock.filter((id) => id !== wild).slice(0, 2), wild] : stock;
     const items = shelf.map((id) => {
       const p = perkById(id);
@@ -330,23 +485,23 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   // Perk offer. The 'rare_pick' unlock opens a career with one of rare perks only.
   function rollPerks(boost) {
     const skip = s.startPick ? PERKS.filter((p) => p.rarity !== 'rare').map((p) => p.id) : [];
-    return offerPerks(roll(), [...s.perks, ...skip], boost, T, s.startPick ? [] : s.owned);
+    return offerPerks(roll(), [...taken(), ...skip], boost, T, s.startPick ? [] : s.owned);
   }
   const nodeBoost = () => clamp(num(s.kickNode?.reward?.rarity), 0, 1);
 
-  function enterPerk() {
+  function enterPerk(ev) {
     s.nextPerks = rollPerks(nodeBoost());
     s.rerolls = 0;
-    if (!s.nextPerks.length) afterNode();
+    if (!s.nextPerks.length) afterNode(ev);
     else s.phase = 'perk';
   }
 
-  function leavePerk() {
+  function leavePerk(ev) {
     s.nextPerks = [];
     if (s.startPick) {
       s.startPick = false;
-      enterOffers();
-    } else afterNode();
+      enterContract();
+    } else afterNode(ev);
   }
 
   const rerollPrice = () => step5(400 * (1 + s.rerolls) * t('shopPrice'));
@@ -354,33 +509,21 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   function enterSeasonEnd() {
     const cl = club();
-    const from = s.rep;
-    let bonus = 0;
-    let done = 0;
-    let missed = 0;
-    const clauses = s.contract.clauses.map((c) => {
-      const ok = met(c);
-      if (ok) {
-        done += 1;
-        bonus += payOf(c);
-      } else missed += 1;
-      return { text: clauseText(c), done: ok, bonus: payOf(c) };
-    });
-    addMoney(bonus);
+    const { clauses, bonus, done, missed, from } = s.settled;
     const champ = s.seasonStats.bosses > 0;
-    changeRep(done * 8 - missed * 9 + (champ ? 5 : 0));
     const st = s.seasonStats;
-    st.clauses = done;
-    st.clausesMissed = missed;
-    s.careerStats.clauses += done;
-    s.careerStats.clausesMissed += missed;
     s.careerStats.wages += st.wages;
     s.history.push({ season: s.season, club: cl.name, goals: st.goals, kicks: st.kicks, clausesDone: done, clausesMissed: missed, boss: champ, wages: st.wages, bonus, rep: s.rep });
-    const offersText = s.season >= t('seasons') ? 'No more offers. That was the lot.'
-      : s.rep > from ? 'Your agent is answering calls. Better clubs are ringing.'
-        : s.rep < from ? 'Missed clauses travel fast. Expect worse offers.' : 'The phone is polite, not excited.';
+    let offersText = 'The phone is polite, not excited.';
+    if (isLastSeason()) offersText = 'No more offers. That was the lot.';
+    else if (isHome()) offersText = `${HOME.name} keep your peg warm for next season.`;
+    else if (s.rank === TOP) offersText = 'All 9 clubs are ringing. Let them.';
+    else if (firstAgent()) offersText = 'Your home contract is over. Other clubs have your number.';
+    else if (s.rep > from) offersText = 'Your agent is answering calls. Better clubs are ringing.';
+    else if (s.rep < from) offersText = 'Missed clauses travel fast. Expect worse offers.';
+    const headline = !clauses.length ? 'Season done' : missed === 0 ? 'Paid in full' : done === 0 ? 'Nothing delivered' : 'Partly delivered';
     s.end = {
-      season: s.season, headline: missed === 0 ? 'Paid in full' : done === 0 ? 'Nothing delivered' : 'Partly delivered', clauses, wages: st.wages, bonus,
+      season: s.season, headline, clauses, wages: st.wages, bonus,
       rep: { from, to: s.rep }, offersText,
       stats: [
         { label: 'Goals', value: st.goals }, { label: 'Kicks', value: st.kicks }, { label: 'Fastest', value: `${Math.round(st.topSpeed)} km/h` },
@@ -401,6 +544,10 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   function nextSeason() {
     s.season += 1;
+    if (s.trialEnd !== 'won') s.rankSeason += 1;
+    s.trialEnd = s.rank < TOP ? 'locked' : 'none';
+    s.trialOpen = false;
+    s.settled = null;
     s.perks = startPerks(s.owned);
     s.kept = [];
     s.sets = [];
@@ -413,12 +560,18 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     s.end = null;
     s.xpBoost = false;
     s.seasonStats = blankStats();
-    enterOffers();
+    // an unmet boss goal follows the boss of the new season, so it can always be met
+    for (const g of s.rankGoals) if (g.bossId && !g.done) g.bossId = bossOf(s.season);
+    enterContract();
   }
 
   // ---------- the kick ----------
+  // 3D knows no 'trial' type: out there a trial is a boss with trial:true.
+  const pitchNode = (n) => (n.trial ? { ...clone(n), type: 'boss' } : clone(n));
+
   function resolveKick(kick) {
     const node = s.kickNode;
+    const trial = !!node.trial;
     const train = node.type === 'train';
     const boss = node.type === 'boss';
     const tries = triesFor();
@@ -444,7 +597,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
     // learn by doing
     const gains = {};
-    for (const x of kickXp(result, node, s.tryNo) || []) gains[x.skill] = (gains[x.skill] || 0) + x.xp;
+    for (const x of kickXp(result, pitchNode(node), s.tryNo) || []) gains[x.skill] = (gains[x.skill] || 0) + x.xp;
     if (train) {
       gains[node.drillSkill] = (gains[node.drillSkill] || 0) + (result.targetHit ? 3 : 1);
       gains.discipline = (gains.discipline || 0) + 1;
@@ -466,11 +619,31 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       moved.push(...feed({ type: 'train', hit: !!result.targetHit }, ev));
       lines.push(result.targetHit ? 'Target hit. The cone is impressed.' : 'Target missed. The cone expected that.');
       next = 'map';
-    } else {
-      moved.push(...feed({ type: 'kick', result, node, tryNo: s.tryNo }, ev));
+    } else if (trial) {
+      // One kick for the rank. It moves no clause, no rank goal, no form and no reputation.
       if (goal) {
         earned = step5(num(node.reward?.coins) * num(mods.coinMul, 1) * t('payMul'));
-        addMoney(earned);
+        s.money += earned;
+        lines.push(`You are now ${rankAt(s.rank + 1).name}.`, `Signing on fee ${money(earned)}.`);
+        next = 'rankUp';
+      } else if (s.tryNo < tries) {
+        lines.push(`${triesText(tries - s.tryNo)} left.`);
+        next = 'kick';
+      } else {
+        s.trialFails += 1;
+        s.trialEnd = 'lost';
+        s.trialOpen = false;
+        lines.push(`Still ${rank().name}. Your goals stay met.`);
+        if (!isLastSeason()) lines.push(`Next trial: ${triesText(trialTries(s.rank, s.trialFails, T))}.`);
+        next = 'over';
+      }
+    } else {
+      moved.push(...feed({ type: 'kick', result, node, tryNo: s.tryNo, lost: !goal && s.tryNo >= tries }, ev));
+      if (goal) {
+        const captain = s.rank >= CAPTAIN;
+        const coins = num(node.reward?.coins) * (boss && captain ? 2 : 1);
+        earned = step5((coins * num(mods.coinMul, 1) + (captain ? ARMBAND : 0)) * t('payMul'));
+        addMoney(earned, ev);
         fameGain = (boss ? 8 : 2) + (result.zone && result.zone.startsWith('top') ? 1 : 0);
         s.fame = clamp(s.fame + fameGain, 0, 100);
         moved.push(...feed({ type: 'fame', value: s.fame }, ev));
@@ -480,7 +653,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         lines.push(`Match fee ${money(earned)}.`);
         next = 'perk';
       } else if (s.tryNo < tries) {
-        lines.push(`${tries - s.tryNo} ${tries - s.tryNo === 1 ? 'try' : 'tries'} left.`);
+        lines.push(`${triesText(tries - s.tryNo)} left.`);
         next = 'kick';
       } else {
         changeForm(-1);
@@ -490,12 +663,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       }
     }
 
+    for (const e of ev) if (e.type === 'goal') lines.push(`${e.text}.`);
+
     const [title, sub] = OUTCOMES[result.outcome] || OUTCOMES.wide;
     s.res = {
       outcome: result.outcome, title, sub, lines, xp,
       clauses: s.contract.clauses.map((c, i) => ({ text: clauseText(c), progress: c.progress, target: c.target, done: met(c), just: moved.includes(c.id) && met(c) !== wasMet[i] })),
       money: earned, fame: fameGain, form: s.form, next,
-      label: next === 'kick' ? 'Try again' : next === 'perk' ? 'Pick a perk' : next === 'over' ? (s.form <= 0 ? 'Face the music' : 'Season report') : 'Back to the map',
+      label: next === 'kick' ? 'Try again' : next === 'perk' ? 'Pick a perk' : next === 'rankUp' ? 'Your new rank' : next === 'over' ? (s.form <= 0 ? 'Face the music' : 'Season report') : 'Back to the map',
     };
     s.phase = 'result';
     return ev;
@@ -508,7 +683,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const signed = (v) => (v > 0 ? `+${v}` : `${v}`);
     if (fx.money) {
       const v = Math.round(hurt(fx.money) * t('payMul'));
-      addMoney(v);
+      addMoney(v, ev);
       say(v >= 0 ? `Money +${money(v)}.` : `Money -${money(-v)}.`);
     }
     if (fx.fame) {
@@ -545,7 +720,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       say(`Wage is now ${money(s.contract.wage)}.`);
     }
     if (fx.perk) {
-      const pool = PERKS.filter((p) => p.rarity === fx.perk && !s.perks.includes(p.id));
+      const pool = PERKS.filter((p) => p.rarity === fx.perk && !taken().includes(p.id));
       if (pool.length) {
         const p = roll().pick(pool);
         s.perks.push(p.id);
@@ -573,6 +748,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const suit = checkSet(s.kept, s.sets);
     if (suit && !s.sets.includes(suit)) {
       s.sets.push(suit);
+      for (const st of [s.seasonStats, s.careerStats]) st.sets += 1;
+      feedRank({ type: 'set' }, ev);
       const def = SETS[suit];
       set = { suit, name: def.name, text: def.text, good: def.good !== false };
       applyFx(def.fx, def.good === false, ev, lines);
@@ -585,8 +762,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   const roomForPoints = () => SKILLS.some((k) => lv(k.id) < MAX_LV);
 
   // ---------- views ----------
+  const trialVM = (n, info, reach) => ({
+    id: n.id, row: n.row, col: n.col, type: 'trial', name: 'Trial Kick', icon: 'trophy', colour: info.colour, danger: n.danger, next: [], done: s.map.done.includes(n.id),
+    reachable: reach.includes(n.id), locked: !!n.locked, sub: n.locked ? `${goalsMet(s.rankGoals)} of ${goalsNeeded(T)} goals` : 'Open. Take the kick',
+  });
+
   const nodeVM = (n, reach) => {
     const info = nodeInfo(n.type);
+    if (n.type === 'trial') return trialVM(n, info, reach);
     const sub = KICK_TYPES.includes(n.type) ? (n.type === 'boss' ? n.bossName || BOSS[n.bossId]?.name || info.name : n.opponent) : info.text;
     return { id: n.id, row: n.row, col: n.col, type: n.type, name: info.name, icon: info.icon, colour: info.colour, danger: n.danger, next: n.next, done: !!s.map.done.includes(n.id), reachable: reach.includes(n.id), sub };
   };
@@ -594,6 +777,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   const kickTitle = () => {
     const n = s.kickNode;
     if (n.type === 'train') return `Drill: ${skillDef(n.drillSkill).name}`;
+    if (n.trial) return 'Trial Kick';
     if (n.type === 'boss') return n.bossName || BOSS[n.bossId]?.name || 'Boss';
     return nodeInfo(n.type).name;
   };
@@ -615,17 +799,46 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     ];
   }
 
+  const logLines = () => s.rankLog.map((x) => `Season ${x.season}: ${rankAt(x.rank).name}`);
+  const scoreLines = () => {
+    const c = s.careerStats;
+    return [`Top rank ${rankAt(s.topRank).name}: ${s.topRank * 100}`, `Goals: ${c.goals}`, `Clauses met: ${c.clauses}`, `Card sets: ${c.sets}`];
+  };
+
   const VIEWS = {
-    offers: () => ({
-      season: s.season, headline: s.season === 1 ? 'Three clubs rang' : `Season ${s.season}`, sub: 'Pick who gets to be disappointed in you.',
-      clubs: s.offers.map((o) => clubVM(CLUBS.find((c) => c.id === o.clubId), o.wage, o.clauses)),
+    home: () => ({
+      season: s.season, first: s.season === 1, club: { id: HOME.id, name: HOME.name, colors: HOME.colors, crest: HOME.crest, motto: HOME.motto },
+      wage: s.homeWage, rank: rankVM(s, T), headline: HOME_TEXT[s.rank][0], sub: HOME_TEXT[s.rank][1],
+      clauses: (s.homeClauses || []).map((c, i) => ({ i, name: clauseById(c.def).name, text: clauseText(c), bonus: payOf(c), tier: c.tier })),
     }),
+    rankUp: () => {
+      const was = rankAt(s.rank - 1);
+      const now = rank();
+      return {
+        from: { n: was.n, name: was.name }, to: { n: now.n, name: now.name, where: now.where }, season: s.season,
+        headline: RANK_UP[s.rank][0], sub: RANK_UP[s.rank][1], opens: now.opens, cards: s.rewards.map(perkVM), goals: s.rankGoals.map(goalVM),
+      };
+    },
+    wallTrait: () => ({ title: 'Name their problem', text: 'Every wall you face from now on has one flaw. You choose it.', options: WALL_TRAITS }),
+    signature: () => ({
+      title: 'Your signature shot', text: 'Pick 2 traits and a name. The crowd will mispronounce it.',
+      traits: SIG_TRAITS, nameMax: 16, defaultName: SIG_DEFAULT_NAME,
+    }),
+    offers: () => {
+      const free = s.rank === TOP;
+      return {
+        season: s.season, headline: free ? 'Name your price' : firstAgent() ? 'Three clubs rang' : `Season ${s.season}`,
+        sub: free ? 'All 9 clubs rang. Two cried.' : 'Pick who gets to be disappointed in you.',
+        clubs: s.offers.map((o) => clubVM(clubById(o.clubId), o.wage, o.clauses)), rank: rankShort(), slots: rank().clauses, free,
+      };
+    },
     bargain: () => {
       const b = s.bargain;
-      const cl = CLUBS.find((c) => c.id === b.clubId);
+      const cl = clubById(b.clubId);
       return {
         club: clubVM(cl, b.wage, b.clauses, b.bonusMul), wage: b.wage, patience: b.patience, patienceMax: b.patienceMax,
-        asks: `${Math.round(clamp(askOdds(s.skills, T, cl.tier), 0, 1) * 100)}%`,
+        asks: `${Math.round(oddsFor(cl) * 100)}%`,
+        armband: s.rank >= CAPTAIN ? `Armband: +${money(ARMBAND * t('payMul'))} for every goal, and the boss pays double.` : '',
         clauses: b.clauses.map((c) => ({
           id: c.id, name: clauseById(c.def).name, text: clauseText(c), tier: c.tier, bonus: payOf(c, b.bonusMul),
           tiers: [1, 2, 3].map((tier) => {
@@ -638,7 +851,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     },
     map: () => {
       const reach = reachableIds();
-      return { season: s.season, title: `${club().name}, season ${s.season}`, rows: s.map.rows.map((row) => row.map((n) => nodeVM(n, reach))), pos: s.map.pos, reachable: reach };
+      return { season: s.season, title: `${club().name}, season ${s.season}`, rows: s.map.rows.map((row) => row.map((n) => nodeVM(n, reach))), pos: s.map.pos, reachable: reach, rank: rankVM(s, T) };
     },
     brief: () => {
       const n = s.kickNode;
@@ -648,17 +861,22 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       if (wind >= 2) lines.push(`Wind ${Math.round(wind)} m/s ${n.wind.x >= 0 ? 'to the right' : 'to the left'}.`);
       if (n.rain > 0.5) lines.push('Heavy rain. The ball has opinions.');
       if (n.keeper?.skill >= 0.65) lines.push('This keeper does the reading.');
+      const trait = WALL_TRAITS.find((w) => w.id === s.wallTrait);
+      if (trait && n.wall?.count) lines.push(`${trait.name}: ${trait.text}`);
+      const to = n.trial ? rankAt(s.rank + 1) : null;
+      const tries = triesFor();
       return {
-        node: nodeVM(findNode(s.node), []), opponent: n.opponent, title: kickTitle(), dist, tries: triesFor(), danger: n.danger, lines, live: liveFor(n),
-        boss: n.type === 'boss' ? { name: n.bossName || BOSS[n.bossId]?.name || 'The Boss', text: BOSS[n.bossId]?.text || 'Bring your best.' } : null,
+        node: nodeVM(findNode(s.node), []), opponent: n.opponent, title: kickTitle(), dist, tries, danger: n.danger, lines, live: liveFor(n), rank: rankShort(),
+        trial: to ? { from: rank().name, to: to.name, tries, text: `Score and you are ${to.name}. Miss and you keep your goals and your form.`, opens: to.opens } : null,
+        boss: n.trial ? { name: n.bossName || 'The Keeper', text: BOSS[n.bossId]?.text || TRIAL_KEEPER_TEXT } : n.type === 'boss' ? { name: n.bossName || BOSS[n.bossId]?.name || 'The Boss', text: BOSS[n.bossId]?.text || 'Bring your best.' } : null,
       };
     },
     kick: () => {
       const n = s.kickNode;
       const owned = modsFor(n, s.tryNo).shots;
       return {
-        node: n, title: kickTitle(), tryNo: s.tryNo, tries: triesFor(), live: liveFor(n),
-        shots: SHOTS.map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), owned: owned.includes(id) })),
+        node: pitchNode(n), title: kickTitle(), tryNo: s.tryNo, tries: triesFor(), live: liveFor(n),
+        shots: SHOT_ORDER.map((id) => ({ id, name: id === 'signature' && s.signature ? s.signature.name : SHOT_NAMES[id], owned: owned.includes(id) })),
       };
     },
     result: () => s.res,
@@ -691,11 +909,11 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         { title: 'Study film', text: 'Double xp on your next kick.' },
       ],
     }),
-    seasonEnd: () => s.end,
+    seasonEnd: () => ({ ...s.end, rank: rankVM(s, T), trial: s.trialEnd }),
     careerEnd: () => ({
-      reason: s.careerReason === 'form' ? 'Form hit 0. The club wishes you well, quietly.' : 'You left on your own two legs.',
-      title: s.careerReason === 'form' ? 'Contract torn up' : 'Hung up the boots',
+      title: ENDINGS[s.careerReason][0], reason: ENDINGS[s.careerReason][1],
       stats: statRows(), stars: s.stars.stars, starLines: s.stars.lines,
+      rank: { n: s.topRank, name: rankAt(s.topRank).name }, score: careerScore(s), scoreLines: scoreLines(), log: logLines(),
     }),
   };
 
@@ -708,8 +926,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   function ask(kind) {
     const b = s.bargain;
     if (b.patience <= 0) return no('Take it or leave it.');
-    const cl = CLUBS.find((c) => c.id === b.clubId);
-    const won = roll().chance(clamp(askOdds(s.skills, T, cl.tier), 0, 1));
+    const won = roll().chance(oddsFor(clubById(b.clubId)));
     const ev = [];
     gainXp('charm', 1, ev);
     b.patience -= 1;
@@ -725,11 +942,54 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   }
 
   const ACTS = {
+    home: {
+      sign(p) {
+        let clauses = [];
+        if (s.homeClauses) {
+          const i = index(p, s.homeClauses);
+          if (i < 0) return no('Pick one clause first.');
+          clauses = [clone(s.homeClauses[i])];
+        }
+        const bonusText = clauses.length ? `Up to ${money(payOf(clauses[0]))} in clauses` : 'No clauses. Just kick it.';
+        return signFor({ clubId: HOME.id, wage: s.homeWage, patience: HOME.patience, clauses, bonusText });
+      },
+    },
+    rankUp: {
+      pick(p) {
+        if (!s.rewards.includes(p.id)) return no('Not on the table.');
+        s.careerPerks.push(p.id);
+        afterReward();
+        return ok([{ type: 'perk', text: `${perkById(p.id).name} is yours for the whole career.` }]);
+      },
+      continue() {
+        if (s.rewards.length) return no('Pick your reward first.');
+        afterReward();
+        return ok();
+      },
+    },
+    wallTrait: {
+      choose(p) {
+        const trait = WALL_TRAITS.find((w) => w.id === p.id);
+        if (!trait) return no('No wall is like that.');
+        s.wallTrait = trait.id;
+        enterSeasonEnd();
+        return ok([{ type: 'rank', text: `${trait.name}: that is every wall from now on.` }]);
+      },
+    },
+    signature: {
+      build(p) {
+        const traits = Array.isArray(p.traits) ? p.traits : [];
+        if (traits.length !== 2 || traits[0] === traits[1] || !traits.every((id) => SIG_TRAITS.some((x) => x.id === id))) return no('Pick 2 different traits.');
+        s.signature = { name: cleanSigName(typeof p.name === 'string' ? p.name : ''), traits: traits.slice() };
+        enterSeasonEnd();
+        return ok([{ type: 'rank', text: `${s.signature.name} is now a shot.` }]);
+      },
+    },
     offers: {
       pickClub(p) {
         const o = s.offers.find((x) => x.clubId === p.id);
         if (!o) return no('That club did not call.');
-        const cl = CLUBS.find((c) => c.id === o.clubId);
+        const cl = clubById(o.clubId);
         s.bargain = { clubId: o.clubId, wage: o.wage, patience: cl.patience, patienceMax: cl.patience, clauses: clone(o.clauses), bonusMul: 1, seen: o.clauses.map((c) => c.def), log: [] };
         s.phase = 'bargain';
         return ok();
@@ -750,7 +1010,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         const i = b.clauses.findIndex((c) => c.id === p.id);
         if (i < 0) return no('No such clause.');
         if (b.patience <= 0) return no('Take it or leave it.');
-        const cl = CLUBS.find((c) => c.id === b.clubId);
+        const cl = clubById(b.clubId);
         let [def] = clauseDefs(roll(), cl, 1, b.seen);
         if (!def) [def] = clauseDefs(roll(), cl, 1, b.clauses.map((c) => c.def));
         if (!def) return no('They have no other ideas.');
@@ -766,13 +1026,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         const b = s.bargain;
         const clauses = clone(b.clauses);
         for (const c of clauses) c.bonus = step5(c.bonus * b.bonusMul);
-        s.contract = { clubId: b.clubId, wage: b.wage, patience: b.patience, clauses, bonusText: `Up to ${money(clauses.reduce((a, c) => a + payOf(c), 0))} in clauses` };
-        s.bargain = null;
-        s.offers = null;
-        feed({ type: 'fame', value: s.fame }); // an already famous name meets fame clauses on day one
-        buildMap();
-        s.phase = 'map';
-        return ok([{ type: 'sign', text: `Signed for ${club().name}. Smile for the scarf.` }]);
+        const bonusText = `Up to ${money(clauses.reduce((sum, c) => sum + payOf(c), 0))} in clauses`;
+        return signFor({ clubId: b.clubId, wage: b.wage, patience: b.patience, clauses, bonusText });
       },
     },
     map: {
@@ -780,8 +1035,9 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         if (!reachableIds().includes(p.id)) return no('No road goes there from here.');
         const node = findNode(p.id);
         if (!node) return no('No such place.');
-        enterNode(node);
-        return ok();
+        const ev = [];
+        enterNode(node, ev);
+        return ok(ev);
       },
     },
     brief: { start: () => { s.phase = 'kick'; return ok(); } },
@@ -789,12 +1045,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     result: {
       continue() {
         const { next } = s.res;
+        const ev = [];
         if (next === 'kick') {
           s.tryNo += 1;
           s.phase = 'kick';
-        } else if (next === 'perk') enterPerk();
-        else afterNode();
-        return ok();
+        } else if (next === 'rankUp') promote();
+        else if (next === 'perk') enterPerk(ev);
+        else afterNode(ev);
+        return ok(ev);
       },
     },
     perk: {
@@ -802,8 +1060,9 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         if (!s.nextPerks.includes(p.id)) return no('Not on the table.');
         s.perks.push(p.id);
         const perk = perkById(p.id);
-        leavePerk();
-        return ok([{ type: 'perk', text: `${perk.name} is yours until the season ends.` }]);
+        const ev = [{ type: 'perk', text: `${perk.name} is yours until the season ends.` }];
+        leavePerk(ev);
+        return ok(ev);
       },
       reroll() {
         const price = rerollPrice();
@@ -814,9 +1073,10 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         return ok();
       },
       skip() {
-        addMoney(skipMoney());
-        leavePerk();
-        return ok();
+        const ev = [];
+        addMoney(skipMoney(), ev);
+        leavePerk(ev);
+        return ok(ev);
       },
     },
     train: {
@@ -909,14 +1169,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
           if (roll().chance(oddsNow())) {
             s.contract.wage = step5(s.contract.wage * ASK.wage);
             const back = s.contract.wage * ASK.backWages;
-            addMoney(back);
+            addMoney(back, ev);
             ev.push({ type: 'talk', text: `Wage is now ${money(s.contract.wage)}. Back pay ${money(back)}.` });
           } else {
             changeRep(-3);
             ev.push({ type: 'talk', text: 'No. And they will remember you asked.' });
           }
         } else if (o.id === 'sponsor') {
-          addMoney(o.cash);
+          addMoney(o.cash, ev);
           changeFame(3, ev);
           const card = roll().pick(CARDS.filter((c) => c.suit === 'Trouble'));
           const res = applyDeck(s.deck, { add: [card.id] }, roll());
@@ -971,7 +1231,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     },
     seasonEnd: {
       continue() {
-        if (s.season >= t('seasons')) enterCareerEnd('complete');
+        if (legendDone()) enterCareerEnd('legend');
+        else if (s.season >= t('seasons')) enterCareerEnd('complete');
         else nextSeason();
         return ok();
       },
@@ -987,6 +1248,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         best.goals = Math.max(best.goals, s.careerStats.goals);
         best.seasons = Math.max(best.seasons, s.season);
         best.fame = Math.max(best.fame, s.fame);
+        best.rank = Math.max(best.rank || 0, s.topRank);
+        best.score = Math.max(best.score || 0, careerScore(s));
         return ok([{ type: 'stars', text: `${s.stars.stars} legacy stars banked.` }]);
       },
     },
@@ -994,22 +1257,30 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   // ---------- setup ----------
   function fresh() {
+    const startRank = clamp(Math.round(num(t('startRank'), 1)), 1, TOP); // test tool
     s = {
-      v: 1, seed: seed >>> 0, playerName: name || 'Rook Vale', season: 1, phase: 'offers', money: 1000, fame: 5, rep: 30,
+      v: 2, seed: seed >>> 0, playerName: name || 'Rook Vale', season: 1, phase: 'home', money: 1000, fame: 5, rep: 30,
       form: t('form'), formMax: t('form'), skills: newSkills(), points: 0, pointsLog: [], contract: null, map: null,
       perks: [], nextPerks: [], deck: [], drawn: null, kept: [], sets: [], node: null, tryNo: 1, last: null,
       seasonStats: blankStats(), careerStats: blankStats(), history: [], owned: (meta.owned || []).slice(), rngN: 0, clauseN: 0,
+      rank: startRank, topRank: startRank, rankSeason: 1, rankGoals: [], rankLog: [{ rank: startRank, season: 1 }], careerPerks: [], rewards: null,
+      trialFails: 0, trialOpen: false, trialEnd: startRank < TOP ? 'locked' : 'none', // won, lost, locked or none: how this season's trial went
+      wallTrait: startRank >= CAPTAIN ? WALL_TRAITS[0].id : null, // admin default for a high start
+      signature: startRank === TOP ? { name: SIG_DEFAULT_NAME, traits: SIG_TRAITS.slice(0, 2).map((x) => x.id) } : null,
+      homeClauses: null, homeWage: 0, settled: null,
     };
+    s.rankGoals = newGoals(1);
     s.deck = shuffled(START_DECK, roll());
     applyStart(s, s.owned, roll());
     if (s.nextPerks.length) {
       s.startPick = true;
+      if (s.nextPerks.some((id) => taken().includes(id))) s.nextPerks = rollPerks(0);
       s.rerolls = 0;
       s.phase = 'perk';
-    } else enterOffers();
+    } else enterContract();
   }
 
-  if (saved && saved.v === 1) s = clone(saved);
+  if (saved && saved.v === 2) s = clone(saved);
   else fresh();
 
   return {
@@ -1028,7 +1299,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const opp = CLUBS.find((x) => x.name === s.kickNode.opponent);
       const mine = [cl?.colors?.[0] || '#19c3b1', cl?.colors?.[1] || '#f2ead8'];
       const theirs = opp && opp.id !== cl?.id ? [opp.colors[0], opp.colors[1]] : ['#3a4152', '#f2ead8'];
-      return { node: clone(s.kickNode), mods: modsFor(s.kickNode, s.tryNo, shot), tryNo: s.tryNo, tries: triesFor(), kits: { kicker: mine, keeper: ['#f2b84b', '#0a1220'], wall: theirs } };
+      return { node: pitchNode(s.kickNode), mods: modsFor(s.kickNode, s.tryNo, shot), tryNo: s.tryNo, tries: triesFor(), kits: { kicker: mine, keeper: ['#f2b84b', '#0a1220'], wall: theirs } };
     },
     onKick(result) {
       if (s.phase !== 'kick') return no('No kick is due.');
@@ -1036,13 +1307,18 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       return ok(resolveKick(result));
     },
     strip() {
-      const cl = club();
+      const cl = club() || (isHome() ? HOME : null);
       const n = findNode(s.map?.pos);
+      const rows = seasonRows();
+      const done = goalsMet(s.rankGoals);
+      const need = goalsNeeded(T);
       return {
-        club: cl ? cl.short || cl.name : '', colors: cl ? cl.colors : ['#19c3b1', '#f2ead8'], season: s.season, row: n ? n.row + 1 : 0, rows: s.map ? s.map.rows.length : t('rows'),
+        club: cl ? cl.short || cl.name : '', colors: cl ? cl.colors : ['#19c3b1', '#f2ead8'], season: s.season, row: n ? Math.min(rows, n.row + 1) : 0, rows,
         form: s.form, formMax: s.formMax, money: s.money, fame: s.fame, wage: s.contract?.wage || 0, points: s.points,
+        rank: { n: s.rank, name: rank().name, met: done, need, ready: done >= need },
       };
     },
+    rankCard: () => clone({ season: s.season, ...rankVM(s, T) }),
     profile() {
       return clone({
         name: s.playerName, season: s.season,
@@ -1050,6 +1326,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         perks: s.perks.map(perkVM).filter(Boolean),
         contract: s.contract ? { club: club().name, wage: s.contract.wage, clauses: s.contract.clauses.map(liveVM) } : null,
         sets: suitCounts(), stats: statRows(), history: s.history,
+        rank: rankVM(s, T), careerPerks: s.careerPerks.map(perkVM).filter(Boolean),
       });
     },
     deckView() {
@@ -1071,6 +1348,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         `Skills ${Object.entries(s.skills).map(([k, v]) => `${k}:${v.lv}`).join(' ')}`,
         `Perks ${s.perks.join(',') || 'none'} sets ${s.sets.join(',') || 'none'} deck ${s.deck.length}`,
         `Kicks ${s.careerStats.kicks} goals ${s.careerStats.goals} clauses ${s.careerStats.clauses}/${s.careerStats.clauses + s.careerStats.clausesMissed}`,
+        `Rank ${s.rank} ${rank().name} season-in-rank ${s.rankSeason} goals ${goalsMet(s.rankGoals)}/${goalsNeeded(T)}: ${s.rankGoals.map((g) => `${g.id} ${g.progress}/${g.target}`).join(', ')} fails ${s.trialFails} tries ${s.rank < TOP ? trialTries(s.rank, s.trialFails, T) : 0}`,
       ];
     },
   };

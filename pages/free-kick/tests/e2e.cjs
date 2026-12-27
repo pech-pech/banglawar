@@ -234,18 +234,12 @@ async function flow() {
     const n = await page.evaluate(async () => (await window.__test.states()).length);
     must(n >= 24, 'only ' + n); return n + ' states';
   });
-  await step('new career opens offers', 10000, async () => {
+  await step('new career opens home', 10000, async () => {
     await tap('^new career');
     await tryTap('^(start|confirm|begin|yes)');   // only if a confirm or name step is shown
-    await phaseIn(['offers'], 5000);
+    await phaseIn(['home'], 5000);
   });
-  await step('offers to bargain', 8000, async () => {
-    const v = await view();
-    await tap(esc(v.clubs[0].name));
-    await tryTap('^(pick|talk|choose|bargain)', 500);
-    await phaseIn(['bargain'], 4000);
-  });
-  await step('reload resumes: bargain', 25000, resumes);
+  await step('reload resumes: home', 25000, resumes);
   await step('sign to map', 8000, async () => { await tap('^sign'); await phaseIn(['map'], 4000); });
   await step('reload resumes: map', 25000, resumes);
   await step('map to kick', 15000, async () => {

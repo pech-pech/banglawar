@@ -3,14 +3,16 @@ import * as kit from './ui-kit.js';
 import { coreScreens } from './ui-core.js';
 import { careerScreens } from './ui-career.js';
 import { lifeScreens } from './ui-life.js';
+import { rankScreens, rankBadge } from './ui-rank.js';
+import { rankupScreens } from './ui-rankup.js';
 import { createHud } from './hud.js';
 
 const { el, svgIcon, fmtMoney, btn } = kit;
 // screens that never show the career strip
-const NO_STRIP = new Set(['load', 'title', 'settings', 'howto', 'pause', 'unlocks', 'tweaks', 'quality', 'qualityNote', 'careerEnd']);
+const NO_STRIP = new Set(['load', 'title', 'settings', 'howto', 'pause', 'unlocks', 'tweaks', 'quality', 'qualityNote', 'careerEnd', 'rankUp', 'signature']);
 
 export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
-  const screens = { ...coreScreens, ...careerScreens, ...lifeScreens };
+  const screens = { ...coreScreens, ...careerScreens, ...lifeScreens, ...rankScreens, ...rankupScreens };
   let cur = null;      // { name, el, vm }
   let lastProgress = null;
   let over = null;     // { name, el, last }
@@ -127,11 +129,17 @@ export function createUI({ root, onAct = () => {}, onUi = () => {}, T, save }) {
     const s = stripVM;
     const club = (typeof s.club === 'string' ? s.club : s.club?.name) || 'Free agent';
     const colors = s.colors || s.club?.colors || [];
+    const line = [el('em', { text: fmtMoney(s.money) }), el('span', { text: `Form ${s.form ?? 0}/${s.formMax ?? 0}` })];
+    const words = el('div', { class: 'strip-words' }, el('b', { text: club }), el('span', { class: 'strip-line' }, line));
+    const style = colors[0] ? { '--c1': colors[0] } : null;
+    // With a rank the club block is a button to the rank card.
+    const block = s.rank
+      ? el('button', { class: 'strip-club strip-rank', style, attrs: { type: 'button', 'aria-label': 'Rank card' }, on: { click: () => command('openRank') } },
+        el('span', { class: 'strip-badge', attrs: { 'aria-hidden': 'true' } }, rankBadge(s.rank.n, 30)), words)
+      : el('div', { class: 'strip-club', style }, words);
     const next = el('div', { class: 'strip', attrs: { role: 'group', 'aria-label': 'Career status' } },
       el('div', { class: 'strip-in' },
-        el('div', { class: 'strip-club', style: colors[0] ? { '--c1': colors[0] } : null },
-          el('b', { text: club }),
-          el('span', {}, el('em', { text: fmtMoney(s.money) }), ` · Form ${s.form ?? 0}/${s.formMax ?? 0}`)),
+        block,
         el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Profile' }, on: { click: () => command('openProfile') } }, svgIcon('body', 26)),
         el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Luck deck' }, on: { click: () => command('openDeck') } }, svgIcon('deck', 26)),
         el('button', { class: 'btn btn--icon', attrs: { type: 'button', 'aria-label': 'Settings' }, on: { click: () => command('openSettings') } }, svgIcon('gear', 26))));

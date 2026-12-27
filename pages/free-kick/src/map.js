@@ -21,6 +21,7 @@ const INFO = {
   talk: { name: 'Contract Talk', icon: 'talk', text: 'The club would like a word.', colour: '#f2ead8' },
   shop: { name: 'Shop', icon: 'bag', text: 'Spend wages on perks and form.', colour: '#f2b84b' },
   rest: { name: 'Rest Day', icon: 'bed', text: 'Recover form or plan ahead.', colour: '#9fb3c8' },
+  trial: { name: 'Trial Kick', icon: 'trophy', text: 'One kick decides your next rank.', colour: '#f2b84b' },
 };
 export const nodeInfo = (type) => ({ ...(INFO[type] || INFO.league) });
 
@@ -144,18 +145,25 @@ function layout(r, n) {
   return rows;
 }
 
-function kickNumbers(r, node, { row, rows, season, eff }) {
+/** Swaps out node types the rank has not opened (gate === false). Kick stays kick, stop stays stop. */
+function applyGates(r, types, gates) {
+  const swap = { storm: ['league', 'keeper'], shop: ['rest'], talk: ['train', 'rest'] };
+  return types.map((row) => row.map((t) => (swap[t] && gates?.[t] === false ? pick(r, swap[t]) : t)));
+}
+
+function kickNumbers(r, node, { row, rows, season, level, eff }) {
   const { type } = node;
   const lateness = row / (rows - 1);
   const boss = type === 'boss';
   let bossId = null;
   if (boss) {
-    const [id, name] = season <= 3 ? BOSSES[season - 1] : pick(r, BOSSES);
+    if (season > 3) r(); // the old random pick: keeps the rest of the map the same for a seed
+    const [id, name] = BOSSES[(season - 1) % 3];
     bossId = id;
     node.bossId = id;
     node.bossName = name;
   }
-  node.danger = clamp(BASE_DANGER[type] + Math.floor(2 * lateness) + Math.floor((season - 1) / 2), 1, 5);
+  node.danger = clamp(BASE_DANGER[type] + Math.floor(2 * lateness) + Math.floor((level - 1) / 2), 1, 5);
 
   const [lo, hi] = { league: [18, 22], keeper: [20, 24], storm: [19, 24], long: [27, 33], boss: [25, 29] }[type];
   const d = clamp(span(r, lo, hi) - eff.closer, lo + 0.05, hi - 0.05);
@@ -173,7 +181,7 @@ function kickNumbers(r, node, { row, rows, season, eff }) {
   };
 
   const bonus = { league: -0.08, keeper: 0.16, storm: 0.04, long: -0.22, boss: 0.1 }[type];
-  const skill = clamp(0.33 + bonus + 0.12 * lateness + 0.06 * (season - 1), 0.2, 0.95);
+  const skill = clamp(0.33 + bonus + 0.12 * lateness + 0.06 * (level - 1), level < 1 ? 0.12 : 0.2, 0.95);
   const twin = bossId === 'twins';
   node.keeper = {
     skill: cm(skill),
@@ -202,11 +210,11 @@ const blank = (id, row, col, type, seed) => ({
   id, row, col, next: [], type, danger: 1, seed, bossName: null, bossId: null, opponent: '', zone: null,
 });
 
-export function makeSeason({ r, season = 1, club = null, T } = {}) {
+export function makeSeason({ r, season = 1, club = null, T, level = season, gates } = {}) {
   const n = clamp(Math.round(T?.rows ?? 10), 5, 12);
   const info = typeof club === 'string' ? clubById(club) : club?.clubId ? clubById(club.clubId) : club;
   const eff = strengthEffect(info?.strength ?? 1);
-  const types = layout(r, n);
+  const types = applyGates(r, layout(r, n), gates);
   const links = types.slice(0, -1).map((row, y) => link(r, row.length, types[y + 1].length));
   // mirror half the maps so storm and long range swap sides
   const flip = r() < 0.5;
@@ -218,7 +226,7 @@ export function makeSeason({ r, season = 1, club = null, T } = {}) {
       const col = at(y, x);
       const node = blank(`n${y}_${col}`, y, col, type, seed32(r));
       if (KICK_TYPES.includes(type)) {
-        kickNumbers(r, node, { row: y, rows: n, season, eff });
+        kickNumbers(r, node, { row: y, rows: n, season, level, eff });
         node.opponent = opponentFor(r, info?.id);
       }
       out[col] = node;

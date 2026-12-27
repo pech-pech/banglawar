@@ -29,7 +29,7 @@ const S = (id, name, rarity, icon, text) => P(id, name, rarity, 'shot', icon, te
 
 export const PERKS = [
   S('dip', 'Dip Shot', 'common', 'curl', 'Adds 1 shot: heavy topspin, the ball drops late'),
-  S('driver', 'Driver', 'common', 'bolt', 'Adds 1 shot: 12% faster, stays under 7 degrees'),
+  S('driver', 'Power Shot', 'common', 'bolt', 'Adds 1 shot: 12% faster, stays under 7 degrees'),
   S('knuckle', 'Knuckleball', 'rare', 'ball', 'Adds 1 shot: near 0 spin, the ball wobbles in the air'),
   S('banana', 'Banana', 'rare', 'curl', 'Adds 1 shot: 1.6x side spin at 90% speed'),
   P('big_boot', 'Big Boot', 'common', 'stat', 'fire', '+6% shot power', { powerMul: 1.06 }),
@@ -50,8 +50,19 @@ export const LOCKED_PERKS = [
     { unlock: 'wild_pool' }),
 ];
 
-const ALL = [...PERKS, ...LOCKED_PERKS];
-export const perkById = (id) => ALL.find((p) => p.id === id) || null;
+// Career rewards, kept all career. Never in offerPerks.
+const C = (id, name, icon, text, mods) => P(id, name, 'rare', 'stat', icon, text, mods, { career: true });
+export const CAREER_PERKS = [
+  C('set_routine', 'Set Routine', 'gear', '-15% strike error. Same breath every time', { errorMul: 0.85 }),
+  C('wind_reader', 'Wind Reader', 'wind', '-40% wind push. You checked the flags', { windMul: 0.6 }),
+  C('bent_boots', 'Bent Boots', 'curl', '+15% bend. They came out of the box like that', { bendMul: 1.15 }),
+  C('dead_eye', 'Dead Eye', 'target', '+25% wider sweet spot on 3 taps', { sweetMul: 1.25 }),
+  C('hot_foot', 'Hot Foot', 'fire', '+5% shot power', { powerMul: 1.05 }),
+];
+export const CAREER_POOL = [...CAREER_PERKS.map((p) => p.id), 'long_look', 'poker_face'];
+
+const ALL = [...PERKS, ...LOCKED_PERKS]; // the offer pool
+export const perkById = (id) => ALL.find((p) => p.id === id) || CAREER_PERKS.find((p) => p.id === id) || null;
 export const perkMods = (ids = []) => mergeMods(newMods(), ...ids.map((id) => perkById(id)?.mods));
 
 export const RARITY_WEIGHT = { common: 70, rare: 25, wild: 5 }; // admin default

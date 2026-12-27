@@ -1,12 +1,13 @@
 // main.js: boot, save, UI wiring, career <-> kick, test hooks. INTEGRATOR.
 import { tweaks, TWEAKS, DEFAULTS, isDev } from './config.js';
-import { save } from './save.js';
+import { save, retireOldCareer } from './save.js';
 import { buildReport } from './report.js';
 import { createUI } from './ui.js';
 import { createControls } from './controls.js';
 import { createAudio } from './audio.js';
 import { createCareer } from './career.js';
-import { newMeta, buyUnlock, UNLOCKS } from './unlocks.js';
+import { newMeta, buyUnlock, starsForV1, UNLOCKS } from './unlocks.js';
+import { rankAt } from './rules-ranks.js';
 import { trainNode } from './map.js';
 import { autoInput } from './kicksim.js';
 import { rng } from './rng.js';
@@ -65,8 +66,17 @@ const store = () => { if (career && !testing) save.set('career', career.toJSON()
 const titleVm = () => { const s = save.get('career', null); return { canContinue: !!s, hasCareer: !!s, career: s, meta, loading: !play, label: progress.label }; };
 let where = 'title';
 
+/** The ground dresses for the rank. No career (title, demo) = a full ground. */
+function dressGround() {
+  const rank = career?.state?.rank, ground = world?.stadium;
+  ground?.setCrowdFill?.(rank ? rankAt(rank).crowd : 1);
+  ground?.setBanner?.(rank === 6 ? career.state.playerName : '');
+  ground?.setFlares?.(rank === 6);
+}
+
 function title() {
   where = 'title'; career = null;
+  dressGround();
   hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm());
   if (play) demo();
 }
@@ -75,14 +85,16 @@ function start(saved) {
   if (!career) { ui.toast('That save could not be read. Start a new career.', 'bad'); return; }
   store(); render(true);
 }
-const SOUND = { sign: 'sign', keep: 'keep', choose: 'deal', buy: 'coin', pick: 'keep', place: 'level', go: 'ui', start: 'whistle' };
+const SOUND = { sign: 'sign', keep: 'keep', choose: 'deal', buy: 'coin', pick: 'keep', place: 'level', build: 'level', go: 'ui', start: 'whistle' };
+const RANK_NEWS = ['goal', 'rank']; // career events: a rank goal met, the trial open, a new trait or shot
 function act(name, payload) {
   if (!career) return { ok: false };
   const was = career.phase, r = career.act(name, payload || {}) || { ok: false };
   if (r.ok) for (const n of document.querySelectorAll('.toast')) n.remove(); // old news never covers the next screen
   if (r.msg) ui.toast(r.msg, r.ok ? 'good' : 'bad');
-  for (const e of r.events || []) if (e.text && e.text !== r.msg && !/^0 /.test(e.text)) ui.toast(e.text, e.type);
-  if (r.ok) audio.sfx(SOUND[name] || 'ui');
+  for (const e of r.events || []) if (e.text && e.text !== r.msg && !/^0 /.test(e.text)) ui.toast(e.text, RANK_NEWS.includes(e.type) ? 'gold' : e.type);
+  const news = career.phase === 'rankUp' || (r.events || []).some((e) => RANK_NEWS.includes(e.type));
+  if (r.ok) audio.sfx(news ? 'level' : SOUND[name] || 'ui');
   if (was === 'careerEnd' && name === 'finish' && r.ok) {
     if (!testing) { save.set('meta', meta); save.del('career'); }
     title();
@@ -96,6 +108,7 @@ function render(first) {
   const phase = career.phase;
   where = phase;
   ui.closeOverlay?.();
+  dressGround();
   if (phase === 'kick') { ui.setStrip(null); beginKick(); return; }
   if (phase === 'result') { showResult(); return; }
   if (play && (first || play.state !== 'idle')) { play.stop(); menuCam(phase); }
@@ -115,6 +128,7 @@ async function beginKick() {
     const ok = await build3d;
     if (mine !== kickToken || !career || career.phase !== 'kick') return;
     if (!ok) { ui.toast('This device could not start 3D.', 'bad'); return; }
+    dressGround();
   }
   controls.setScheme(settings.control); // the setting is the one truth, whatever was shown last
   const s = setupKick(), view = career.view();
@@ -153,6 +167,7 @@ function onUi(cmd, p = {}) {
     case 'openPause': return ui.openOverlay('pause', { strip: career?.strip() });
     case 'openDeck': return career && ui.openOverlay('deck', career.deckView());
     case 'openProfile': return career && ui.openOverlay('profile', career.profile());
+    case 'openRank': return career && ui.openOverlay('rankCard', career.rankCard());
     case 'openTweaks': return openTweaks();
     case 'buyUnlock': { const r = buyUnlock(meta, p.id); ui.toast(r.msg, r.ok ? 'good' : 'bad'); if (r.ok && !testing) save.set('meta', meta); return ui.openOverlay('unlocks', { meta, unlocks: UNLOCKS }); }
     case 'setSetting': return setSetting(p.key, p.value);
@@ -211,7 +226,7 @@ async function make3d() {
     onProgress(p, label) { progress = { p, label }; ui.progress(Math.min(p, 0.97), label); },
   });
   play = createPlay({ eng, world, T, audio, hud, controls, reduced, onResult: onKickDone, onDone: () => { if (career?.phase === 'result') showResult(); } });
-  menuCam(where); world.cam.update(0, 0, {});
+  menuCam(where); dressGround(); world.cam.update(0, 0, {});
   if (!software) await eng.warmup();
   // No GPU: the engine draws at most 2 frames a second outside a kick; the game steps with it, so the menus stay quick.
   let owed = 0;
@@ -242,22 +257,29 @@ function demo() {
 }
 
 // ---- test hooks -------------------------------------------------------------------------------------------------------------------
-const PHASES = ['offers', 'bargain', 'map', 'brief', 'perk', 'train', 'life', 'lifeChoice', 'lifeResult', 'points', 'talk', 'shop', 'rest', 'seasonEnd', 'careerEnd'];
-const STATES = ['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks', ...PHASES, 'deck', 'profile', 'kick-drag', 'kick-taps', 'result-goal', 'result-miss'];
+const PHASES = ['offers', 'bargain', 'home', 'rankUp', 'wallTrait', 'signature', 'map', 'brief', 'perk', 'train', 'life', 'lifeChoice', 'lifeResult', 'points', 'talk', 'shop', 'rest', 'seasonEnd', 'careerEnd'];
+const STATES = ['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks', ...PHASES, 'deck', 'profile', 'rank-card', 'brief-trial', 'kick-drag', 'kick-taps', 'result-goal', 'result-miss'];
 let testSeed = 7;
-const fakeKick = (goal) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot: 'curl', quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist: 21, targetHit: goal });
+const fakeKick = (goal, shot = 'curl', dist = 27) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot, quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist, targetHit: goal });
 /** One plausible act for any phase; `want` steers the map. */
 function botAct(c, r, want, lose) {
   const v = c.view(), any = (list) => r.int(0, list.length - 1);
   switch (c.phase) {
     case 'offers': return c.act('pickClub', { id: v.clubs[any(v.clubs)].id });
     case 'bargain': return c.act('sign', {});
+    case 'home': return c.act('sign', v.clauses.length ? { i: v.clauses[any(v.clauses)].i } : {});
+    case 'rankUp': return v.cards.length ? c.act('pick', { id: v.cards[0].id }) : c.act('continue', {});
+    case 'wallTrait': return c.act('choose', { id: v.options[any(v.options)].id });
+    case 'signature': return c.act('build', { traits: [v.traits[0].id, v.traits[1].id], name: v.defaultName });
     case 'map': {
       const all = v.rows.flat(), open = v.reachable;
       return c.act('go', { id: open.find((id) => all.find((n) => n.id === id)?.type === want) || open[any(open)] });
     }
     case 'brief': return c.act('start', {});
-    case 'kick': return c.onKick(fakeKick(!lose));
+    case 'kick': { // all shots and ranges get used, so rank goals of every kind move
+      const s = c.kickSetup(), shots = s.mods.shots;
+      return c.onKick(fakeKick(!lose, shots[any(shots)], s.node.dist));
+    }
     case 'perk': return c.act('pick', { id: v.cards[0].id });
     case 'train': return c.act('pick', { skill: v.drills[0].skill });
     case 'life': return c.act('keep', { i: any(v.cards) });
@@ -268,12 +290,16 @@ function botAct(c, r, want, lose) {
     default: return c.act('continue', {});
   }
 }
+// Test states that need a higher rank to exist: the career starts there (test copy of the tweaks only).
+const START_RANK = { offers: 4, bargain: 4, talk: 4, shop: 4, wallTrait: 4, signature: 5 };
 function careerAt(phase) {
+  const trial = phase === 'brief-trial';
   const node = { lifeChoice: 'life', lifeResult: 'life', points: 'life' }[phase] || phase;
+  const tt = { ...T, startRank: START_RANK[phase] || 1, goalsNeed: 1, goalMul: 0.5 };
   for (let s = 0; s < 60; s++) {
-    const c = createCareer({ seed: testSeed + s * 101, T, meta: newMeta(), name: 'Rook Vale' }), r = rng(testSeed + s);
-    for (let i = 0; i < 500; i++) {
-      if (c.phase === phase) return c;
+    const c = createCareer({ seed: testSeed + s * 101, T: tt, meta: newMeta(), name: 'Rook Vale' }), r = rng(testSeed + s);
+    for (let i = 0; i < 1500; i++) {
+      if (trial ? c.phase === 'brief' && c.view().trial : c.phase === phase) return c;
       if (botAct(c, r, node, phase === 'careerEnd') === null) break;
     }
   }
@@ -284,10 +310,10 @@ async function goto(name) {
   ui.closeOverlay?.(); kickToken++;
   if (play && !play.demo) play.stop();
   if (['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks'].includes(name)) {
-    career = null; where = 'title'; hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm());
+    career = null; where = 'title'; hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm()); dressGround();
     if (name === 'confirm-new') onUi('askNewCareer');
     else if (name !== 'title') onUi('open' + name[0].toUpperCase() + name.slice(1));
-  } else if (name === 'deck' || name === 'profile') { career = careerAt('map'); render(); onUi(name === 'deck' ? 'openDeck' : 'openProfile'); }
+  } else if (name === 'deck' || name === 'profile' || name === 'rank-card') { career = careerAt('map'); render(); onUi({ deck: 'openDeck', profile: 'openProfile', 'rank-card': 'openRank' }[name]); }
   else if (name.startsWith('kick-')) {
     const scheme = name.slice(5);
     controls.setScheme(scheme);
@@ -316,7 +342,9 @@ window.__fk = {
 document.addEventListener('visibilitychange', () => { if (document.hidden) store(); });
 addEventListener('pagehide', store);
 paintDev();
+const retired = retireOldCareer(save, meta, starsForV1);
 title();
+if (retired) ui.toast(`Your old career retired. +${retired.stars} legacy stars.`, 'good');
 load.menus = Math.round(performance.now());
 readyDone(true);
 build3d = new Promise((r) => setTimeout(r, 60)).then(make3d).catch((e) => { console.error('3D failed', e); ui.progress(1, 'No 3D on this device'); return false; });

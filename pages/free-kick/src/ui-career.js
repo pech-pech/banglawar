@@ -1,5 +1,6 @@
 // Career screens (contract section 7). Each screen: name(vm, ctx) -> HTMLElement, built only from its view model.
 import * as kit from './ui-kit.js';
+import { rankBadge, goalList } from './ui-rank.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -84,6 +85,23 @@ const chipRow = (chips) => h('span', 'cr-chips', list(chips).map((c) =>
 const statGrid = (stats) => h('dl', 'cr-stats', list(stats).map((s) => h('div', 'cr-stat', t('dt', '', s.label), t('dd', '', s.value))));
 const section = (title, ...kids) => h('section', 'cr-panel', title ? t('h2', 'cr-h2', title) : null, ...kids);
 
+/* ---------- rank bits ---------- */
+const NO_CLAUSES = 'No clauses at this rank. Goals are on your rank card.';
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+function badge(rank, size) {
+  if (!rank) return null;
+  const n = h('span', 'cr-ic cr-rankbadge');
+  const b = rankBadge?.(rank.n, size);
+  if (typeof b === 'string') n.innerHTML = b; else if (b) n.append(b);
+  return n;
+}
+const metLine = (r) => (finite(r?.met) && finite(r?.need) ? `${r.met} of ${r.need} goals met` : '');
+const rankTitle = (r) => [finite(r?.n) ? `Rank ${r.n}` : '', r?.name || ''].filter(Boolean).join(': ');
+const rankRow = (r, size, ...lines) => h('div', 'cr-rankrow', badge(r, size),
+  h('div', 'cr-rankrow-id', t('b', 'cr-h2', rankTitle(r)), lines.filter(Boolean).map((l) => t('span', 'cr-note', l))));
+const goals = (arr) => (list(arr).length ? goalList?.(arr) || null : null);
+const textList = (arr) => (list(arr).length ? h('ul', 'cr-lines', list(arr).map((l) => t('li', '', l))) : null);
+
 /* ---------- offers ---------- */
 function offers(vm, ctx) {
   const clubs = list(vm.clubs);
@@ -91,6 +109,8 @@ function offers(vm, ctx) {
   const lead = (key, c) => clubs.every((o) => o === c || (o[key] || 0) < (c[key] || 0));
   const row = (label, visual, value, best) => h('div', 'cr-cmp' + (best ? ' best' : ''),
     t('span', 'cr-cmp-l', label), visual, t('span', 'cr-cmp-v', value));
+  const free = !!vm.free;
+  const slots = finite(vm.slots) ? vm.slots : null;
   const cards = clubs.map((c) => {
     const badges = [lead('wage', c) && ['coin', 'Top pay'], lead('strength', c) && ['ball', 'Best side'], lead('patience', c) && ['heart', 'Most patient']].filter(Boolean);
     const card = h('article', 'cr-card cr-club',
@@ -105,13 +125,24 @@ function offers(vm, ctx) {
         row('Chances', pips(c.strength, 5, 'seg'), c.strength + '/5', lead('strength', c)),
         row('Patience', pips(c.patience, 3, 'seg'), c.patience + '/3', lead('patience', c)),
         t('p', 'cr-note', c.strengthText),
-        c.bonusText ? t('p', 'cr-note cr-gold', c.bonusText) : null),
-      t('p', 'cr-terms-head', 'Your bonus targets'),
+        c.bonusText && list(c.clauses).length ? t('p', 'cr-note cr-gold', c.bonusText) : null),
+      t('p', 'cr-terms-head', list(c.clauses).length ? 'Your bonus targets' : ''),
       h('ul', 'cr-terms', list(c.clauses).map((k) => h('li', '', t('span', '', k.text), t('b', '', money(k.bonus))))),
       button('Talk terms', { sub: c.name, onClick: () => ctx.act('pickClub', { id: c.id }) }));
     return clubStyle(card, c);
   });
-  return screen('offers', { body: [heading('Season ' + vm.season, vm.headline, vm.sub), h('div', 'cr-clubs', cards)] });
+  const note = [
+    free ? `${/price/i.test(vm.headline || '') ? '' : 'Name your price. '}All ${clubs.length} clubs are calling and every ask is a yes.` : '',
+    slots ? `This rank signs ${slots} ${slots === 1 ? 'clause' : 'clauses'}.` : slots === 0 ? NO_CLAUSES : '',
+  ].filter(Boolean).join(' ');
+  return screen('offers', {
+    memo: free ? 'offers' : null,
+    body: [
+      heading(['Season ' + vm.season, vm.rank?.name].filter(Boolean).join(', '), vm.headline, vm.sub),
+      note ? t('p', 'cr-guide cr-slots', note) : null,
+      h('div', free ? 'cr-free' : 'cr-clubs', cards),
+    ],
+  });
 }
 
 /* ---------- bargain ---------- */
@@ -141,6 +172,10 @@ function bargain(vm, ctx) {
     tap('cr-swap', () => ctx.act('swap', { id: k.id }), t('span', '', 'Swap clause'), t('small', '', 'Costs 1 patience')),
   ));
   if (out) clauses.forEach((n) => { n.querySelector('.cr-swap').disabled = true; });
+  const count = list(vm.clauses).length;
+  const guide = !count ? NO_CLAUSES : count === 1
+    ? 'One personal target. Hit it, get its bonus. Bold is harder and pays more. Sign when happy.'
+    : `${['', '', 'Two', 'Three', 'Four', 'Five'][count] || count} personal targets. Hit one, get its bonus. Bold is harder and pays more. Sign when happy.`;
   const asks = section('Ask for more',
     h('div', 'cr-asks',
       button('Higher wage', { kind: 'ghost', sub: `${vm.asks} chance, +30%`, disabled: out, onClick: () => ctx.act('askWage') }),
@@ -153,7 +188,8 @@ function bargain(vm, ctx) {
     memo: 'bargain:' + c.id,
     body: h('div', 'cr-split',
       h('div', 'cr-col cr-col-a', banner,
-        t('p', 'cr-guide', 'Three personal targets. Hit one, get its bonus. Bold is harder and pays more. Sign when happy.'),
+        t('p', 'cr-guide', guide),
+        vm.armband ? t('p', 'cr-guide cr-armband', vm.armband) : null,
         patience, talkLog, clauses),
       h('div', 'cr-col cr-col-b', asks, t('p', 'cr-note cr-miss', vm.missText))),
     foot: button('Sign the contract', { sub: money(vm.wage) + ' every map stop', onClick: () => ctx.act('sign') }),
@@ -166,9 +202,16 @@ const tile = (label, ...value) => h('div', 'cr-tile', t('span', 'cr-cmp-l', labe
 function brief(vm, ctx) {
   const boss = vm.boss;
   const live = list(vm.live);
+  const trial = vm.trial;
+  const noClauses = vm.clauseCount === 0 || vm.rank?.n <= 2;
   return screen('brief', {
     body: [
-      heading(vm.opponent, vm.title, null),
+      heading(vm.opponent || (trial ? 'Your trial' : ''), vm.title, null),
+      trial ? h('section', 'cr-panel cr-trial',
+        h('h2', 'cr-h2', icon('trophy', 22), t('span', '', `From ${trial.from} to ${trial.to}`)),
+        finite(trial.tries) ? t('p', 'cr-pay cr-wrap', trial.tries === 1 ? 'One try.' : `${trial.tries} tries.`) : null,
+        trial.text ? t('p', 'cr-text', trial.text) : null,
+        list(trial.opens).length ? [t('p', 'cr-cmp-l', 'What it opens'), textList(trial.opens)] : null) : null,
       h('div', 'cr-tiles',
         tile('Distance', t('b', '', typeof vm.dist === 'number' ? Math.round(vm.dist) + ' m' : vm.dist)),
         tile('Tries', t('b', '', vm.tries), pips(vm.tries, vm.tries, 'balls', 'ball')),
@@ -182,8 +225,10 @@ function brief(vm, ctx) {
             live.length ? h('ul', 'cr-live', live.map((k) => h('li', '',
               h('div', 'cr-live-top', t('span', '', k.text), t('b', 'cr-pay', money(k.bonus))),
               h('div', 'cr-live-bot', bar(k.progress, k.target, 'teal'), t('span', 'cr-cmp-v', `${k.progress} of ${k.target}`)))))
-              : t('p', 'cr-note', 'No clause moves here. Win it for money and form.')))),
-      t('p', 'cr-note cr-stakes', boss
+              : t('p', 'cr-note', noClauses ? NO_CLAUSES : trial ? 'No clause moves on a trial.' : 'No clause moves here. Win it for money and form.')))),
+      t('p', 'cr-note cr-stakes', trial
+        ? 'Miss them all and you try again next season.'
+        : boss
         ? 'Score within your tries to beat the boss. Miss them all and you lose 1 form.'
         : 'Score within your tries for money, fame and a perk. Miss them all and you lose 1 form.'),
     ],
@@ -264,6 +309,18 @@ function seasonEnd(vm, ctx) {
   const rep = vm.rep || { from: 0, to: 0 };
   const d = rep.to - rep.from;
   const total = (Number(vm.wages) || 0) + (Number(vm.bonus) || 0);
+  const r = vm.rank;
+  const state = vm.trial || 'none';
+  const verdict = {
+    won: r?.name ? `Trial won. You are now ${r.name}.` : 'Trial won.',
+    lost: 'Trial lost. Your goals stay. Try again next season.',
+    locked: 'Trial locked. Meet the goals to open it.',
+    none: r?.last ? 'Top rank. Nothing left to prove, just a season to play.' : '',
+  }[state] || '';
+  const rankPanel = r ? h('section', `cr-panel cr-rankpanel cr-trial-${state}`,
+    rankRow(r, 48, r.last ? '' : state === 'won' ? 'New goals for this rank' : metLine(r)),
+    verdict ? t('p', 'cr-text cr-verdict', verdict) : null,
+    goals(r.goals)) : null;
   return screen('seasonend', {
     body: [
       heading('Season ' + vm.season + ' complete', vm.headline, null),
@@ -273,10 +330,11 @@ function seasonEnd(vm, ctx) {
         tile('Total', t('b', '', money(total)))),
       h('div', 'cr-split',
         h('div', 'cr-col',
-          section('Clauses', h('ul', 'cr-verdicts', list(vm.clauses).map((c) => h('li', c.done ? 'met' : 'missed',
+          rankPanel,
+          section('Clauses', list(vm.clauses).length ? h('ul', 'cr-verdicts', list(vm.clauses).map((c) => h('li', c.done ? 'met' : 'missed',
             icon(c.done ? 'check' : 'close', 20),
             h('span', 'cr-v-main', t('span', 'cr-v-word', c.done ? 'Met' : 'Missed'), t('span', '', c.text)),
-            t('b', 'cr-pay', money(c.bonus))))))),
+            t('b', 'cr-pay', money(c.bonus))))) : t('p', 'cr-note', NO_CLAUSES))),
         h('div', 'cr-col',
           section('Reputation',
             h('div', 'cr-rep', t('span', 'cr-rep-n', rep.from), t('span', 'cr-cmp-l', 'now'), t('span', 'cr-rep-n big', rep.to),
@@ -292,10 +350,17 @@ function careerEnd(vm, ctx) {
   return screen('careerend', {
     body: [
       heading('Full time', vm.title, vm.reason),
+      vm.rank || finite(vm.score) ? h('section', 'cr-panel cr-final',
+        vm.rank ? [badge(vm.rank, 88), t('p', 'cr-cmp-l', 'Rank reached'), t('b', 'cr-title', vm.rank.name || rankTitle(vm.rank))] : null,
+        finite(vm.score) ? [t('b', 'cr-score', vm.score), t('span', 'cr-cmp-l', 'Career score')] : null) : null,
       h('div', 'cr-stars', icon('star', 40), t('b', '', vm.stars), t('span', 'cr-cmp-l', vm.stars === 1 ? 'Legacy star' : 'Legacy stars')),
       h('div', 'cr-split',
-        h('div', 'cr-col', list(vm.starLines).length ? section('Stars earned', h('ul', 'cr-lines', list(vm.starLines).map((l) => t('li', '', l)))) : null),
-        h('div', 'cr-col', section('Career record', statGrid(vm.stats)))),
+        h('div', 'cr-col',
+          list(vm.scoreLines).length ? section('Score', textList(vm.scoreLines)) : null,
+          list(vm.starLines).length ? section('Stars earned', textList(vm.starLines)) : null),
+        h('div', 'cr-col',
+          section('Career record', statGrid(vm.stats)),
+          list(vm.log).length ? section('The road', textList(vm.log)) : null)),
     ],
     foot: button('Finish', { sub: 'Bank the stars', onClick: () => ctx.act('finish') }),
   });
@@ -309,15 +374,19 @@ function profile(vm, ctx) {
   const c = vm.contract;
   const skills = (title, arr) => section(title, h('ul', 'cr-skills', list(arr).map((s) => h('li', '', skillBody(s)))));
   const sets = vm.sets || {};
+  const r = vm.rank;
   const root = screen('profile', {
     memo: 'profile',
     body: [
       heading('Season ' + vm.season, vm.name, c ? `${c.club?.name || c.club}, ${money(c.wage)} every map stop` : 'No contract'),
+      r ? h('section', 'cr-panel cr-rankpanel', rankRow(r, 48, r.last ? 'Top rank' : metLine(r), r.where)) : null,
       h('div', 'cr-split',
         h('div', 'cr-col',
-          c ? section('Contract', h('ul', 'cr-live', list(c.clauses).map((k) => h('li', '',
+          c ? section('Contract', list(c.clauses).length ? h('ul', 'cr-live', list(c.clauses).map((k) => h('li', '',
             h('div', 'cr-live-top', t('span', '', k.text), t('b', 'cr-pay', money(k.bonus))),
-            h('div', 'cr-live-bot', bar(k.progress, k.target, k.done ? 'gold' : 'teal'), t('span', 'cr-cmp-v', k.done ? 'Met' : `${k.progress} of ${k.target}`)))))) : null,
+            h('div', 'cr-live-bot', bar(k.progress, k.target, k.done ? 'gold' : 'teal'), t('span', 'cr-cmp-v', k.done ? 'Met' : `${k.progress} of ${k.target}`))))) : t('p', 'cr-note', NO_CLAUSES)) : null,
+          list(vm.careerPerks).length ? section('Career perks', h('ul', 'cr-perks', list(vm.careerPerks).filter(Boolean).map((p) => h('li', '',
+            h('span', 'cr-live-top', t('b', '', p.name), t('span', 'cr-badge teal', 'All career')), t('span', 'cr-note', p.text))))) : null,
           section('Perks this season', list(vm.perks).length ? h('ul', 'cr-perks', list(vm.perks).map((p) => h('li', '',
             h('span', 'cr-live-top', t('b', '', p.name), t('span', 'cr-badge', cap(p.rarity))), t('span', 'cr-note', p.text))))
             : t('p', 'cr-note', 'None yet. Score to earn one.')),

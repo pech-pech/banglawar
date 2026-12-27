@@ -1,6 +1,7 @@
 // ui-life.js: map, life deck, perk, shop and rest screens + deck overlay. Pure views: (vm, ctx) -> element.
 import { el, btn, svgIcon, fmtMoney, SUIT } from './ui-kit.js';
 import { cardById } from './cards.js';
+import { rankBadge } from './ui-rank.js';
 
 const SUITS = ['Money', 'Body', 'Mind', 'Fame', 'Trouble'];
 const HUE = { Money: '#f2b84b', Body: '#5fd07a', Mind: '#6fb4ff', Fame: '#ff8ac4', Trouble: '#e0465a' };
@@ -68,6 +69,7 @@ function tap(props, fn, ...kids) {
 
 /* ---------- map ---------- */
 const ROW_H = 112, PAD_TOP = 20, NODE_C = 30; // px
+const TRIAL_C = 36, TRIAL_EXTRA = 34; // the trial node is bigger and needs more air above the boss
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function pips(danger) {
@@ -76,16 +78,36 @@ function pips(danger) {
     [0, 1, 2, 3, 4].map((i) => h('i', { class: i < n ? 'on' : '' })));
 }
 
+// "Goals 2 of 3", or what stands in for it once there are none left to chase.
+function rankLine(k) {
+  if (k.last || k.n >= 6) return 'Farewell season';
+  if (k.ready) return 'Trial open';
+  return `Goals ${k.met ?? 0} of ${k.need ?? 3}`;
+}
+// Compact rank button in the map head. Opens the rank card.
+function rankBar(k, ctx) {
+  return tap({ class: `lf-rankbar${k.ready && !k.last ? ' ready' : ''}`, attrs: { id: 'lf-rank', 'aria-label': `Rank card. ${k.name}. ${rankLine(k)}` } },
+    () => ctx.ui('openRank'),
+    h('span', { class: 'lf-rankbadge', attrs: { 'aria-hidden': 'true' } }, rankBadge(k.n, 34)),
+    h('span', { class: 'lf-ranktext' }, h('b', {}, k.name), h('span', {}, rankLine(k))));
+}
+
 function map(vm, ctx) {
   const rows = vm.rows || [];
   const count = rows.length;
   const at = new Map();
+  const hasTrial = !!rows[count - 1]?.some((n) => n.type === 'trial');
+  const extra = hasTrial ? TRIAL_EXTRA : 0;
+  const rank = vm.rank || null;
   rows.forEach((row, r) => {
     const sorted = [...row].sort((a, b) => a.col - b.col);
-    sorted.forEach((n, i) => at.set(n.id, { n, x: ((i + 0.5) / sorted.length) * 100, y: PAD_TOP + (count - 1 - r) * ROW_H + NODE_C, r }));
+    sorted.forEach((n, i) => at.set(n.id, {
+      n, r, x: ((i + 0.5) / sorted.length) * 100,
+      y: n.type === 'trial' ? PAD_TOP + TRIAL_C : PAD_TOP + (count - 1 - r) * ROW_H + NODE_C + extra,
+    }));
   });
   const reach = new Set(vm.reachable || []);
-  const height = PAD_TOP * 2 + count * ROW_H + (vm.pos ? 0 : 56);
+  const height = PAD_TOP * 2 + count * ROW_H + extra + (vm.pos ? 0 : 56);
 
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('class', 'lf-links');
@@ -108,12 +130,13 @@ function map(vm, ctx) {
       line(a.x, a.y, b.x, b.y, open ? 'open' : walked ? 'walked' : '');
     }
   }
-  const startY = PAD_TOP + count * ROW_H + 24;
+  const startY = PAD_TOP + count * ROW_H + extra + 24;
   if (!vm.pos) for (const id of reach) { const b = at.get(id); if (b) line(50, startY, b.x, b.y, 'open'); }
 
   const canvas = h('div', { class: 'lf-canvas', attrs: { style: `height:${height}px` } });
   canvas.append(svg);
   for (const { n, x, y } of at.values()) {
+    if (n.type === 'trial') { canvas.append(trialNode(n, x, y, { can: reach.has(n.id), here: n.id === vm.pos, rank, ctx })); continue; }
     const can = reach.has(n.id);
     const here = n.id === vm.pos;
     const cls = `lf-node lf-t-${n.type}${can ? ' can' : ''}${here ? ' here' : ''}${n.done && !here ? ' done' : ''}`;
@@ -141,13 +164,34 @@ function map(vm, ctx) {
     });
     ro.observe(scroller);
   }
+  // The kicker already says the season, so the title drops it to make room for the rank button.
+  const title = String(vm.title || 'The road');
   return screen('map', ctx,
-    head(`Season ${vm.season}`, vm.title || 'The road', 'Pick a lit stop. Diamonds show danger.'),
+    head(`Season ${vm.season}`, rank ? title.replace(/, season \d+$/i, '') : title,
+      rank ? 'Diamonds show danger.' : 'Pick a lit stop. Diamonds show danger.',
+      rank ? rankBar(rank, ctx) : null),
     scroller,
     foot(
       btn({ label: 'Deck', icon: 'deck', kind: 'ghost', id: 'lf-deck', onClick: () => ctx.ui('openDeck') }),
       btn({ label: 'Profile', icon: 'star', kind: 'ghost', id: 'lf-profile', onClick: () => ctx.ui('openProfile') }),
       btn({ label: 'Settings', icon: 'gear', kind: 'ghost', id: 'lf-settings', onClick: () => ctx.ui('openSettings') })));
+}
+
+// The season-end trial kick: a gold trophy above the boss, locked until enough goals are met.
+function trialNode(n, x, y, { can, here, rank, ctx }) {
+  const locked = !!n.locked && !here && !n.done;
+  const need = rank ? `${rank.met ?? 0} of ${rank.need ?? 3} goals` : '';
+  const sub = locked ? (n.sub || need || 'Locked') : n.done ? 'Taken' : (n.sub || 'Open. Take the kick');
+  const word = n.name || 'Trial Kick';
+  const cls = `lf-node lf-t-trial${locked ? ' locked' : ' lit'}${can ? ' can' : ''}${here ? ' here' : ''}`;
+  const kids = [
+    h('span', { class: 'lf-disc' }, icon('trophy', 40), locked ? h('span', { class: 'lf-lock' }, icon('lock', 18)) : null),
+    h('span', { class: 'lf-word' }, word),
+    h('span', { class: 'lf-trialsub' }, sub),
+    here ? h('span', { class: 'lf-you' }, 'You') : null,
+  ];
+  const props = { class: cls, attrs: { style: `left:${x}%;top:${y - TRIAL_C}px;--c:#f2b84b`, 'data-id': n.id, 'aria-label': `${word}, ${locked ? `locked, ${sub}` : sub}` } };
+  return can && !locked ? tap(props, () => ctx.act('go', { id: n.id }), kids) : h('div', props, kids);
 }
 
 /* ---------- cards ---------- */

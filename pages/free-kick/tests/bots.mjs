@@ -1,17 +1,31 @@
 // Whole-career bots for Floodlight Free Kick (pure modules only).
 //   node tests/bots.mjs [careers=40] [skill ...]        default skills 0.25 0.55 0.85, one worker per skill, plus 0.55r
-//   PAIR=1 node tests/bots.mjs      same seeds, season 1 at the rich club and at the strong club: who ends richer.
+//   PAIR=1 node tests/bots.mjs      same seeds, season 1 at the rich club and at the strong club (startRank 4): who ends richer.
+//   TW='goalMul=0.8,trialEase=1.2' overrides tweaks. SEED0=50000 runs a fresh seed block.
+//   Career rows: ranks reached, seasons per rank, trial pass %, rank goals, end reasons, score; pacing bands with PASS/MISS.
 //   Money rows also show: clause value per tier (every clause priced on the season's own events), shops with an
 //   unaffordable item, legacy stars per career and the career that buys the first / last unlock.
 //   A skill ending in "r" is the random keeper (life branch whenever offered, random card); the others hunt suit sets.
-// Prints goal rate per node type (per try), season-1 clear rate, form left, clauses met, money, first perk, points placed, sets fired.
-// Exit 1 if a career got stuck (a phase no act can leave) or a module threw.
+// Prints goal rate per node type (per try) and per rank, form left, clauses met, money, first perk, points placed, sets fired.
+// Exit 1 only if a career got stuck (a phase no act can leave) or a module threw. A band MISS does not fail the run.
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const BUDGET_MS = 57000;
 const SOURCES = ['wage', 'fee', 'clause', 'card', 'talk', 'skip', 'spent'];               // per skill; fewer careers are reported if the sim is too slow
 const SEC_PER_KICK = 20, SEC_MENUS = 40; // admin default: rough hand time, for "first perk" in seconds
-const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'train'];
+const TYPES = ['league', 'keeper', 'storm', 'long', 'boss', 'train', 'trial'];
+const MATCH = ['league', 'keeper', 'storm', 'long', 'boss'];
+const RANK_NAMES = [null, 'Trialist', 'Reserve', 'First Team', 'Star', 'Captain', 'Legend'];
+const LEAN = 0.6; // chance to take the branch with more nodes that move an open rank goal
+// node types that move an open rank goal, with a rough weight (a real player reads the goal list)
+const GOAL_NODES = { goals: MATCH, streak: MATCH, clauses: MATCH, shot: MATCH, corner: MATCH, fame: MATCH, long: ['long'], storm: ['storm'], set: ['life'], form: ['rest'], money: ['shop', 'talk'], keeper: ['boss'] };
+
+function tweakOverrides() {
+  return String(process.env.TW || '').split(',').filter(Boolean).map((kv) => {
+    const [k, v] = kv.split('=').map((x) => x.trim());
+    return [k, Number.isFinite(Number(v)) ? Number(v) : v];
+  });
+}
 
 async function play(who, careers) {
   const skill = parseFloat(who), hunt = !String(who).endsWith('r');
@@ -21,12 +35,17 @@ async function play(who, careers) {
   const { CLAUSES, makeClause, feedClauses } = await src('clauses.js');
   const { offerClubs, clubById } = await src('clubs.js');
   const T = cfg.tweaks();
+  for (const [k, v] of tweakOverrides()) { if (!(k in T)) throw new Error(`TW: unknown tweak ${k}`); T[k] = v; }
+  if (process.env.PAIR) T.startRank = 4;
+  const SEED0 = Number(process.env.SEED0) || 1000;
   const t0 = Date.now();
   const out = { skill: who, src: Object.fromEntries(SOURCES.map((k) => [k, 0])), ended: 0, played: 0, withSet: 0, buys: 0, life: 0, careers: 0, tries: {}, goals: {}, s1: 0, s1Form: 0, s1Money: 0, met: 0, clauses: 0, money: 0, seasons: 0,
-    perkN: 0, perkKick: 0, tierSum: [0, 0, 0], tierHit: [0, 0, 0], def: {}, tierN: 0, shops: 0, tempt: 0, stars: 0, pairs: 0, richMore: 0, strongMore: 0, role: { rich: [0, 0, 0], strong: [0, 0, 0] }, points: 0, sets: 0, kicks: 0, stuck: [] };
+    perkN: 0, perkKick: 0, tierSum: [0, 0, 0], tierHit: [0, 0, 0], def: {}, tierN: 0, shops: 0, tempt: 0, stars: 0, pairs: 0, richMore: 0, strongMore: 0, role: { rich: [0, 0, 0], strong: [0, 0, 0] }, points: 0, sets: 0, kicks: 0, stuck: [],
+    reach: [0, 0, 0, 0, 0, 0, 0], by: { r2s1: 0, r3s3: 0, r4s4: 0 }, atRank: [0, 0, 0, 0, 0, 0, 0], promoted: [0, 0, 0, 0, 0, 0, 0], trials: [0, 0, 0, 0, 0, 0, 0], passed: [0, 0, 0, 0, 0, 0, 0], trialKicks: [0, 0, 0, 0, 0, 0, 0],
+    goalIds: {}, goalsDone: 0, ftKicks: 0, ftN: 0, ends: {}, score: 0, rankTries: {}, rankGoalsIn: {} };
   const pair = !!process.env.PAIR;
   for (let n = 0; n < careers && Date.now() - t0 < BUDGET_MS; n++) {
-    const seed = 1000 + n * 7919;
+    const seed = SEED0 + n * 7919;
     try {
       if (!pair) career(seed);
       else {
@@ -49,6 +68,43 @@ async function play(who, careers) {
     const c = createCareer({ seed, T, meta: null, saved: null, name: 'Bot' });
     let events = [];
     let kickNo = 0, firstPerk = 0, shopBuys = 0, asked = false, seenEnd = 0, place = 0, setNow = false;
+    // rank bookkeeping: seasons at each rank, when a rank was reached, this season's trial, every goal offered
+    let rankNow = c.state.rank || 1, rankSince = 0, top = rankNow, trial = null;
+    const goalSeen = new Map();
+    const track = () => {
+      const st = c.state, rk = st.rank || 1;
+      for (const g of st.rankGoals || []) {
+        const key = rk + ':' + g.id, was = goalSeen.get(key) || { id: g.id, rk, done: false };
+        was.done ||= !!g.done;
+        goalSeen.set(key, was);
+      }
+      if (rk > rankNow) {
+        const season = seenEnd + 1; // promotion happens inside this season
+        for (let k = rankNow + 1; k <= rk; k++) {
+          if (k === 2 && season <= 1) out.by.r2s1++;
+          if (k === 3 && season <= 3) out.by.r3s3++;
+          if (k === 4 && season <= 4) out.by.r4s4++;
+          if (k === 3) { out.ftKicks += kickNo; out.ftN++; }
+        }
+        out.promoted[rankNow]++; out.atRank[rankNow] += season - rankSince;
+        rankSince = season; rankNow = rk; top = Math.max(top, rk);
+        if (trial) { out.passed[trial]++; trial = null; }
+      }
+    };
+    const finish = (v) => {
+      track();
+      for (let k = 1; k <= top; k++) out.reach[k]++;
+      for (const g of goalSeen.values()) {
+        const o = (out.goalIds[g.id] ||= [0, 0]);
+        o[1]++; if (g.done) { o[0]++; out.goalsDone++; }
+        const q = (out.goalIds[g.id + '@' + g.rk] ||= [0, 0]);
+        q[1]++; if (g.done) q[0]++;
+      }
+      const st = c.state, why = st.careerReason || (st.form <= 0 ? 'form' : top >= 6 ? 'legend' : 'complete');
+      out.ends[why] = (out.ends[why] || 0) + 1;
+      const cs = st.careerStats || {};
+      out.score += Number.isFinite(v.score) ? v.score : top * 100 + (cs.goals || 0) + (cs.clauses || 0) + (cs.sets || 0);
+    };
     // every change of money is booked to where it came from
     const book = (key, fn) => {
       const before = c.state.money, was = c.phase, res = fn();
@@ -68,8 +124,24 @@ async function play(who, careers) {
     const byPref = (len, best) => [best, ...Array.from({ length: len }, (_, i) => i)].filter((i) => i >= 0 && i < len);
 
     for (let guard = 0; guard < 4000; guard++) {
+      track();
       const phase = c.phase, v = phase === 'kick' ? null : c.view(), st = c.state;
       switch (phase) {
+        case 'home':
+          if (!first('sign', v.clauses && v.clauses.length ? [{ i: v.clauses[0].i ?? 0 }, {}] : [{}, { i: 0 }])) stuck('sign');
+          break;
+        case 'rankUp':
+          if (v.cards && v.cards.length) { if (!first('pick', v.cards.map((x) => ({ id: x.id })))) stuck('pick reward'); }
+          else if (!act('continue')) stuck('continue');
+          break;
+        case 'wallTrait':
+          if (!first('choose', byPref(v.options.length, r.int(0, v.options.length - 1)).map((i) => ({ id: v.options[i].id })))) stuck('choose trait');
+          break;
+        case 'signature': {
+          const at = r.int(0, v.traits.length - 1), other = (at + 1 + r.int(0, v.traits.length - 2)) % v.traits.length;
+          if (!act('build', { traits: [v.traits[at].id, v.traits[other].id], name: v.defaultName })) stuck('build');
+          break;
+        }
         case 'offers':
           asked = false;
           {
@@ -94,7 +166,13 @@ async function play(who, careers) {
           const ahead = (id) => { const q = nodes.find((x) => x.id === id); return q ? (q.type === 'life' ? 1 : 0) + Math.max(0, ...(q.next || []).map(ahead)) : 0; };
           const life = [...open].sort((a, b) => ahead(b.id) - ahead(a.id) || r() - 0.5)[0];
           const pair = Object.entries(c.profile().sets || {}).some(([suit, n]) => suit !== 'Trouble' && n >= 2);
-          const want = rest || (life && (!hunt || pair || r() < 0.5) && life) || r.pick(open);
+          // light lean to the branch with more nodes that move an open rank goal
+          const wanted = {};
+          for (const g of st.rankGoals || []) if (!g.done) for (const t of GOAL_NODES[g.id] || []) wanted[t] = (wanted[t] || 0) + (GOAL_NODES[g.id].length > 1 ? 0.25 : 1);
+          const worth = (id) => { const q = nodes.find((x) => x.id === id); return q ? (wanted[q.type] || 0) + Math.max(0, ...(q.next || []).map(worth)) : 0; };
+          const scored = open.map((x) => [x, worth(x.id)]).sort((a, b) => b[1] - a[1]);
+          const goalWay = scored.length > 1 && scored[0][1] > scored[scored.length - 1][1] && r() < LEAN && scored[0][0];
+          const want = rest || goalWay || (life && (!hunt || pair || r() < 0.5) && life) || r.pick(open);
           if (!want || !first('go', [want, ...open].map((x) => ({ id: x.id })))) stuck('go');
           break;
         }
@@ -107,13 +185,23 @@ async function play(who, careers) {
           const sim = createKickSim({ node: k.node, input, mods: k.mods, T, r: kr.fork('sim'),
             keepers: createKeepers(k.node, T, kr.fork('keeper')), wall: createWall(k.node, T, kr.fork('wall'), k.mods) });
           for (let i = 0; i < 1500 && !sim.done; i++) sim.step();
-          const res = sim.result(), type = k.node.type;
+          const res = sim.result(), isTrial = !!k.node.trial, type = isTrial ? 'trial' : k.node.type, rank = c.state.rank || 1;
+          if (isTrial) {
+            if (!trial) { trial = rank; out.trials[rank]++; }
+            out.trialKicks[rank]++;
+          }
+          if (isTrial || MATCH.includes(type)) {
+            const key = type + '@' + rank;
+            out.rankTries[key] = (out.rankTries[key] || 0) + 1;
+            out.rankGoalsIn[key] = (out.rankGoalsIn[key] || 0) + (res.outcome === 'goal' ? 1 : 0);
+          }
           out.tries[type] = (out.tries[type] || 0) + 1;
           out.goals[type] = (out.goals[type] || 0) + (res.outcome === 'goal' ? 1 : 0);
           out.kicks++;
           const tryNo = c.state.tryNo;
           book('fee', () => c.onKick(res));
-          if (type === 'train') events.push({ type: 'train', hit: !!res.targetHit });
+          if (isTrial) { /* a trial feeds no clause and no goal */ }
+          else if (type === 'train') events.push({ type: 'train', hit: !!res.targetHit });
           else {
             events.push({ type: 'kick', result: res, node: k.node, tryNo }, { type: 'fame', value: c.state.fame });
             if (type === 'boss' && res.outcome === 'goal') events.push({ type: 'boss', id: k.node.bossId });
@@ -188,6 +276,7 @@ async function play(who, careers) {
           out.tierN += CLAUSES.length;
           events = [];
           if (role) return { money: st.money, cleared: true };
+          trial = null; // a trial still open here was lost
           out.ended++;
           if (setNow) out.withSet++;
           setNow = false;
@@ -198,6 +287,7 @@ async function play(who, careers) {
           break;
         case 'careerEnd':
           if (role) return { money: st.money, cleared: false };
+          finish(v);
           out.stars += v.stars;
           out.money += st.money;
           out.played += seenEnd + (st.form <= 0 ? 1 : 0);
@@ -228,11 +318,26 @@ async function report(all) {
   const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '-');
   const avg = (a, b, d = 1) => (b ? (a / b).toFixed(d) : '-');
   const income = (o) => SOURCES.reduce((a, k) => a + Math.max(0, k === 'spent' ? 0 : o.src[k]), 0);
+  const ids = [...new Set(all.flatMap((o) => Object.keys(o.goalIds)))].filter((k) => !k.includes('@') || process.env.BYRANK !== '0').sort();
+  const reasons = [...new Set(all.flatMap((o) => Object.keys(o.ends)))].sort();
   const rows = [
     ['skill', (o) => o.skill],
     ['careers', (o) => o.careers],
+    ...[2, 3, 4, 5, 6].map((k) => [`reach ${RANK_NAMES[k]}`, (o) => pct(o.reach[k], o.careers)]),
+    ['Reserve by s1 end', (o) => pct(o.by.r2s1, o.careers)],
+    ['First Team by s3', (o) => pct(o.by.r3s3, o.careers)],
+    ['Star by s4', (o) => pct(o.by.r4s4, o.careers)],
+    ...[1, 2, 3, 4, 5].map((k) => [`seasons at r${k}`, (o) => `${avg(o.atRank[k], o.promoted[k])} (${o.promoted[k]})`]),
+    ...[1, 2, 3, 4, 5].map((k) => [`trial r${k} pass/try`, (o) => `${pct(o.passed[k], o.trials[k])} (${o.trials[k]}) ${avg(o.trialKicks[k], o.trials[k])}k`]),
+    ['rank goals/season', (o) => avg(o.goalsDone, o.played, 2)],
+    ...ids.map((id) => [`  met% ${id}`, (o) => { const [d, n] = o.goalIds[id] || [0, 0]; return `${pct(d, n)} (${n})`; }]),
+    ['kicks to First Team', (o) => `${avg(o.ftKicks, o.ftN)} (${o.ftN})`],
+    ...reasons.map((w) => [`end: ${w}`, (o) => pct(o.ends[w] || 0, o.careers)]),
+    ['score /career', (o) => avg(o.score, o.careers, 0)],
     ...TYPES.map((t) => [`goal% ${t}`, (o) => `${pct(o.goals[t], o.tries[t])} (${o.tries[t] || 0})`]),
-    ['season 1 cleared', (o) => pct(o.s1, o.careers)],
+    ...[1, 2, 3, 4, 5, 6].flatMap((k) => MATCH.map((t) => [t, k])).filter(([t, k]) => all.some((o) => o.rankTries[t + '@' + k]))
+      .map(([t, k]) => [`  r${k} ${t}`, (o) => `${pct(o.rankGoalsIn[t + '@' + k], o.rankTries[t + '@' + k])} (${o.rankTries[t + '@' + k] || 0})`]),
+    ...[1, 2, 3, 4, 5, 6].map((k) => [`match goal% r${k}`, (o) => { const n = MATCH.reduce((a, t) => a + (o.rankTries[t + '@' + k] || 0), 0); return `${pct(MATCH.reduce((a, t) => a + (o.rankGoalsIn[t + '@' + k] || 0), 0), n)} (${n})`; }]),
     ['form left (s1 end)', (o) => avg(o.s1Form, o.s1)],
     ['clauses met', (o) => pct(o.met, o.clauses)],
     ['money s1 end', (o) => avg(o.s1Money, o.s1, 0)],
@@ -242,7 +347,7 @@ async function report(all) {
     ['shop: cannot afford', (o) => pct(o.tempt, o.shops)],
     ...[0, 1, 2].map((i) => [`tier ${i + 1} met / value`, (o) => `${pct(o.tierHit[i], o.tierN)} £${avg(o.tierSum[i], o.tierN, 0)}`]),
     ['stars /career', (o) => avg(o.stars, o.careers)],
-    ['1st / all 7 unlocks', (o) => unlockPace(o.stars / o.careers, UNLOCKS.map((u) => u.cost))],
+    [`1st / all ${UNLOCKS.length} unlocks`, (o) => unlockPace(o.stars / o.careers, UNLOCKS.map((u) => u.cost))],
     ['seasons survived', (o) => avg(o.seasons, o.careers)],
     ['kicks per career', (o) => avg(o.kicks, o.careers)],
     ['first perk (kick)', (o) => avg(o.perkKick, o.perkN)],
@@ -253,11 +358,34 @@ async function report(all) {
     ['run time s', (o) => (o.ms / 1000).toFixed(1)],
   ];
   if (process.env.DEFS) for (const d of Object.keys(all[0].def)) rows.push([`met% ${d}`, (o) => (o.def[d] || [0, 0, 0]).map((n) => pct(n, o.tierN / 36)).join(' ')]);
-  for (const [name, f] of rows) console.log(name.padEnd(20) + all.map((o) => String(f(o)).padStart(14)).join(''));
-  console.log('band (contract 6): skilled league 65-75%, keeper/storm/long 45-55%, boss 30-40%; mid player clears season 1 about 60%');
+  for (const [name, f] of rows) console.log(name.padEnd(20) + all.map((o) => String(f(o)).padStart(18)).join(''));
+  bands(all);
   let bad = 0;
   for (const o of all) for (const s of o.stuck) { bad++; console.log(`STUCK skill ${o.skill} ${s}`); }
   return bad;
+}
+
+// CAREER.md 'Pacing targets'. "About x" reads as x plus or minus 10 points (admin default).
+function bands(all) {
+  const at = (skill) => all.find((o) => String(o.skill) === skill);
+  const share = (a, o) => (100 * a) / o.careers;
+  const list = [
+    ['0.55', 'Reserve by end of season 1', (o) => share(o.by.r2s1, o), 70, 90, '80%'],
+    ['0.55', 'First Team by end of season 3', (o) => share(o.by.r3s3, o), 50, 70, '60%'],
+    ['0.55', 'Star in the career', (o) => share(o.reach[4], o), 25, 45, '35%'],
+    ['0.55', 'Legend in the career', (o) => share(o.reach[6], o), 0, 4.99, 'under 5%'],
+    ['0.55', 'kicks to First Team', (o) => (o.ftN ? o.ftKicks / o.ftN : NaN), 20, 30, 'about 25'],
+    ['0.85', 'Star by end of season 4', (o) => share(o.by.r4s4, o), 60, 80, '70%'],
+    ['0.85', 'Legend in the career', (o) => share(o.reach[6], o), 20, 40, '30%'],
+    ['0.25', 'Reserve in the career', (o) => share(o.reach[2], o), 40, 60, '50%'],
+  ];
+  console.log('pacing bands:');
+  for (const [skill, name, f, lo, hi, target] of list) {
+    const o = at(skill);
+    if (!o || !o.careers) continue;
+    const x = f(o), ok = x >= lo && x <= hi;
+    console.log(`  ${ok ? 'PASS' : 'MISS'}  skill ${skill}  ${name}: ${Number.isFinite(x) ? Math.round(x) : '-'} (target ${target}, pass ${lo}..${Math.round(hi)})`);
+  }
 }
 
 if (!isMainThread) {
