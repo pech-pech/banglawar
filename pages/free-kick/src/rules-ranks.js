@@ -5,32 +5,32 @@ import * as perks from './perks.js';
 // ---------- BALANCE (bots tune this table) ----------
 export const BALANCE = {
   // index = rank - 1
-  level:  [-1, 0.3, 1.8, 3.2, 4.2, 4.2], // difficulty handed to makeSeason
-  tries:  [3, 3, 3, 1, 1, 0],
+  level:  [-1, 0.3, 4.5, 5, 5, 5], // difficulty handed to makeSeason
+  tries:  [3, 3, 3, 2, 1, 0],
   wageMul: [1, 1.5, 2.5, 1, 1.25, 1.5],
   clauses: [0, 0, 1, 2, 3, 3],
   crowd:  [0.2, 0.45, 1, 1, 1, 1],
   // goal targets per rank, before T.goalMul
   goals: {
-    goals:   [2, 3, 10, 16, 14, 5],
-    long:    [1, 1, 3, 8, 9, 2],
-    shot:    [1, 1, 1, 2, 1, 1],
+    goals:   [2, 3, 9, 10, 10, 3],
+    long:    [1, 1, 4, 5, 5, 2],
+    shot:    [1, 1, 2, 3, 3, 1],
     keeper:  [1, 1, 1, 1, 1, 1],
-    streak:  [2, 2, 4, 5, 5, 3],
-    clauses: [0, 0, 2, 4, 5, 2], // rank 3+
-    fame:    [4, 8, 18, 32, 36, 6], // added to current fame
-    money:   [400, 2000, 9000, 22000, 28000, 2000],
-    form:    [1, 1, 3, 3, 3, 2], // never above starting form
-    set:     [1, 1, 1, 2, 2, 1],
-    storm:   [0, 0, 0, 4, 4, 1], // rank 4+
-    corner:  [1, 1, 3, 9, 9, 2],
+    streak:  [2, 2, 5, 5, 5, 3],
+    clauses: [0, 0, 2, 4, 4, 2], // rank 3+
+    fame:    [4, 8, 30, 30, 30, 6], // added to current fame
+    money:   [400, 2000, 14000, 20000, 20000, 2000],
+    form:    [1, 1, 3, 3, 3, 1], // never above starting form
+    set:     [1, 1, 1, 1, 2, 1],
+    storm:   [0, 0, 0, 3, 3, 1], // rank 4+
+    corner:  [1, 1, 4, 5, 5, 2],
   },
   trial: [ // rank 1..5
     { d: 20, wall: 3, jump: false, skill: 0.1, rain: 0, wind: 0, danger: 2, coins: 250, name: 'The Youth Keeper', bossId: null },
     { d: 22, wall: 4, jump: false, skill: 0.3, rain: 1, wind: 0, danger: 3, coins: 400, name: 'The Reserve Keeper', bossId: null },
     { d: 25, wall: 5, jump: true, skill: 0.8, rain: 0, wind: 0, danger: 3, coins: 600, name: 'The Reader', bossId: 'reader', reads: 0.95 },
     { d: 27, wall: 5, jump: true, skill: 0.85, rain: 1, wind: 1, danger: 4, coins: 900, name: 'The Octopus', bossId: 'octopus', reach: 1.5 },
-    { d: 30, wall: 6, jump: true, skill: 0.95, rain: 0, wind: 0, danger: 5, coins: 1400, name: 'The Twins', bossId: 'twins', twin: true },
+    { d: 30, wall: 6, jump: true, skill: 0.9, rain: 0, wind: 0, danger: 5, coins: 1400, name: 'The Twins', bossId: 'twins', twin: true },
   ],
   stars: [1, 2, 4, 6, 9, 13],
 };
@@ -81,14 +81,15 @@ export const GOALS = [
   G('fame', 'star', 1, (g) => `Reach ${g.target} fame`),
   G('money', 'bag', 1, (g) => `Earn ${money(g.target)}`),
   G('form', 'heart', 1, (g) => `End a season with ${g.target} form or more`),
-  G('set', 'gear', 1, (g) => `Complete ${g.target} life card ${many(g.target, 'set', 'sets')}`),
+  // no set goal at rank 6: it is one season long and whether a card set turns up in one season is mostly luck
+  G('set', 'gear', 1, (g) => `Complete ${g.target} life card ${many(g.target, 'set', 'sets')}`, { maxRank: 5 }),
   G('storm', 'storm', 4, (g) => `Score ${g.target} in heavy rain`),
   G('corner', 'target', 1, (g) => `Score ${g.target} into a top corner`),
 ];
 const goalDef = (id) => GOALS.find((d) => d.id === id) || null;
 
 // hard ceilings so a big T.goalMul cannot ask for the impossible
-const CAP = { goals: 24, long: 12, shot: 8, streak: 7, clauses: 10, form: 3, set: 2, storm: 6, corner: 12 };
+const CAP = { goals: 10, long: 5, shot: 3, streak: 5, clauses: 4, form: 3, set: 2, storm: 3, corner: 5 };
 
 /** 5 distinct goals for a rank. `shots` = owned shot ids (defaults to the rank's own). */
 export function offerGoals(r, rank, T, { fame = 0, bossId = null, shots = null } = {}) {
