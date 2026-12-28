@@ -21,7 +21,7 @@ export function barrierCfg(tw) {
   const g = (key, def) => { const v = Number(tw ? tw(key, def) ?? def : def); return Number.isFinite(v) ? v : def; };
   const on = {};
   for (const t of BAR_TYPES) on[t] = g('bar' + t[0].toUpperCase() + t.slice(1), 1) >= 0.5;
-  return { amount: g('barriers', 1), mix: g('barMix', 0) >= 0.5 ? 1 : 0, on, slideSpeed: g('slideSpeed', 1), paddleSpeed: g('paddleSpeed', 1),
+  return { amount: g('barriers', 1), mix: g('barMix', 1) >= 0.5 ? 1 : 0, on, slideSpeed: g('slideSpeed', 1), paddleSpeed: g('paddleSpeed', 1),
     gateShut: g('gateShut', 2), gateOpen: g('gateOpen', 2), bumpBoost: g('bumpBoost', 1.3), bumpTime: g('bumpTime', 2) };
 }
 

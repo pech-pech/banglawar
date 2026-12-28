@@ -5,7 +5,7 @@ import * as L from '../src/layout.js';
 import * as R from '../src/rules.js';
 import * as B from '../src/barriers.js';
 
-const { WORLDS, LEVEL_IDS, YARD, ZONE_Z, mulberry32 } = L, cfg = B.barrierCfg(), D = Math.PI / 180;
+const { WORLDS, LEVEL_IDS, YARD, ZONE_Z, mulberry32 } = L, cfg = B.barrierCfg((k) => (k === 'barMix' ? 0 : undefined)), D = Math.PI / 180;
 const near = (a, b, e, tag) => assert.ok(Math.abs(a - b) <= e, `${tag}: ${a} is not ${b}`);
 const stage = (id, seed, n) => R.makeStage(seed, { twist: WORLDS[id].twist, cover: WORLDS[id].cover, score: { n, big: 1.4, med: 1, small: 0.65, movers: 1, speed: 1, span: 1.2 } });
 const EMPTY = { discs: [], blocks: [] }, AREA = { x0: YARD.x0, x1: YARD.x1, z0: YARD.z0, z1: ZONE_Z };
@@ -48,6 +48,7 @@ test('one new type per stage, then a mix; switched-off types never come', () => 
   }
   const first = new Set(Array.from({ length: 200 }, (_, s) => B.typesFor(s, 1, { ...cfg, mix: 1 })[0]));
   assert.equal(first.size, 6);
+  assert.equal(B.barrierCfg().mix, 1);                  // the default: a mix of all six from stage 1
   assert.deepEqual(B.typesFor(1, 3, { ...cfg, on: Object.fromEntries(B.BAR_TYPES.map((t) => [t, false])) }), []);
 });
 

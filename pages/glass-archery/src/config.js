@@ -25,7 +25,7 @@ export const TWEAKS = [
   t('endSlow', 'Last 5 s slow-mo on hits', 'Score attack', 0.3, 1, 0.05, 0.6),
   // Slice 7: barriers. Read by play.js (through barriers.js barrierCfg) and run.js (ringMult).
   t('barriers', 'Barriers per stage (x)', 'Barriers', 0, 2, 0.25, 1),
-  { ...t('barMix', 'Barrier order', 'Barriers', 0, 1, 1, 0), names: ['One new type per stage', 'All types at once'] },
+  { ...t('barMix', 'Barrier order', 'Barriers', 0, 1, 1, 1), names: ['One new type per stage', 'All types at once'] },
   ...[['barSlide', 'Sliding wall'], ['barPaddle', 'Spinning paddle'], ['barGate', 'Gate'], ['barBumper', 'Bumper'], ['barPortal', 'Portal pair'], ['barRing', 'Bonus ring']]
     .map(([k, label]) => ({ ...t(k, label, 'Barriers', 0, 1, 1, 1), names: ['Off', 'On'] })),
   t('slideSpeed', 'Sliding speed (x)', 'Barriers', 0, 2, 0.1, 1),

@@ -203,8 +203,10 @@ function barHelpers() {
   };
 }
 const inPage = (fn, arg) => page.evaluate(fn, arg);
-async function start(opts) {
-  await open(browserRef, opts);
+/** mix: the game's default order; else one new type per stage, so stage n surely holds TYPES[n - 1]. */
+async function start({ mix, save, ...opts } = {}) {
+  if (!mix) save = { ...save, tweaks: { barMix: 0, ...save?.tweaks } };
+  await open(browserRef, { ...opts, save });
   await load();
   await play();
   await inPage(barHelpers);
@@ -429,7 +431,7 @@ const JOBS = {
   },
 
   async report() {
-    await start();
+    await start({ mix: true });
     const seed = await findStage(5, null, 'any');
     if (!ok(seed !== null, 'a stage with a shot that touches a barrier')) return;
     const L = await fireAndFly('any');
@@ -457,7 +459,7 @@ const JOBS = {
   },
 
   async worlds() {
-    await start();
+    await start({ mix: true });
     const seen = new Set();
     for (let k = 0; k < 10; k++) {
       if (k) {

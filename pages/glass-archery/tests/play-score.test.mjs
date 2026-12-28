@@ -390,7 +390,7 @@ test('classic mode: the same event stream as HEAD', async () => {
 function barStage(n, want) {
   for (let seed = 1; seed <= 80; seed++) {
     const g = rig({ seed });
-    cfg.set('plantCover', 0);
+    cfg.set('plantCover', 0); cfg.set('barMix', 0);        // stage n holds type n
     g.play.startStage({ n, seed }); g.run.begin(n); g.until(() => g.ctx.state === 'aim');
     const got = want(g);
     if (got !== null && got !== false) return { g, got };
