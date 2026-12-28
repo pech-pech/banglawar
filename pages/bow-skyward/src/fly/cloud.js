@@ -147,11 +147,11 @@ const GDEF = [0.45, 1.25, 1.35];
 export function createCloud(ctx) {
   const U = ctx.U, group = new THREE.Group(), tilt = new THREE.Group(); group.name = 'flyCloud'; ctx.scene.add(group); group.add(tilt);
   const noise = skyNoise(), core = new THREE.Color();
-  /* body */
+  /* body. Draw order: after the islands' see-through water (flydeco.js, 4 to 5: it writes no depth, so it would paint over the cloud), before ghosts (5.4), halos and particles */
   const bU = Object.assign(atmosUniforms(ctx), { tF: { value: bakeField() }, tN: { value: noise }, uMVP: { value: new THREE.Matrix4() }, uModel: { value: new THREE.Matrix4() }, uCamL: { value: new THREE.Vector3() }, uSunL: { value: new THREE.Vector3(0, 1, 0) }, uCore: { value: core }, uFlow: { value: 0 }, uBody: { value: 1 }, uSteps: { value: 24 }, cHi: skyState.hi, cLo: skyState.lo });
   const box = new THREE.BoxGeometry(MAX[0] - MIN[0], MAX[1] - MIN[1], MAX[2] - MIN[2]); box.translate((MAX[0] + MIN[0]) / 2, (MAX[1] + MIN[1]) / 2, (MAX[2] + MIN[2]) / 2);
   const bMat = new THREE.ShaderMaterial({ name: 'RideCloud', glslVersion: THREE.GLSL3, uniforms: bU, vertexShader: BODY_V, fragmentShader: BODY_F, side: THREE.BackSide, transparent: true, depthWrite: false, toneMapped: false });
-  const body = new THREE.Mesh(box, bMat); body.name = 'rideCloud'; body.renderOrder = 3; body.frustumCulled = false; tilt.add(body);
+  const body = new THREE.Mesh(box, bMat); body.name = 'rideCloud'; body.renderOrder = 5.1; body.frustumCulled = false; tilt.add(body);
   const inv = new THREE.Matrix4(), L = new THREE.Vector3();
   body.onBeforeRender = (r, s, cam) => {
     const m = body.matrixWorld; inv.copy(m).invert(); bU.uModel.value.copy(m); bU.uCamL.value.setFromMatrixPosition(cam.matrixWorld).applyMatrix4(inv);
@@ -164,14 +164,14 @@ export function createCloud(ctx) {
   const sg = new THREE.InstancedBufferGeometry(), pl = new THREE.PlaneGeometry(1, 1); sg.index = pl.index; sg.setAttribute('position', pl.attributes.position);
   const at = [dA, dB, dC].map((d, i) => { const a = new THREE.InstancedBufferAttribute(d, 4).setUsage(THREE.DynamicDrawUsage); sg.setAttribute(['aA', 'aB', 'aC'][i], a); return a; });
   const sU = Object.assign(atmosUniforms(ctx), { tN: { value: noise }, cHi: skyState.hi, cLo: skyState.lo });
-  const sprites = new THREE.Mesh(sg, new THREE.ShaderMaterial({ name: 'RideSprites', uniforms: sU, vertexShader: SPR_V, fragmentShader: SPR_F, ...blend })); sprites.frustumCulled = false; sprites.renderOrder = 5; sprites.name = 'rideSprites'; ctx.scene.add(sprites);
+  const sprites = new THREE.Mesh(sg, new THREE.ShaderMaterial({ name: 'RideSprites', uniforms: sU, vertexShader: SPR_V, fragmentShader: SPR_F, ...blend })); sprites.frustumCulled = false; sprites.renderOrder = 5.3; sprites.name = 'rideSprites'; ctx.scene.add(sprites);
   /* ribbons */
   const RV = STRANDS * SEG * 2, rP = new Float32Array(RV * 3), rT = new Float32Array(RV * 3), rR = new Float32Array(RV * 4), rg = new THREE.BufferGeometry(), ix = [];
   for (let k = 0; k < STRANDS; k++) for (let i = 0; i < SEG; i++) { const v = (k * SEG + i) * 2; for (let q = 0; q < 2; q++) { rR[(v + q) * 4] = q * 2 - 1; rR[(v + q) * 4 + 3] = k; } if (i < SEG - 1) ix.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
   const rAP = new THREE.BufferAttribute(rP, 3).setUsage(THREE.DynamicDrawUsage), rAT = new THREE.BufferAttribute(rT, 3).setUsage(THREE.DynamicDrawUsage), rAR = new THREE.BufferAttribute(rR, 4).setUsage(THREE.DynamicDrawUsage);
   rg.setAttribute('position', rAP); rg.setAttribute('aT', rAT); rg.setAttribute('aR', rAR); rg.setIndex(ix);
   const rU = { tN: { value: noise }, uFlow: { value: 0 }, uPow: { value: 1 }, uHead: { value: new THREE.Color() }, uMid: { value: new THREE.Color() }, uEnd: { value: new THREE.Color() } };
-  const ribbon = new THREE.Mesh(rg, new THREE.ShaderMaterial({ name: 'RideRibbon', uniforms: rU, vertexShader: RIB_V, fragmentShader: RIB_F, side: THREE.DoubleSide, ...blend })); ribbon.frustumCulled = false; ribbon.renderOrder = 4; ribbon.name = 'rideRibbon'; ctx.scene.add(ribbon);
+  const ribbon = new THREE.Mesh(rg, new THREE.ShaderMaterial({ name: 'RideRibbon', uniforms: rU, vertexShader: RIB_V, fragmentShader: RIB_F, side: THREE.DoubleSide, ...blend })); ribbon.frustumCulled = false; ribbon.renderOrder = 5.2; ribbon.name = 'rideRibbon'; ctx.scene.add(ribbon);
 
   /* state */
   const rnd = mulberry32(91), puff = [], mote = [];
