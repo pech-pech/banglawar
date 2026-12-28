@@ -515,7 +515,7 @@ export function createUI(ctx) {
   function sayOn() {
     if (!sayDue) return;
     // score mode: what these lines tell of (drifting glass, lantern points, lids) is not so there
-    const line = host && ['clouds', 'river', 'forge'].includes(level) ? '' : WORLDS[level].say;
+    const line = host && (['clouds', 'river', 'forge'].includes(level) || (BIG && ['desert', 'autumn'].includes(level))) ? '' : WORLDS[level].say;
     // the first round with plants tells of them, once ever; the world's own line waits for the next round
     const plants = !save.get('plantSaid') && h.cover.some(Boolean);
     if (!plants && !line) return;

@@ -472,10 +472,12 @@ const JOBS = {
 
   async worlds() {
     await bigRun();
+    const got = new Set();                               // a run deals all ten worlds before one comes back: stages 1 to 10
     // three real clears in a row: shots only, the 4th glass moves the run on by itself
     for (let n = 1; n <= 3; n++) {
       tag = `worlds clear ${n}: `;
       const from = await seen();
+      got.add(from.level);
       await inPage(() => window.__E.plants());
       for (let shot = 0; shot < 12; shot++) {
         const st = await inPage(() => ({ stage: window.__E.run().stage, hits: window.__E.run().hits }));
@@ -498,8 +500,7 @@ const JOBS = {
       ok(v.level !== from.level && v.time > 0 && v.time <= from.time, 'another world, the clock goes on', JSON.stringify([from, v]));
       noErrors();
     }
-    const got = new Set();
-    for (let k = 0; k < 10; k++) {
+    for (let k = 0; k < 7; k++) {
       const n = 4 + k;
       if (k) await nextWorld(n - 1);
       const level = await inPage(() => window.__E.ctx().level);

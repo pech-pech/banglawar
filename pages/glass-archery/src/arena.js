@@ -23,7 +23,7 @@ const LOOK = {
   storm:  { floor: [0x232c32, 0x49565d, 0x10161a, 2.0, 1.45, .55], wall: [0x3b454b, 0x6f7d84, 1.3, .46, .55], cap: [0x5b676d, 0x87949a], trim: [0x4a3326, 0x9a6a48, .5, .6], foot: [0x24361f, .75], top: [0x3a4a34, .3], wet: .7, plant: ['blade', 0x1a2e26, 0x4c6b52], rune: ARCANE, slate: 0x46555c },
 };
 const S = LOOK[LEVEL], FLOOR = LEVEL !== 'fields' && LEVEL !== 'desert';     // those two keep their own ground
-const SHEEN = { hall: .32, lake: .22, river: .6, storm: .45 }[LEVEL] ?? .08;    // the low sun stands ahead: full gloss would wash the floor out at a flat angle
+const SHEEN = { hall: .32, lake: .22, river: .28, storm: .45 }[LEVEL] ?? .08;    // the low sun stands ahead: full gloss would wash the floor out at a flat angle
 const FY = .005;                                 // under glass.js caustics (.014) and the barriers' floor marks (.01 up)
 const [X0, X1, Z0, Z1] = [YARD.x0, YARD.x1, YARD.z0, YARD.z1], CZ = (Z0 + Z1) / 2, H = WALL_H, PI = Math.PI;
 const f = (v) => { const s = (+v).toFixed(4); return s; };
@@ -61,7 +61,7 @@ vec3 beamOn(vec3 p, vec3 n){ vec3 L = vec3(${f(LAX)}, 13.2, ${f(LAZ)}) - p; floa
   return uBeamCol*(c + (1. - c)*a*.16)*(.16 + .84*max(dot(n, normalize(L)), 0.)) + vec3(.55, .70, .95)*uFlash*(.5 + .5*n.y); }
 ` : '';
 /** Standard material lit like the world; body sets c (colour), ro, me, hh (height in m), em (own light). */
-function stuff(ctx, name, varyings, vert, glsl, body, U, o = {}, gloss = 1) {
+function stuff(ctx, name, varyings, vert, glsl, body, U, o = {}, gloss = 1, cap = 1.4) {
   const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, ...o }); m.name = name;
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, U);
@@ -72,7 +72,8 @@ function stuff(ctx, name, varyings, vert, glsl, body, U, o = {}, gloss = 1) {
       .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = me;')
       .replace('#include <normal_fragment_maps>', 'normal = bumpN(-vViewPosition, normal, hh);')
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += em;')
-      .replace('#include <aomap_fragment>', `reflectedLight.directSpecular *= ${f(gloss)}; reflectedLight.indirectSpecular *= ${f(Math.min(1, gloss * 1.6))};`);
+      .replace('#include <aomap_fragment>', `{ vec3 hl = reflectedLight.directSpecular*${f(gloss)}; reflectedLight.directSpecular = hl/(1. + max(hl.r, max(hl.g, hl.b))*${f(EXP / cap)}); }   // soft top: a highlight never burns out
+reflectedLight.indirectSpecular *= ${f(Math.min(1, gloss * 1.6))};`);
   };
   m.customProgramCacheKey = () => 'arena-' + name;
   const A = ctx.api?.atmos; return A?.atmos ? A.atmos(m) : m;
@@ -83,6 +84,14 @@ const [fa, fb, fj, fw, fh, fr] = S.floor;
 const RINGS = HALLS.map((h) => (h.z0 + h.z1) / 2);
 // what only this world's floor has: runs after the stones, before the inlay
 const EXTRA = {
+  river: /* glsl */`{ vec2 a = NO(p*vec2(.105, .052) - vec2(.013, .030)*uFT).rg, b = NO(p*vec2(.31, .17) + vec2(.02, -.125)*uFT).rg, e = NO(p*vec2(.93, .50) - vec2(-.03, .40)*uFT).rg;   // the river of world/river.js, a hand deep over the slabs
+    vec2 k = (a - .5)*.16 + (b - .5)*.22 + (e - .5)*.16; float dep = a.g*.55 + b.g*.45, br = smoothstep(.34, .70, NO(p*vec2(.20, 1.05) - vec2(0., .34*uFT)).g);
+    c *= mix(vec3(.10, .20, .20), vec3(.20, .42, .38), joint*s.z); em += mix(vec3(.003, .022, .027), vec3(.008, .070, .070), smoothstep(.25, .80, dep))*(.55 + .55*e.r)*mix(.45, 1., joint);
+    em += vec3(.035, .11, .12)*smoothstep(.56, .78, e.r*.55 + b.r*.5)*.5;
+    float dz = (fract((p.y - (${f(Z0)}))/${f(YARD.h / 6)}) - .5)*${f(YARD.h / 6)} + k.y*5.; vec3 warm = vec3(1., .40, .115)*exp(-dz*dz*(1.3 + .2*eo))*exp(-(${f(X1)} - abs(p.x))*.22)*(.18 + 1.25*br)*1.1;   // quay lamps, from the sides
+    for (int i = 0; i < 2; i++) { vec2 q = p/vec2(3.3, 5.4) + float(i)*vec2(.47, .53), id = floor(q); float h = aH1(id + float(i)*31.); if (h > .74) continue;                  // hanging lanterns, drawn out toward the lens
+      vec2 d = (q - id - .5 - .3*(vec2(aH1(id + 3.1), aH1(id + 7.7)) - .5))*vec2(3.3, 5.4); d.x += k.x*4.; warm += mix(vec3(1., .36, .09), vec3(1., .56, .20), h*1.3)*exp(-d.x*d.x*5.5)*exp(-d.y*d.y*.55)*(.10 + 1.1*br)*(.45 + .6*h); }
+    em += warm*1.35; hh = hh*.4 + (k.x + k.y)*.02; }`,
   lake: /* glsl */`{ float n = NO(p*.09).r + .35*NO(p*.31 + .4).r, k = abs(fract(n*2.6) - .5), k2 = abs(NO(p*.23 + .7).r + .3*NO(p*.9).r - .66);
     float cr = smoothstep(.05 + px*.9, .0, k)*smoothstep(.35, .6, NO(p*.05 + .2).g) + .6*smoothstep(.02 + px*.4, .0, k2);
     c = mix(c, vec3(.42,.68,.80), clamp(cr, 0., 1.)*.34); c += vec3(.01,.045,.06)*NO(p*.16 + .5).g; em += vec3(.004,.030,.040)*(.4 + NO(p*.11).r); ro = mix(ro, .5, cr*.5);
@@ -94,7 +103,7 @@ const EXTRA = {
   storm: /* glsl */`c = mix(c, c*vec3(.75,.95,.80), smoothstep(.5, .7, NO(p*.07 + .2).r)*.6);`,
 }[LEVEL] || '';
 const FLOOR_FS = /* glsl */`
-${S.wet > .3 ? 'uniform vec4 uRip[6];' : ''}
+${S.wet > .3 ? 'uniform vec4 uRip[6]; uniform float uFT;' : ''}
 #define NO(q) texture2D(uNo, q)
 float band(float d, float w, float px){ return 1. - smoothstep(w - px*.5, w + px*.7, abs(d)); }`;
 const FLOOR_MAIN = /* glsl */`
@@ -125,7 +134,7 @@ c *= 1. - .34*door; { float st = max(band(zb - 1.22, .035, px), .8*band(zb - .62
   c = mix(c, mix(${v3(fb)}, vec3(.62), .30)*(.75 + .5*fine), pale*wear*.62); c = mix(c, ${v3(S.trim[1])}*.8, gold*wear*.8); ro = mix(ro, .4, max(gold, pale)*wear*.7); }
 ${S.wet > 0 ? /* glsl */`{ float w = clamp(smoothstep(${f(.72 - .42 * S.wet)}, ${f(.80 - .42 * S.wet)}, NO(p*.052 + .45).r*.8 + .22*mid - (s.w - .5)*.05) + (1. - joint)*.6*step(.3, ${f(S.wet)}), 0., 1.);
   c *= mix(1., .58, w); ro = mix(ro, .17, w); hh *= 1. - .8*w;
-  ${S.wet > .3 ? /* glsl */`hh += w*.0016*(NO(p*.35 + uTime*.013).r + NO(p*.51 - uTime*.017).r)${LEVEL === 'river' ? '*3.' : ''};
+  ${S.wet > .3 ? /* glsl */`hh += w*.0016*(NO(p*.35 + uFT*.013).r + NO(p*.51 - uFT*.017).r)${LEVEL === 'river' ? '*3.' : ''};
   for (int i = 0; i < 6; i++) { vec4 q = uRip[i]; if (q.w < .01) continue; float d = length(p - q.xy) - q.z*.9; hh += w*q.w*.012*sin(d*26.)*exp(-d*d*9.)*exp(-q.z*1.6); }` : ''} }` : ''}
 { float ao = mix(.36, 1., smoothstep(-.05, .85, eo))*mix(.40, 1., smoothstep(-.05, .8, ew)); c *= ao; em += c*lampAt(vA, vec3(0.,1.,0.)); ${SB ? 'em += c*beamOn(vA, vec3(0.,1.,0.));' : ''} hh /= 1. + px*28.; }`;
 
@@ -273,7 +282,7 @@ void main(){ float k = mod(floor(vI + .5)*7. + 3., 32.); vec2 u = vL.xy/${F(G)},
 
 export function createArena(ctx) {
   const { bus, scene } = ctx, G = new THREE.Group(); G.name = 'arena'; scene.add(G);
-  const U = { uNo: { value: noise() }, uDet: { value: 1 }, uLampK: { value: LAMP_K }, uRip: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 9, 0)) } };
+  const U = { uFT: { value: 0 }, uNo: { value: noise() }, uDet: { value: 1 }, uLampK: { value: LAMP_K }, uRip: { value: Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, 9, 0)) } };
   if (SB) { Object.assign(U, { uBeamA: { value: -9 }, uFlash: { value: 0 }, uBeamCol: { value: new THREE.Vector3(2.5, 2.2, 1.55) } });
     scene.traverse((o) => { const u = o.material?.uniforms; if (u?.uBeamA) { U.uBeamA = u.uBeamA; if (u.uFlash) U.uFlash = u.uFlash; if (u.uBeamCol) U.uBeamCol = u.uBeamCol; } }); }
   const put = (g, m, name) => { const q = new THREE.Mesh(g, m); q.name = name; q.frustumCulled = false; q.matrixAutoUpdate = false; G.add(q); return q; };
@@ -281,7 +290,7 @@ export function createArena(ctx) {
 
   const W = solids(), walls = put(W.geo, solid, 'arena-walls'); walls.receiveShadow = walls.castShadow = true;
   const PR = ctx.api.atmos?.passRanges; if (PR) PR(walls, { main: [0, W.main], shadow: [W.main, W.all - W.main] });
-  if (FLOOR) { const g = new THREE.PlaneGeometry(YARD.w + .1, YARD.h + .4).rotateX(-PI / 2).translate(0, FY, CZ + .15); put(g, stuff(ctx, 'floor', 'varying vec3 vA;\n', 'vA = position;', FLOOR_FS, FLOOR_MAIN, U, {}, SHEEN), 'arena-floor').receiveShadow = true; }
+  if (FLOOR) { const g = new THREE.PlaneGeometry(YARD.w + .1, YARD.h + .4).rotateX(-PI / 2).translate(0, FY, CZ + .15); put(g, stuff(ctx, 'floor', 'varying vec3 vA;\n', 'vA = position;', FLOOR_FS, FLOOR_MAIN, U, {}, SHEEN, LEVEL === 'river' ? .16 : .30), 'arena-floor').receiveShadow = true; }
   const nr = put(rail(), solid, 'near-rail'); nr.receiveShadow = true; nearRail(ctx, nr);
 
   /* runes: the last eight struck plates */
@@ -296,6 +305,7 @@ export function createArena(ctx) {
   return {
     stats: { tris: (W.main + nr.geometry.index.count) / 3 + NR * 12 },
     update(dt) {
+      if (!ctx.reduced) U.uFT.value += dt;                       // the water's clock: it stands in reduced motion
       for (const h of uHit.value) if (h.y < 900) h.y += dt;
       for (const q of U.uRip.value) if (q.w > 0) { q.z += dt; if (q.z > 3) q.w = 0; }
       if (uWave.value > 0) uWave.value += dt;
@@ -304,7 +314,7 @@ export function createArena(ctx) {
     setTier(t) { U.uDet.value = t > 0 ? 1 : 0; },
     /** Middle of rune plate idx (one per metre) of wall 'L' | 'R' | 'F'; the open near side gives a point at arrow height. */
     runePos(wall, idx, out = new THREE.Vector3()) { const id = idOf(wall, idx); if (id < 0) return out.set(X0 + .5 + idx, AH, Z1); const p = plateAt(id); return out.set(p[0], RY + .04, p[1]); },
-    ripple(x, z, a = .3) { U.uRip.value[rn].set(x, z, 0, Math.min(.9, a)); rn = (rn + 1) % 6; },
+    ripple(x, z, a = .3) { if (ctx.reduced) return; U.uRip.value[rn].set(x, z, 0, Math.min(.9, a)); rn = (rn + 1) % 6; },
   };
 }
 export default createArena;
