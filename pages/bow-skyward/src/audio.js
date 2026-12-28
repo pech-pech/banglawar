@@ -700,11 +700,13 @@ export function createAudio(ctx, opts = {}) {
     const U = ctx.U || {};
     const night = clamp(num(U.uNight?.value), 0, 1), dusk = clamp(num(U.uDusk?.value), 0, 1);
     const g = at(fallsPos, 22);
-    setParam(beds.falls.g.gain, 0.012 + 0.3 * g * g + 0.05 * g, t, 0.2);
+    const away = flying(); // the hunt islands are far behind: no falls, no insects
+    setParam(beds.falls.g.gain, away ? 0 : 0.012 + 0.3 * g * g + 0.05 * g, t, 0.2);
     setParam(beds.falls.f.frequency, 500 + 4200 * g, t, 0.2);
     setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
-    setParam(beds.bug.g.gain, 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
-    setParam(music.frequency, lerp(4600, 1700, night), t, 1);
+    setParam(beds.bug.g.gain, away ? 0 : 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
+    const b = bulletK();
+    setParam(music.frequency, lerp(lerp(4600, 1700, night), 600, b), t, b > 0 ? 0.15 : 1);
     if (moveT < t - 0.12) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) setParam(g.gain, 0, t, 0.06);
     if (opts.quiet) for (const g of [beds.falls.g, beds.bug.g]) { g.gain.cancelScheduledValues(t); g.gain.value = 0; }
   }
@@ -716,6 +718,7 @@ export function createAudio(ctx, opts = {}) {
     if (ctx.state) state = ctx.state;
     if (touch) { const d = touch; touch = null; touchSound(d); }
     if (t >= bedT) { bedT = t + 0.1; updateBeds(t); prune(t); }
+    flyUpdate(t);
     if (opts.quiet) return;
     if (nextBeat < t - 0.5) nextBeat = t + 0.05; // after a stall: no burst of old notes
     while (nextBeat < t + 0.2) { musicStep(Math.max(t, nextBeat), night); nextBeat += 0.52 + 0.18 * night; }
@@ -726,7 +729,7 @@ export function createAudio(ctx, opts = {}) {
     const t = ac.currentTime;
     if (t - moveT < 0.03) return;
     const v = d?.vel, p = d?.pos;
-    const slow = clamp(num(ctx.timeScale, 1), 0.1, 1);
+    const slow = clamp(num(flying() ? ctx.tw?.('flyArrowSlow') : ctx.timeScale, 1), 0.1, 1);
     const speed = v ? num(Math.hypot(v.x, v.y, v.z)) * slow : 30 * slow;
     at(p);
     const e = ctx.camera?.matrixWorld?.elements;
@@ -798,6 +801,74 @@ export function createAudio(ctx, opts = {}) {
   on('state', (d) => { if (typeof d.s === 'string') state = d.s; if (d.s !== 'flight') moveT = -1; if (d.s === 'aim' || d.s === 'menu') rideStop(); });
   on('ui', () => { if (tooSoon('ui', 0.06)) return; const v = voice(2, 0.25, 0.5); if (v) tone(v, 'sine', hz(81), hz(86), v.t, 0.004, 0.16, 0.12); });
 
+  // ---------------------------------------------------------------- fly mode
+  // Built on the first flight only, so the hunt graph stays as it was. Not heard by ear yet.
+  let flyBeds = null, ringWas = false;
+  const flying = () => ctx.mode === 'fly';
+  const bulletK = () => (flying() ? clamp(num(ctx.fly?.bullet), 0, 1) : 0);
+  function buildFly() {
+    const wind = { g: gain(0, dry) }; wind.p = ac.createStereoPanner(); wind.p.connect(wind.g);
+    wind.f = filt('lowpass', 700, 0.5, wind.p); loopSrc(pink, wind.f);
+    wind.air = gain(0, wind.p); wind.airF = filt('bandpass', 1800, 0.8, wind.air); loopSrc(noise, wind.airF);
+    // the aim ring: its pitch IS the ring, so it can be played with eyes shut
+    const ring = { g: gain(0, dry), top: gain(0, dry) };
+    ring.o = ac.createOscillator(); ring.o.type = 'triangle'; ring.o.connect(ring.g); ring.o.start();
+    ring.o2 = ac.createOscillator(); ring.o2.connect(ring.top); ring.o2.start();
+    flyBeds = { wind, ring };
+  }
+  function flyUpdate(t) {
+    const on = flying() && ctx.state !== 'menu';
+    if (!flyBeds) { if (!on) return; buildFly(); }
+    const F = ctx.fly || {}, W = flyBeds.wind, R = flyBeds.ring, b = bulletK();
+    const sp = clamp(num(F.speed, 18) / 30, 0, 1.3), st = clamp(num(F.steer), -1, 1);
+    const ringing = on && !!F.ring?.on;
+    setParam(W.g.gain, on ? (0.05 + 0.1 * sp + 0.04 * Math.abs(st)) * (1 - 0.75 * b) * (ringing ? 0.55 : 1) : 0, t, 0.15);
+    setParam(W.f.frequency, lerp(500 + 900 * sp + 600 * Math.abs(st), 220, b), t, 0.15);
+    setParam(W.air.gain, 0.12 * sp * (1 - b), t, 0.15);
+    setParam(W.airF.frequency, 1500 + 900 * sp + 500 * Math.abs(st), t, 0.2);
+    setParam(W.p.pan, st * 0.45, t, 0.12);
+    if (ringing) {
+      const p = 1 - clamp(num(F.ring.k, 1), 0, 1), f = 294 * 2 ** (2 * p); // two octaves up to the tight moment
+      if (!ringWas) { R.o.frequency.setValueAtTime(f, t); R.o2.frequency.setValueAtTime(f * 2, t); }
+      setParam(R.o.frequency, f, t, 0.008); setParam(R.o2.frequency, f * 2, t, 0.008);
+      setParam(R.g.gain, 0.04 + 0.1 * p * p, t, 0.012);
+      setParam(R.top.gain, 0.05 * smooth(0.82, 1, p), t, 0.008);
+    } else { setParam(R.g.gain, 0, t, 0.02); setParam(R.top.gain, 0, t, 0.02); }
+    ringWas = ringing;
+  }
+  function ringTick() {
+    const v = voice(4, 0.12, 0.55);
+    if (!v) return;
+    tone(v, 'sine', 1760, 1560, v.t, 0.001, 0.2, 0.035);
+    puff(v, v.t, 'bandpass', 3600, 3200, 4, 0.001, 0.25, 0.015);
+  }
+  function bulletSound(into) {
+    const v = voice(3, 1.3, 0.8, 0, 0.3);
+    if (!v) return;
+    const t = v.t;
+    if (into) { puff(v, t, 'lowpass', 2200, 140, 0.8, 0.12, 0.45, 0.8, pink); tone(v, 'sine', 150, 48, t, 0.05, 0.3, 0.9); }
+    else { puff(v, t, 'lowpass', 180, 2600, 0.8, 0.3, 0.4, 0.35, pink); tone(v, 'sine', 55, 130, t, 0.2, 0.18, 0.3); }
+  }
+  // short and quiet: the arrow's Crystal break comes after and must stay on top
+  function gradeChime(grade) {
+    const v = voice(3, 0.8, 0.6, 0, 0.25);
+    if (!v) return;
+    const t = v.t + 0.02;
+    if (grade === 'perfect') [86, 93, 98].forEach((m, i) => bell(v, m, t + i * 0.055, 0.12, 0.45));
+    else if (grade === 'good') bell(v, 81, t, 0.13, 0.4);
+    else { tone(v, 'sine', hz(62), hz(61), t, 0.01, 0.13, 0.14); tone(v, 'sine', hz(57), hz(56), t + 0.12, 0.01, 0.12, 0.2); }
+  }
+  function focusSigh() {
+    const v = voice(3, 1.3, 0.8, 0, 0.35);
+    if (!v) return;
+    puff(v, v.t, 'bandpass', 1100, 320, 1.4, 0.25, 0.5, 0.8, pink);
+    tone(v, 'sine', 392, 220, v.t, 0.12, 0.12, 0.7);
+  }
+  on('flyring', () => ringTick());
+  on('flybullet', (d) => bulletSound(!!d.on));
+  on('flygrade', (d) => gradeChime(d.grade));
+  on('flyfocus', (d) => { if (d.empty && !tooSoon('sigh', 1)) focusSigh(); });
+
   // ---------------------------------------------------------------- life cycle
   // Creates the context on the first gesture; safe to call any time.
   function resume() {
@@ -815,6 +886,8 @@ export function createAudio(ctx, opts = {}) {
     for (const v of voices) kill(v, t);
     voices.length = 0; ride = null; touch = null; stats.voices = BEDS; moveT = -1;
     if (beds) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) g.gain.setValueAtTime(0, t);
+    if (flyBeds) for (const g of [flyBeds.wind.g, flyBeds.ring.g, flyBeds.ring.top]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0, t); }
+    ringWas = false;
   }
   function setMuted(m) {
     muted = !!m;

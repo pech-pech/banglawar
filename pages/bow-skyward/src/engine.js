@@ -90,18 +90,26 @@ export function windAt(seed, t, max, out) {
 }
 
 /* ------------------------------------------------------------------ bus */
+/** bus.owner = name of the module being built (main.js), its listeners carry it. bus.mute = Set of names that hear nothing but HEARD (fly mode: the hunt sleeps). */
+const HEARD = new Set(['tier', 'resize', 'time', 'weapon']);
 export function createBus() {
   const map = new Map();
-  return {
-    on(name, fn) { let a = map.get(name); if (!a) map.set(name, a = []); a.push(fn); return () => { const i = a.indexOf(fn); if (i >= 0) a.splice(i, 1); }; },
-    emit(name, data) { const a = map.get(name); if (!a) return; for (let i = 0; i < a.length; i++) { try { a[i](data); } catch (e) { logOnce('bus ' + name, e); } } },
+  const bus = {
+    owner: null, mute: null,
+    on(name, fn) { let a = map.get(name); if (!a) map.set(name, a = []); const h = { fn, by: bus.owner }; a.push(h); return () => { const i = a.indexOf(h); if (i >= 0) a.splice(i, 1); }; },
+    emit(name, data) {
+      const a = map.get(name); if (!a) return; const mute = bus.mute && !HEARD.has(name) ? bus.mute : null;
+      for (let i = 0; i < a.length; i++) { const h = a[i]; if (mute && h.by && mute.has(h.by)) continue; try { h.fn(data); } catch (e) { logOnce('bus ' + name, e); } }
+    },
   };
+  return bus;
 }
 const logged = new Set();
 function logOnce(key, e) { const k = key + '|' + (e && e.message); if (logged.has(k)) return; logged.add(k); console.error('[skyward] ' + key + ' failed', e); }
 
 /* ------------------------------------------------------------------ engine (browser) */
 const ORDER = ['play', 'cam', 'sky', 'clouds', 'terrain', 'flora', 'water', 'targets', 'archer', 'dinos', 'fx', 'audio', 'ui'];
+const FLY_ORDER = ['fly', 'sky', 'clouds', 'fx', 'audio', 'ui']; // fly.update runs all parts of fly mode and the archer
 export const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'impact', 'aim-falls', 'night'];
 
 export function createEngine(THREE, canvas, query = new URLSearchParams(location.search)) {
@@ -132,7 +140,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
       uSkyTop: U(C(0.12, 0.27, 0.6)), uSkyHor: U(C(0.95, 0.6, 0.38)), uSkyGlow: U(C(1.5, 0.8, 0.35)), uFogCol: U(C(0.5, 0.52, 0.68)), uFogDen: U(0.0022),
       uNight: U(0), uDusk: U(0), uHit: U(new THREE.Vector4(0, -999, 0, 99)),
     },
-    focus: V3(s0.x, s0.y + 1, s0.z + (st ? 12 : -12)), state: 'menu', station: st, api: {},
+    focus: V3(s0.x, s0.y + 1, s0.z + (st ? 12 : -12)), state: 'menu', mode: 'hunt', owned: {}, station: st, api: {},
     timeScale: 1, timeScaleNow: 1, day: 0, dayAuto: !still, paused: false, size: { w: 1, h: 1, pr: 1 },
     stats: { fps: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, software },
   };
@@ -212,11 +220,12 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
     ctx.timeScaleNow += (target - ctx.timeScaleNow) * k; if (Math.abs(target - ctx.timeScaleNow) < 1e-3) ctx.timeScaleNow = target;
     const dt = ctx.dt = Math.min(0.05, rdt * ctx.timeScaleNow);
     ctx.time += dt;
-    if (ctx.dayAuto && !still) { dayP = (dayP + rdt / (60 * config.get('dayMin'))) % (1 + BACK); ctx.day = dayAt(dayP); tellDay(false); }
+    if (ctx.dayAuto && !still) { dayP = (dayP + rdt / (60 * config.get(ctx.mode === 'fly' ? 'flyDayMin' : 'dayMin'))) % (1 + BACK); ctx.day = dayAt(dayP); tellDay(false); }
     windAt(ctx.seed, ctx.time, SWAY, wind);
     UU.uWind.value.set(wind.x, 0, wind.z); UU.uGust.value = wind.gust; UU.uTime.value = ctx.time;
     UU.uHit.value.w = Math.min(99, UU.uHit.value.w + dt);
-    for (let i = 0; i < ORDER.length; i++) update(ORDER[i], dt);
+    const order = ctx.mode === 'fly' ? FLY_ORDER : ORDER;
+    for (let i = 0; i < order.length; i++) update(order[i], dt);
     return dt;
   }
   function draw(dt) {
@@ -242,7 +251,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
     if (manual || ctx.paused || lost) return;
     if (gap > 0) {
       fpsMs += (Math.min(gap, 1000) - fpsMs) * 0.05;
-      const changed = gov.frame(gap, ctx.state === 'flight' || ctx.state === 'impact' || ctx.state === 'ride');
+      const changed = gov.frame(gap, ctx.state === 'flight' || ctx.state === 'impact' || ctx.state === 'ride' || (ctx.mode === 'fly' && ctx.fly.bullet > 0.02));
       stats.fps = Math.round(10000 / (gov.median && gov.n ? gov.median : fpsMs)) / 10; stats.p95 = Math.round(gov.p95 * 10) / 10;
       if (changed) applyQuality();
     }

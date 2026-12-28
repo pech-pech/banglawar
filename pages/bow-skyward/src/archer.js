@@ -514,8 +514,11 @@ export function createArcher(ctx) {
 
   /* state */
   let station = 0, yaw = 0, pitch = 0, power = 0, drawV = 0, raise = 0.35, relT = 9, hand = 1, wob = 0, kick = 0, vis = true, tier = 2, simAcc = 0, settle = 60, spin = 0, lastYaw = 0, bend = 0;
-  const base = V(0, 0, 0), feet = { L: { p: V(0, 0, 0), a: V(0, 0, 0), b: V(0, 0, 0), t: 1, y: 0, ya: 0, yb: 0 }, R: { p: V(0, 0, 0), a: V(0, 0, 0), b: V(0, 0, 0), t: 1, y: 0, ya: 0, yb: 0 } };
+  const base = V(0, 0, 0), footBase = base, rB = V(0, 0, 0), feet = { L: { p: V(0, 0, 0), a: V(0, 0, 0), b: V(0, 0, 0), t: 1, y: 0, ya: 0, yb: 0 }, R: { p: V(0, 0, 0), a: V(0, 0, 0), b: V(0, 0, 0), t: 1, y: 0, ya: 0, yb: 0 } };
   const FOOT = { L: [-0.13, -0.21, -0.55], R: [0.13, 0.19, -1.1] }; // local x, z, turn
+  /* fly mode: riding a cloud. ride = live { x, y, z, yaw, lean } or null (on foot: nothing below is used). rr 1 = loose surfer stance, 0 = aiming stance */
+  let ride = null, rr = 0, dip = 0, rLean = 0, rYaw = 0, rPitch = 0, rT = 0, rvx = 0, rlx = 0;
+  const RFOOT = { L: [-0.23, -0.29, -0.45], R: [0.25, 0.27, -1.15] }, rA = V(0, 0, 0), rQ = new THREE.Quaternion(), rE = new THREE.Euler();
   const CHIN = V(0.055, 1.505, -0.035), LOW = V(0.03, 1.17, -0.10), GD = 0.70;
   const v = []; for (let i = 0; i < 24; i++) v.push(V(0, 0, 0)); const [chin, dir, gp, nock, shL, shR, wL, wR, el, pole, a1, a2, a3, a4, a5, bx, by, bz, up, tmp, hp, kn, tm, tq] = v;
   const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), qBow = new THREE.Quaternion(), qChest = new THREE.Quaternion(), eu = new THREE.Euler(), mb = new THREE.Matrix4(), mw = new THREE.Matrix4(), X = V(1, 0, 0), FWD = V(0, 0, -1), UP = V(0, 1, 0);
@@ -591,7 +594,7 @@ export function createArcher(ctx) {
   }
 
   function poseW(dt) {
-    const t = ctx.time || 0, r = rig, pull = power > 0.001, k1 = 1 - Math.exp(-r.ease * dt); root.position.copy(base); root.rotation.y = yaw; root.updateMatrixWorld(true);
+    const t = ctx.time || 0, r = rig, pull = power > 0.001, k1 = 1 - Math.exp(-r.ease * dt); root.position.copy(base); root.rotation.y = yaw; if (ride) rideRoot(); root.updateMatrixWorld(true);
     clipT += dt; if (pull && clipT > 0.3) clipT = 9; const mode = picking ? 'pick' : clipT < r.end ? 'throw' : 'aim';
     wind += ((mode === 'aim' ? power : 0) - wind) * k1; if (mode === 'throw') wind = 0;
     if (mode === 'pick') T0.set(r.pick); else if (mode === 'throw') hermite(r.ts, r.rows, clipT, T0); else { const e = wind, a = (1 - e) * (1 - e), b = 2 * e * (1 - e), c = e * e; for (let i = 0; i < NC; i++) T0[i] = r.idle[i] * a + r.mid[i] * b + r.wind[i] * c; }
@@ -602,10 +605,10 @@ export function createArcher(ctx) {
     const br = Math.sin(t * 1.7), idle = mode === 'throw' ? 0 : 1 - wind, sway = Math.sin(t * 0.7) * idle, strain = wind * wind * (r.ease < 11 ? 0.0035 : 0.0012), jit = strain * (Math.sin(t * 47) + Math.sin(t * 61 + 1)) * 0.5;
     const pf = pitch * P[CH.fol[0]], cy = P[CH.cy[0]], hy = P[CH.hy[0]];
     hp.set(P[0] + 0.012 * sway, HIPY - 0.018 + P[1] + br * 0.003, P[2]); bHips.position.copy(hp); eu.set(P[CH.cp[0]] * 0.25, hy, P[CH.cr[0]] * 0.4); bHips.quaternion.setFromEuler(eu); B('qv').position.copy(hp); B('qv').quaternion.copy(bHips.quaternion);
-    eu.set(P[CH.cp[0]] + pf * 0.32 + br * 0.008, 0, P[CH.cr[0]] + 0.012 * sway); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, cy); qChest.copy(q1).multiply(q2); a3.set(0, 0.19, 0).applyQuaternion(q1); bChest.position.copy(hp).add(a3); bChest.quaternion.copy(qChest);
+    eu.set(P[CH.cp[0]] + pf * 0.32 + br * 0.008 - 0.16 * rr, 0, P[CH.cr[0]] + 0.012 * sway - 0.35 * rLean * rr); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, cy); qChest.copy(q1).multiply(q2); a3.set(0, 0.19, 0).applyQuaternion(q1); bChest.position.copy(hp).add(a3); bChest.quaternion.copy(qChest);
     a3.set(0, 0.38, 0).applyQuaternion(qChest).add(bChest.position); bHead.position.copy(a3); eu.set(P[CH.hp[0]] + pf * 0.8 + 0.02 * br * idle, P[CH.hd[0]] + 0.09 * Math.sin(t * 0.31) * idle, P[CH.hr[0]]); bHead.quaternion.setFromEuler(eu);
     // targets turn with the aim pitch about the shoulders, and move with the hips
-    q2.setFromAxisAngle(X, pf); turn(CH.wr[0], wR); turn(CH.wl[0], wL); wR.y += (br * 0.005 + sway * 0.004) * r.bob + jit; wR.x += jit; wL.y += br * 0.004 - jit * 0.6;
+    q2.setFromAxisAngle(X, pf); turn(CH.wr[0], wR); turn(CH.wl[0], wL); if (rr > 0) { if (!r.xb) wL.lerp(rA.set(-0.63 - 0.05 * rLean, 1.14 + 0.28 * rLean + 0.02 * Math.sin(rT * 1.55), -0.16), rr); wR.x += 0.10 * rr * (r.xb ? 0 : 1); } wR.y += (br * 0.005 + sway * 0.004) * r.bob + jit; wR.x += jit; wL.y += br * 0.004 - jit * 0.6;
     sh('R', wR.y, shR); sh('L', wL.y, shL);
     // right arm, fist, weapon
     get3(P, CH.pr[0], pole); reach(shR, wR); ik(shR, wR, UA, FA, pole, el); limb(arm.R, shR, wR); arm.R[2].position.copy(wR);
@@ -618,7 +621,7 @@ export function createArcher(ctx) {
     if (r.xb) { xbow.position.copy(nock); xbow.quaternion.copy(qBow); xbow.scale.setScalar(Math.max(0.001, g1)); a3.set(0, 0.13, 0.036).multiplyScalar(g1).applyQuaternion(qBow); held.position.copy(nock).add(a3); }
     else { if (s < g1) { tq.multiplyScalar(s); nock.copy(tm).sub(tq); } held.position.copy(nock); }
     held.quaternion.copy(qBow); held.scale.setScalar(Math.max(0.001, s)); held.visible = s > 0.01;
-    if (mode !== 'throw' || clipT <= r.rel + 0.04) { const e = root.quaternion; handQ.copy(e).multiply(qBow); if (r.xb) handP.copy(held.position); else { tq.copy(r.at).applyQuaternion(qBow); handP.copy(tm).sub(tq); } handP.applyQuaternion(e).add(base); }
+    if (mode !== 'throw' || clipT <= r.rel + 0.04) { const e = root.quaternion; handQ.copy(e).multiply(qBow); if (r.xb) handP.copy(held.position); else { tq.copy(r.at).applyQuaternion(qBow); handP.copy(tm).sub(tq); } handP.applyQuaternion(e).add(root.position); }
     // left arm: free for balance, or on the fore end of the crossbow
     if (r.xb && P[CH.lock[0]] > 0.001) { a3.set(-0.015, 0.20, -0.075).applyQuaternion(qBow).add(nock); a1.set(-0.35, -0.75, 0.1).applyQuaternion(qBow).multiplyScalar(0.035); a3.add(a1); wL.lerp(a3, clamp(P[CH.lock[0]], 0, 1)); }
     get3(P, CH.pl[0], pole); reach(shL, wL); ik(shL, wL, UA, FA, pole, el); limb(arm.L, shL, wL); arm.L[2].position.copy(wL);
@@ -636,19 +639,23 @@ export function createArcher(ctx) {
     by.copy(from).sub(to).normalize(); bx.crossVectors(by, back).normalize(); bz.crossVectors(bx, by); mb.makeBasis(bx, by, bz); b.position.copy(from); b.quaternion.setFromRotationMatrix(mb); }
   function ik(s, t, l1, l2, pl, out) { // elbow
     a1.copy(t).sub(s); let d = a1.length(); a1.multiplyScalar(1 / (d + 1e-6)); d = clamp(d, Math.abs(l1 - l2) + 0.02, l1 + l2 - 0.002); const c = (l1 * l1 + d * d - l2 * l2) / (2 * d), h = Math.sqrt(Math.max(0, l1 * l1 - c * c)); a2.copy(pl).addScaledVector(a1, -pl.dot(a1)).normalize(); out.copy(s).addScaledVector(a1, c).addScaledVector(a2, h); return d; }
-  function footGoal(k, o) { const f = FOOT[k], c = Math.cos(yaw), s = Math.sin(yaw); o.set(base.x + f[0] * c + f[1] * s, 0, base.z - f[0] * s + f[1] * c); const g = groundY(o.x, o.z); o.y = g === null ? base.y : g; return o; }
+  function rideGoal(k, o) { const f = RFOOT[k], c = Math.cos(yaw), s = Math.sin(yaw), x = f[0] * c + f[1] * s; return o.set(base.x + x, base.y - 0.02 - x * Math.tan(rLean), base.z - f[0] * s + f[1] * c); } // boots stay on the tilted cloud
+  function footGoal(k, o) { if (ride) return rideGoal(k, o); const f = FOOT[k], c = Math.cos(yaw), s = Math.sin(yaw); o.set(base.x + f[0] * c + f[1] * s, 0, base.z - f[0] * s + f[1] * c); const g = groundY(o.x, o.z); o.y = g === null ? base.y : g; return o; }
+  function plantRide() { for (const k of ['L', 'R']) { const f = feet[k]; rideGoal(k, f.p); f.t = 1; f.y = yaw + RFOOT[k][2]; } }
   function plant() { for (const k of ['L', 'R']) { const f = feet[k]; footGoal(k, f.p); f.t = 1; f.y = yaw + FOOT[k][2]; } }
   const wrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
 
   function pose(dt) {
     const t = ctx.time || 0, br = Math.sin(t * 1.7), pull = drawV;
-    root.position.copy(base); root.rotation.y = yaw; root.updateMatrixWorld(true);
+    root.position.copy(base); root.rotation.y = yaw; if (ride) rideRoot(); root.updateMatrixWorld(true);
     // bow frame: arrow line through the chin when raised
     const pe = lerp(-0.62, pitch, raise), cant = lerp(0.62, 0.13, raise);
     localDir(pe, dir); chin.lerpVectors(LOW, CHIN, raise); chin.y += br * 0.004 * (1 - pull * 0.8); chin.x += Math.sin(t * 0.9) * 0.003 * (1 - pull);
     chin.addScaledVector(UP, 0.0).addScaledVector(dir, 0);
     gp.copy(chin).addScaledVector(dir, lerp(0.50, GD, raise) + kick * 0.05);
-    eu.set(pe - kick * 0.16, 0, -cant); qBow.setFromEuler(eu); bBow.position.copy(gp); bBow.quaternion.copy(qBow);
+    eu.set(pe - kick * 0.16, 0, -cant); qBow.setFromEuler(eu); if (rr > 0) { // riding: the bow hangs out to the left, for balance
+      gp.lerp(rA.set(-0.60 - 0.05 * rLean, 1.13 + 0.25 * rLean + 0.02 * Math.sin(rT * 1.55), -0.20), rr); rE.set(-0.34, 0.30, 0.50 + 0.2 * rLean); qBow.slerp(rQ.setFromEuler(rE), rr); dir.set(0, 0, -1).applyQuaternion(qBow); }
+    bBow.position.copy(gp); bBow.quaternion.copy(qBow);
     // string / limbs
     const nz = BRACE + (FULL - BRACE) * pull + wob; bend = bendFor(nz);
     let tz = 0, ty = 0;
@@ -664,27 +671,29 @@ export function createArcher(ctx) {
     // spine
     const tw = lerp(0.32, 0.62, raise) + 0.14 * pull, lean = pe * lerp(0.1, 0.34, raise);
     hp.set(0.0 + 0.012 * Math.sin(t * 0.6) * (1 - pull), HIPY - 0.012 - 0.022 * raise + br * 0.003, 0.02 * pull); bHips.position.copy(hp); eu.set(0, -tw * 0.72, 0); bHips.quaternion.setFromEuler(eu); B('qv').position.copy(hp); B('qv').quaternion.copy(bHips.quaternion);
-    eu.set(lean * 0.8 - 0.03 + br * 0.008, 0, -0.03 * raise); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, -tw); qChest.copy(q1).multiply(q2);
+    eu.set(lean * 0.8 - 0.03 + br * 0.008 - 0.20 * rr, 0, -0.03 * raise - 0.35 * rLean * rr); q1.setFromEuler(eu); q2.setFromAxisAngle(UP, -tw); qChest.copy(q1).multiply(q2);
     a3.set(0, 0.19, 0).applyQuaternion(q1); bChest.position.copy(hp).add(a3); bChest.quaternion.copy(qChest);
     const sh = (k, o) => { o.copy(R('ua' + k)).sub(R('chest')); if (k === 'R') { o.z += 0.05 * pull; o.y += 0.015 * pull; } else o.y += 0.01 * raise; return o.applyQuaternion(qChest).add(bChest.position); }; sh('L', shL); sh('R', shR);
-    a3.set(0, 0.38, 0).applyQuaternion(qChest).add(bChest.position); bHead.position.copy(a3); bHead.position.x += 0.008 * raise; eu.set(lerp(pe * 0.35, pe * 0.8, raise) + 0.02 * br, lerp(-0.12 + 0.1 * Math.sin(t * 0.31), -0.05, raise), -0.10 * raise * (0.4 + 0.6 * pull)); bHead.quaternion.setFromEuler(eu);
+    a3.set(0, 0.38, 0).applyQuaternion(qChest).add(bChest.position); bHead.position.copy(a3); bHead.position.x += 0.008 * raise; eu.set(lerp(pe * 0.35, pe * 0.8, raise) + 0.02 * br, lerp(-0.12 + 0.1 * Math.sin(t * 0.31), -0.05, raise), -0.10 * raise * (0.4 + 0.6 * pull) + 0.45 * rLean * rr); bHead.quaternion.setFromEuler(eu);
     // bow arm
     a3.set(-0.004, -0.062, 0.052).applyQuaternion(qBow).add(gp); wL.copy(a3).addScaledVector(dir, -0.028);
     pole.set(-0.75, -0.55, 0.25); ik(shL, wL, UA, FA, pole, el); seg(arm.L[0], shL, el, pole); seg(arm.L[1], el, wL, pole); a4.set(-0.004, -0.062, 0.02).applyQuaternion(qBow).add(gp); seg(arm.L[2], wL, a4, pole);
     // string hand, with follow through and quiver reach
     tm.set(0.012, 0, 0.095).applyQuaternion(qBow).add(nock); let have = 1;
     if (hand < 1) { const u = relT; tq.set(0.16, 1.50, 0.17); a5.set(0.30, 1.16, 0.20); if (u < 0.55) wR.lerpVectors(tm, tq, smooth(0, 0.14, u)); else wR.lerpVectors(tq, a5, smooth(0.55, 0.85, u)); wR.lerp(tm, hand); have = hand; } else wR.copy(tm);
+    if (rr > 0) { wR.lerp(rA.set(0.64 - 0.04 * rLean, 1.12 - 0.28 * rLean + 0.025 * Math.sin(rT * 1.55 + 1.1), 0.20), rr); have *= 1 - rr; }
     pole.set(lerp(0.75, 0.55, pull), lerp(-0.7, 0.10, raise * have), lerp(0.35, 1, raise)); ik(shR, wR, UA, FA, pole, el); seg(arm.R[0], shR, el, pole); seg(arm.R[1], el, wR, pole);
-    a3.copy(nock).sub(wR); if (have < 1) a3.lerp(tmp.set(0, -0.3, -0.05), 1 - have); a3.add(wR); up.set(1, 0, 0).applyQuaternion(qBow); seg(arm.R[2], wR, a3, up);
+    a3.copy(nock).sub(wR); if (rr > 0) a3.lerp(tmp.set(0.24, 0.02, -0.10), rr); else if (have < 1) a3.lerp(tmp.set(0, -0.3, -0.05), 1 - have); a3.add(wR); up.set(1, 0, 0).applyQuaternion(qBow); seg(arm.R[2], wR, a3, up);
     // arrow on the string
-    nocked.visible = hand > 0.45; if (nocked.visible) { a3.copy(nock).lerp(wR, 1 - hand); nocked.quaternion.setFromUnitVectors(FWD, dir); q1.setFromAxisAngle(FWD, 0.5); nocked.quaternion.multiply(q1); nocked.position.copy(a3).addScaledVector(dir, ARROW_LEN - 0.008); }
+    nocked.visible = hand > 0.45; if (nocked.visible) { a3.copy(nock); if (!(rr > 0)) a3.lerp(wR, 1 - hand); nocked.quaternion.setFromUnitVectors(FWD, dir); q1.setFromAxisAngle(FWD, 0.5); nocked.quaternion.multiply(q1); nocked.position.copy(a3).addScaledVector(dir, ARROW_LEN - 0.008); }
     if (swapT > 0) bowSwap(dt);
     legs(dt, 0);
   }
   function legs(dt, lift) { // lift: right heel up and foot turned in (throws only)
+    if (ride) plantRide();
     mw.copy(root.matrixWorld).invert();
     for (const k of ['L', 'R']) { const f = feet[k], s = k === 'L' ? -1 : 1;
-      if (dt > 0) { footGoal(k, tmp); const err = Math.hypot(tmp.x - f.p.x, tmp.z - f.p.z), other = feet[k === 'L' ? 'R' : 'L']; if (f.t >= 1 && other.t >= 1 && (err > 0.13 || (err > 0.03 && Math.abs(yaw - lastYaw) < 1e-4))) { f.t = 0; f.a.copy(f.p); f.b.copy(tmp); f.ya = f.y; f.yb = f.y + wrap(yaw + FOOT[k][2] - f.y); }
+      if (dt > 0 && !ride) { footGoal(k, tmp); const err = Math.hypot(tmp.x - f.p.x, tmp.z - f.p.z), other = feet[k === 'L' ? 'R' : 'L']; if (f.t >= 1 && other.t >= 1 && (err > 0.13 || (err > 0.03 && Math.abs(yaw - lastYaw) < 1e-4))) { f.t = 0; f.a.copy(f.p); f.b.copy(tmp); f.ya = f.y; f.yb = f.y + wrap(yaw + FOOT[k][2] - f.y); }
         if (f.t < 1) { f.t = Math.min(1, f.t + dt / 0.24); const e = smooth(0, 1, f.t); f.p.lerpVectors(f.a, f.b, e); f.p.y += Math.sin(f.t * Math.PI) * 0.07; f.y = lerp(f.ya, f.yb, e); } }
       a3.copy(f.p).applyMatrix4(mw); const li = k === 'R' ? lift : 0, fy = f.y - yaw + li * 1.05; a4.set(0, 0.07, 0).add(a3); if (li) { const c = 0.17 * (1 - Math.cos(li)); a4.x -= Math.sin(fy) * c; a4.z -= Math.cos(fy) * c; a4.y += 0.15 * Math.sin(li); } a5.set(s * 0.09, -0.03, 0).applyQuaternion(bHips.quaternion).add(hp);
       pole.set(-Math.sin(fy) * 0.8 + s * 0.10, 0.05, -Math.cos(fy)); ik(a5, a4, TH, SH - 0.03, pole, kn); pole.negate(); seg(leg[k][0], a5, kn, pole); seg(leg[k][1], kn, a4, pole);
@@ -703,6 +712,7 @@ export function createArcher(ctx) {
     sGeo.attributes.position.needsUpdate = true;
   }
   function cap(i, a, b, r) { caps[i * 7] = a.x; caps[i * 7 + 1] = a.y; caps[i * 7 + 2] = a.z; caps[i * 7 + 3] = b.x; caps[i * 7 + 4] = b.y; caps[i * 7 + 5] = b.z; caps[i * 7 + 6] = r; }
+  let wxR = 0, wzR = 0, tbR = 0;
   const wp = (n, x, y, z, o) => o.set(x, y, z).applyMatrix4(B(n).matrixWorld);
   function simCloth(dt) {
     cap(0, wp('hips', 0, 0.05, 0, a1), wp('chest', 0, 0.20, 0, a2), 0.165); cap(1, wp('chest', -0.12, 0.25, 0.01, a1), wp('chest', 0.12, 0.25, 0.01, a2), 0.135);
@@ -711,17 +721,50 @@ export function createArcher(ctx) {
     const W = U.uWind.value, wl = Math.hypot(W.x, W.z), g = 0.75 + 0.75 * U.uGust.value, k = (wl > 0.05 ? (1.3 + wl * 0.85) / wl : 0) * g; // always at least a light breeze
     const hero = 1.5 + 0.5 * Math.sin((ctx.time || 0) * 0.8), wx = (wl > 0.05 ? W.x * k : 0.8 * g) + Math.sin(yaw) * hero, wz = W.z * k + Math.cos(yaw) * hero, // admin default: a little steady air from the front keeps the cape alive
       turb = 0.28 + 0.10 * wl + 0.3 * U.uGust.value;
+    if (ride) { const sp = ctx.fly?.speed ?? 18, v = Math.min(10, 1.5 + sp * 0.37) * (0.93 + 0.12 * Math.sin(rT * 2.3) + 0.06 * Math.sin(rT * 5.1)); wxR = wx * 0.25 - clamp(rvx * 0.28, -2.4, 2.4) + 0.5 * Math.sin(rT * 1.1); wzR = v; tbR = 0.55 + 0.06 * sp; }
     const h = 1 / 90; simAcc = Math.min(simAcc + dt, 5 * h); let n = Math.floor(simAcc / h); simAcc -= n * h; if (settle > 0) { n += settle; settle = 0; }
     mw.copy(bChest.matrixWorld).multiply(m4.makeTranslation(-R('chest').x, -R('chest').y, -R('chest').z));
-    for (const o of cloths) { o.c.pin(mw, tmp); for (let i = 0; i < n; i++) o.c.step(h, (ctx.time || 0) + i * h, wx, wz, turb, o.g, o.k, caps, o.kind ? 2 : 7, base.y + 0.03, tier < 1 ? 3 : 5); if (!(o.c.p[o.c.n * 3 - 1] === o.c.p[o.c.n * 3 - 1])) o.c.reset(mw, tmp); writeCloth(o.c, cP, cN, o.off, cT); }
+    for (const o of cloths) { o.c.pin(mw, tmp); for (let i = 0; i < n; i++) o.c.step(h, (ctx.time || 0) + i * h, ride ? wxR : wx, ride ? wzR : wz, ride ? tbR : turb, o.g, o.k, caps, o.kind ? 2 : 7, base.y + 0.03, tier < 1 ? 3 : 5); if (!(o.c.p[o.c.n * 3 - 1] === o.c.p[o.c.n * 3 - 1])) o.c.reset(mw, tmp); writeCloth(o.c, cP, cN, o.off, cT); }
     aP.needsUpdate = aN.needsUpdate = true;
   }
 
+  /* ---- riding. The aim (yaw, pitch) stays untouched, so muzzle() is exact at once; only the body turns to it softly */
+  function rideBase(o) { return o.set(ride.x, ride.y + (ctx.fly?.bob || 0), ride.z); } // bob = what cloud.js adds to its height
+  function rideRoot() { root.position.y -= dip; root.rotation.z = -rLean * 0.8 * rr; /* upright while aiming: the arrow leaves exactly at muzzle() */ }
+  function rideStep(rdt) {
+    const e = r => 1 - Math.exp(-r * rdt), aim = power > 0.001 || relT < 0.9 || (wOn && clipT < rig.end), ln = clamp(ride.lean || 0, -0.8, 0.8); rT += rdt;
+    a1.copy(base); rideBase(base); a1.subVectors(base, a1); if (a1.lengthSq() > 0 && a1.lengthSq() < 4) for (const { c } of cloths) for (let i = 0; i < c.p.length; i += 3) { c.p[i] += a1.x; c.q[i] += a1.x; c.p[i + 1] += a1.y; c.q[i + 1] += a1.y; c.p[i + 2] += a1.z; c.q[i + 2] += a1.z; } // cape and scarf travel along, side wind comes from rvx
+    rr += ((aim || picking ? 0 : 1) - rr) * e(aim ? 12 : 4); if (rr < 1e-3) rr = 0;
+    rLean += (ln - rLean) * e(12); const vx = rdt > 1e-4 ? clamp((ride.x - rlx) / rdt, -30, 30) : rvx; rlx = ride.x; rvx += (vx - rvx) * e(6);
+    dip = rr * (0.155 + 0.05 * Math.min(1, Math.abs(rLean) * 2) + 0.018 * Math.sin(rT * 1.55 + 0.7)); // bent knees that give with the bob
+    const ph = ctx.fly?.phase, face = aim || (ph && ph !== 'cruise' && ph !== 'back'), ty = face ? yaw : ride.yaw || 0, k = e(aim ? 14 : 5); rYaw += wrap(ty - rYaw) * k; rPitch += ((face ? pitch : 0) - rPitch) * k;
+  }
+  function setRide(p) {
+    if (!p) { if (!ride) return; ride = null; rr = dip = rLean = 0; root.rotation.set(0, yaw, 0, 'XYZ'); api.setStation(station); return; }
+    const was = ride; ride = p; if (was) return;
+    root.rotation.order = 'ZYX'; base.set(p.x, p.y, p.z); yaw = lastYaw = rYaw = p.yaw || 0; pitch = rPitch = 0; power = drawV = kick = wob = 0; hand = 1; relT = 9; rr = 1; dip = 0.155; rLean = p.lean || 0; rlx = p.x; rvx = 0; raise = 0.35;
+    if (wOn) { clipT = 9; wind = 0; calm = true; } plantRide(); for (const o of cloths) o.c.ready = false; settle = 60;
+  }
+
+  function frame(dt, cdt) { // cdt = time for cape and scarf (the same on foot, slowed down in bullet time)
+    const glow = 0.55 + 0.35 * U.uNight.value; relT += dt; const ease = r => 1 - Math.exp(-r * dt), pulling = power > 0.001;
+    const rt = pulling || relT < 0.9 ? 1 : ctx.state === 'menu' ? 0 : 0.35; raise += (rt - raise) * ease(rt > raise ? 13 : 3.2);
+    if (pulling) hand = Math.min(1, hand + dt * 6); else if (relT > 0.85) hand = Math.min(1, hand + dt * 2.6);
+    drawV += (power * (hand > 0.98 ? 1 : 0) - drawV) * ease(20);
+    kick *= Math.exp(-7 * dt); if (relT < 0.9) { wob = (api._amp || 0.05) * Math.exp(-6.5 * relT) * Math.cos(relT * 95); } else wob = 0;
+    G.uGlow.value = glow + 1.05 * drawV * drawV + 1.4 * Math.max(0, kick); G.uFill.value = kick > 0.15 ? 1.2 : drawV * 1.15; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value + 0.7 * drawV; sMat.color.setRGB(0.75 + drawV * 0.9, 0.72 + drawV * 1.6, 0.58 + drawV * 1.5).multiplyScalar(1 - 0.45 * U.uNight.value * (1 - drawV));
+    if (wOn) { G.uGlow.value = glow; G.uFill.value = 0; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value; poseW(dt); if (arrow.visible && fly.id) flyPose(); lastYaw = yaw; simCloth(cdt); return; }
+    pose(dt); lastYaw = yaw; simCloth(cdt); writeString();
+  }
+  function updateRide(dt) { // arms and aim run on real time, cloth on world time; the pose sees the soft yaw and pitch
+    const rdt = Math.min(0.05, ctx.rdt || dt), y = yaw, p = pitch; rideStep(rdt); yaw = rYaw; pitch = rPitch; frame(rdt, Math.min(0.05, ctx.dt ?? dt)); yaw = lastYaw = y; pitch = p;
+  }
+
   const api = {
-    arrow, root, makeArrow: () => makeArrow(ctx), arrowLength: ARROW_LEN,
+    arrow, root, setRide, makeArrow: () => makeArrow(ctx), arrowLength: ARROW_LEN,
     setAim(y, p, pw) { yaw = y; pitch = clamp(p, -0.6, 1.2); power = clamp(pw || 0, 0, 1); if (power > 0.001 && relT < 0.35) relT = 0.35; },
     // tip of the arrow at full draw. Depends only on station + aim, so shots are repeatable.
-    muzzle(out) { const L = GD + ARROW_LEN - FULL, c = Math.cos(yaw), s = Math.sin(yaw), y = CHIN.y + Math.sin(pitch) * L, z = CHIN.z - Math.cos(pitch) * L, x = CHIN.x; return out.set(base.x + x * c + z * s, base.y + y, base.z - x * s + z * c); },
+    muzzle(out) { const base = ride ? rideBase(rB) : footBase, L = GD + ARROW_LEN - FULL, c = Math.cos(yaw), s = Math.sin(yaw), y = CHIN.y + Math.sin(pitch) * L, z = CHIN.z - Math.cos(pitch) * L, x = CHIN.x; return out.set(base.x + x * c + z * s, base.y + y, base.z - x * s + z * c); },
     aimDir(out) { const c = Math.cos(pitch); return out.set(-Math.sin(yaw) * c, Math.sin(pitch), -Math.cos(yaw) * c); },
     shoulder(out) { return out.set(base.x, base.y + 1.42, base.z); },
     release() { if (wOn) throwIt(); else fly.id = 0; kick = 1; wob = 0.0001; api._amp = 0.05 + 0.09 * drawV; relT = 0; hand = 0; drawV = 0; power = 0; },
@@ -737,18 +780,11 @@ export function createArcher(ctx) {
       spin += dt * 14;
       // stuck arrows: short shiver, then rest
       let dirty = false; for (let i = 0; i < NST; i++) { const s = st[i]; if (s.t > 1.2) continue; s.t += dt; dirty = true; if (!s.on || s.g) { stuck.setMatrixAt(i, zero); if (s.g) shiver(s); else s.t = 9; continue; } q1.setFromAxisAngle(s.ax, 0.055 * Math.exp(-5 * s.t) * Math.sin(s.t * 62)); q1.multiply(s.q); stuck.setMatrixAt(i, m4.compose(s.pos, q1, one)); } if (dirty) { stuck.instanceMatrix.needsUpdate = true; let n = 0; for (let i = 0; i < NST; i++) if (st[i].on && !st[i].g) n = i + 1; stuck.count = n; }
-      const glow = 0.55 + 0.35 * U.uNight.value; arrowMat.userData.u.uGlow.value = 1.1 + 1.0 * drawV;
-      if (arrow.visible && fly.id) { fly.t += dt; fly.a += dt * TAU * fly.rate; if (!vis) flyPose(); }
+      arrowMat.userData.u.uGlow.value = 1.1 + 1.0 * drawV;
+      if (arrow.visible && fly.id) { const at = ride ? Math.min(0.05, ctx.rdt || dt) * (ctx.tw?.('flyArrowSlow') ?? 1) : dt; fly.t += at; fly.a += at * TAU * fly.rate; if (!vis) flyPose(); }
       if (!vis) return;
-      take();
-      relT += dt; const ease = r => 1 - Math.exp(-r * dt), pulling = power > 0.001;
-      const rt = pulling || relT < 0.9 ? 1 : ctx.state === 'menu' ? 0 : 0.35; raise += (rt - raise) * ease(rt > raise ? 13 : 3.2);
-      if (pulling) hand = Math.min(1, hand + dt * 6); else if (relT > 0.85) hand = Math.min(1, hand + dt * 2.6);
-      drawV += (power * (hand > 0.98 ? 1 : 0) - drawV) * ease(20);
-      kick *= Math.exp(-7 * dt); if (relT < 0.9) { wob = (api._amp || 0.05) * Math.exp(-6.5 * relT) * Math.cos(relT * 95); } else wob = 0;
-      G.uGlow.value = glow + 1.05 * drawV * drawV + 1.4 * Math.max(0, kick); G.uFill.value = kick > 0.15 ? 1.2 : drawV * 1.15; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value + 0.7 * drawV; sMat.color.setRGB(0.75 + drawV * 0.9, 0.72 + drawV * 1.6, 0.58 + drawV * 1.5).multiplyScalar(1 - 0.45 * U.uNight.value * (1 - drawV));
-      if (wOn) { G.uGlow.value = glow; G.uFill.value = 0; cMat.userData.u.uGlow.value = 0.22 + 0.40 * U.uNight.value; poseW(dt); if (arrow.visible && fly.id) flyPose(); lastYaw = yaw; simCloth(dt); return; }
-      pose(dt); lastYaw = yaw; simCloth(dt); writeString();
+      take(); if (ride) { updateRide(dt); return; }
+      frame(dt, dt);
     },
     dispose() { for (const o of [root, string, cloth, stuck, arrow, ...(pile ? [pile, fresh] : [])]) ctx.scene.remove(o); body.geometry.dispose(); cg.dispose(); sGeo.dispose(); mat.dispose(); cMat.dispose(); sMat.dispose(); },
   };

@@ -15,6 +15,7 @@ const MAX_PX = [22e3,  45e3,  90e3,  240e3];
 const PUFFS  = [6,     10,    16,    22];
 
 const [I0, I1] = ISLANDS;
+const FLY_Z = -2000; // the rider frame (CONTRACT-FLY.md)
 const FS_VERT = /* glsl */`out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
 
 const MARCH = /* glsl */`
@@ -27,6 +28,8 @@ uniform mat4 uInvProj, uCamWorld;
 uniform vec3 uCam, uSunDir, uSunCol, uSkyGlow, cHi, cLo;
 uniform vec2 uDrift, uDrift2;
 uniform float uPix, uNight, uDusk, uBig;
+uniform vec2 uHome; // what the skyline is measured from
+uniform float uHunt; // 1: the landing isles' cloud banks and shadows; 0 in fly mode
 uniform int uSteps;
 ${ATMOS_GLSL}
 const float TOP = ${(CLOUD_Y + 28).toFixed(1)};
@@ -38,7 +41,7 @@ float H(vec2 p, float foot, bool fine){
   float lb = log2(max(foot, 0.01));
   vec4 a = textureLod(tN, q / 1180.0, max(lb - 2.2, 0.0));
   float b = textureLod(tN, ROT * q / 330.0 + uDrift2, max(lb - 0.37, 0.0)).r;
-  float far = length(p - vec2(5.0, -110.0));
+  float far = length(p - uHome);
   float h = ${CLOUD_Y.toFixed(1)} + (a.r - 0.62) * 40.0 + (b - 0.62) * 24.0;
   if (fine) h += (textureLod(tN, q.yx / 97.0 - uDrift2 * 2.0, max(lb + 1.4, 0.0)).b - 0.6) * 8.0;
   // towers: only far out, where they make the skyline
@@ -50,6 +53,7 @@ float H(vec2 p, float foot, bool fine){
     vec2 k0 = (p - vec2(-640.0, -1750.0)) / vec2(330.0, 420.0), k1 = (p - vec2(800.0, -1700.0)) / vec2(300.0, 400.0);
     vec2 k2 = (p - vec2(-700.0, 1500.0)) / vec2(360.0, 400.0), k3 = (p - vec2(620.0, 1650.0)) / vec2(340.0, 400.0);
     float bank = exp(-dot(k0, k0)) + 0.8 * exp(-dot(k1, k1)) + 0.9 * exp(-dot(k2, k2)) + exp(-dot(k3, k3));
+    bank *= uHunt;
     m = max(m, min(bank * 1.25, 1.0) * (0.55 + 0.45 * a.r));
     h += tw * m * (170.0 + 330.0 * c.r) * (0.62 + 0.38 * a.r) + tw * (a.r - 0.6) * 46.0 * m;
   }
@@ -78,7 +82,7 @@ vec3 light(vec3 p, vec3 dir, float t, float foot){
     s *= 2.35;
   }
   sh = mix(0.10, 1.0, sh);
-  sh *= isleShade(p, L, vec3(${I0.c[0].toFixed(1)}, ${(I0.c[1] - 8).toFixed(1)}, ${I0.c[2].toFixed(1)}), ${I0.R.toFixed(1)}) * isleShade(p, L, vec3(${I1.c[0].toFixed(1)}, ${(I1.c[1] - 8).toFixed(1)}, ${I1.c[2].toFixed(1)}), ${I1.R.toFixed(1)});
+  sh *= mix(1.0, isleShade(p, L, vec3(${I0.c[0].toFixed(1)}, ${(I0.c[1] - 8).toFixed(1)}, ${I0.c[2].toFixed(1)}), ${I0.R.toFixed(1)}) * isleShade(p, L, vec3(${I1.c[0].toFixed(1)}, ${(I1.c[1] - 8).toFixed(1)}, ${I1.c[2].toFixed(1)}), ${I1.R.toFixed(1)}), uHunt);
   float mu = dot(dir, L);
   float dif = clamp(dot(n, L) * 0.62 + 0.38, 0.0, 1.0);
   // looking into the light, the thin crests glow: silver lining
@@ -168,17 +172,18 @@ void main(){
 
 const PUFF_V = /* glsl */`
 attribute vec4 aP; attribute vec4 aS; // xyz, size | seed, squash, speed, alpha
-uniform vec2 uPuff; uniform float uTime;
+uniform vec2 uPuff, uScroll, uWrap; uniform float uTime; // uScroll, uWrap: fly mode (all puffs at true speed, window round the rider); zero in hunt
 varying vec2 vQ; varying vec4 vS; varying vec3 vW; varying float vFade; varying vec3 vR; varying vec3 vUp;
 void main(){
   vec3 c = aP.xyz;
   vec2 span = vec2(560.0, 620.0);
-  c.xz = mod(c.xz + uPuff * aS.z + span * 0.5, span) - span * 0.5;
+  c.xz = mod(c.xz + uPuff * aS.z + uScroll + span * 0.5, span) - span * 0.5;
   float edge = (1.0 - smoothstep(0.8, 1.0, abs(c.x) / (span.x * 0.5))) * (1.0 - smoothstep(0.8, 1.0, abs(c.z) / (span.y * 0.5)));
   // keep the shooting lane clear: a low puff that drifts into it sinks, a high one lifts // admin default
   float lane = smoothstep(64.0, 105.0, abs(c.x - 8.0));
   c.z -= 110.0;
   c.y = mix(min(c.y, -19.0) + max(c.y - 40.0, 0.0) * 1.9, c.y, lane) + sin(uTime * 0.11 + aS.x * 40.0) * 1.6;
+  c.xz += uWrap;
   vR = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
   vUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   vQ = position.xy * 2.0; vS = aS;
@@ -224,7 +229,7 @@ export function createClouds(ctx) {
 
   const mU = Object.assign(atmosUniforms(ctx), {
     tN: { value: noise }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
-    uDrift: { value: new THREE.Vector2(120, 40) }, uDrift2: { value: new THREE.Vector2() }, uPix: { value: 0.005 }, uSteps: { value: 56 }, uBig: { value: 2500 },
+    uDrift: { value: new THREE.Vector2(120, 40) }, uDrift2: { value: new THREE.Vector2() }, uHome: { value: new THREE.Vector2(5, -110) }, uHunt: { value: 1 }, uPix: { value: 0.005 }, uSteps: { value: 56 }, uBig: { value: 2500 },
     cHi: skyState.hi, cLo: skyState.lo,
   });
   const march = new THREE.ShaderMaterial({ name: 'CloudMarch', glslVersion: THREE.GLSL3, uniforms: mU, vertexShader: FS_VERT, fragmentShader: MARCH, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false });
@@ -249,7 +254,7 @@ export function createClouds(ctx) {
   const pg = new THREE.InstancedBufferGeometry(); const pl = new THREE.PlaneGeometry(1, 1);
   pg.index = pl.index; pg.setAttribute('position', pl.attributes.position); pg.setAttribute('uv', pl.attributes.uv);
   pg.setAttribute('aP', new THREE.InstancedBufferAttribute(aP, 4)); pg.setAttribute('aS', new THREE.InstancedBufferAttribute(aS, 4));
-  const pU = Object.assign(atmosUniforms(ctx), { tN: { value: noise }, uPuff: { value: new THREE.Vector2() }, cHi: skyState.hi, cLo: skyState.lo });
+  const pU = Object.assign(atmosUniforms(ctx), { tN: { value: noise }, uPuff: { value: new THREE.Vector2() }, uScroll: { value: new THREE.Vector2() }, uWrap: { value: new THREE.Vector2() }, cHi: skyState.hi, cLo: skyState.lo });
   const puffs = new THREE.Mesh(pg, new THREE.ShaderMaterial({ name: 'CloudPuffs', uniforms: pU, vertexShader: PUFF_V, fragmentShader: PUFF_F, transparent: true, depthWrite: false, toneMapped: false }));
   puffs.frustumCulled = false; puffs.renderOrder = 1; puffs.name = 'cloudPuffs'; scene.add(puffs);
 
@@ -278,12 +283,26 @@ export function createClouds(ctx) {
     r.info.autoReset = ar; r.shadowMap.enabled = sm; r.autoClear = ac;
   };
 
+  let saved = null; // hunt's drift while flying
+  function fly(on) {
+    if (on === !!saved) return;
+    const d = mU.uDrift.value, q = pU.uPuff.value;
+    if (on) { saved = { dx: d.x, dy: d.y, px: q.x, py: q.y }; d.set(120, 40); q.set(0, 0); }
+    else { d.set(saved.dx, saved.dy); q.set(saved.px, saved.py); pU.uScroll.value.set(0, 0); saved = null; }
+    mU.uHunt.value = on ? 0 : 1; mU.uHome.value.set(on ? 0 : 5, on ? FLY_Z : -110); pU.uWrap.value.set(0, on ? FLY_Z - 40 : 0);
+  }
   function update(dt) {
-    const w = ctx.U.uWind.value, d = mU.uDrift.value;
-    d.x -= (w.x * 0.9 + 0.5) * dt; d.y -= w.z * 0.9 * dt;
+    const w = ctx.U.uWind.value, d = mU.uDrift.value, flying = ctx.mode === 'fly' && !!ctx.fly;
+    fly(flying);
+    if (flying) { // uDrift is in metres (the shader reads the noise at p + uDrift), so -s moves the sea toward +z exactly as fast as the isles
+      const s = ctx.fly.s || 0;
+      d.y = 40 - s; pU.uScroll.value.y = s % 620; // 620 = the puffs' wrap length, so this never jumps
+    } else {
+      d.x -= (w.x * 0.9 + 0.5) * dt; d.y -= w.z * 0.9 * dt;
+      pU.uPuff.value.x += (w.x * 0.7 + 0.6) * dt; pU.uPuff.value.y += w.z * 0.7 * dt;
+    }
     // the small billows slide over the big ones, so the sea boils slowly instead of scrolling
     mU.uDrift2.value.x += 0.00085 * dt; mU.uDrift2.value.y -= 0.0006 * dt;
-    pU.uPuff.value.x += (w.x * 0.7 + 0.6) * dt; pU.uPuff.value.y += w.z * 0.7 * dt;
     mU.uBig.value = 3500 - 600 * ctx.U.uDusk.value;
   }
   function setTier(t) { tier = Math.max(0, Math.min(3, t | 0)); pg.instanceCount = PUFFS[tier]; }

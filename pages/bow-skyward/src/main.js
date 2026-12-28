@@ -21,6 +21,7 @@ const MODULES = [
   ['cam', () => import('./camera.js'), 'createCamera', 'Finding the view'],
   ['play', () => import('./play.js'), 'createPlay', 'Ready'],
 ];
+const FLY_STATES = ['fly-cruise', 'fly-zoom', 'fly-ring', 'fly-flight', 'fly-ghost', 'fly-dusk', 'fly-night'];
 const query = new URLSearchParams(location.search);
 const only = query.get('only'); // admin default, dev help: ?only=sky,terrain builds just those (ui always loads)
 const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(f, 0)); setTimeout(f, 60); });
@@ -29,7 +30,7 @@ const failed = [], timing = {};
 const fail = (name, e) => { failed.push(name); console.error(`[skyward] ${name} failed`, e); };
 
 let E = null, ctx = null, readyOk;
-const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => STATES.slice(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing };
+const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => STATES.slice(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing, fly: { ready: () => T.ready.then(() => ctx.startFly()), goto: gotoFly, states: () => FLY_STATES.slice() } };
 
 /** Screen refresh time in ms from a few empty frames, before anything heavy runs. */
 function refreshMs(count = 14) {
@@ -47,7 +48,7 @@ async function boot() {
     console.error('[skyward] no WebGL2', e);
     return fatal(null, 'This browser cannot show 3D. Try the newest Chrome or Samsung Internet.');
   }
-  ctx = E.ctx; T.ctx = ctx;
+  ctx = E.ctx; T.ctx = ctx; ctx.startFly = startFly;
   // Finds the saved world or sends the workers, while the rest downloads. No graphics chip: the processor already draws everything, more threads only slow it down (?bake forces it, for tests)
   if (!ctx.stats.software || query.has('bake')) bake.start();
 
@@ -56,13 +57,15 @@ async function boot() {
   const uiFile = import('./ui.js'), atmosFile = import('./atmos.js'), files = want.map((m) => m[1]());
   for (const p of [uiFile, atmosFile, ...files]) p.catch(() => {}); // reported below, at its turn
   const make = async (name, file, fn) => {
-    const t0 = performance.now();
+    const t0 = performance.now(), had = new Set(ctx.scene.children);
+    ctx.bus.owner = name;
     try {
       const mod = await withLimit(file, 30000, name + ' download');
       if (typeof mod[fn] !== 'function') throw new Error(fn + ' is not exported');
       const obj = await withLimit(Promise.resolve(mod[fn](ctx)), 45000, name);
       if (obj) ctx.api[name] = obj;
     } catch (e) { fail(name, e); }
+    ctx.bus.owner = null; ctx.owned[name] = ctx.scene.children.filter((o) => !had.has(o)); // fly mode takes the hunt's things out of the scene
     timing[name] = Math.round(performance.now() - t0);
   };
   const progress = (k, label) => { try { ctx.api.ui?.progress?.(k, label); } catch (e) { console.error('[skyward] ui.progress failed', e); } };
@@ -91,7 +94,41 @@ async function boot() {
   if (!document.hidden) E.start();
   ctx.stats.load = { ms: Math.round(performance.now()), ...bake.stats, parts: timing };
   readyOk(true);
+  if (query.has('fly')) ctx.startFly().catch(() => {}); // dev help: ?fly goes straight to the cloud
 }
+
+/* ------------------------------------------------------------------ fly mode: its code is fetched, run and built only when asked for */
+let flyLoad = null;
+const flyFile = () => (typeof __WORLD_HASH__ === 'string'
+  ? import('./flyshare.js').then(() => { const u = new URL('./fly.js', import.meta.url); u.search = new URL(import.meta.url).search; globalThis.__skyLazy = u.href; return import(globalThis.__skyLazy); }) // packed: own file, same ?v= as this one
+  : import('./fly/fly.js'));
+async function loadFly() {
+  const ui = ctx.api.ui, t0 = performance.now(), bar = (k, label) => { try { ui?.progress?.(Math.min(0.98, k), label); } catch (e) { console.error(e); } }; // 1 would open the menu
+  try { ui?.loading?.(true, 'Calling your cloud'); } catch (e) { console.error(e); }
+  ctx.pause(true); bar(0.02, 'Calling your cloud');
+  try {
+    const mod = await withLimit(flyFile(), 30000, 'fly download');
+    ctx.bus.owner = 'fly';
+    ctx.api.fly = await withLimit(mod.createFly(ctx, bar), 90000, 'fly');
+    ctx.bus.owner = null;
+    ctx.api.fly.enter(undefined, true); bar(0.9, 'Almost there');
+    if (!ctx.stats.software) { await ctx.api.fly.warm(); E.step(1); E.run(); }
+    timing.fly = ctx.stats.flyLoad = Math.round(performance.now() - t0);
+    ctx.api.fly.enter();
+  } finally { ctx.bus.owner = null; ctx.pause(false); try { ui?.loading?.(false); } catch (e) { console.error(e); } }
+}
+/** Menu button Fly. First time: load bar, then the flight. Later: at once. */
+async function startFly() {
+  if (ctx.mode === 'fly') return;
+  if (!ctx.api.fly) {
+    try { await (flyLoad ||= loadFly()); } catch (e) {
+      flyLoad = null; fail('fly', e); if (ctx.api.fly) { try { ctx.api.fly.leave(); } catch (x) { console.error(x); } ctx.api.fly = undefined; }
+      setState('menu'); ctx.api.ui?.show?.('menu'); throw e;
+    }
+  } else ctx.api.fly.enter();
+  ctx.api.ui?.hide?.();
+}
+async function gotoFly(name) { await T.ready; if (ctx.mode !== 'fly') await startFly(); return ctx.api.fly.goto(name); }
 
 /** Only when sky.js is missing: plain gradient colour and two lights, so the rest can be seen. */
 function fallbackSky() {
@@ -118,6 +155,7 @@ async function seed(n) {
 async function goto(name) {
   await T.ready;
   if (!STATES.includes(name)) throw new Error('unknown state ' + name);
+  if (ctx.mode === 'fly') ctx.api.fly.leave();
   E.freeze(); ctx.timeScale = ctx.timeScaleNow = 1;
   if (name === 'menu' || name === 'how' || name === 'settings') {
     ctx.setDay(0.12); if (ctx.api.play?.goto) ctx.api.play.goto('menu'); else { setState('menu'); ctx.api.cam?.set?.('menu'); }

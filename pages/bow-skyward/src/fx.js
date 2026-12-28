@@ -5,7 +5,7 @@ import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y } from './layout.js';
 
 const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6, SWIRL = 7, SWIRLP = 9; // SWIRL, SWIRLP = glow and petal that climb a spiral: vel = (radius, start angle, climb speed), phy = (radius growth, spin, wind, extra)
-const STRIDE = 20;
+const STRIDE = 21; // last float: fly mode odometer at birth, -1 = stays put
 const POOL = 4500;
 const TIERS = [ // cap = live burst particles, k = spawn count scale
   { cap: 700, k: 0.4, amb: 130 },
@@ -32,7 +32,8 @@ const vec4 GONE = vec4(2., 2., 2., 1.);
 `;
 
 const BURST_VS = /* glsl */`
-in vec4 iPos, iVel, iCol, iPar, iPhy;
+in vec4 iPos, iVel, iCol, iPar, iPhy; in float iFly;
+uniform float uFly; // metres flown: the world slides by +Z under the rider
 out vec2 vUv; out vec4 vCol; out float vAlpha; out vec3 vLit;
 flat out float vKind; flat out float vSeed; flat out float vExtra; out float vN;
 ${COMMON}
@@ -59,6 +60,8 @@ void main(){
   float grow = 1. - pow(1. - n, kind == 3. || ring ? 3. : 2.);
   float size = mix(iPar.x, iPar.y, grow);
   float a = 1.;
+  float slid = iFly >= 0. ? max(0., uFly - iFly) : 0.;
+  p.z += slid;
   vec4 mv = viewMatrix * vec4(p, 1.);
   float dist = -mv.z;
   if (dist < .2) { gl_Position = GONE; return; }
@@ -93,6 +96,7 @@ void main(){
     float y = c.y * .5 + .5, th = iPhy.w * open * (.55 + .6 * y) + .05 * sin(t * 2. + seed * 6.);
     vec3 ax = ou * sin(th) + nn * cos(th);
     size = iPar.x * open + (iPar.y - iPar.x) * n; p = iPos.xyz + uWind * .16 * n * n * life + vec3(0., .5 * n * n, 0.);
+    p.z += slid;
     p += ax * (y * 2. * size + .06) + sd * c.x * size * .62 + (nn * .3 * size) * (c.x * c.x) * y;
     mv = viewMatrix * vec4(p, 1.);
     vLit = vec3(y); a *= smoothstep(0., .06, n) * (1. - smoothstep(.45, 1., n));
@@ -228,10 +232,11 @@ void main(){
 const AMB_VS = /* glsl */`
 in vec4 iPos, iRnd; // pollen, leaf: xyz 0..1. firefly: world xyz. w = kind
 out vec2 vUv; out vec4 vCol; flat out float vKind;
-uniform vec3 uDrift; uniform float uGust;
+uniform vec3 uDrift; uniform float uGust, uFlying, uStreak;
 ${COMMON}
 void main(){
   float kind = iPos.w; vec2 c = position.xy; vec3 p; float a = 1.; vec4 mv; vUv = c; vKind = kind; vec3 col;
+  if (uFlying > .5 && kind > .5) { gl_Position = GONE; return; } // no leaves or island fireflies in the open sky
   if (kind < 1.5) {
     float box = kind < .5 ? 28. : 44., h = box * .5;
     vec3 wob = vec3(sin(uT * (.5 + iRnd.x) + iRnd.y * 40.), sin(uT * (.4 + iRnd.z * .8) + iRnd.w * 40.), cos(uT * (.6 + iRnd.y * .5) + iRnd.x * 40.));
@@ -245,7 +250,14 @@ void main(){
   mv = viewMatrix * vec4(p, 1.); float dist = -mv.z; if (dist < .3 || a <= 0.) { gl_Position = GONE; return; }
   vec3 V = (cameraPosition - p) / dist; float toSun = max(dot(-V, uSunDir), 0.), fwd = pow(toSun, 6.);
   a *= smoothstep(.4, 2.2, dist);
-  if (kind < .5) {
+  if (kind < .5 && uFlying > .5) { // speed motes, drawn out along the way we fly
+    float s = max(.022, 1.2 * dist / uPx);
+    vec3 m1 = mv.xyz + mat3(viewMatrix) * vec3(0., 0., uStreak);
+    vec2 d = m1.xy / max(.3, -m1.z) - mv.xy / dist; float l = length(d); d = l > 1e-5 ? d / l : vec2(0., 1.);
+    mv.xy += d * c.y * (s + min(l * dist, 1.5)) + vec2(-d.y, d.x) * c.x * s;
+    a *= (1. - .4 * uNight) * (.22 + .38 * iRnd.x);
+    col = uSunCol * (.12 + .5 * fwd) + uSkyHor * .5; vCol = vec4(col * a, a * .25);
+  } else if (kind < .5) {
     float s0 = .016 + .026 * iRnd.x * iRnd.x, s = max(s0, 1.15 * dist / uPx); a *= min(1., 2.2 * s0 * s0 / (s * s));
     float day = 1. - .85 * uNight; a *= day * (.25 + .75 * smoothstep(-.2, .7, sin(uT * (1. + iRnd.z * 2.) + iRnd.w * 50.)));
     col = uSunCol * (.12 + 1.1 * fwd) + uSkyHor * .3; mv.xy += c * s; vCol = vec4(col * a, a * .15);
@@ -278,6 +290,8 @@ void main(){
 export function createFx(ctx) {
   const U = ctx.U, scene = ctx.scene, bus = ctx.bus;
   const rng = mulberry32(((ctx.seed | 0) ^ 0x5F0F0) >>> 0);
+  const uFly = { value: 0 }, uFlying = { value: 0 }, uStreak = { value: 0 };
+  let pin = false, wasFly = false, wispAcc = 0; // pin: this particle belongs to the rider, not the world
   const uT = { value: 0 }, uPx = { value: 600 }, uDrift = { value: new THREE.Vector3() };
   const shared = { uT, uPx, uFogDen: U.uFogDen, uNight: U.uNight, uDusk: U.uDusk, uWind: U.uWind, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uSkyTop: U.uSkyTop, uSkyHor: U.uSkyHor };
   const mat = (vs, fs, extra) => new THREE.ShaderMaterial({
@@ -294,7 +308,8 @@ export function createFx(ctx) {
   const buf = new THREE.InstancedInterleavedBuffer(data, STRIDE, 1).setUsage(THREE.DynamicDrawUsage);
   const bGeo = quad();
   ['iPos', 'iVel', 'iCol', 'iPar', 'iPhy'].forEach((n, i) => bGeo.setAttribute(n, new THREE.InterleavedBufferAttribute(buf, 4, i * 4)));
-  const bMat = mat(BURST_VS, BURST_FS), burst = addMesh(bGeo, bMat, 10, 'fx-burst');
+  bGeo.setAttribute('iFly', new THREE.InterleavedBufferAttribute(buf, 1, 20));
+  const bMat = mat(BURST_VS, BURST_FS, { uFly }), burst = addMesh(bGeo, bMat, 10, 'fx-burst');
   burst.visible = false;
   const rA = { start: 0, count: 0 }, rB = { start: 0, count: 0 };
   let T = 0, cap = TIERS[2].cap, K = 1, cur = 0, fresh = 0, pendStart = 0, pendN = 0, deadAt = 0, delay = 0;
@@ -306,6 +321,7 @@ export function createFx(ctx) {
     data[o + 8] = c[0] * gain; data[o + 9] = c[1] * gain; data[o + 10] = c[2] * gain; data[o + 11] = add;
     data[o + 12] = s0; data[o + 13] = s1; data[o + 14] = kind; data[o + 15] = rng();
     data[o + 16] = drag; data[o + 17] = grav; data[o + 18] = wind; data[o + 19] = extra;
+    data[o + 20] = ctx.mode === 'fly' && !pin ? uFly.value + delay * (ctx.fly?.speed || 0) : -1;
     cur = (cur + 1) % cap; fresh++;
     if (b + life > deadAt) deadAt = b + life;
   }
@@ -443,6 +459,10 @@ export function createFx(ctx) {
     for (let i = nK(7 * b); i--;) emit(x, y, z, rs() * b, 1 + 1.6 * rng() * b, rs() * b, 0.6 + 0.5 * rng(), CLOUD, 0.8, 0, 0.15, 0.6 * b, PUFF, 2.4, 2, 0.5, 0.3);
   }
   function cloudPuff(pos) {
+    if (ctx.mode === 'fly') { // an arrow that flew past: a small puff where it went, not a billow from the sea
+      for (let i = nK(10); i--;) emit(pos.x, pos.y, pos.z, rs() * 2.5, rs() * 1.5 + 0.5, rs() * 2.5, 0.9 + 0.8 * rng(), CLOUD, 1, 0, 0.2, 1 + rng(), PUFF, 2.4, -0.1, 0.4, 0.4);
+      return;
+    }
     const x = pos.x, y = Math.max(pos.y, CLOUD_Y) + 21, z = pos.z; // cloud tops billow well above the mean height
     for (let i = nK(26); i--;) { const a = rng() * TAU, sp = 3 + 9 * rng(), up = 6 + 15 * rng() * rng(); emit(x, y, z, Math.cos(a) * sp, up, Math.sin(a) * sp, 2 + 2.2 * rng(), CLOUD, 1.05, 0, 1, 3.5 + 4.5 * rng(), PUFF, 1.7, 1.2, 0.5, 0); }
     emit(x, y + 1.5, z, 0, 1, 0, 1.8, CLOUD, 0.7, 0.8, 1.5, 15, RING, 0, 0, 0, 0.16);
@@ -542,7 +562,27 @@ export function createFx(ctx) {
     }
     aGeo.setAttribute('iPos', new THREE.InstancedBufferAttribute(p, 4)); aGeo.setAttribute('iRnd', new THREE.InstancedBufferAttribute(r, 4));
   }
-  const ambient = addMesh(aGeo, mat(AMB_VS, AMB_FS, { uDrift, uGust: U.uGust }), 9, 'fx-ambient');
+  const ambient = addMesh(aGeo, mat(AMB_VS, AMB_FS, { uDrift, uGust: U.uGust, uFlying, uStreak }), 9, 'fx-ambient');
+
+  // ---------- fly mode ----------
+  function sparkle(x, y, z, r) { // gold glints: the Perfect release, and again where it lands
+    const calm = ctx.reduced ? 0.5 : 1;
+    emit(x, y, z, 0, 0, 0, 0.45, GOLD, 1.4 * calm, 1, 1.6 * r, 0.3, STAR, 0, 0, 0, 0);
+    for (let i = nK(14 * calm); i--;) { const a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), sp = (1.5 + 2.5 * rng()) * r; emit(x, y, z, Math.cos(a) * q * sp, h * sp, Math.sin(a) * q * sp, 0.5 + 0.5 * rng(), rng() < 0.6 ? GOLD : CREAM, 2.4, 1, 0.05 * r, 0.01, i & 3 ? GLOW : STAR, 3, 0, 0, 0); }
+  }
+  function flyStep(dt) {
+    const F = ctx.fly || {}, speed = F.speed > 0 ? F.speed : 0, dz = speed * dt;
+    uFly.value += dz; uDrift.value.z = (uDrift.value.z + dz) % DRIFT_WRAP;
+    uStreak.value = ctx.reduced ? 0 : speed * Math.min(1, ctx.timeScale ?? 1) * 0.055;
+    if (tN > 0) { for (let i = tDirty ? 2 : 0; i < TRAIL_N; i++) td[i * 4 + 2] += dz; tBuf.needsUpdate = true; } // the trail stays in the air behind
+    if (ctx.reduced || (F.bullet || 0) > 0.3) return;
+    wispAcc += dz * 0.12 * K; // thin cloud wisps passing by, by distance
+    while (wispAcc >= 1) {
+      wispAcc -= 1; const c = ctx.camera.position, side = rng() < 0.5 ? -1 : 1;
+      emit(c.x + side * (4 + 14 * rng()), c.y - 7 + 8 * rng(), c.z - 35 - 30 * rng(), 0, 0, 0, 4, CLOUD, 1, 0.15, 1.4, 3 + 2 * rng(), PUFF, 0, 0, 0, 0.28);
+    }
+  }
+  function onPerfect(pos, r) { if (ctx.mode === 'fly' && ctx.fly?.grade === 'perfect') sparkle(pos.x, pos.y, pos.z, r); }
 
   // ---------- events ----------
   let riding = false, rideAcc = 0, ringAcc = 0, camInit = false, drawP = 0, moteAcc = 0, wispT = 0, wispI = 0;
@@ -554,6 +594,9 @@ export function createFx(ctx) {
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
   on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
   on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
+  on('flygrade', (e) => { const a = ctx.api.archer; if (e?.grade !== 'perfect' || !a?.muzzle) return; const r = a.muzzle(tmp) || tmp; pin = true; sparkle(r.x, r.y, r.z, 0.5); pin = false; });
+  on('ghost', (e) => { if (e?.pos) onPerfect(e.pos, 1.6); });
+  on('dinohurt', (e) => { if (e?.pos) onPerfect(e.pos, 1.3); });
   const SIZE = { longneck: 5, flyer: 2.2, horn: 2.6, plate: 3, rex: 4, spino: 4.5, raptor: 1.2 }; // when the event brings no radius
   on('ghost', (e) => { if (e?.pos) ghostBurst(e.pos, e.r > 0 ? e.r : SIZE[e.kind] || 0.9, e.kind); });
   on('dinohurt', (e) => { if (e?.pos) hurt(e.pos, e.r > 0 ? e.r : SIZE[e.kind] || 3, e.max - e.left > 0 ? e.max - e.left : 1); });
@@ -598,12 +641,16 @@ export function createFx(ctx) {
     headV.setFromMatrixPosition(cam.matrixWorld);
     if (camInit && dt > 1e-4) { tmp.copy(headV).sub(camP).divideScalar(dt); if (tmp.lengthSq() < 40000) camV.lerp(tmp, 0.3); } camInit = true; camP.copy(headV);
     if (riding && !ctx.reduced && dt > 0) ride(dt);
+    const fly = ctx.mode === 'fly';
+    if (fly !== wasFly) { wasFly = fly; reset(); uFly.value = 0; wispAcc = 0; uFlying.value = fly ? 1 : 0; } // nothing carries over between the modes
+    if (fly && dt > 0) flyStep(dt);
     if (drawP > 0.45 && !(ctx.api.armory?.i > 0) && ctx.api.archer?.muzzle && dt > 0) { // light gathers at the arrow head on a strong pull
-      moteAcc += dt * 34 * K * drawP;
+      moteAcc += (fly ? ctx.rdt || dt : dt) * 34 * K * drawP; pin = true;
       while (moteAcc >= 1) { moteAcc -= 1; const r = ctx.api.archer.muzzle(tmp) || tmp, a = rng() * TAU, h = rs(), q = Math.sqrt(1 - h * h), R = 0.35 + 0.35 * rng(), k = -3.2; // drag 3 lets it stop near the tip
         const x = Math.cos(a) * q * R, y = h * R, z = Math.sin(a) * q * R; emit(r.x + x, r.y + y, r.z + z, x * k, y * k, z * k, 0.55, rng() < 0.6 ? GOLD : CYAN, 2 * drawP, 1, 0.012, 0.028, GLOW, 3, 0, 0, 0); }
+      pin = false;
     }
-    wispT -= dt; if (wispT < 0) { wispT = ctx.tier < 1 ? 0.3 : 0.12; // one thread at a time, round the ghosts in view range
+    wispT -= dt; if (!fly && wispT < 0) { wispT = ctx.tier < 1 ? 0.3 : 0.12; // one thread at a time, round the ghosts in view range
       const list = ctx.api.dinos?.prey?.(); if (list?.length) for (let i = 0; i < list.length; i++) { const o = list[(wispI = (wispI + 1) % list.length)]; if (o.ghost && o.pos.distanceToSquared(camP) < 12100) { wisp(o.pos, o.r || 1); break; } } }
     flush();
     burst.visible = T < deadAt;
