@@ -51,11 +51,13 @@ export function setStars(level, n) {
 }
 export const isOpen = (level) => level === 'hall' || !!obj('unlocked').fields;
 export function unlock(level) { if (!isOpen(level)) set('unlocked', { ...obj('unlocked'), fields: true }); }
-// best score per run length in seconds; the old `bestRun` is that of the first, 180 s game
-export const bestRun = (len) => Math.max(0, Number(obj('bestRuns')[len]) || 0, len === 180 ? Number(get('bestRun')) || 0 : 0);
-export function setBestRun(len, n) {
-  if (Number(n) > bestRun(len)) set('bestRuns', { ...obj('bestRuns'), [len]: Number(n) });
-  return bestRun(len);
+// best score per run length in seconds and stage size; Small keeps the bare length, so old bests stay.
+// The old `bestRun` is that of the first, 180 s game. The last picked stage size is the key `size` ('small' | 'big').
+const runKey = (len, size) => (size === 'big' ? 'big' + len : len);
+export const bestRun = (len, size = 'small') => Math.max(0, Number(obj('bestRuns')[runKey(len, size)]) || 0, size !== 'big' && len === 180 ? Number(get('bestRun')) || 0 : 0);
+export function setBestRun(len, n, size = 'small') {
+  if (Number(n) > bestRun(len, size)) set('bestRuns', { ...obj('bestRuns'), [runKey(len, size)]: Number(n) });
+  return bestRun(len, size);
 }
 /** True the first time a barrier type is met; it is remembered from then on. */
 export function seeBar(type) {

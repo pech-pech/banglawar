@@ -171,7 +171,7 @@ async function sready(n) {
   if (v.state !== 'aim') throw new Error('stage ' + n + ' never reached aim, state=' + v.state);
   return v;
 }
-async function splay() { await page.locator('#score .on [data-act=play]').click({ timeout: 60000 }); return sready(1); }
+async function splay() { await page.locator('#score .on [data-act=play]:not([data-size=big])').click({ timeout: 60000 }); return sready(1); }
 const nextUp = () => page.waitForFunction(() => window.__test.next?.state === 'ready', null, { timeout: 180000, polling: 100 });
 async function realmTap() {
   const h = await page.evaluateHandle(() => window.__E.live().document.querySelector('.lookbtn'));

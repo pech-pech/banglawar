@@ -1,8 +1,9 @@
 // Green fields, the living part (owner FIELD): meadow ground, grass, wildflowers, seeds, butterflies, light beams.
 // Everything shades itself from the atmos uniforms: no shadow map, no mirror. Walls, frames, trees and sky are fieldset.js.
 import * as THREE from 'three';
-import { mulberry32, noise2, clamp } from './layout.js';
-import { V, lerp, CZ, HX, HZ, hAt, LAND, SHADE, noiseTex } from './field-land.js';
+import { mulberry32, noise2, clamp, BIG, YARD } from './layout.js';
+import { spread } from './spread.js';
+import { V, lerp, CZ, HX, HZ, hAt, LAND, SHADE, NSHADE, noiseTex } from './field-land.js';
 
 const FULL = [17000, 17000, 11000], ROOM_FOR = 1.6;           // blades per patch at tier 2, tweak 1. Far patch: 1 triangle a blade, others 3
 const MOCK = [28000, 28000, 16000];                           // the look was tuned with this many: fewer blades grow wider
@@ -28,7 +29,7 @@ float fieldGap(vec3 p){ vec2 q = p.xz - uSunDir.xz*(p.y/uSunDir.y), a = normaliz
 
 export function createField(ctx) {
   const { scene, U } = ctx, A = ctx.api.atmos, rnd = mulberry32(4242), G = new THREE.Group(); G.name = 'field'; scene.add(G);
-  const uNo = { value: noiseTex() }, uBlk = { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uLag = { value: new THREE.Vector4() }, uWind = { value: 1 }, uBeam = { value: 1 };
+  const uNo = { value: noiseTex() }, uBlk = { value: Array.from({ length: NSHADE }, () => new THREE.Vector4()) }, uLag = { value: new THREE.Vector4() }, uWind = { value: 1 }, uBeam = { value: 1 };
   const LIB = A.ATMOS_GLSL + (A.ATMOS_GLSL.includes('float fieldGap') ? '' : GAP) + '\nuniform sampler2D uNo;\n';
   const shader = (vs, fs, o = {}, u = {}) => new THREE.ShaderMaterial({ uniforms: { ...A.atmosUniforms(ctx), uNo, uBlk, uLag, uWind, uArrow: U.uArrow, uHit: U.uHit, ...u }, vertexShader: LIB + LAND + SHADE + AIR + vs, fragmentShader: LIB + fs, ...o });
   const put = (g, m, o = {}) => { const q = new THREE.Mesh(g, m); q.frustumCulled = false; q.matrixAutoUpdate = false; Object.assign(q, o); G.add(q); return q; };
@@ -79,8 +80,8 @@ void main(){ float r = aR.z, r2 = aR.w, hk = clamp(uW.z*1.9 - fract(r*7.31+r2*3.
   float n1 = textureLod(uNo,p*.021,0.).r, n2 = textureLod(uNo,p*.093+.3,0.).r;
   float H = mix((.38+.62*n2+.34*r)*smoothstep(.52,1.5,yd+.35*r), (.055+.07*r)*(In>0.?1.45:1.), in_);
   H *= mix(1., .6, smoothstep(6.,1.,yd)*(1.-in_));                                                            // lower by the wall, so the yard stays readable
-  for (int i=0;i<3;i++){ if (uBlk[i].z <= 0.) continue; vec2 q = abs(p-uBlk[i].xy-uBlk[i].zw*.5)-uBlk[i].zw*.5; float m = max(q.x,q.y); if (m < 0.) return; if (m < .12) H *= 2.2; }
-  if (in_ > .5) { float e = min(5.-abs(p.x), p.y+6.5); H *= 1. + 2.6*smoothstep(.40,.0,e+.25*r)*step(.35,r2); }   // unmown fringe at the wall foot
+  for (int i=0;i<${NSHADE};i++){ if (uBlk[i].z <= 0.) continue; vec2 q = abs(p-uBlk[i].xy-uBlk[i].zw*.5)-uBlk[i].zw*.5; float m = max(q.x,q.y); if (m < 0.) return; if (m < .12) H *= 2.2; }
+  if (in_ > .5) { float e = min(${YARD.x1}.-abs(p.x), p.y+${-YARD.z0}); H *= 1. + 2.6*smoothstep(.40,.0,e+.25*r)*step(.35,r2); }   // unmown fringe at the wall foot
   vec3 ps = push(p); H *= fade*(1. + ps.z*mix(.45,1.3,in_)); if (H < .004) return;
   vec2 tc = normalize(cameraPosition.xz-p+1e-4); float an = r2*6.283;
   vec2 sd = normalize(vec2(-tc.y,tc.x)*1.15 + vec2(cos(an),sin(an))*.8);
@@ -100,7 +101,7 @@ void main(){ float r = aR.z, r2 = aR.w, hk = clamp(uW.z*1.9 - fract(r*7.31+r2*3.
 
   /* ---------- wildflowers ---------- */
   { const n = 2400, g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2); g.index = q.index; g.setAttribute('position', q.attributes.position); const a = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) { let x, z, d; for (let t = 0; ; t++) { x = (rnd() - .5) * 64; z = 24 - rnd() * 74; d = Math.hypot(Math.max(Math.abs(x) - HX, 0), Math.max(Math.abs(z - CZ) - HZ, 0)); if (d >= .9 && (t > 9 || noise2(x * .22 + 50, z * .22 + 50, 3) >= .5)) break; } a.set([x, z, rnd(), rnd()], i * 4); }
+    for (let i = 0; i < n; i++) { let x, z, d; for (let t = 0; ; t++) { x = (rnd() - .5) * (BIG ? 90 : 64); z = BIG ? 30 - rnd() * 112 : 24 - rnd() * 74; d = Math.hypot(Math.max(Math.abs(x) - HX, 0), Math.max(Math.abs(z - CZ) - HZ, 0)); if (d >= .9 && (t > 9 || noise2(x * .22 + 50, z * .22 + 50, 3) >= .5)) break; } a.set([x, z, rnd(), rnd()], i * 4); }
     g.setAttribute('aR', new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = n;
     flowerG = g; put(g, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC,vL; varying float vN;
 void main(){ vec2 p = aR.xy; float r = aR.z, g = wind(p), H = .42+.34*r; vec3 ps = push(p); H *= mix(.62,1.,smoothstep(1.,6.,yardD(p))); vec2 lean = soft(vec2(.94,.34)*(.1+.8*g)+vec2(cos(r*40.),sin(r*40.))*.2+ps.xy); H *= 1.+.4*ps.z;
@@ -112,15 +113,15 @@ void main(){ float r = length(vU), a = atan(vU.y,vU.x), e = .62+.36*abs(cos(a*vN
 
   /* ---------- drifting seeds, butterflies ---------- */
   { const n = 240, g = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(2, 2); g.index = q.index; g.setAttribute('position', q.attributes.position); const a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = rnd(); g.setAttribute('aR', new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = n;
-    seedG = g; put(g, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC; varying float vA; void main(){ vec3 p = vec3(mod(aR.x*34.+uTime*(.5+.5*aR.w),34.)-17., .5+aR.y*5.5+.4*sin(uTime*.5+aR.w*20.), mod(aR.z*36.+uTime*.22,36.)-18.); { float yin = smoothstep(7.4,5.3,abs(p.x))*smoothstep(-9.5,-7.,p.z); p.y = mix(p.y, .35+p.y*.21, yin); }   /* lens and arrow air stays clear */
+    seedG = g; put(g, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC; varying float vA; void main(){ vec3 p = vec3(mod(aR.x*${BIG ? '44.+uTime*(.5+.5*aR.w),44.)-22.' : '34.+uTime*(.5+.5*aR.w),34.)-17.'}, .5+aR.y*5.5+.4*sin(uTime*.5+aR.w*20.), mod(aR.z*${BIG ? '68.+uTime*.22,68.)-50.' : '36.+uTime*.22,36.)-18.'}); { float yin = smoothstep(${BIG ? '19.4,17.3' : '7.4,5.3'},abs(p.x))*smoothstep(${BIG ? '-49.5,-47.' : '-9.5,-7.'},p.z); p.y = mix(p.y, .35+p.y*.21, yin); }   /* lens and arrow air stays clear */
   float d = length(cameraPosition-p), s = max(.028+.022*aR.w, d*.0014); vec3 r = vec3(viewMatrix[0][0],viewMatrix[1][0],viewMatrix[2][0]), u = vec3(viewMatrix[0][1],viewMatrix[1][1],viewMatrix[2][1]); vU = position.xy; float hi = smoothstep(14.,6.,cameraPosition.y); vA = smoothstep(.6,2.,d)*mix(.35,1.,hi); vC = uSunCol*fieldGap(p)*(.10+.5*pow(max(dot(normalize(p-cameraPosition),uSunDir),0.),4.))+uSkyCol*.15; gl_Position = projectionMatrix*viewMatrix*vec4(p+(r*position.x+u*position.y)*s,1.); }`,
       'varying vec2 vU; varying vec3 vC; varying float vA; void main(){ float r=length(vU), a=atan(vU.y,vU.x), m=smoothstep(1.,.1,r)*(.35+.65*pow(abs(cos(a*4.)),3.)); m=max(m,smoothstep(.28,.1,r)); gl_FragColor=vec4(vC*m*vA,1.); }', { transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), { renderOrder: 10 }); }
   { const n = 14, g = new THREE.InstancedBufferGeometry(), a = new Float32Array(n * 4); g.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1.25, -1, 0, 1.25, 1, 0, 0, 1, 0, 0, -1, 0, -1.25, -1, 0, -1.25, 1, 0, 0, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6]); for (let i = 0; i < a.length; i++) a[i] = rnd(); g.setAttribute('aR', new THREE.InstancedBufferAttribute(a, 4)); g.instanceCount = n;
-    put(g, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC; void main(){ float t=uTime*(.35+.2*aR.w)+aR.x*20.; float sd = aR.x<.5?-1.:1.; vec3 c = vec3(sd*(6.6+2.4*aR.y)+1.1*sin(t), 1.15+.5*aR.w+.3*sin(t*2.3), 14.-19.*aR.z+1.3*cos(t*.8)); if (aR.z > .72) c = vec3(sd*(1.5+1.2*aR.y)+.4*sin(t), .75+.45*aR.w+.15*sin(t*2.3), 16.1+.3*cos(t*.8)); float f = sin(uTime*(11.+5.*aR.w)+aR.y*9.)*.9+.35; float yaw=t*1.2; vec3 q = vec3(position.x*cos(f), abs(position.x)*sin(f), position.y*.9)*.085; q.xz = mat2(cos(yaw),sin(yaw),-sin(yaw),cos(yaw))*q.xz; vU = position.xy; vec3 k = aR.w<.4?vec3(.95,.92,.80):aR.w<.7?vec3(.30,.50,.92):vec3(.98,.68,.16); vC = k*(uSunCol*.10+uSkyCol*.35); gl_Position = projectionMatrix*viewMatrix*vec4(c+q,1.); }`,
+    put(g, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC; void main(){ float t=uTime*(.35+.2*aR.w)+aR.x*20.; float sd = aR.x<.5?-1.:1.; vec3 c = vec3(sd*(6.6+2.4*aR.y)+1.1*sin(t), 1.15+.5*aR.w+.3*sin(t*2.3), 14.-19.*aR.z+1.3*cos(t*.8)); if (aR.z > .72) c = vec3(sd*(1.5+1.2*aR.y)+.4*sin(t), .75+.45*aR.w+.15*sin(t*2.3), 16.1+.3*cos(t*.8));${BIG ? ' else { c.x += sd*12.; c.z = 15.5-(15.5-c.z)*2.818; }' : ''} float f = sin(uTime*(11.+5.*aR.w)+aR.y*9.)*.9+.35; float yaw=t*1.2; vec3 q = vec3(position.x*cos(f), abs(position.x)*sin(f), position.y*.9)*.085; q.xz = mat2(cos(yaw),sin(yaw),-sin(yaw),cos(yaw))*q.xz; vU = position.xy; vec3 k = aR.w<.4?vec3(.95,.92,.80):aR.w<.7?vec3(.30,.50,.92):vec3(.98,.68,.16); vC = k*(uSunCol*.10+uSkyCol*.35); gl_Position = projectionMatrix*viewMatrix*vec4(c+q,1.); }`,
       'varying vec2 vU; varying vec3 vC; void main(){ vec2 u=vec2(abs(vU.x),vU.y); float a=length((u-vec2(.60,.36))*mat2(.86,.5,-.5,.86)/vec2(.66,.44)), b=length((u-vec2(.40,-.42))/vec2(.38,.44)), e=min(a,b), bd=max(u.x*14.,abs(u.y)*1.7); if (min(e,bd)>1.) discard; vec3 c=vC*mix(1.,.10,smoothstep(.70,.88,e))*mix(1.,.55,smoothstep(.4,.0,e)); if (bd<1.) c=vec3(.02); gl_FragColor=vec4(c,1.); }', { side: THREE.DoubleSide })); }
 
   /* ---------- light beams: soft ribbons along the sun, one draw. First ones matter most, low tiers draw fewer ---------- */
-  { const at = [[-6.5, -8.5, 1.5], [3.4, -15, 1.8], [8.6, -11, 1.2], [-11.5, -3, 1.9], [-4.6, 6, 1.1], [4.2, 3.5, 1.0], [-1.6, -2.8, 1.0], [-17, -22, 2.8], [12.5, -26, 3], [18, -14, 2.4], [-3, -32, 3.2], [22, -40, 4]];
+  { const at = [[-6.5, -8.5, 1.5], [3.4, -15, 1.8], [8.6, -11, 1.2], [-11.5, -3, 1.9], [-4.6, 6, 1.1], [4.2, 3.5, 1.0], [-1.6, -2.8, 1.0], [-17, -22, 2.8], [12.5, -26, 3], [18, -14, 2.4], [-3, -32, 3.2], [22, -40, 4]].map(([x, z, w]) => [...spread(x, z), w]);
     const g = beamG = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]); g.setAttribute('aB', new THREE.InstancedBufferAttribute(new Float32Array(at.flat()), 3)); g.instanceCount = at.length;
     beamM = put(g, shader(/* glsl */`attribute vec3 aB; uniform float uBeam; varying vec2 vU; varying float vA, vS; varying vec3 vP;
 void main(){ float hi = smoothstep(4.,16.,cameraPosition.y), ph = aB.x*1.7+aB.y; vec2 at = aB.xy + vec2(1.,.25)*1.3*sin(uTime*.09+ph);
@@ -133,7 +134,7 @@ void main(){ float e = 1.-vU.x*vU.x; e *= e; float st = texture2D(uNo, vec2(vU.x
   gl_FragColor = vec4(uSunCol*vec3(1.,1.02,.95)*a, 1.); }`, { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }, { uBeam }), { renderOrder: 8 }); beamM.name = 'beams'; }
 
   /* ---------- live ---------- */
-  function shade() { const b = ctx.stage?.blocks || []; for (let i = 0; i < 3; i++) { const q = b[i]; if (q) uBlk.value[i].set(q.x, q.z, q.w, q.h); else uBlk.value[i].set(0, 0, 0, 0); } }
+  function shade() { const b = ctx.stage?.blocks || []; for (let i = 0; i < NSHADE; i++) { const q = b[i]; if (q) uBlk.value[i].set(q.x, q.z, q.w, q.h); else uBlk.value[i].set(0, 0, 0, 0); } }
   shade(); ctx.bus.on('stage', shade);
 
   let tier = ctx.tier ?? 2, amount = -1;

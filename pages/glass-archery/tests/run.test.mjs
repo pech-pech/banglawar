@@ -3,6 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRun } from '../src/run.js';
 import { LEVEL_IDS } from '../src/worlds.js';
+import { save } from '../src/save.js';
+import * as cfg from '../src/config.js';
 
 const CFG = { runLen: 180, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20 };
 const make = (o = {}, seed = 1) => createRun({ seed, cfg: (k) => ({ ...CFG, ...o })[k] });
@@ -158,7 +160,7 @@ test('summary numbers and shot log', () => {
   assert.equal(r.logs.length, 60);
   assert.equal(r.logs[0].i, 5);
   r.finish();
-  assert.deepEqual(over, { score: 10 + 120 + 40, stages: 0, hits: { big: 1, medium: 1, small: 1 }, bulls: 1, movers: 2, plants: 1, shots: 4, misses: 1, late: 0, accuracy: 0.5, seed: 9, length: 180 });
+  assert.deepEqual(over, { score: 10 + 120 + 40, stages: 0, hits: { big: 1, medium: 1, small: 1 }, bulls: 1, movers: 2, plants: 1, shots: 4, misses: 1, late: 0, accuracy: 0.5, seed: 9, length: 180, size: 'small' });
 });
 
 test('an arrow that clears plants and then hits counts as a good arrow; default length is 90 s', () => {
@@ -190,4 +192,37 @@ test('ring and hint events; barrier types are copied per stage', () => {
   const types = ['slide', 'ring'];
   r.bars(3, types); types.push('gate'); r.bars(4, []);
   assert.deepEqual(r.barriers, { 3: ['slide', 'ring'] });
+});
+
+// ---- slice 8: Big stage ----
+test('run size: Small 90 s, Big 300 s, its own slider, same world order', () => {
+  const small = createRun({ seed: 3, cfg: cfg.get }), big = createRun({ seed: 3, cfg: cfg.get, size: 'big' });
+  assert.deepEqual([small.size, small.time, small.summary().size], ['small', 90, 'small']);
+  assert.deepEqual([big.size, big.time, big.summary().size, big.summary().length], ['big', 300, 'big', 300]);
+  assert.equal(createRun({ seed: 3, size: 'big' }).time, 300);
+  cfg.set('lenBig', 120);
+  assert.equal(createRun({ seed: 3, cfg: cfg.get, size: 'big' }).time, 120);
+  assert.equal(createRun({ seed: 3, cfg: cfg.get }).time, 90);
+  cfg.reset();
+  for (let n = 1; n <= 20; n++) assert.deepEqual([big.world(n), big.stageSeed(n)], [small.world(n), small.stageSeed(n)]);
+});
+
+test('a 5th hit on a cleared stage pays nothing', () => {
+  const r = playing();
+  for (let i = 0; i < 4; i++) r.hit(plain);
+  const score = r.score;
+  assert.deepEqual(r.hit(plain), { pts: 0, clear: false });
+  assert.deepEqual([r.score, r.hits, r.summary().stages, r.summary().hits.big], [score, 4, 1, 4]);
+});
+
+test('best per size; old bests are kept', () => {
+  save.set('bestRuns', { 90: 500, 300: 70 });
+  save.set('bestRun', 40);
+  assert.deepEqual([save.bestRun(90), save.bestRun(300), save.bestRun(180)], [500, 70, 40]);
+  assert.deepEqual([save.bestRun(300, 'big'), save.bestRun(180, 'big')], [0, 0]);
+  assert.equal(save.setBestRun(300, 900, 'big'), 900);
+  assert.equal(save.setBestRun(300, 100, 'big'), 900);
+  assert.deepEqual([save.bestRun(300), save.bestRun(300, 'small')], [70, 70]);
+  assert.equal(save.setBestRun(90, 600, 'small'), 600);
+  assert.deepEqual(save.get('bestRuns'), { 90: 600, 300: 70, big300: 900 });
 });

@@ -533,3 +533,191 @@ Hint: run.on('hint') shows one line for 3 s under the top bar with the type's dr
 
 ## Rules for all makers
 Zero waits: a neighbour's file may be absent or half written; code against this contract, stub in /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/, no installs, no network, no subagents. Seeded RNG only. `export NODE_PATH=$(npm root -g)`; anything that opens a browser runs under `flock /tmp/ga/gl0.lock` or `gl1.lock` with `timeout 200` (4 cores for everybody, software GL is slow: small pictures, few runs). Pictures of single modules: `node /tmp/ga/shot.cjs --mods light,<...>` (read its head; copy it to your own folder if you need changes). Code style of the folder: compact, short plain comments. Self-test, look at your pictures. Return: paths + max 3 lines.
+
+# SLICE 8: Big stage (Grand Arena). Adds to all slices above; outranks them where they differ.
+M's words: "Also make the stages larger. Have the option to choose small worlds as it is now, and bigger stages that are 4 to 8x larger." Picks (do not re-ask): Grand Arena 34 x 62 m, three halls, doorways, bumper field in the middle, rings on the long line; "Pick before run: Small or Big", whole run one size, best per size; same arrow speed, Big run 300 s; Small run 90 s (M's later word, outranks the 180 s in SPEC.md).
+Picture = big-stages-top-view.png, design C. Small must stay byte for byte: same seed, same stage, same plan, same picture.
+"AD" = admin default, a guess by the scout, may be changed by the lead.
+
+## 0. The idea that keeps it small
+1. SIZE is fixed for the life of a realm page, like LEVEL. `BIG` is a constant, so everything may bake it. The shell page itself is never BIG.
+2. The BOW END DOES NOT MOVE. BOW 14.33 and YARD.z1 15.5 stay; the arena grows to the far side (z0 -6.5 -> -46.5) and sideways (x +-5 -> +-17). So bow, 3rd person, near rail, menu and end camera, hints and bow effects keep their numbers.
+3. One new file, src/arena.js, draws ALL built yard parts in Big for all ten worlds: floor, outer walls, hall walls, runes, near rail, in the world's own stuff (barrier-skins.js body/trim/dark). A world file in Big only LEAVES OUT its yard parts and MOVES its scenery out of the way. No world is redrawn.
+4. Only 4 discs are ever "lit" in shaders. ctx.U.uDisc/uDiscX/uDiscY stay vec4[4] = the 4 discs nearest to the action. Only glass.js and cover.js (and carriers) know 10. This keeps atmos, floor, post, vol, field, props shader loops as they are.
+5. Hall walls are plain `stage.blocks` boxes: rules cast(), camera (overBlocks, roomBehind), shards and sound handle them with no new code.
+
+## 1. Fixed by the lead BEFORE launch (read only for all): src/layout.js, src/spread.js
+```
+// layout.js (replaces lines 12-14, 17, 21-31 values; Small values unchanged)
+export const SIZE = pickSize(), BIG = SIZE === 'big';     // GA_SIZE (node tests) | ?size=big, only on realm.html | 'small'
+export const YARD = BIG ? { x0:-17, x1:17, z0:-46.5, z1:15.5, w:34, h:62 } : { x0:-5, x1:5, z0:-6.5, z1:15.5, w:10, h:22 };
+export const ZONE_Z = 15.5 - 22 * 0.18;                    // 11.54 in both sizes
+export const NEED = 4, DISC_COUNT = BIG ? 10 : 4, NLIT = 4;   // NEED hits clear a stage; NLIT = shader slots
+export const RUNES_SIDE = BIG ? 62 : 22, RUNES_FAR = BIG ? 34 : 10;
+export const VIEW = BIG ? { x0:-11.5, x1:11.5, z0:-11.5, z1:15.5 } : YARD;   // what the aim lens must frame
+const K = BIG ? 45 / 21 : 1;                               // far window wall, eaves and ridge scale as one, the rose stays round
+export const ROOM = { x0:-10.5*K, x1:10.5*K, z0: BIG ? -50.5 : -10.5, z1:20, eaves:9*K, ridge:13*K };
+export const WIN, FRAMES                                    // same lists, every number x K. uWinTex covers ROOM.x0..x1, 0..ridge
+export const HALLS = [ {z0:-9.5,z1:15.5}, {z0:-28.5,z1:-10.5}, {z0:-46.5,z1:-29.5} ];   // near, middle, far (Big only)
+export const HALL_WALLS = BIG ? [                          // {x,z,w,h} like stage.blocks; 1 m thick, height BLOCK_H 1.75
+  {x:-17,z:-10.5,w:6,h:1}, {x:-3,z:-10.5,w:6,h:1}, {x:11,z:-10.5,w:6,h:1},      // doorways x -11..-3 and 3..11 (8 m each)
+  {x:-17,z:-29.5,w:12,h:1}, {x:5,z:-29.5,w:12,h:1} ] : [];                       // doorway x -5..5 (10 m)
+```
+```
+// spread.js (new, pure JS + one GLSL string). Small: identity, zero cost.
+export const spread = (x, z) => [x', z']   // continuous, for ground sheets and points
+//   x' = |x|<5 ? x*3.4 : x + sign(x)*12      z' = z>15.5 ? z : z<-6.5 ? z-40 : 15.5-(15.5-z)*62/22
+export const shift = (x, z) => [dx, dz]    // spread(x,z) - (x,z): move ONE WHOLE object by its own anchor, never its parts
+export const HOME_GLSL = 'vec2 homeOf(vec2 p){...}'   // inverse of spread: lets an old shader formula with small-yard numbers run on
+export const spreadGeo = (geo) => geo      // moves every vertex by spread() (ground, sea, shore)
+```
+field-land.js Kit gets `move = [0,0]`: add() and tube() add it to x, z. World code: `K.move = shift(x, z); ...build one house...; K.move = [0,0]`.
+
+Test hook: `globalThis.GA_SIZE = 'big'` before the first import, like GA_LEVEL. One node process = one size.
+
+## 2. Stage data (rules.js, owner R). `makeStage(seed, opts)` with opts.score and BIG -> makeBigStage
+- stage.size 'big', stage.need = 4, stage.blocks = copies of HALL_WALLS with kind 'box', cx, cz. No random blockers; autumn trunks and desert turning mirrors do not stand on Big (AD, LATER). Fires, lanterns, ice speed (outer walls only), moon bounce +1, storm beam stay.
+- discs[10] (tweak glassBig 4..10): hall 1|2|3 on each disc. Split 2 near, 4 middle, 4 far (M's pick). With fewer glass: take from the far hall first, then middle.
+- Sizes: near 1 big + 1 medium; middle 1 big, 2 medium, 1 small; far 1 medium, 3 small; r also x tweak discBig. Movers: stage 1-2: 3, 3-5: 4, 6 on: 6, x movers, far hall first. Span and speed as Small. Placing per hall area (hall box minus r, slide, WALL_GAP) with roomAt; clear of the doorways' slides and gate.
+- plants: cover as now, all ten.
+- Constants in rules.js for Big: bounces 8, flightLen 2.0 (x YARD.h = 124 m), MAX_FLIGHT_S 22 (else the 14 s guard at line 7 / 346 makes long arrows FASTER, against "same arrow").
+- planShot: `left` starts at stage.need ?? standing. After the need-th break no further break event is made (that glass stays, no pay). last/lastAt = the need-th. plan.left 0 = cleared.
+- `export const cleared = (stage) => standing gone, or broken >= stage.need`.
+- reachable(): Big uses 360 rays x 3 moments. All near + middle discs and at least 8 of 10 in total must be touched, else next seed, then drop barriers from the end (the doors' own three last). makeStage Big < 150 ms on this machine.
+- Scout's ray count (4000 angles, no barriers): 124 m and 8 bounces reach the middle hall with 56 % and the far hall with 8 % of all angles; at 68 m it is 36 % and 1 %. So flight length matters more than bounces; do not lower it.
+
+## 3. Barriers on Big (barriers.js, owner B)
+`export const countBig = (n, cfg) => clamp(round(min(12, 5 + n) * cfg.amount), 0, 16)`: 6 on stage 1, 12 from stage 7. `export function placeBig(seed, n, stage, cfg)`; makeBigStage calls it instead of placeBarriers. barMix is not used. Switched-off types are skipped.
+Fixed three, always first: slide {x:-7,z:-10,w:4,d:.32,amp:1.6}, slide {x:7,z:-10, same}, gate {x:0,z:-29,w:9.3,d:.3,ang:0} (jambs close the 10 m doorway). v, ph, seed by seed.
+Then in this order until the count is reached: bumper, ring, portal, paddle, bumper, bumper, paddle, ring, portal, bumper, bumper, slide.
+Seats from the picture (metres), each with seeded jitter up to 1.5 m, then up to 40 other places in the same hall:
+| type | seats |
+|---|---|
+| bumper (middle hall) | (0,-19.5) r .6, (-7,-22.5), (7,-22.5), (-5,-15.5), (5,-15.5) r .42 |
+| ring | (0,-38.5), (0,-26) faces the bow |
+| paddle (far hall) | (-9,-36.5), (9,-36.5) w 5, rate as now |
+| portal 1 | L (-17,-16.5) <-> R (17,-40.5) |
+| portal 2 | R (17,-16.5) <-> L (-17,-38.5) |
+| slide (last) | far hall, along x, z -33 |
+Same fits() rules against glass, blocks, barriers (the fixed three skip fits: they touch the hall walls on purpose; glass keeps clear of THEM). Portal pairs keep numbers 1, 2. Barrier list <= 16 (barrier-spots.js NU 32 and barrier-view.js shade N 48 hold that).
+
+## 4. Tweaks (config.js, new group 'Big stage' after 'Barriers')
+lenBig 'Big run (s)' 60 600 10 300 | bounceBig 'Bounces on Big' 0 12 1 8 | flightBig 'Flight length on Big (yards)' 1 3 .1 2 | glassBig 'Targets on Big' 4 10 1 10 | discBig 'Disc size on Big (x)' 1 2 .05 1. (`sizeBig` is taken: it is the big disc's size.)
+All other sliders act on both sizes.
+
+## 5. Run, save, play (owner G: run.js, save.js, config.js, play.js + their tests)
+- createRun({seed, cfg, size='small'}): run.size; length = size 'big' ? c('lenBig') : c('runLen'); DEF.lenBig 300; summary().size. NEED stays 4. world order the same for both sizes.
+- save.bestRun(len, size='small'), setBestRun(len, n, size='small'): key `len` for Small (old bests kept), `'big' + len` for Big. New save key `size` 'small'|'big' (last pick).
+- play.js: ruleOpts() uses bounceBig, flightBig in BIG; SHAPE gains glassBig, discBig; makeStage gets them as score.glass, score.disc. Every `standing(ctx.stage) === 0` (lines 165, 166, 238 and handOver path) -> `cleared(ctx.stage)`. bar and shot log unchanged + `hall` of the glass hit.
+- HOME_MAX 2.5 s stays. Timer rules as now: the clock runs during long flights; tap = skip.
+
+## 6. Shell, boot, engine (owner S = integrator: shell.js, main.js, engine.js, sw.js, bundle.json, dist/, realm.html, tests/pack)
+- host.play(size): saves `size`. If coming.size !== size: coming = newRun(coming.seed, size), drop(next), swapTo(coming, 1) behind the curtain. Same size: today's path without a curtain. newRun(seed, size = save size). line()/boot build the first world of the LAST PICKED size behind the menu.
+- make(): realm url gains `size=big` when r.size is 'big'. GIVE_UP 15000 -> 30000 for Big (AD). next realm = same size as the run.
+- A Big stage never starts in a Small realm or the other way: in swapTo's "stays in this world" branch, if live's size differs from r.size: retry once, then ui.menu with one line "The big arena did not load. Try again or play Small." (today's branch at shell.js 161-165 would start it there).
+- tweaks(): compare coming.time with the length of coming.size (line 218). bestRun calls 178, 211, 227 pass size. report: size: run.size (now the fixed text 'small', line 227).
+- ?size=big|small on the top page = preselect and skip the saved pick (tests). STATES unchanged.
+- main.js MODULES in BIG: hall = light sky room arena glass cover barriers bow looks cam fx vol post audio play map; no floor (its mirror pass draws the scene twice), no plants, no props (AD: beds and shelves would need a new plan; arena.js brings planters). Fields: field fieldset + arena. Worlds: world + arena. arena comes before glass. New FILES lines arena, map. Shell keeps the name in every import literal (pack test).
+- engine.js: ORDER gains arena, map; placeholder discs = DISC_COUNT, uDisc arrays = NLIT; camera far 220 -> 320 in BIG; bestAngle (401) and its twin at 434 use bounceBig, flightBig and cleared().
+- ctx.lit: Int8Array(NLIT) of disc ids, written by glass.js.
+
+## 7. Glass and plants (owner D: glass.js, cover.js)
+- glass.js: every `d < 4` / [0,1,2,3] over discs -> DISC_COUNT (97, 149, 257, 268, 278, 444, 526; uHitL, uLit, uVeil arrays too). Lines 69 and 84 loops of 4-5 are RINGS, leave them. Design picture stays a 2x2 atlas: tile = d % 4, and uDiscX.w = that tile, not d.
+- Lit slots: each frame pick the NLIT discs nearest to the action (arrow in flight, else a point 8 m up the aim line, else the look point), hysteresis 1 m, new slot eases in over .3 s; line 437 writes only those. atmos/post/vol/field/floor/props read as before. clouds.js, fx.js uFxDisc and fx.js 541/560 use ctx.lit.
+- Broken-glass store: line 298 grid (x+7)/14 and NG/NZ from YARD; clamps +-4.7, +-9.8, -9.9 (533, 585, 624, 627) from YARD/ROOM. Sleeping pieces cost no loop time.
+- uWinTex numbers in 240, 324, 326, 351 (-10.5, 10.5, 21, 13, 7.3) from ROOM/WIN.
+- cover.js: ND = DISC_COUNT; GLSL [4] -> [${ND}] in 134, 152 (uCov, uCovHit, uCovDir, uCovR, uCovSeed; in 152 only what is per disc) and 246 (uGk); uCA/uCB/uCT/uCK stay 4 (they are leaf kinds). seeds, gk arrays, glint geometry `i < 8` (2 per disc) and SPOT -4 grow. Leaves per disc in BIG x .6 (AD), so ten bushes stay under 22k triangles.
+
+## 8. Camera, light, bow, effects (owner C: cam.js, light.js, bow.js, fx.js)
+- solveRest: YARD -> VIEW (91), ROOM.z0 -> VIEW.z0 - 4 (100). So the aim view = near hall with both doorways. Near far corner clamps and screenToYard need nothing.
+- Follow = today's 'flight' mode; only its cage is small. AIR and BOX (lines 17-18) from YARD: x YARD.x1 -.25 / -.3, z0 YARD.z0 +.6 / +.3. want cap 22 -> 26. Reduced motion or dive 0 in BIG: rest pose slid along with the arrow (x and z), never a still picture of the near hall.
+- Snap home: BIG 'home' dur = min(.9, today's) (AD). Tail and 3rd person as now. menuPose look point -8.5 stays (first hall wall shows).
+- light.js: 24 m sun distance and 9.4 (16, 27) -> BIG 70 and 0.5 near; shadow map tier 1/2/3 at least 1536/2048/2048; texel must stay under 5 cm.
+- bow.js uses YARD already. fx.js: end confetti (526-528) round ctx.focus in BIG; burst at z YARD.z0 + 18 is 40 m away.
+
+## 9. arena.js (owner A) and barrier-view.js, barrier-movers.js, barrier-skins.js
+`createArena(ctx) -> { update(dt), setTier(t), runePos(wall, idx, out), ripple(x,z,a), stats }`, own makeSkins(ctx) (or share: skins from api later). Small: file is never loaded.
+- Floor 34 x 62: one sheet y .02, own shader or skins.body: slabs + noise in this LEVEL's stuff, a pale lane line down the middle, darker thresholds in the doorways, reads the shadow map, glowAt + lit disc light, applyFog. OWN GROUND stays in fields and desert (their ground is closed-form from YARD): there no arena floor.
+- Outer walls: inner faces exactly on YARD.x0, x1, z0, height WALL_H, thickness .5, one module per 2 m, instanced. Hall walls from HALL_WALLS, full BLOCK_H, door posts with a lamp each (amber at the two slides, pink at the gate). Planters / lamps of the world's trim every 8 m outside the outer wall fill the bare sides (instanced, max 16).
+- Runes: 158 plates, one instanced draw. NOT `float uRune[158]` (one vertex uniform slot each; phones may have only 256): keep 8 recent bounces {plate id, age} in vec4 uHit[8]. The bus 'bounce' of a yard wall gives wall and idx. World files keep their runePos export but nothing else reads it. `ripple` : glass.js 660 asks api.floor || api.arena || api.world.
+- Near rail x -17..17 at z 15.62 through nearRail(ctx, mesh).
+- Readability: walls darker than discs from the aim lens; nothing above 1.8 m inside the arena.
+- Budget: 8 draws, 24k triangles tier 2, castShadow walls only.
+- barrier-view.js SHADE only in fields and desert when BIG (elsewhere the arena floor reads the shadow map). barrier-movers.js: look at a 9.3 m gate leaf, a 4 m slide, a 5 m paddle; bars repeat per metre, never stretch.
+
+## 10. The worlds in Big (owners H, W1..W5). Each file: same recipe, target under 40 changed lines
+1. `if (BIG)` leave out: yard floor deco, yard walls, wall trim, runePlates/own plates, near rail, blockers (buildBlocks returns at once), window stubs that stand in the arena. runePos falls to the arena.
+2. Ground, sea, shore sheets: spreadGeo(geo); in their fragment shader `p = homeOf(p)` wherever a small-yard number is baked. Formulas on yardD/HX/HZ/CZ (field-land.js, desert.js) follow YARD by themselves: no homeOf there.
+3. Scenery: K.move = shift(anchor) per whole object; point lists .map through spread(). Anything still inside the arena +1 m, or above 6 m in front of the aim lens, is left out. Sky, far hills, weather boxes: leave (weather box x3 wide only if it looks bare; same count).
+4. Carriers (cloud ships, lotus boats): DISC_COUNT.
+5. Look from aim, third, tail in the far hall and the menu.
+| File | Small-yard numbers to deal with |
+|---|---|
+| src/room.js (H) | NBAY 7 x BAY 4.3 (9), LENZ, all side bays, balustrade 390-420, runes 468, blockers 512; far wall + roof scale by ROOM/WIN; side walls to +-22.5 |
+| src/vol.js, atmos.js, sky.js (H) | atmos 46, 47, 59, 62-64, 69, 238-240 and vol 46: 10.5, 21, 13 -> ROOM; vol steps for 70 m; fog density x .5 in BIG at atmos 265 |
+| src/field-land.js, field.js, fieldset.js (W1) | field-land 8 (FZ), 25-35: uBlk[3] -> 5, +-5.25, -7., 15.5; fieldset 7 NBLK 3, runs 110, plates 180; field 123 beam places, 136 shade loop of 3 |
+| src/world/desert.js, forge.js (W2) | desert NB 4 (8), WT, walls 152-157, mirror slots 216; forge river trench round the small yard (12-30), ground hexagon 83-116, walls 143-145, vents 200-215 stay live |
+| src/world/lake.js, river.js (W3) | lake CEN 4 shore radius (12-24), sheet 110-160, wall mirror 145 and glow 122, 156 (they read uRune: cut out in Big), walls 201-211; river quays 128-135, LAMPS/LS 10, NBOAT 4, NBLK 4, light glows 85 |
+| src/world/clouds.js, storm.js (W4) | clouds piers 190-215, sea flat part 141-154, ships 235-238; storm deck 107-133, walls 139-142, trim 144-164, spray 215, uBlk[3], LAMP stays |
+| src/world/autumn.js, moon.js (W5) | autumn walls 176-197, leaves 114-146 (22 m drifts), stumps 206-219, trunk bars 81; moon walls 166-174, uC[12]/uB[3], bake picture 236-240, ground rings 248-267 |
+
+## 11. Screens (owner U: score-ui.js, ui.js, new src/minimap.js, css/score.css, css/ui.css)
+- Start screen: the one Play button becomes two of equal size side by side, "Small" (sub "90 s") and "Big" (sub "5 min"), data-act="play" data-size; each shows its own best under it. Last picked = primary colour. Goal line "Pick a stage size". End card: "Play again" = same size, Menu to change; best line says "Best on Big 1234".
+- How to play: one line "Big: three halls, 10 glass, any 4 hits open the next world." lengthText(size).
+- 4 pips stay in both sizes.
+- minimap.js, module 'map', only in BIG, in the realm's HUD: `createMap(ctx) -> {update(dt), setTier}`. One 2D canvas, 34:62, 84 x 153 px (72 x 131 when the screen is under 600 px high), left edge, 72 px + safe area from the top, pointer-events none, aria-hidden. Draws outer and hall walls, doorway states (gate open/shut), barriers in BAR_COLOR with live poseOf, standing glass (size by r, hollow ring while plants stand), broken glass not at all, bow, aim path, arrow with a 6 m tail, box of the aim view. 15 redraws a second in aim, 30 in flight, static parts cached. Hidden with the HUD and in settings.
+- Must not touch: clock row, `.barhint`, `.hint`, `.lookbtn` (lower left), view and settings buttons (right). Layout gate at 344x882, 475x638, 624x912, 704x783, 816x568.
+M PICKED on cards 2026-12-28: glass split 2 near / 4 middle / 4 far, and the five look cuts on Big (no floor mirror, plant beds, flying books, autumn trunks, turning desert mirrors). History of the open point: 2/4/4 or 0/5/5 as drawn. Why: a far small disc is only +-0.6 degrees wide from the bow and only 8 % of angles get there; an empty near hall also leaves the aim view with nothing in it.
+
+## 12. Slices, one owner per file
+| Maker | Files |
+|---|---|
+| L lead, first | src/layout.js, src/spread.js, Kit.move in src/field-land.js (then W1 owns it) |
+| R | src/rules.js, new tests/big-rules.test.mjs |
+| B | src/barriers.js, tests/barriers.test.mjs, tests/bots-score.mjs (--big) |
+| G | src/run.js, src/play.js, src/save.js, src/config.js, tests/run.test.mjs, tests/play-score.test.mjs |
+| S integrator | src/shell.js, src/main.js, src/engine.js, sw.js, bundle.json, realm.html, dist/, tests/pack.test.mjs |
+| D | src/glass.js, src/cover.js |
+| C | src/cam.js, src/light.js, src/bow.js, src/fx.js |
+| A | src/arena.js, src/barrier-view.js, src/barrier-movers.js, src/barrier-skins.js |
+| H | src/room.js, src/atmos.js, src/vol.js, src/sky.js |
+| W1..W5 | see table in section 10 |
+| U | src/score-ui.js, src/ui.js, src/minimap.js, css/*, layout-gate.json |
+| T | new tests/e2e-big.cjs, tests/e2e-score.cjs (new start buttons) |
+Longest = H and A; if a maker is free, he takes src/vol.js + atmos.js from H. Not touched: floor.js, plants.js, props.js, post.js, looks/*, look-kit.js, looks.js, audio.js, barrier-spots.js, world-kit.js, worlds.js.
+
+## 13. Risky files
+| File:line | Assumes | Risk |
+|---|---|---|
+| rules.js 7, 343-348 | 14 s guard, flight in yards | arrow silently faster; 3.1 yards would be 192 m = 21 s |
+| rules.js 560, 695-696, 615 | DISC_COUNT vs hard [0,1,2,3] | forge lids and movers pick only 4 |
+| rules.js 362, 397-402; run.js 5, 84; play.js 165-238, 442 | cleared = no glass left | after hit 4 of 10 the stage never ends, or extra hits pay |
+| shell.js 156-165 | any stage fits any realm | Big plan in a Small yard: arrow flies through walls |
+| shell.js 218 | time === runLen | run rebuilt on every slider move |
+| save.js 54-60 | key = seconds only | Small set to 300 s would share Big's best |
+| cam.js 17-18, 91, 100, 180, 407-415 | +-4.75 cage | follow camera stops at the old wall |
+| light.js 13-28 | sun 24 m out | far hall behind the lamp, no shadows |
+| glass.js 298, 437, 533, 585, 624 | grid 14 m, slots = discs | shards pile up at x +-4.7; writes past uDisc[4] crash |
+| cover.js 8, 134, 152, 246, 263-265 | 4 bushes | disc 5+ has no plants on show but rules say covered |
+| world-kit.js 9, 79; storm 229; lake 228; fieldset 7; room 13 | uRune[NRUNE] with NRUNE 158 | shader does not link on phones: must not be built in BIG |
+| moon 8, storm 20, lake 8, fieldset 7 NBLK 3; river 9, desert 8: 4; field-land uBlk[3] | at most 3-4 blockers | two hall walls would be invisible |
+| atmos.js 47-69, vol.js 46, glass.js 240 | windows 21 x 13 m | light patches beside the windows |
+| engine.js 148, 173-175, 401, 434 | far 220, slots by discs | far wall cut off, bots use Small bounces |
+| tests/*.mjs | import layout once | run Big tests in their own process with GA_SIZE |
+Safe as they are: castBarriers (metres, any list), audio.js (pan clamps at +-.7), bow.js 407, props/plants/floor (not loaded), score-ui pips.
+
+## 14. Budgets and tests
+Budgets tier 2, all passes together: under 400k triangles and 250 draws in every world, 3 views, near hall and far hall. Hall was 395k in 3rd person: Big hall pays for ten discs by dropping the mirror pass, plants and props. Measure glass x2.5 first; if over, discs farther than 30 m from the lens skip leads and slivers (AD). Hidden realm steps under 60 ms each; report swap wait p50/p95 for Small and Big.
+Unit (node):
+- Small unchanged: hash of 500 stages and 4000 plans, taken from main before the slice, is equal.
+- Big, 500 seeds x 3 twists: 10 glass, right hall split, gaps hold over every slide, nothing in a doorway's sweep, >= 8 reachable, barriers 6..12 (95 % full count), makeStage time.
+- plan = tiny-step replay (as barrier-plan.test.mjs) with hall walls; no tunnelling through 1 m walls; never past 8 counted bounces; path <= 124 m; speed always 9 at default.
+- 4th hit clears with 6 glass standing; 5th break in the same flight pays nothing; run 300 s; best per size; old bests kept.
+- bots --big: 40 runs each. Aim: casual clears 3 or more stages, good 6 or more, far hall 15 to 40 % of the points. Report 2/4/4 against 0/5/5.
+E2E (e2e-big.cjs, software GL, `flock`): start Small, start Big, Big after Small (curtain, right realm url), Play again keeps the size, forced load failure of a Big realm, mini-map there / not there, follow camera sees the arrow in every hall (arrow inside the screen rect on 95 % of flight frames), snap home < 1 s, reduced motion, budget per world, zero console errors, clear -> next Big world 3 times in a row.
+QA: one visual pass at 475x638, all ten worlds: aim, flight in the far hall, 3rd person, tail. Blockers only.
+
+## 15. Rules for all makers
+State 2026-12-28: layout.js, spread.js, Kit.move and the module list of main.js (arena, map, score.glass, score.disc) are DONE (lead). A clean copy of the game before this slice stands in /tmp/ga/main (read only) for comparing.
+As slice 7 (zero waits, stub in /tmp/ga/<letter>/, only your files, never commit, never touch dist/ but S, seeded RNG only, `flock` + `timeout 200` for a browser). Every change sits behind BIG or a layout.js constant. Self-test both sizes. Return: paths + max 3 lines.
+Coverage: IN Small/Big buttons, 34 x 62, 3 halls, 10 glass any 4, 8 bounces, 300 s, follow camera, mini-map, best per size, all worlds, tweaks, report, bots, tests. LATER Long Gallery, Cloister, trunks / mirrors on Big, hall beds and flying books on Big, floor mirror on Big. CUT none.

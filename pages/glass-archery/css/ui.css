@@ -341,3 +341,10 @@ textarea{resize:vertical}
 .seg.looks button[aria-pressed=true]{background:rgba(120,88,180,.55);color:var(--brass-hi);box-shadow:inset 0 0 0 2px var(--brass-hi)}
 /* wide enough for the button beside the centred hints: down in the corner, under the bow's limb in the behind-bow view */
 @media (min-width:450px) and (max-aspect-ratio:1/1){.lookbtn{bottom:calc(14px + var(--sb))}}
+
+/* Big stage: the mini-map (src/minimap.js), left edge under the shell's bar; no touch. The world's line keeps right of it */
+.minimap{position:absolute;left:calc(8px + var(--sl));top:calc(72px + var(--st));width:84px;height:153px;pointer-events:none}
+.realm.big .say,.realm.big .devbadge:not([hidden])~.say{left:calc(100px + var(--sl));right:calc(72px + var(--sr));transform:none;margin:0 auto;width:fit-content;max-width:none}
+@media (max-width:420px),(max-height:600px){.minimap{width:72px;height:131px}}
+/* folded phone: under the big clock of the last seconds */
+@media (max-width:420px){.minimap{left:calc(4px + var(--sl));top:calc(152px + var(--st))}.realm.big .say,.realm.big .devbadge:not([hidden])~.say{left:calc(82px + var(--sl))}}

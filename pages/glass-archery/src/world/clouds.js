@@ -1,7 +1,8 @@
 // Cloud harbor at sunrise (owner CLOUDS): cloud sea, wooden piers, crates, sky ships under the discs, fleet at anchor,
 // floating islands, cloud banks, birds, sun rays. All art is code; everything is drawn in about 15 calls.
 import * as THREE from 'three';
-import { WORLD, YARD, AH, BLOCK_H, SUN, mulberry32, noise2, clamp, smooth } from '../layout.js';
+import { WORLD, YARD, AH, BLOCK_H, SUN, BIG, DISC_COUNT, mulberry32, noise2, clamp, smooth } from '../layout.js';
+import { spread, shift } from '../spread.js';
 import { PI, V, lerp, SHADE, Kit, M4 } from '../field-land.js';
 import { noise, runePlates, nearRail, weather } from '../world-kit.js';
 
@@ -9,6 +10,7 @@ import { noise, runePlates, nearRail, weather } from '../world-kit.js';
 const WOOD = 0, SAIL = 1, BRASS = 2, LAMP = 3, ROPE = 4, CLOTH = 5, WALLS = 6, ROCK = 7;     // SAIL takes the ship's own colour, CLOTH does not
 const NSH = +(/uBlk\[(\d+)\]/.exec(SHADE)?.[1] || 2);        // how many blockers the shared shade code reads
 const v3 = (a) => `vec3(${a.map((c) => c.toFixed(3)).join(',')})`;
+const MID = BIG ? (YARD.z0 + YARD.z1) / 2 : 4.5, WIDE = BIG ? 70 : 30;              // middle of the cloud sea, reach of its fine grid
 const box = new THREE.BoxGeometry(1, 1, 1), cyl = new THREE.CylinderGeometry(1, 1, 1, 10), ball = new THREE.SphereGeometry(1, 12, 8);
 
 class Rig extends Kit {
@@ -139,10 +141,10 @@ varying vec3 vD; void main(){ vec3 d = normalize(vD); float s = max(dot(d,uSunDi
   gl_FragColor = vec4(c,1.); }`, { side: THREE.BackSide, depthWrite: false }), { renderOrder: -10 });
 
   /* ---------- cloud sea. One sheet: flat and low in the yard, rolling hills of vapour outside ---------- */
-  const seaGeo = [150, 84].map((n) => { const g = new THREE.PlaneGeometry(1, 1, n, n), P = g.attributes.position, w = (u) => { const a = Math.abs(u); return Math.sign(u) * (a * 30 + a ** 5 * 420); }; for (let i = 0; i < P.count; i++) P.setXYZ(i, w(P.getX(i) * 2), 0, 4.5 - w(P.getY(i) * 2)); g.deleteAttribute('normal'); g.deleteAttribute('uv'); return g; });
+  const seaGeo = [150, 84].map((n) => { const g = new THREE.PlaneGeometry(1, 1, n, n), P = g.attributes.position, w = (u) => { const a = Math.abs(u); return Math.sign(u) * (a * WIDE + a ** 5 * 420); }; for (let i = 0; i < P.count; i++) P.setXYZ(i, w(P.getX(i) * 2), 0, MID - w(P.getY(i) * 2)); g.deleteAttribute('normal'); g.deleteAttribute('uv'); return g; });
   const SEA = SHADE + /* glsl */`
 uniform vec4 uArrow, uHit, uLag, uShip[4];
-float yd(vec2 p){ return length(max(abs(p-vec2(0.,4.5))-vec2(5.,11.),0.)); }
+float yd(vec2 p){ return length(max(abs(p-${BIG ? `vec2(0.,${MID.toFixed(1)}))-vec2(${YARD.x1.toFixed(1)},${(YARD.h / 2).toFixed(1)})` : 'vec2(0.,4.5))-vec2(5.,11.)'},0.)); }
 // xyz: height 0..1 and slope of the slowly turning heaps at two sizes
 vec3 heap(vec2 p, float f, vec2 v, float l){ mat2 R = mat2(.8,.6,-.6,.8); vec3 a = textureLod(uPuf, p*f + v*uTime, l).xyz, b = textureLod(uPuf, R*p*f*1.31 - v.yx*uTime*.9 + .37, l).xyz; a.yz = (a.yz-.5)*48.*f; b.yz = ((b.yz-.5)*48.*f*1.31)*R; return a*.55 + b*.45; }
 // the arrow parts the vapour: 1 in the furrow, and how far beside it
@@ -150,7 +152,7 @@ float furrow(vec2 p){ vec2 a = uArrow.xz, ab = uLag.xy-a; float s = clamp(dot(p-
 float ringAt(vec2 p){ float x = (length(p-uHit.xz)-.2-uHit.w*5.)/(.5+uHit.w*.6); return exp(-x*x-uHit.w*1.8); }
 float hull4(vec2 p){ float m = 0.; for (int i=0;i<4;i++){ vec2 q = p-uShip[i].xy; q = vec2(q.x*cos(uShip[i].z)-q.y*sin(uShip[i].z), q.x*sin(uShip[i].z)+q.y*cos(uShip[i].z)); q /= vec2(.62,1.62); m = max(m, uShip[i].w*exp(-pow(dot(q,q),1.5))); } return m; }
 float seaY(vec2 p){ float d = yd(p), o = smoothstep(.6,9.,d), y = heap(p,.092,vec2(.0040,.0026),0.).x; float yard = y*.24*(1.-.9*furrow(p)) + .05*ringAt(p)*step(d,.01); 
-  float big = heap(p,.022,vec2(.0010,.0006),0.).x, far = heap(p,.0062,vec2(.0003,.0002),0.).x; return min(yard,.245)*(1.-o) + o*(-2.3 + 1.3*y*.6 + 2.6*big*smoothstep(4.,26.,d) + 9.*(far-.35)*smoothstep(30.,140.,d)); }`;
+  float big = heap(p,.022,vec2(.0010,.0006),0.).x, far = heap(p,.0062,vec2(.0003,.0002),0.).x; return ${BIG ? '(yard-.32)' : 'min(yard,.245)'}*(1.-o) + o*(-2.3 + 1.3*y*.6 + 2.6*big*smoothstep(4.,26.,d) + 9.*(far-.35)*smoothstep(30.,140.,d)); }`;
   const sea = put(seaGeo[0], shader(SEA + 'varying vec3 vP; void main(){ vP = vec3(position.x, seaY(position.xz), position.z); gl_Position = projectionMatrix*viewMatrix*vec4(vP,1.); }', SEA + /* glsl */`
 varying vec3 vP; void main(){ vec2 p = vP.xz; float d = yd(p), in_ = 1.-smoothstep(.3,2.5,d), dist = length(cameraPosition-vP), lod = max(0., log2(dist*.0035*256.*.092)); vec3 rd = (vP-cameraPosition)/dist;
   vec3 a = heap(p,.092,vec2(.0040,.0026),lod), b = heap(p,.34,vec2(-.007,.005),lod+1.5), g = heap(p,.022,vec2(.0010,.0006),max(0.,lod-2.4)), f = heap(p,.0062,vec2(.0003,.0002),max(0.,lod-4.2));
@@ -190,29 +192,32 @@ varying vec3 vP; void main(){ vec2 p = vP.xz; float d = yd(p), in_ = 1.-smoothst
   /* ---------- piers: left, right, far. Local: s along, u outward ---------- */
   { const K = new Rig(), r = mulberry32(77), wood = [0xb98a5c, 0xa87848, 0xc79a6a, 0x9c6c42, 0xb08256];
     const pier = (len, M) => { const P = (...a) => M.clone().multiply(M4(...a)), T = (pts, a, b, c, n) => K.tube(pts.map((q) => q.applyMatrix4(M)), a, b, c, n), pick = () => wood[r() * 5 | 0]; K.as(WOOD);
-      for (let i = 0; i < 4; i++) for (let s = 0; s < len - .1;) { const l = Math.min(len - s, 2.2 + r() * 1.6); K.add(box, P(s + l / 2, .10 + i * .27, .07 + r() * .02, l - .03, .235, .09), pick(), .25, r); s += l; }   // inner face boards
-      K.add(box, P(len / 2, .45, .24, len, 1.05, .14), 0x4a3040); K.add(box, P(len / 2, 1.07, .17, len, .13, .32), 0xd0a678, .1, r);
+      if (!BIG) for (let i = 0; i < 4; i++) for (let s = 0; s < len - .1;) { const l = Math.min(len - s, 2.2 + r() * 1.6); K.add(box, P(s + l / 2, .10 + i * .27, .07 + r() * .02, l - .03, .235, .09), pick(), .25, r); s += l; }   // inner face boards
+      if (!BIG) K.add(box, P(len / 2, .45, .24, len, 1.05, .14), 0x4a3040); if (!BIG) K.add(box, P(len / 2, 1.07, .17, len, .13, .32), 0xd0a678, .1, r);
       for (let s = .15; s < len; s += .31) K.add(box, P(s, .985 + r() * .012, 1.42, .29, .07, 2.15 + r() * .08), pick(), .3, r);                                                             // deck
       for (let s = .6; s < len; s += 2.35) { K.add(cyl, P(s, -.9, .16, .15, 4.0, .15), 0x8a5c3a); K.add(cyl, P(s, -.55, 2.32, .17, 4.6, .17), 0x8a5c3a, .2, r); K.as(BRASS).add(cyl, P(s, 1.22, .36, .035, .40, .035), 0xd9a24a).add(ball, P(s, 1.45, .36, .06, .06, .06), 0xf0c060).add(cyl, P(s, 1.76, 2.32, .19, .09, .19), 0xd9a24a); 
         if (s + 2.35 < len) { K.as(ROPE); T(Array.from({ length: 9 }, (_, i) => V(s + 2.35 * i / 8, 1.62 - .30 * Math.sin(i / 8 * PI), 2.32)), .035, .035, 0xd9bb8c, 5); } K.as(WOOD); }
-      K.as(BRASS); T([V(.1, 1.36, .36), V(len - .1, 1.36, .36)], .036, .036, 0xe2ab52, 6); };
+      K.as(BRASS); if (!BIG) T([V(.1, 1.36, .36), V(len - .1, 1.36, .36)], .036, .036, 0xe2ab52, 6); };
     const ry = (x, z, a) => new THREE.Matrix4().makeRotationY(a).setPosition(x, 0, z);
-    pier(25.2, ry(-5.0, 16.1, PI / 2).multiply(new THREE.Matrix4().makeScale(1, 1, -1))); pier(25.2, ry(5.0, 16.1, PI / 2)); pier(10.2, ry(-5.1, -6.5, 0).multiply(new THREE.Matrix4().makeScale(1, 1, -1)));
+    const PX = BIG ? YARD.x1 + .55 : 5.0, PZ = BIG ? YARD.z0 - .55 : -6.5, SL = BIG ? YARD.h + 3.2 : 25.2;   // Big: decks stand outside the arena walls
+    pier(SL, ry(-PX, 16.1, PI / 2).multiply(new THREE.Matrix4().makeScale(1, 1, -1))); pier(SL, ry(PX, 16.1, PI / 2)); pier(BIG ? 2 * PX + .2 : 10.2, ry(-PX - .1, PZ, 0).multiply(new THREE.Matrix4().makeScale(1, 1, -1)));
+    const at = (x, z) => { K.move = shift(x, z); };                                                              // one whole object per anchor
     // goods on the decks, lamp posts, mooring masts, two jetties
-    const crate = (x, y, z, s, a) => { const m = M4(x, y + s / 2, z, 1, 1, 1, 0, a, 0); crateAt(K, m, s, s, s, r); };
-    for (const s of [-1, 1]) { for (const z of [12.2, 6.8, 1.2, -4.4]) { K.as(WOOD).add(cyl, M4(s * 7.0, 2.1, z, .06, 2.3, .06), 0x6d4630); K.as(BRASS).tube([V(s * 7.0, 3.1, z), V(s * 6.8, 3.32, z), V(s * 6.55, 3.22, z)], .03, .025, 0xd9a24a, 5); lantern(K, s * 6.55, 2.98, z, .17); }
-      K.as(WOOD).add(cyl, M4(s * 7.35, 4.4, -8.5, .15, 9, .15), 0x7a5034).add(box, M4(s * 7.35, 7.4, -8.5, 2.6, .12, .12), 0x7a5034); K.as(BRASS).add(ball, M4(s * 7.35, 9, -8.5, .22, .22, .22), 0xf0c060);
+    const crate = (x, y, z, s, a) => { at(x, z); const m = M4(x, y + s / 2, z, 1, 1, 1, 0, a, 0); crateAt(K, m, s, s, s, r); };
+    for (const s of [-1, 1]) { for (const z of [12.2, 6.8, 1.2, -4.4]) { at(s * 7.0, z); K.as(WOOD).add(cyl, M4(s * 7.0, 2.1, z, .06, 2.3, .06), 0x6d4630); K.as(BRASS).tube([V(s * 7.0, 3.1, z), V(s * 6.8, 3.32, z), V(s * 6.55, 3.22, z)], .03, .025, 0xd9a24a, 5); lantern(K, s * 6.55, 2.98, z, .17); }
+      at(s * 7.35, -8.5); K.as(WOOD).add(cyl, M4(s * 7.35, 4.4, -8.5, .15, 9, .15), 0x7a5034).add(box, M4(s * 7.35, 7.4, -8.5, 2.6, .12, .12), 0x7a5034); K.as(BRASS).add(ball, M4(s * 7.35, 9, -8.5, .22, .22, .22), 0xf0c060);
       for (let i = 0; i < 2; i++) K.as(i ? CLOTH : SAIL).sheet(5, 2, (u, v) => V(s * 7.35 + s * u * 2.4, 8.6 - i * 2.0 - v * .75 * (1 - u * .75) - .18 * u, -8.5 + .22 * Math.sin(u * 6 + i)), i ? 0xffd9a0 : 0xe8735a, new THREE.Matrix4()); 
-      K.as(WOOD); for (let i = 0; i < 16; i++) K.add(box, M4(s * (7.7 + i * .36), .93, s < 0 ? -5.6 : -1.2, .34, .08, 1.7), wood[i % 5], .3, r); for (const q of [7.9, 10.4, 13.1]) for (const e of [-.85, .85]) K.add(cyl, M4(s * q, -.8, (s < 0 ? -5.6 : -1.2) + e, .13, 4.6, .13), 0x8a5c3a); }
+      at(s * 7.7, s < 0 ? -5.6 : -1.2); K.as(WOOD); for (let i = 0; i < 16; i++) K.add(box, M4(s * (7.7 + i * .36), .93, s < 0 ? -5.6 : -1.2, .34, .08, 1.7), wood[i % 5], .3, r); for (const q of [7.9, 10.4, 13.1]) for (const e of [-.85, .85]) K.add(cyl, M4(s * q, -.8, (s < 0 ? -5.6 : -1.2) + e, .13, 4.6, .13), 0x8a5c3a); }
     for (const [x, z, s, a] of [[6.6, 9.8, .62, .2], [6.7, 9.1, .5, -.3], [-6.7, 4.2, .66, .1], [-6.5, 3.4, .5, .5], [-6.8, 10.1, .55, .3], [6.7, -3.2, .7, .15], [2.6, -8.2, .62, .2], [3.35, -8.1, .5, -.2], [-3.4, -8.2, .66, .1]]) crate(x, 1.02, z, s, a); crate(-6.65, 1.68, 4.15, .42, .5); crate(6.7, 1.72, -3.2, .45, .6);
-    for (const [x, z] of [[6.75, 4.2], [6.35, 3.75], [-6.8, -1.6], [-6.75, 8.2], [.9, -8.3], [-1.6, -8.25]]) barrel(K, x, 1.02, z, .27, .72);
-    K.as(ROPE); for (const [x, z] of [[6.3, 6.0], [-6.3, 6.1], [-6.35, -3.3], [6.3, .2]]) for (let i = 0; i < 3; i++) K.add(new THREE.TorusGeometry(.24 - i * .03, .05, 5, 14).rotateX(PI / 2), M4(x, 1.08 + i * .08, z), 0xd2b07c);
+    for (const [x, z] of [[6.75, 4.2], [6.35, 3.75], [-6.8, -1.6], [-6.75, 8.2], [.9, -8.3], [-1.6, -8.25]]) { at(x, z); barrel(K, x, 1.02, z, .27, .72); }
+    K.as(ROPE); for (const [x, z] of [[6.3, 6.0], [-6.3, 6.1], [-6.35, -3.3], [6.3, .2]]) for (let i = 0; i < 3; i++) { at(x, z); K.add(new THREE.TorusGeometry(.24 - i * .03, .05, 5, 14).rotateX(PI / 2), M4(x, 1.08 + i * .08, z), 0xd2b07c); }
     // mooring lines to the two near ships
-    K.tube([V(-7.35, 1.7, -5.6), V(-10, 1.2, -7), V(-13, 3.4, -9)], .05, .05, 0xd9bb8c, 5); K.tube([V(7.35, 1.7, -1.2), V(10, 1.3, -3), V(13, 3.6, -6)], .05, .05, 0xd9bb8c, 5);
+    K.move = [0, 0]; const rope = (...p) => K.tube(p.map(([x, y, z]) => { const q = spread(x, z); return V(q[0], y, q[1]); }), .05, .05, 0xd9bb8c, 5);
+    rope([-7.35, 1.7, -5.6], [-10, 1.2, -7], [-13, 3.4, -9]); rope([7.35, 1.7, -1.2], [10, 1.3, -3], [13, 3.6, -6]);
     put(K.geo(), built, { castShadow: true, receiveShadow: true, name: 'piers' });
-    const R = new Rig(); R.as(BRASS).tube([V(-5.1, 1.0, 15.75), V(5.1, 1.0, 15.75)], .04, .04, 0xe2ab52, 6); for (const x of [-4.9, -1.65, 1.65, 4.9]) { R.as(WOOD).add(cyl, M4(x, .1, 15.75, .09, 2.0, .09), 0x9c6c42); R.as(BRASS).add(ball, M4(x, 1.12, 15.75, .10, .10, .10), 0xf0c060); }
+    if (!BIG) { const R = new Rig(); R.as(BRASS).tube([V(-5.1, 1.0, 15.75), V(5.1, 1.0, 15.75)], .04, .04, 0xe2ab52, 6); for (const x of [-4.9, -1.65, 1.65, 4.9]) { R.as(WOOD).add(cyl, M4(x, .1, 15.75, .09, 2.0, .09), 0x9c6c42); R.as(BRASS).add(ball, M4(x, 1.12, 15.75, .10, .10, .10), 0xf0c060); }
     R.as(ROPE); for (let k = 0; k < 3; k++) R.tube(Array.from({ length: 9 }, (_, i) => V(-4.9 + k * 3.27 + i * .408, .78 - .26 * Math.sin(i / 8 * PI), 15.75)), .03, .03, 0xd9bb8c, 5);
-    nearRail(ctx, put(R.geo(), built, { name: 'near-rail' })); }
+    nearRail(ctx, put(R.geo(), built, { name: 'near-rail' })); } }
   function crateAt(K, m, w, h, d, r) { const c = [0xc08a54, 0xa9713f, 0xd0a06a, 0x9a6844][r() * 4 | 0], P = (...a) => m.clone().multiply(M4(...a)), t = Math.min(w, h, d) * .13; K.as(WOOD).add(box, P(0, 0, 0, w - t * .7, h - t * .7, d - t * .7), c, .2, r);
     for (const s of [-1, 1]) for (const q of [-1, 1]) { K.add(box, P(s * (w - t) / 2, 0, q * (d - t) / 2, t, h, t), 0xe0b67e, .15, r); K.add(box, P(0, s * (h - t) / 2, q * (d - t) / 2, w - 2 * t, t, t), 0xe0b67e, .15, r); K.add(box, P(s * (w - t) / 2, q * (h - t) / 2, 0, t, t, d - 2 * t), 0xe0b67e, .15, r); }
     for (const s of [-1, 1]) for (const q of [-1, 1]) K.as(BRASS).add(box, P(s * (w / 2 - t * .5), h / 2 - t * .4, q * (d / 2 - t * .5), t * 1.25, t, t * 1.25), 0xd9a24a); }
@@ -221,6 +226,7 @@ varying vec3 vP; void main(){ vec2 p = vP.xz; float d = yd(p), in_ = 1.-smoothst
   /* ---------- blockers: crates roped together, buoys where the rule says round ---------- */
   const blk = new THREE.Group(), bMesh = put(new THREE.BufferGeometry(), built, { castShadow: true, receiveShadow: true, visible: false }, blk); G.add(blk);
   function buildBlocks() {
+    if (BIG) return;                                             // arena.js draws the hall walls
     const list = ctx.stage?.blocks || [], K = new Rig(), r = mulberry32(60 + (ctx.stage?.seed | 0));
     for (let i = 0; i < NSH; i++) { const b = list[i]; if (b) uBlk.value[i].set(b.x, b.z, b.w, b.h); else uBlk.value[i].set(0, 0, 0, 0); }
     for (const b of list) { const cx = b.x + b.w / 2, cz = b.z + b.h / 2;
@@ -235,13 +241,14 @@ varying vec3 vP; void main(){ vec2 p = vP.xz; float d = yd(p), in_ = 1.-smoothst
   /* ---------- sky ships: four small ones carry the glass, the fleet lies at anchor ---------- */
   const fleetOf = (g, n, o) => { const m = new THREE.InstancedMesh(g, built, n); m.frustumCulled = false; m.matrixAutoUpdate = false; Object.assign(m, o); G.add(m); return m; };
   const TINT = [0xe8603c, 0x2f9c9c, 0xf0952c, 0x8a62c8].map((c) => new THREE.Color(c)), GREY = new THREE.Color(0x6a5a78), col = new THREE.Color();
-  const boats = fleetOf(smallShip(), 4, { castShadow: true, receiveShadow: true, name: 'carriers' }), boat = TINT.map((c, i) => ({ x: 0, z: -90, px: 0, dir: 1, v: 0, dim: 0, ph: i * 1.9, on: false }));
+  const boats = fleetOf(smallShip(), DISC_COUNT, { castShadow: true, receiveShadow: true, name: 'carriers' }), boat = Array.from({ length: DISC_COUNT }, (_, i) => ({ x: 0, z: -90, px: 0, dir: 1, v: 0, dim: 0, ph: i * 1.9, on: false }));
   const FLEET = [[-15.5, 3.4, -11, 1, 2.7, 0], [15.5, 3.2, -8, .95, .35, 1], [-30, 10, -46, 1.3, 1.9, 2], [25, 14, -58, 1.4, -.9, 0], [-4, 26, -120, 2.0, 1.2, 3], [-70, 18, -95, 2.4, 2.3, 1], [58, 7, -34, 1.5, -.5, 2], [-24, 5, 40, 1.2, .8, 3], [27, 8, 46, 1.3, 2.6, 0]];
-  const fleet = fleetOf(bigShip(), FLEET.length, { name: 'fleet' }); FLEET.forEach((f, i) => fleet.setColorAt(i, TINT[f[5]])); TINT.forEach((c, i) => boats.setColorAt(i, c));
-  const isl = new THREE.Group(); G.add(isl); { const K = new Rig(); for (const a of [[20, 13, -96, 15, 3], [-46, 22, -130, 20, 4], [62, 30, -150, 22, 5], [-34, 5, -30, 5, 6], [40, 6, 12, 7, 7], [-44, 12, 34, 9, 8], [12, 15, 78, 11, 9]]) island(K, ...a); put(K.geo(), built, { name: 'islands' }, isl); }
+  const fleet = fleetOf(bigShip(), FLEET.length, { name: 'fleet' }); FLEET.forEach((f, i) => fleet.setColorAt(i, TINT[f[5]])); boat.forEach((b, i) => boats.setColorAt(i, TINT[i % 4]));
+  for (const f of FLEET) [f[0], f[2]] = spread(f[0], f[2]);
+  const isl = new THREE.Group(); G.add(isl); { const K = new Rig(); for (const a of [[20, 13, -96, 15, 3], [-46, 22, -130, 20, 4], [62, 30, -150, 22, 5], [-34, 5, -30, 5, 6], [40, 6, 12, 7, 7], [-44, 12, 34, 9, 8], [12, 15, 78, 11, 9]]) { [a[0], a[2]] = spread(a[0], a[2]); island(K, ...a); } put(K.geo(), built, { name: 'islands' }, isl); }
 
   /* ---------- cloud banks: heaps with real relief, back to front ---------- */
-  let banks, bankMax; { const L = [], add = (x, y, z, s, k = 1) => L.push([x, y, z, s, rnd() * 4 | 0, rnd(), k]);
+  let banks, bankMax; { const L = [], add = (x, y, z, s, k = 1) => L.push([...((p) => [p[0], y, p[1]])(spread(x, z)), s, rnd() * 4 | 0, rnd(), k]);
     for (let i = 0; i < 46; i++) { const a = i / 46 * 6.283 + rnd() * .1, R = 170 + rnd() * 120; add(Math.sin(a) * R, 6 + rnd() * 16, 4 - Math.cos(a) * R, 38 + rnd() * 34); }
     for (let i = 0; i < 44; i++) { const a = rnd() * 6.283, R = 48 + rnd() * 80, x = Math.sin(a) * R, z = 4 - Math.cos(a) * R; add(x, rnd() * 4 - 1 + (rnd() < .2 ? 14 + rnd() * 12 : 0), z, 10 + rnd() * 14); }
     for (let i = 0; i < 34; i++) { const s = i & 1 ? 1 : -1; add(s * (11 + rnd() * 18), -1.2 + rnd() * 1.2, -32 + rnd() * 42, 3 + rnd() * 3.2, .9); } for (let i = 0; i < 12; i++) add(-16 + rnd() * 32, -1.0 + rnd(), -15 - rnd() * 22, 3.5 + rnd() * 4, .9);
@@ -251,7 +258,7 @@ varying vec3 vP; void main(){ vec2 p = vP.xz; float d = yd(p), in_ = 1.-smoothst
   vec3 f = normalize(cameraPosition-c), x = normalize(cross(vec3(0.,1.,0.),f)), y = normalize(mix(cross(f,x), vec3(0.,1.,0.), .5)); float fl = aQ.y<.5?-1.:1.; vP = c + (x*position.x*1.25+y*position.y*.86)*aP.w; vec2 uv = position.xy*.5+.5; if (fl<0.) uv.x = 1.-uv.x; vU = (uv*.98+.01+vec2(mod(aQ.x,2.),floor(aQ.x*.5)))*.5;
   vS = vec2(dot(uSunDir,x)*fl, dot(uSunDir,y)); vA = aQ.z*smoothstep(3.,9.,length(cameraPosition-c)-aP.w*.4); gl_Position = projectionMatrix*viewMatrix*vec4(vP,1.); }`, /* glsl */`uniform sampler2D uHeap; varying vec2 vU, vS; varying vec3 vP; varying float vA;
 void main(){ vec4 t = texture2D(uHeap,vU); if (t.a < .01) discard; vec2 n = t.xy*2.-1.; vec3 rd = normalize(vP-cameraPosition); float s = max(dot(rd,uSunDir),0.), z = sqrt(max(0.,1.-dot(n,n)));
-  float out_ = max(abs(vP.x)-7.6, max(-9.5-vP.z, vP.z-19.)); if (out_ < 0.) discard; float l = clamp(.50+.62*dot(n,normalize(vS+vec2(0.,.35)))+.12*z,0.,1.); vec3 c = mix(vec3(.36,.29,.52), vec3(.80,.55,.62), smoothstep(.1,.6,l)); c = mix(c, vec3(1.16,.88,.72), smoothstep(.5,1.,l));
+  float out_ = max(abs(vP.x)-${BIG ? '19.6' : '7.6'}, max(${BIG ? '-49.5' : '-9.5'}-vP.z, vP.z-19.)); if (out_ < 0.) discard; float l = clamp(.50+.62*dot(n,normalize(vS+vec2(0.,.35)))+.12*z,0.,1.); vec3 c = mix(vec3(.36,.29,.52), vec3(.80,.55,.62), smoothstep(.1,.6,l)); c = mix(c, vec3(1.16,.88,.72), smoothstep(.5,1.,l));
   c += vec3(1.5,.85,.42)*pow(s,6.)*(1.-t.b)*.55; float d = length(vP-cameraPosition); c = mix(c, harborSky(normalize(vec3(rd.x,max(rd.y,.012),rd.z))), .72*smoothstep(30.,330.,d)); gl_FragColor = vec4(c*.80, t.a*vA*.96*smoothstep(0.,1.6,out_)); }`, { transparent: true, depthWrite: false }, { uHeap: { value: heapTex() } }), { renderOrder: 3, name: 'banks' }); }
 
   /* ---------- birds ---------- */
@@ -261,14 +268,14 @@ void main(){ vec4 t = texture2D(uHeap,vU); if (t.a < .01) discard; vec2 n = t.xy
       'varying vec3 vP; varying float vT; void main(){ vec3 c = mix(vec3(.75,.62,.68), vec3(.20,.16,.28), smoothstep(.8,1.2,vT)); gl_FragColor = vec4(applyFog(c,vP,cameraPosition),1.); }', { side: THREE.DoubleSide }), { name: 'birds' }); }
 
   /* ---------- long warm sun rays ---------- */
-  let rays, rayMesh; const uBeam = { value: 1 }; { const at = [[-7.6, -9, 1.5], [6.8, -12, 1.8], [9.5, -4, 1.3], [-12, -2, 2.0], [-8.4, 6, 1.1], [1.5, -13, 1.4], [-18, -24, 3.2], [14, -28, 3.4], [22, -16, 2.6], [-4, -36, 4]]; const g = rays = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]); g.setAttribute('aB', new THREE.InstancedBufferAttribute(new Float32Array(at.flat()), 3)); g.instanceCount = at.length;
+  let rays, rayMesh; const uBeam = { value: 1 }; { const at = [[-7.6, -9, 1.5], [6.8, -12, 1.8], [9.5, -4, 1.3], [-12, -2, 2.0], [-8.4, 6, 1.1], [1.5, -13, 1.4], [-18, -24, 3.2], [14, -28, 3.4], [22, -16, 2.6], [-4, -36, 4]]; for (const a of at) [a[0], a[1]] = spread(a[0], a[1]); const g = rays = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]); g.setAttribute('aB', new THREE.InstancedBufferAttribute(new Float32Array(at.flat()), 3)); g.instanceCount = at.length;
     rayMesh = put(g, shader(/* glsl */`attribute vec3 aB; uniform float uBeam; varying vec2 vU; varying float vA, vS; varying vec3 vP; void main(){ float hi = smoothstep(4.,16.,cameraPosition.y), ph = aB.x*1.7+aB.y; vec3 p = vec3(aB.x+1.2*sin(uTime*.08+ph), -.6, aB.y) + uSunDir*position.y*42., x = normalize(cross(uSunDir,cameraPosition-p)); p += x*position.x*aB.z*(1.+.35*position.y); vU = position.xy; vP = p; vS = aB.x*.37;
   vA = uBeam*(.75+.25*sin(uTime*.31+ph))*mix(.115,.050,hi); gl_Position = projectionMatrix*viewMatrix*vec4(p,1.); }`, /* glsl */`varying vec2 vU; varying float vA, vS; varying vec3 vP; void main(){ float e = 1.-vU.x*vU.x, l = length(vP-cameraPosition); vec3 rd = (vP-cameraPosition)/l; float st = texture2D(uNo, vec2(vU.x*.21+vS, vU.y*.05+uTime*.003)).r;
   float a = e*e*(.35+1.2*smoothstep(.38,.72,st))*smoothstep(-.8,2.,vP.y)*smoothstep(.95,.2,vU.y)*vA*smoothstep(1.5,8.,l); for (int i=0;i<4;i++) a *= 1.-.8*uDiscY[i].w*(1.-smoothstep(.9,2.,length(cross(uDisc[i].xyz-cameraPosition,rd))/max(uDisc[i].w,.01)));
   gl_FragColor = vec4(uSunCol*vec3(1.,.92,.86)*a,1.); }`, { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }, { uBeam }), { renderOrder: 8, name: 'rays' }); }
 
   /* ---------- shared kit: rune plates, light motes ---------- */
-  const runes = runePlates(ctx, { color: 0x6ff2e0, slate: 0x6a6f92, glow: 1, y: 1.20, inset: .06, tilt: .8, w: .82, h: .70 });
+  const runes = BIG ? null : runePlates(ctx, { color: 0x6ff2e0, slate: 0x6a6f92, glow: 1, y: 1.20, inset: .06, tilt: .8, w: .82, h: .70 });
   const motes = weather(ctx, { kind: 'dust', count: 260, box: [30, 9, 34], color: 0xffe2c0, size: .035, speed: .25 });
 
   /* ---------- live ---------- */
@@ -277,14 +284,14 @@ void main(){ vec4 t = texture2D(uHeap,vU); if (t.a < .01) discard; vec2 n = t.xy
   function setTier(t) { const lo = t < 2; sea.geometry = seaGeo[lo ? 1 : 0]; banks.instanceCount = bankMax; birds.instanceCount = lo ? 12 : 26; rays.instanceCount = lo ? 6 : 10; fleet.count = lo ? 6 : FLEET.length; motes?.setCount?.(lo ? .5 : 1); }
   function place(dt) {
     const list = ctx.stage?.discs || [], t = ctx.time, sunk = 1 - (rise < 1 && riseV > 0 ? 1 - Math.pow(1 - rise, 3) * Math.cos(rise * 7) : rise);
-    for (let i = 0; i < 4; i++) { const b = boat[i], d = list[i];
+    for (let i = 0; i < DISC_COUNT; i++) { const b = boat[i], d = list[i];
       if (d && riseV > 0) { if (!b.on || Math.abs(d.x - b.px) > 2) { b.px = d.x; b.v = 0; } const dx = d.x - b.px; if (Math.abs(dx) > 1e-5) b.dir = Math.sign(dx); b.px = d.x; b.x = d.x; b.z = d.z; b.on = true;
         // speed from the place on the swing, not from dt: slow motion and pauses never shake the ship
         const ax = Math.abs(d.drift?.ax ?? 0), u = d.x0 == null || !ax || d.drift.from === null ? 1 : clamp((d.x - d.x0) / ax, -1, 1), v = b.dir * Math.sqrt(1 - u * u);   /* no drift, or not yet: the ship lies still */ b.v += (v - b.v) * Math.min(1, dt * 5); } else if (!d) b.on = false;
       const up = d ? d.up !== false : false; b.dim += ((up ? 0 : 1) - b.dim) * Math.min(1, dt * 2.5);
       const flip = i & 1, yaw = (flip ? PI : 0) + (flip ? 1 : -1) * b.v * 1.15 + .10 * Math.sin(t * .37 + b.ph), k = b.on ? 1 : 0, dip = .03 * Math.sin(t * 1.25 + b.ph) - b.dim * .05;
       eu.set(.030 * Math.sin(t * .93 + b.ph * 2), yaw, .035 * Math.sin(t * 1.07 + b.ph) - Math.abs(b.v) * .07 * (flip ? -b.dir : b.dir)); pv.set(b.x, Math.min(.015, dip) - sunk * 1.3, b.z); sv.setScalar(k || 1e-4); boats.setMatrixAt(i, m4.compose(pv, q4.setFromEuler(eu), sv));
-      boats.setColorAt(i, col.copy(TINT[i]).lerp(GREY, b.dim * .72)); uShip.value[i].set(b.x, b.z, yaw, k * clamp(1 - sunk, 0, 1)); }
+      boats.setColorAt(i, col.copy(TINT[i % 4]).lerp(GREY, b.dim * .72)); if (i < 4) uShip.value[i].set(b.x, b.z, yaw, k * clamp(1 - sunk, 0, 1)); }
     boats.instanceMatrix.needsUpdate = true; boats.instanceColor.needsUpdate = true;
     sv.setScalar(1); for (let i = 0; i < FLEET.length; i++) { const f = FLEET[i], p = i * 2.1; eu.set(.018 * Math.sin(t * .31 + p), f[4] + .04 * Math.sin(t * .13 + p), .030 * Math.sin(t * .42 + p)); pv.set(f[0] + .4 * Math.sin(t * .11 + p), f[1] + .35 * Math.sin(t * .37 + p) * f[3], f[2]); fleet.setMatrixAt(i, m4.compose(pv, q4.setFromEuler(eu), sv.setScalar(f[3]))); }
     fleet.instanceMatrix.needsUpdate = true; blk.position.y = -sunk * 2.1 + .025 * Math.sin(t * 1.1) - .07 * kick * Math.sin(kick * 9); blk.visible = rise > .002; isl.position.y = .5 * Math.sin(t * .17);
@@ -296,5 +303,5 @@ void main(){ vec4 t = texture2D(uHeap,vU); if (t.a < .01) discard; vec2 n = t.xy
     place(dt); runes?.update?.(dt); motes?.update?.(dt);
   }
   setTier(ctx.tier ?? 2); update(0);
-  return { group: G, update, setTier, runePos: (w, i, out) => runes.runePos(w, i, out) };
+  return { group: G, update, setTier, runePos: (w, i, out = V(0, 0, 0)) => (runes ? runes.runePos(w, i, out) : out.set(0, AH, YARD.z0)) };
 }

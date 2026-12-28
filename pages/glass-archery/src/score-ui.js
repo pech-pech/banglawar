@@ -22,6 +22,7 @@ const HINT_MS = 3000;
 // seeded, so the glass and the burst look the same every time
 const rng = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
+const SIZE_NAME = { small: 'Small', big: 'Big' };
 /** Jittered grid, each cell cut on a diagonal: the panes of the curtain and the shards of TIME UP. */
 function panes(w, h, cols, rows, r) {
   const p = [];
@@ -69,8 +70,8 @@ export function createScoreUI(host) {
     <div class="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div><p class="label"></p></div></section>`);
   const menu = el(`<section class="sc sc-menu" aria-label="Menu">
     <header>${crest}<h1>Glass Archery</h1><p class="goal"></p><span class="devbadge" hidden>DEV</span></header>
-    <nav><p class="best">Best score <b>0</b></p>
-      <button type="button" class="btn primary" data-act="play">Play</button>
+    <nav><p class="note" role="status" hidden></p>
+      <div class="starts">${['small', 'big'].map((z) => `<div><button type="button" class="btn start" data-act="play" data-size="${z}"><b>${SIZE_NAME[z]}</b><span></span></button><p class="best">Best <b>0</b></p></div>`).join('')}</div>
       <div class="pair"><button type="button" class="btn" data-act="how">How to play</button><button type="button" class="btn" data-act="settings">Settings</button></div>
       ${build}</nav></section>`);
   const how = el(`<section class="sc sc-how" role="dialog" aria-label="How to play"><div class="panel">
@@ -119,19 +120,32 @@ export function createScoreUI(host) {
     $('.bar', load).setAttribute('aria-valuenow', pc);
     if (label != null) $('.label', load).textContent = label;
   }
-  const lengthText = () => { const s = cv('runLen', 90); return s % 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}`; };
+  const seconds = (size) => (size === 'big' ? cv('lenBig', 300) : cv('runLen', 90));
+  const lengthText = (size) => { const s = seconds(size); return s % 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}`; };
+  const shortLength = (size) => { const s = seconds(size); return s % 60 ? `${s} s` : `${s / 60} min`; };
+  const sizeOf = (v) => (v === 'big' ? 'big' : 'small');
+  // bests: {small, big} (without it best: the same pair, or one number, then Small's). size: the last pick. note: one line above the buttons (a world that did not load)
   let menuData = { best: 0, dev: false };
   function showMenu(d = menuData) {
     menuData = d; unbind(); calmHud();
-    $('.goal', menu).textContent = `Highest score in ${lengthText()}`;
-    $('.best b', menu).textContent = d.best || 0;
+    const best = d.bests || (d.best && typeof d.best === 'object' ? d.best : { small: d.best }), last = sizeOf(d.size ?? save.get('size', 'small'));
+    $('.goal', menu).textContent = 'Pick a stage size';
+    for (const b of menu.querySelectorAll('.start')) {
+      const z = b.dataset.size, n = best[z] || 0;
+      b.classList.toggle('primary', z === last);
+      $('span', b).textContent = shortLength(z);
+      $('.best b', b.parentElement).textContent = n;
+      b.setAttribute('aria-label', `${SIZE_NAME[z]}, ${lengthText(z)}, best ${n}`);
+    }
+    $('.note', menu).textContent = d.note || ''; $('.note', menu).hidden = !d.note;
     $('.devbadge', menu).hidden = !d.dev;
     show('menu');
   }
   function showHow() {
     $('ul', how).innerHTML = [
-      `Highest score in ${lengthText()}.`,
+      `Highest score in ${lengthText('small')}, or ${lengthText('big')} on Big.`,
       `4 glass hits open the next world: <b>+${cv('clearBonus', 20)}</b>.`,
+      `Big: three halls, ${cv('glassBig', 10)} glass, any 4 hits open the next world.`,
       'Plants hide the glass. An arrow clears them and flies on. The next hit breaks the glass.',
       `<span class="sizes">${[['big', 'Big', 'ptsBig', 10], ['med', 'Medium', 'ptsMed', 20], ['small', 'Small', 'ptsSmall', 30]].map(([c, n, k, d]) => `<span>${DISC(c)}${n} <b>${cv(k, d)}</b></span>`).join('')}</span>`,
       `Middle of the glass <b>×${cv('bullMult', 2)}</b>. Moving glass <b>×${cv('moveMult', 2)}</b>.`,
@@ -244,6 +258,7 @@ export function createScoreUI(host) {
     offs = [r.on('time', paintClock), r.on('sec', sec), r.on('zero', late), r.on('hit', hit),
       r.on('miss', (e) => miss(e?.cost)), r.on('begin', (e) => stage(e?.n ?? r.stage)), r.on('hint', hint), r.on('x2', x2)];
     $('.devbadge', hud).hidden = !dev;
+    hud.classList.toggle('big', r.size === 'big');       // Big has the mini-map on the left: the lines keep clear of it
     score(r.score, true); stage(r.stage || 1); setPips(r.hits); paintClock();
     show('hud');
   }
@@ -329,12 +344,13 @@ export function createScoreUI(host) {
   }
 
   // ---- end card ----
-  let armedAt = 0, armTimer = 0;
+  let armedAt = 0, armTimer = 0, endSize = 'small';
   function over(s, { best = 0, isBest = false } = {}) {
     unbind(); calmHud();
     $('.final', end).textContent = s.score;
     const line = $('.bestline', end);
-    line.textContent = isBest ? 'New best!' : `Best ${best}`;
+    endSize = sizeOf(s.size);
+    line.textContent = isBest ? `New best on ${SIZE_NAME[endSize]}!` : `Best on ${SIZE_NAME[endSize]} ${best}`;
     line.classList.toggle('new', isBest);
     end.querySelectorAll('.sizes dd').forEach((d, i) => { d.textContent = s.hits?.[['big', 'medium', 'small'][i]] || 0; });
     const facts = end.querySelectorAll('.facts dd');
@@ -360,7 +376,7 @@ export function createScoreUI(host) {
   function showError(msg) { unbind(); curtain.classList.remove('live', 'shut'); $('p', error).textContent = msg; show('error'); }
 
   const acts = {
-    play: () => host.play(),
+    play: (b) => host.play(b.dataset.size || endSize),    // Play again: the size just played
     menu: () => host.menu(),
     how: showHow,
     back: () => showMenu(),
@@ -371,7 +387,7 @@ export function createScoreUI(host) {
   root.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]');
     if (!b || (end.contains(b) && performance.now() < armedAt)) return;
-    acts[b.dataset.act]?.();
+    acts[b.dataset.act]?.(b);
   });
 
   return {

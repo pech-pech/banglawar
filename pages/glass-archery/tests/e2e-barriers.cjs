@@ -148,7 +148,7 @@ async function ready(n) {
   if (s.state !== 'aim') throw new Error('stage ' + n + ' never reached aim, state=' + s.state);
   return s;
 }
-const clickPlay = () => page.locator('#score .on [data-act=play]').click({ timeout: 60000 });
+const clickPlay = () => page.locator('#score .on [data-act=play]:not([data-size=big])').click({ timeout: 60000 });
 async function play() { await clickPlay(); return ready(1); }
 /** The hidden realm of the next stage stands: without it a slow machine would take the 15 s fallback. */
 const nextUp = () => poll(() => window.__test.next?.state === 'ready', null, 180000, 'next realm ready');

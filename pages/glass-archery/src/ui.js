@@ -1,7 +1,7 @@
 // UI (owner U): load bar, menu, how, HUD, end card, settings, tweak menu. DOM only, all inside #ui.
 import * as cfg from './config.js';
 import { save, parseCode } from './save.js';
-import { DISC_COUNT, WORLDS, LEVEL_IDS, BOW, AH } from './layout.js';
+import { DISC_COUNT, WORLDS, LEVEL_IDS, BOW, AH, BIG } from './layout.js';
 import { LOOKS, nextLook, cleanLook } from './look-list.js';
 
 const QUALITY = [['auto', 'Auto'], ['low', 'Low'], ['mid', 'Mid'], ['high', 'High'], ['max', 'Max']];
@@ -73,6 +73,7 @@ export function createUI(ctx) {
   // score mode: this page is a world inside the shell, which draws the menu, the score and the end card itself
   const host = ctx.host || null;
   root.classList.toggle('realm', !!host);
+  root.classList.toggle('big', BIG);              // the mini-map takes the left edge
   const NOT_HERE = new Set(['menu', 'end', 'how', 'load']);
   const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content.firstChild; };
   const $ = (sel, from = root) => from.querySelector(sel);
@@ -514,7 +515,7 @@ export function createUI(ctx) {
   function sayOn() {
     if (!sayDue) return;
     // score mode: what these lines tell of (drifting glass, lantern points, lids) is not so there
-    const line = host && ['clouds', 'river', 'forge'].includes(level) ? '' : WORLDS[level].say;
+    const line = host && (['clouds', 'river', 'forge'].includes(level) || (BIG && ['desert', 'autumn'].includes(level))) ? '' : WORLDS[level].say;
     // the first round with plants tells of them, once ever; the world's own line waits for the next round
     const plants = !save.get('plantSaid') && h.cover.some(Boolean);
     if (!plants && !line) return;

@@ -1,10 +1,13 @@
 // Green fields, the built and the grown: sky, hills, school towers, drystone yard with rune plates, stone blockers,
 // free-standing stained windows (paints ctx.U.uWinTex), ruins, trees. Ground, grass, flowers and beams: field.js.
 import * as THREE from 'three';
-import { YARD, AH, BLOCK_H, FRAMES, ARCANE, MARKS, RUNES_SIDE, RUNES_FAR, mulberry32, noise2, clamp } from './layout.js';
+import { YARD, AH, BLOCK_H, FRAMES, ARCANE, MARKS, RUNES_SIDE, RUNES_FAR, BIG, ROOM, mulberry32, noise2, clamp } from './layout.js';
+import { spread } from './spread.js';
 import { PI, V, lerp, ss, CZ, FZ, hAt, LAND, noiseTex, canvas, arch, Kit, M4, stoneGeo } from './field-land.js';
 
 const NRUNE = RUNES_SIDE * 2 + RUNES_FAR, NRING = 4, NBLK = 3, SINK = BLOCK_H + .2;
+// Big: the far windows stand on ROOM.z0, everything on their wall K times the size. F0: the frames at Small size (paint and build, then scale)
+const K = BIG ? ROOM.x1 / 10.5 : 1, F0 = BIG ? FRAMES.map((f) => ({ ...f, x: f.x / K, w: f.w / K, y0: f.y0 / K, ys: f.ys / K })) : FRAMES;
 const TEAL = new THREE.Color(ARCANE).toArray().map((v) => v.toFixed(3)).join(',');
 
 function markAtlas() {     // 8 x 4 glyphs
@@ -27,7 +30,7 @@ function paintWindows() {
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.setTransform(W / 21, 0, 0, -H / 13, W / 2, H);
   const pal = { sky: ['#4fb4d8', '#2f86c4', '#7fd0dd', '#3a6fc0'], leaf: ['#4fae5c', '#8cc84e', '#2f9a78', '#c9dd62'], warm: ['#ffc23e', '#ff9a34', '#f4693c', '#ffe07a'], rose: ['#e8517a', '#c03f9a', '#ff7f6a', '#8a4fd0'] };
   const pick = (k) => pal[k][rnd() * 4 | 0], lead = (w) => { g.lineWidth = w; g.strokeStyle = '#000'; };
-  for (const f of FRAMES) {
+  for (const f of F0) {
     g.save(); g.globalCompositeOperation = 'destination-out'; g.beginPath(); arch(g, f, .55); g.fill(); g.restore();
     g.save(); g.beginPath(); const top = arch(g, f); g.clip();
     // field of quarries: blue above, green below, sun-warm middle
@@ -107,25 +110,28 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
         const [x, yy, z, yaw] = at(m, y + ch / 2 + (rr() - .5) * .02); stones.push([x, yy, z, s1 - s0 - .015, ch * 1.02, .50 + rr() * .05, (rr() - .5) * .05, yaw + (rr() - .5) * .05, (rr() - .5) * .06, rr()]); } y += ch; row++; if (!any) break; }
     if (top) for (let s = .08; s < len;) { const l = .34 + rr() * .42, h = H(s); const [x, yy, z, yaw] = at(s + l / 2, h + .05, .09); if (h > .3) stones.push([x, yy, z, l, .15 + rr() * .07, .50 + rr() * .1, (rr() - .5) * .08, yaw + (rr() - .5) * .08, (rr() - .5) * .07, rr()]); s += l + .015; } };
   const wy = 1.12;
+  if (!BIG) {
   run(22.5, (s, y, o = 0) => [-5.27 - o, y, YARD.z0 - .5 + s, PI / 2], () => wy, 1); run(22.5, (s, y, o = 0) => [5.27 + o, y, YARD.z0 - .5 + s, PI / 2], () => wy, 2); run(10, (s, y, o = 0) => [-5 + s, y, -6.77 - o, 0], () => wy, 3);
   for (const x of [-5.27, 5.27]) core.add(unit, M4(x, .55, 4.3, .36, 1.1, 22.3), 0x1c2016); core.add(unit, M4(0, .55, -6.77, 10.6, 1.1, .36), 0x1c2016);
+  }
   // ruin stubs beside the frames
-  const stub = (x0, x1, h0, h1, sd) => { run(x1 - x0, (s, y) => [x0 + s, y, FZ, 0], (s) => lerp(h0, h1, s / (x1 - x0)) + .35 * (noise2(s * 2.2 + sd, sd, 2) - .5), sd, false); };
+  const stub = (x0, x1, h0, h1, sd) => { run((x1 - x0) * K, (s, y) => [x0 * K + s, y, FZ, 0], (s) => lerp(h0, h1, s / ((x1 - x0) * K)) * K + .35 * (noise2(s * 2.2 + sd, sd, 2) - .5), sd, false); };
   stub(-9.2, -6.15, .5, 4.4, 21); stub(-.9, 3.0, 2.7, 1.0, 22); stub(5.95, 8.1, 2.6, .4, 23);
   // near side: slim mossy timber rail at arrow height
-  const wood = new Kit(); { const pts = []; for (let i = 0; i <= 10; i++) pts.push(V(-5.2 + i * 1.04, AH - .06 + .02 * Math.sin(i * 1.7), 15.6)); wood.tube(pts, .055, .055, 0xa07c50, 7); for (const x of [-5.2, -1.75, 1.75, 5.2]) wood.tube([V(x, -.1, 15.62), V(x, 1.16, 15.62)], .085, .07, 0x8f6c44, 7); }
+  const wood = new Kit(); if (!BIG) { const pts = []; for (let i = 0; i <= 10; i++) pts.push(V(-5.2 + i * 1.04, AH - .06 + .02 * Math.sin(i * 1.7), 15.6)); wood.tube(pts, .055, .055, 0xa07c50, 7); for (const x of [-5.2, -1.75, 1.75, 5.2]) wood.tube([V(x, -.1, 15.62), V(x, 1.16, 15.62)], .085, .07, 0x8f6c44, 7); }
 
   /* window frames: extruded stone + tracery */
   const stoneK = new Kit(), glassP = [], glassU = [], glassI = [];
-  for (const f of FRAMES) { const sh = new THREE.Shape(); const o = { ...f, y0: f.y0 }; arch(sh, o, .52); const hole = new THREE.Path(); arch(hole, f); sh.holes.push(hole);
+  for (const f of F0) { const sh = new THREE.Shape(); const o = { ...f, y0: f.y0 }; arch(sh, o, .52); const hole = new THREE.Path(); arch(hole, f); sh.holes.push(hole);
     const ex = new THREE.ExtrudeGeometry(sh, { depth: .5, bevelEnabled: true, bevelSize: .07, bevelThickness: .09, bevelSegments: 1, curveSegments: 6 }); stoneK.add(ex, M4(0, 0, FZ - .25), 0xc4b99c);
     stoneK.add(unit, M4(f.x, .36, FZ, f.w + 1.5, .8, 1.0), 0x8b8676); stoneK.add(unit, M4(f.x, .8, FZ, f.w + 1.15, .22, .82), 0x9a9484);
     for (const s of [-1, 1]) { const x = f.x + s * (f.w / 2 + .52); stoneK.add(unit, M4(x, f.ys * .36, FZ + .1, .42, f.ys * .72, 1.0), 0x8d8878); stoneK.add(unit, M4(x, f.ys * .74, FZ + .06, .34, .3, .8, .5), 0x99937f); }
     const T = (pts, r = .085) => stoneK.tube(pts, r, r, 0xc9bfa4, 6), arc = (x, y, r, a0, a1, n = 14) => Array.from({ length: n + 1 }, (_, i) => V(x + r * Math.cos(lerp(a0, a1, i / n)), y + r * Math.sin(lerp(a0, a1, i / n)), FZ));
     if (f.two) { T([V(f.x, f.y0, FZ), V(f.x, f.ys + .25, FZ)], .11); T(arc(f.x, f.ys + 1.65, 1.08, 0, 2 * PI, 26), .09); for (const s of [-1, 1]) { const c = f.x + s * f.w * .25, w = f.w * .5; T(arc(c + w * .5, f.ys - .35, w, PI, PI * .68, 7)); T(arc(c - w * .5, f.ys - .35, w, 0, PI * .32, 7)); } }
-    const g = new THREE.ShapeGeometry((() => { const q = new THREE.Shape(); arch(q, f); return q; })()), b = glassP.length / 3; for (let i = 0; i < g.attributes.position.count; i++) { const x = g.attributes.position.getX(i), y = g.attributes.position.getY(i); glassP.push(x, y, FZ); glassU.push((x + 10.5) / 21, y / 13); } for (const i of g.index.array) glassI.push(b + i); }
+    const g = new THREE.ShapeGeometry((() => { const q = new THREE.Shape(); arch(q, f); return q; })()), b = glassP.length / 3; for (let i = 0; i < g.attributes.position.count; i++) { const x = g.attributes.position.getX(i), y = g.attributes.position.getY(i); glassP.push(x * K, y * K, FZ); glassU.push((x + 10.5) / 21, y / 13); } for (const i of g.index.array) glassI.push(b + i); }
+  if (BIG) for (let i = 0; i < stoneK.p.length; i += 3) { stoneK.p[i] *= K; stoneK.p[i + 1] *= K; }
   // two far ruined arches of Wrenlight, no glass
-  const ruin = (cx, cz, k, ry, brk) => { const y = hAt(cx, cz), f = { x: 0, w: 4.6, y0: -1.2, ys: 4.4 }, m = M4(cx, y, cz, k, k, k, 0, ry, 0); const r = 2.3 + .4, R = f.w * .98 + .4, c0 = f.w * .98 - f.w / 2, a = Math.acos(c0 / R);
+  const ruin = (cx, cz, k, ry, brk) => { [cx, cz] = spread(cx, cz); const y = hAt(cx, cz), f = { x: 0, w: 4.6, y0: -1.2, ys: 4.4 }, m = M4(cx, y, cz, k, k, k, 0, ry, 0); const r = 2.3 + .4, R = f.w * .98 + .4, c0 = f.w * .98 - f.w / 2, a = Math.acos(c0 / R);
     for (const s of [-1, 1]) { stoneK.add(unit, m.clone().multiply(M4(s * r, 1.6, 0, .95, 6.4, 1.15)), 0x8d8878); stoneK.add(unit, m.clone().multiply(M4(s * r, 4.6, 0, 1.2, .35, 1.4)), 0x99937f); const n = 9; for (let i = 0; i < n; i++) { if (s > 0 && i > brk) break; const t = a * (i + .5) / n; stoneK.add(unit, m.clone().multiply(M4(s * (R * Math.cos(t) - c0), 4.8 + R * Math.sin(t), 0, .86, R * a / n * 1.04, 1.0, 0, 0, s * t)), 0x928c7b); } } };
   ruin(15.5, -27, 1.25, -.35, 5); ruin(-19, -40, 1.5, .4, 9);
 
@@ -149,13 +155,14 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
   let bStones = null;                                                        // blockers a shade darker: their sunlit ends went pale beside the lens
   const lay = (m, s) => { const j = m.count++; m.setMatrixAt(j, M4(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8])); m.setColorAt(j, tint.copy(cols[(s[9] * 5) | 0]).multiplyScalar((.62 + .4 * ((s[9] * 37) % 1)) * (m === bStones ? .7 : 1))); };
   const walls = [cut(stoneGeo(1)), cut(stoneGeo(2))].map((g) => stoneMesh(g, Math.ceil(stones.length / 2), G)); stones.forEach((s, i) => lay(walls[i & 1], s));
-  put(core.geo(), new THREE.MeshBasicMaterial({ color: 0x0c100a }), { castShadow: true });
+  if (!BIG) put(core.geo(), new THREE.MeshBasicMaterial({ color: 0x0c100a }), { castShadow: true });
   put(stoneK.geo(), stoneMat(false));
 
   /* blockers: rise out of the turf, sink back into it */
   const blk = new THREE.Group(); G.add(blk); const NS = NBLK * 110; bStones = stoneMesh(cut(stoneGeo(1, 5, 7, .02)), NS, blk);     // the tail camera passes these at arm's length: finer and flatter than the walls
   const bCore = new THREE.InstancedMesh(unit, new THREE.MeshBasicMaterial({ color: 0x10140c }), NBLK); bCore.frustumCulled = false; bCore.castShadow = true; bCore.count = 0; blk.add(bCore);
   function buildBlocks() {
+    if (BIG) return;      // hall walls are the arena's
     bStones.count = 0; const list = (ctx.stage?.blocks || []).slice(0, NBLK); bCore.count = list.length;
     list.forEach((b, i) => { const lx = b.w > b.h, L = lx ? b.w : b.h, T = lx ? b.h : b.w, cx = b.x + b.w / 2, cz = b.z + b.h / 2, rr = mulberry32(90 + i);
       for (let y = 0; y < BLOCK_H - .1;) { const top = y > 1.45, ch = top ? .2 : Math.min(1.56 - y, .2 + rr() * .17);
@@ -174,7 +181,7 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
 
   /* rune plates: slate tablets leaning on the inner top edge, one per metre */
   const runeXYZ = new Float32Array(NRUNE * 3);
-  { const K = new Kit(), p = [], uv = [], idd = [], ix = [], tab = unit; let id = 0; const slate = 0x7f8d92;
+  if (!BIG) { const K = new Kit(), p = [], uv = [], idd = [], ix = [], tab = unit; let id = 0; const slate = 0x7f8d92;
     const plate = (x, z, ry) => { const m = new THREE.Matrix4().makeRotationY(ry).setPosition(x, 1.19, z).multiply(M4(0, 0, 0, 1, 1, 1, -.80, 0, 0)); K.add(tab, m.clone().multiply(M4(0, 0, 0, .84, .72, .07)), slate); const b = p.length / 3, k = (id * 7 + 3) % 32, u = (k % 8) / 8, v = 1 - (k >> 3) / 4;
       for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { const q = V(a * .33, c * .33, .045).applyMatrix4(m); p.push(q.x, q.y, q.z); uv.push(u + (a + 1) / 16, v - .25 + (c + 1) / 8); idd.push(id); } ix.push(b, b + 1, b + 2, b, b + 2, b + 3); const q = V(0, 0, .05).applyMatrix4(m); runeXYZ.set([q.x, q.y, q.z], id * 3); id++; };
     for (let i = 0; i < RUNES_SIDE; i++) plate(-5.06, YARD.z0 + .5 + i, PI / 2); for (let i = 0; i < RUNES_SIDE; i++) plate(5.06, YARD.z0 + .5 + i, -PI / 2); for (let i = 0; i < RUNES_FAR; i++) plate(-4.5 + i, -6.56, 0);   // ids L, R, F
@@ -188,6 +195,7 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
   const grove = () => { const o = { wood: new Kit(), leaves: [] }; sets.push(o); return o; };
   const KIND = { oak: { y: [3.2, 4.1, 5.1, 6.0, 6.8], r: [2.7, 3.35, 2.9, 1.9, .7], n: [5, 7, 6, 4, 2], cy: 4.6, R: 3.9 }, elm: { y: [2.9, 4.2, 5.6, 6.9, 8.1], r: [1.5, 2.2, 2.1, 1.5, .5], n: [4, 5, 5, 4, 2], cy: 5.2, R: 3.6 }, thorn: { y: [1.9, 2.6, 3.3, 3.8], r: [1.9, 2.6, 2.1, .9], n: [4, 5, 4, 2], cy: 2.6, R: 2.9 } };
   function tree(o, kind, x, z, s, cards, near) {
+    [x, z] = spread(x, z);
     const K = KIND[kind], y = hAt(x, z), bark = 0x5a4a38, lean = (rnd() - .5) * .8, a0 = rnd() * 6.28, lobes = [], Y0 = K.y[0], top = V(x + lean * s, y + (Y0 - .1) * s, z + (rnd() - .5) * .5 * s), up = V(x + lean * 1.5 * s, y + K.y[K.y.length - 2] * s, z), seg = near ? 10 : 5;
     o.wood.tube([V(x, y - .4, z), V(x + .05 * s, y + .45 * s, z), V(x + lean * .3 * s, y + Y0 * .55 * s, z + .1 * s), top], .50 * s, .28 * s, bark, seg); o.wood.tube([top, top.clone().lerp(up, .5).add(V(-.15 * s, 0, .1 * s)), up], .27 * s, .06 * s, bark, near ? 7 : 4);
     if (near) for (let i = 0; i < 5; i++) { const a = i / 5 * 6.28 + .4; o.wood.tube([V(x + Math.cos(a) * 1.05 * s, y - .12, z + Math.sin(a) * 1.05 * s), V(x + Math.cos(a) * .5 * s, y + .16 * s, z + Math.sin(a) * .5 * s), V(x, y + .9 * s, z)], .1 * s, .24 * s, bark, 6); }
@@ -211,7 +219,7 @@ varying vec3 vC,vP,vN; void main(){ vec3 d = normalize(vP-cameraPosition); float
   tree(back, 'oak', -11.5, 37, 1.35, 620, false); tree(back, 'elm', 14, 43, 1.4, 420, false);
   [['thorn', 6, 40, 1.3], ['oak', 25, 34, 1.4], ['elm', -26, 45, 1.7], ['oak', -33, 32, 1.5], ['oak', 3, 66, 1.9], ['elm', -8, 70, 2.0], ['oak', 20, 72, 2.1], ['oak', -22, 78, 2.2], ['elm', 36, 60, 2.0], ['thorn', -17, 54, 1.6], ['oak', 50, 40, 1.9], ['elm', -52, 58, 2.3], ['oak', 9, 96, 2.5], ['elm', -40, 98, 2.6], ['oak', 44, 96, 2.6]].forEach(([k, x, z, s]) => tree(back, k, x, z, s, 210, false));
   const barkMat = (() => { const m = new THREE.MeshStandardMaterial({ roughness: .95, vertexColors: true }); m.onBeforeCompile = (s) => { s.uniforms.uNo = uNo; s.fragmentShader = 'uniform sampler2D uNo;\n' + s.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= .55+.9*texture2D(uNo,vec2((atmP.x+atmP.z)*1.3,atmP.y*.35)).g; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.08,.15,.02), .6*smoothstep(.5,.75,texture2D(uNo,atmP.xy*.5+atmP.z*.3).r));'); }; return A.atmos(m); })();
-  const rail = put(wood.geo(), barkMat); rail.name = 'near-rail';
+  const rail = BIG ? null : put(wood.geo(), barkMat); if (rail) rail.name = 'near-rail';
   const leafMat = shader(/* glsl */`attribute vec4 aP,aN; varying vec2 vU; varying vec3 vC,vT; varying float vA;
 void main(){ vU=uv; vec3 c=aP.xyz, v=normalize(cameraPosition-c), n=normalize(aN.xyz), f=normalize(v+n*.55), x=normalize(cross(vec3(0.,1.,.02),f)), y=cross(f,x); float ao=length(aN.xyz), a=aN.w*6.28, g=gustAt(c.xz,uTime), up=smoothstep(1.,9.,c.y);
   a+=(.05+.16*g)*sin(uTime*(2.1+1.6*aN.w)+aN.w*30.);                                                     // each spray flutters
@@ -232,7 +240,7 @@ void main(){ vU=uv; vec3 c=aP.xyz, v=normalize(cameraPosition-c), n=normalize(aN
   let rN = 0, healing = false, pull = 0, rise = 1, riseV = 1, pend = false;
   const slot = (w, i) => (w in base0 ? base0[w] + clamp(i | 0, 0, (w === 'F' ? RUNES_FAR : RUNES_SIDE) - 1) : -1);
   const queue = (id, t, a) => { if (delay[id] < 0 || a > amp[id]) { delay[id] = t; amp[id] = a; } };
-  bus.on('bounce', (e) => {
+  if (!BIG) bus.on('bounce', (e) => {
     const p = e.pos, w = e.wall; if (e.kind !== 'wall' || w in base0) rings[rN++ % NRING].set(p.x, p.y, p.z, 0);
     if (e.kind !== 'wall') return; const n = w === 'F' ? RUNES_FAR : RUNES_SIDE, i = clamp(Math.floor(w === 'F' ? p.x - YARD.x0 : p.z - YARD.z0), 0, n - 1), id = slot(w, i); if (id < 0) return;
     target[id] = 1.05; queue(id, 0, 4.2); for (let k = 1; k < 6; k++) for (const s of [-1, 1]) if (i + s * k >= 0 && i + s * k < n) queue(id + s * k, k * .06, 1.5 * Math.pow(.62, k - 1));
@@ -241,14 +249,14 @@ void main(){ vU=uv; vec3 c=aP.xyz, v=normalize(cameraPosition-c), n=normalize(aN
   bus.on('draw', (e) => { pull = e.pull; }); bus.on('cancel', () => { pull = 0; }); bus.on('release', () => { pull = 0; });
   bus.on('stage', () => { healing = true; target.fill(0); pend = true; riseV = -1; if (!bCore.count) { buildBlocks(); pend = false; rise = 0; riseV = 1; } });
   // 3rd person: the lens stands behind the rail, so it steps out of the way while aiming
-  const railSeen = () => { rail.visible = !(ctx.view === 'third' && (ctx.state === 'aim' || ctx.state === 'draw')); };
+  const railSeen = () => { if (rail) rail.visible = !(ctx.view === 'third' && (ctx.state === 'aim' || ctx.state === 'draw')); };
   bus.on('view', railSeen); bus.on('state', railSeen); railSeen();
 
   function setTier(t) { const k = [.55, .75, 1, 1][t] ?? 1; for (const o of sets) o.mesh.geometry.instanceCount = o.max * k | 0; }
   setTier(ctx.tier ?? 2);
   return {
     group: G, setTier,
-    runePos(wall, idx, out = new THREE.Vector3()) { const id = slot(wall, idx); if (id < 0) return out.set(YARD.x0 + .5 + idx, AH, YARD.z1); return out.set(runeXYZ[id * 3], runeXYZ[id * 3 + 1], runeXYZ[id * 3 + 2]); },
+    runePos(wall, idx, out = new THREE.Vector3()) { if (BIG) return ctx.api.arena?.runePos(wall, idx, out) ?? out.set(0, AH, YARD.z0); const id = slot(wall, idx); if (id < 0) return out.set(YARD.x0 + .5 + idx, AH, YARD.z1); return out.set(runeXYZ[id * 3], runeXYZ[id * 3 + 1], runeXYZ[id * 3 + 2]); },
     update(dt) {
       const k = 1 - Math.exp(-dt * 3.2);
       for (let i = 0; i < NRUNE; i++) { if (delay[i] >= 0) { delay[i] -= dt; if (delay[i] < 0) { rv[i] = Math.max(rv[i], amp[i]); amp[i] = 0; } } rv[i] += (target[i] - rv[i]) * k; }

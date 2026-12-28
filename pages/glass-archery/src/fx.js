@@ -2,7 +2,7 @@
 // New worlds add leaves, flames, drops, snow flakes and hot chips to the same pool, so they cost no extra draw.
 // 3 draws: one stateless GPU particle pool (all motion is a closed form of ctx.time, so slow-mo is exact), one trail ribbon, one ring pool.
 import * as THREE from 'three';
-import { OUTDOOR, NEW_WORLD, WORLD, LEVEL, YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
+import { BIG, NLIT, OUTDOOR, NEW_WORLD, WORLD, LEVEL, YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
 import { LOOK } from './cover-looks.js';
 import { BAR_COLOR } from './barriers.js';
 
@@ -46,7 +46,7 @@ function makeAtlas() {
 const FALLBACK = 'vec3 sunAt(vec3 p){return vec3(1.);} vec3 glowAt(vec3 p, vec3 n){return vec3(0.);}\n';
 const PV = /* glsl */`
 in vec4 aP, aV, aC, aS;
-uniform float uFxT, uFxPx, uFxMote; uniform vec3 uFxSun, uFxSunDir, uFxSky; uniform sampler2D uFxGlass; uniform vec3 uFxRing[5];${NEW_WORLD ? ' uniform vec2 uFxDisc[4]; uniform float uFxTail;' : ''}
+uniform float uFxT, uFxPx, uFxMote; uniform vec3 uFxSun, uFxSunDir, uFxSky; uniform sampler2D uFxGlass; uniform vec3 uFxRing[5];${NEW_WORLD ? ` uniform vec2 uFxDisc[${NLIT}]; uniform float uFxTail;` : ''}
 out vec2 vUv; out vec4 vCol; flat out ivec2 vKind; out vec3 vX; out float vY;
 vec4 fxHash(uint i){ uvec4 v = uvec4(i, i*3u+7u, i*5u+13u, i*7u+29u)*1664525u + 1013904223u; v ^= v >> 16u; v *= 2246822519u; v ^= v >> 13u; v *= 3266489917u; v ^= v >> 16u; return vec4(v >> 8u)/16777216.; }
 void fxSim(float t, out vec3 p, out vec3 v){           // drag + gravity + one floor bounce, exact at any time step
@@ -62,7 +62,7 @@ void main(){
   if (kind != ${MOTE} && (t < 0. || k >= 1.)) return;
   vec3 p, v; vec3 col = aC.rgb;
   if ((raw & ${OWN}) != 0) {                            // aC = (tile local x, y, tile): the glass right where this grain was
-    vec2 l = aC.xy; float tile = aC.z; vec4 g = vec4(0.);
+    vec2 l = aC.xy; float tile = ${BIG ? 'mod(aC.z + .5, 4.) - .5' : 'aC.z'}; vec4 g = vec4(0.);
     for (int i = 0; i < 3; i++) { vec2 q = l*(1. - .07*float(i)) + vec2(.02, -.015)*float(i); vec4 s = textureLod(uFxGlass, (vec2(mod(tile, 2.), floor(tile*.5)) + .5 + .48*q)*.5, 0.); if (s.a > g.a + .2) g = s; }
     vec3 rc = uFxRing[int(clamp((1. - length(l))*5., 0., 4.))]; col = g.a > .5 ? mix(rc, g.rgb, .75) : rc;
     float m = max(col.r, max(col.g, col.b)); col = pow(col/max(m, .02), vec3(1.25))*max(m, .6);
@@ -72,7 +72,7 @@ void main(){
     vec3 b = vec3(15., 6.4, 27.), q = aP.xyz*b + vec3(.05, -.018 - .02*r.x, .03)*uFxT + .35*vec3(sin(uFxT*.21 + r.x*40.), sin(uFxT*.17 + r.y*40.), cos(uFxT*.19 + r.z*40.));
     p = mod(q, b) - vec3(7.5, 0., 8.5); v = vec3(0.); a = uFxMote*smoothstep(0., .4, p.y)*smoothstep(6.4, 5., p.y)*step(r.w, uFxMote);
   } else if (kind == ${SPIRAL}) {                        // aV = radius, angle, rise ; aS.y = turns
-    float e = 1. - k, an = aV.y + aS.y*(k*k*.6 + k*.4)*6.2832; vec3 o = aP.xyz;${NEW_WORLD ? ` if ((raw & ${OWN}) != 0) o.xz = uFxDisc[int(aC.z + .5)];` : ''} p = o + vec3(cos(an)*aV.x*(e*.92 + .08), aV.z*e*sin(an*1.5 + r.x*6.), sin(an)*aV.x*(e*.92 + .08)); v = vec3(0.);
+    float e = 1. - k, an = aV.y + aS.y*(k*k*.6 + k*.4)*6.2832; vec3 o = aP.xyz;${NEW_WORLD ? ` ${BIG ? `int own = int(aC.z + .5)/4 - 1; if ((raw & ${OWN}) != 0 && own >= 0)` : `if ((raw & ${OWN}) != 0)`} o.xz = uFxDisc[${BIG ? 'own' : 'int(aC.z + .5)'}];` : ''} p = o + vec3(cos(an)*aV.x*(e*.92 + .08), aV.z*e*sin(an*1.5 + r.x*6.), sin(an)*aV.x*(e*.92 + .08)); v = vec3(0.);
   }${NEW_WORLD ? /* glsl */` else if (kind == ${LEAF}) {     // pulled along by the arrow, flung out on a screw line, then rocking down to the ground
     vec3 dr = normalize(vec3(aV.x, 0., aV.z) + vec3(1e-5, 0., 0.)), sd = vec3(-dr.z, 0., dr.x); float open = .3 + .7*(1. - exp(-12.*t)), an = aS.w + aS.y*(1. - exp(-.6*t))/.6;
     p = aP.xyz + vec3(aV.x, 0., aV.z)*(1. - exp(-2.4*t)) + (sd*cos(an) + vec3(0., sin(an)*exp(-.4*t), 0.))*aV.y*open*(1. + .5*t/(1. + t));
@@ -243,7 +243,7 @@ export function createFx(ctx) {
   const U = ctx.U, rnd = mulberry32((ctx.seed ^ 0x5fa7c3) >>> 0), atm = ctx.api.atmos, atlas = makeAtlas(), size = new THREE.Vector2();
   const rs = () => rnd() * 2 - 1, dirV = [0, 0, 0], group = new THREE.Group(); group.name = 'fx'; ctx.scene.add(group);
   const uT = { value: ctx.time }, uPx = { value: 0.002 }, uA = { value: atlas }, uMote = { value: 1 }, uPull = { value: new THREE.Vector2() };
-  const uDiscs = { value: Array.from({ length: 4 }, () => new THREE.Vector2()) }, uTail = { value: 0 }, uHot = { value: new THREE.Vector2(1e6, 1e6) }, uDimW = { value: 1 };
+  const own = Array.from({ length: NLIT }, (_, k) => ctx.lit?.[k] ?? k), uDiscs = { value: Array.from({ length: NLIT }, () => new THREE.Vector2()) }, uTail = { value: 0 }, uHot = { value: new THREE.Vector2(1e6, 1e6) }, uDimW = { value: 1 };
   let amt = 1, poolN = POOL;
   const looks = () => (ctx.api.looks && ctx.api.looks.shot !== 'classic' ? ctx.api.looks : null);   // a projectile look brings its own trail, launch, bounce and end
   const blend = { transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor, glslVersion: THREE.GLSL3, fog: false };
@@ -439,7 +439,7 @@ export function createFx(ctx) {
   }
 
   on('break', (e) => {
-    const i = e.disc | 0, dd = ctx.stage?.discs?.[i], R = dd?.r ?? (ctx.stage?.R || 0.93), q = R / (ctx.stage?.R || R), p = e.pos, d = e.dir, last = !!e.last, cx = dd ? dd.x : p.x, cz = dd ? dd.z : p.z, tile = U.uDiscX.value[i]?.w ?? i, G = ctx.tw('gravity') * W_G;
+    const i = e.disc | 0, dd = ctx.stage?.discs?.[i], R = dd?.r ?? (ctx.stage?.R || 0.93), q = R / (ctx.stage?.R || R), p = e.pos, d = e.dir, last = !!e.last, cx = dd ? dd.x : p.x, cz = dd ? dd.z : p.z, tile = BIG ? i % 4 : U.uDiscX.value[i]?.w ?? i, G = ctx.tw('gravity') * W_G;
     const cs = Math.cos(DISC_TILT), sn = Math.sin(DISC_TILT), big = last ? 1.35 : 1, late = 0.07 / 2; // Y axis = (0, sn, -cs), like uDiscY
     const at = (r0) => { const r = Math.sqrt(r0 + (1 - r0) * rnd()) * 0.97, a = rnd() * 6.2832; lx = Math.cos(a) * r; ly = Math.sin(a) * r; wx = cx + lx * R; wy = AH + ly * R * sn; wz = cz - ly * R * cs; const hx = wx - p.x, hz = wz - p.z, l = Math.hypot(hx, hz) + 0.05; hd = l; ox = hx / l; oz = hz / l; };
     let lx = 0, ly = 0, wx = 0, wy = 0, wz = 0, ox = 0, oz = 0, hd = 0;
@@ -523,12 +523,14 @@ export function createFx(ctx) {
   });
   on('end', (e) => {
     if (!e?.win) return;
-    if (LEVEL === 'autumn') { for (let k = count(240); k--;) leaf(rs() * 6.2, 4 + rnd() * 4.5, YARD.z0 - 0.5 + rnd() * 18, rs() * 0.8, rs() * 0.8, 0.3 + 0.5 * rnd(), rnd() * 6.28, rs() * 3, 0.75 + 0.5 * rnd(), rnd() * 4.5); return; }
-    if (LEVEL === 'lake') for (let k = count(150); k--;) emit(FLAKE, rs() * 6.2, 4 + rnd() * 4, YARD.z0 - 0.5 + rnd() * 18, 0.1, -0.4, 0.1, 7 + rnd() * 4, 0.8, 0.95, 1, 0.04 + 0.04 * rnd(), 1.4, 0.9, 1, rnd() * 5);
-    for (let k = count(230); k--;) { const c = [GOLD, ROSE, GOLD, TEAL, ROSE][(rnd() * 5) | 0]; emit(PETAL, rs() * 6.6, 4.2 + rnd() * 3.6, YARD.z0 - 0.5 + rnd() * 18, 0.15, -0.5, 0.12, 7.5 + rnd() * 3.5, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, 0.95, 1, rnd() * 6); }
+    const ex = BIG ? ctx.focus.x : 0, ez = BIG ? ctx.focus.z - 9 : YARD.z0 - 0.5;   // Big: over the place the lens looks at
+    if (LEVEL === 'autumn') { for (let k = count(240); k--;) leaf(ex + rs() * 6.2, 4 + rnd() * 4.5, ez + rnd() * 18, rs() * 0.8, rs() * 0.8, 0.3 + 0.5 * rnd(), rnd() * 6.28, rs() * 3, 0.75 + 0.5 * rnd(), rnd() * 4.5); return; }
+    if (LEVEL === 'lake') for (let k = count(150); k--;) emit(FLAKE, ex + rs() * 6.2, 4 + rnd() * 4, ez + rnd() * 18, 0.1, -0.4, 0.1, 7 + rnd() * 4, 0.8, 0.95, 1, 0.04 + 0.04 * rnd(), 1.4, 0.9, 1, rnd() * 5);
+    for (let k = count(230); k--;) { const c = [GOLD, ROSE, GOLD, TEAL, ROSE][(rnd() * 5) | 0]; emit(PETAL, ex + rs() * 6.6, 4.2 + rnd() * 3.6, ez + rnd() * 18, 0.15, -0.5, 0.12, 7.5 + rnd() * 3.5, c[0], c[1], c[2], 0.045 + 0.035 * rnd(), 1.1, 0.95, 1, rnd() * 6); }
   });
   on('stage', () => {                                       // dust gathers where the new glass will knit
-    const T = ctx.tw('regrow'); (ctx.stage?.discs || []).forEach((d, i) => { const q = d.r ? d.r / ctx.stage.R : 1; for (let k = count(46); k--;) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.95; emit(SPIRAL + OWN, d.x, AH, d.z, (0.5 + rnd() * 1.5) * q, rnd() * 6.28, 0.7 * rs(), T * 0.55, Math.cos(a) * r, Math.sin(a) * r, i, 0.009 + 0.006 * rnd(), 0.8 + rnd(), 0, 0, rnd() * T * 0.45); } });
+    if (BIG) for (let k = 0; k < NLIT; k++) own[k] = ctx.lit?.[k] ?? k;   // dust round the lit discs rides along; the set stays the same until the next stage
+    const T = ctx.tw('regrow'); (ctx.stage?.discs || []).forEach((d, i) => { const q = d.r ? d.r / ctx.stage.R : 1; for (let k = count(46); k--;) { const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 0.95; emit(SPIRAL + OWN, d.x, AH, d.z, (0.5 + rnd() * 1.5) * q, rnd() * 6.28, 0.7 * rs(), T * 0.55, Math.cos(a) * r, Math.sin(a) * r, BIG ? i % 4 + 4 * (own.indexOf(i) + 1) : i, 0.009 + 0.006 * rnd(), 0.8 + rnd(), 0, 0, rnd() * T * 0.45); } });
   });
 
   function update(dt) {
@@ -538,7 +540,7 @@ export function createFx(ctx) {
       acc = Math.min(4, acc + dt * (14 + 50 * pull) * amt * ctx.tw('dust'));
       while (acc >= 1) { acc--; const c = rnd() < 0.3 ? GOLD : TEAL; emit(SPIRAL, BOW.x, AH, BOW.z, 0.8 + rnd() * 0.7, rnd() * 6.2832, 0.5 * rs(), 1.1 - 0.4 * pull, c[0], c[1], c[2], 0.009, 0.7 + pull, 0, 0); }
     }
-    if (NEW_WORLD) { const D = ctx.stage?.discs; if (D) for (let i = 0; i < 4; i++) if (D[i]) uDiscs.value[i].set(D[i].x, D[i].z); }
+    if (NEW_WORLD) { const D = ctx.stage?.discs; if (D) for (let i = 0; i < NLIT; i++) { const d = D[own[i]]; if (d) uDiscs.value[i].set(d.x, d.z); } }
     const rdt = Math.min(0.1, Math.max(0, (ctx.rt ?? 0) - lastRt)) || dt; lastRt = ctx.rt ?? 0;   // real time: the hold also slows the game clock
     dimK += ((ctx.hold ? ctx.tw('trailDim') ?? 0.13 : 1) - dimK) * Math.min(1, rdt * 14);
     trail.material.uniforms.uCa.value.fromArray(TR_A).multiplyScalar(dimK); trail.material.uniforms.uCb.value.fromArray(TR_B).multiplyScalar(dimK); uDimW.value = dimK; uTail.value += ((ctx.hold ? 1 : 0) - uTail.value) * Math.min(1, rdt * 8);
@@ -557,6 +559,6 @@ export function createFx(ctx) {
     if (d1 >= 0) { pb.addUpdateRange(d0 * 16, (d1 - d0 + 1) * 16); pb.needsUpdate = true; d0 = 1e9; d1 = -1; }
   }
   function setTier(t) { amt = TIER_AMT[t] ?? 1; poolN = TIER_N[t] ?? POOL; pGeo.instanceCount = poolN; if (cur >= poolN) cur = MOTES; }
-  for (let i = 0; i < 4; i++) uDiscs.value[i].set(ctx.stage?.discs?.[i]?.x ?? 0, ctx.stage?.discs?.[i]?.z ?? 0);
+  for (let i = 0; i < NLIT; i++) { const d = ctx.stage?.discs?.[own[i]]; uDiscs.value[i].set(d?.x ?? 0, d?.z ?? 0); }
   return { update, setTier, burst: (kind, data) => ctx.bus.emit(kind, data), stats: () => ({ pool: poolN, tris: poolN * 2 + RINGS * 2 + (NS - 1) * 2 * SLOTS }) };
 }

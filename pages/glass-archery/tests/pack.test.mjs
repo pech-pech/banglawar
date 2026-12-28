@@ -16,7 +16,7 @@ test('main.js names every module and world file', () => {
   const m = read('src/main.js');
   for (const f of readdirSync(path.join(ROOT, 'src/world'))) assert.ok(m.includes(`'./world/${f}'`), f);
   const listed = [...m.matchAll(/\['(\w+)', '/g)].map((x) => x[1]).filter((n) => n !== 'world');
-  for (const n of ['ui', ...listed]) assert.ok(m.includes(`${n}: () => import('./${n === 'barriers' ? 'barrier-view' : n}.js')`), n);
+  for (const n of ['ui', ...listed]) assert.ok(m.includes(`${n}: () => import('./${{ barriers: 'barrier-view', map: 'minimap' }[n] || n}.js')`), n);
 });
 test('looks: the module loads right after bow, and every look file is reached by a literal import', () => {
   const m = read('src/main.js');

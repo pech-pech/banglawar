@@ -1,4 +1,5 @@
 // Run: node --test tests/play-score.test.mjs   play.js in score mode (slice 5), and classic mode against HEAD.
+// layout.js reads the stage size once, so the Big tests (slice 8) run this file again in a second process (GA_BIG).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -6,11 +7,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { createPlay } from '../src/play.js';
-import { createRun } from '../src/run.js';
-import * as R from '../src/rules.js';
-import * as cfg from '../src/config.js';
-import { save } from '../src/save.js';
+
+const BIG = !!process.env.GA_BIG;
+if (BIG) globalThis.GA_SIZE = 'big';
+const { createPlay } = await import('../src/play.js');
+const { createRun } = await import('../src/run.js');
+const R = await import('../src/rules.js');
+const cfg = await import('../src/config.js');
+const { save } = await import('../src/save.js');
+const small = BIG ? () => {} : test, big = BIG ? test : () => {};
 
 class V3 {
   constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
@@ -28,7 +33,7 @@ function rig({ attack = true, seed = 7, make = createPlay } = {}) {
   };
   const el = { style: {}, addEventListener: (n, f) => { handlers[n] = f; }, setPointerCapture() {}, releasePointerCapture() {} };
   const s = { overlay: false, home: true, pops: [], spare: null };
-  const host = attack ? { run: createRun({ seed: 5, cfg: cfg.get }), cleared: () => calls.cleared++, over: () => calls.over++ } : null;
+  const host = attack ? { run: createRun({ seed: 5, cfg: cfg.get, size: BIG ? 'big' : 'small' }), cleared: () => calls.cleared++, over: () => calls.over++ } : null;
   const ctx = {
     focus: new V3(), bus, tw: cfg.get, renderer: { domElement: el }, level: 'hall', view: 'top', reduced: false, timeScale: 1, rt: 0, seed, host,
     api: {
@@ -53,7 +58,7 @@ const copy = (st) => Object.defineProperty({ ...st, discs: st.discs.map((d) => (
 /** An aim angle whose plan passes the test, found on a copy of the stage as it stands. */
 function angleFor(g, want) {
   for (let i = 0; i < 1440; i++) {
-    const a = -Math.PI * (i + 0.5) / 1440, p = R.planShot(copy(g.ctx.stage), a, { bullZone: cfg.get('bullZone'), bounces: cfg.get('bounces'), flightLen: cfg.get('flightLen'), speed: cfg.get('speed') });
+    const a = -Math.PI * (i + 0.5) / 1440, p = R.planShot(copy(g.ctx.stage), a, { bullZone: cfg.get('bullZone'), bounces: cfg.get(BIG ? 'bounceBig' : 'bounces'), flightLen: cfg.get(BIG ? 'flightBig' : 'flightLen'), speed: cfg.get('speed') });
     if (want(p)) return a;
   }
   return null;
@@ -74,7 +79,7 @@ function clearStage(g, fps = 60) {
 }
 const burnTo = (g, t) => { g.run.resume(); g.run.tick(g.run.time - t); };
 
-test('the timer stands while glass grows and while settings are open, and runs in aim', () => {
+small('the timer stands while glass grows and while settings are open, and runs in aim', () => {
   const g = rig();
   g.play.startStage({ n: 1, seed: 7 }); g.run.begin(1);
   g.step(60, 30);
@@ -94,7 +99,7 @@ test('the timer stands while glass grows and while settings are open, and runs i
   assert.equal(g.run.time, m);
 });
 
-test('a realm that was not started never touches the run', () => {
+small('a realm that was not started never touches the run', () => {
   const g = rig();
   g.run.begin(1);
   g.play.newStage(7);
@@ -104,7 +109,7 @@ test('a realm that was not started never touches the run', () => {
   assert.equal(g.run.running, false);
 });
 
-test('a miss costs time, plants cost nothing', () => {
+small('a miss costs time, plants cost nothing', () => {
   const g = rig(); g.start();
   const time = () => g.run.time + (g.ctx.rt - rt0);
   let rt0 = g.ctx.rt;
@@ -120,7 +125,7 @@ test('a miss costs time, plants cost nothing', () => {
   assert.equal(g.run.score, 0);
 });
 
-test('4 hits: one cleared(), the timer stops, the multiplier stays 1', () => {
+small('4 hits: one cleared(), the timer stops, the multiplier stays 1', () => {
   const g = rig(); g.start();
   for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
   uncover(g);
@@ -143,7 +148,7 @@ test('4 hits: one cleared(), the timer stops, the multiplier stays 1', () => {
   for (const b of g.names('bounce')) assert.equal(b.mult, 1);
 });
 
-test('a tap after the clearing hit hands over at once', () => {
+small('a tap after the clearing hit hands over at once', () => {
   const g = rig(); g.start();
   for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
   uncover(g);
@@ -153,7 +158,7 @@ test('a tap after the clearing hit hands over at once', () => {
   assert.equal(g.calls.cleared, 1);
 });
 
-test('every arrow is in the shot log, and the log adds up to the score', () => {
+small('every arrow is in the shot log, and the log adds up to the score', () => {
   const g = rig(); g.start();
   for (let n = 1; n <= 3; n++) {
     shot(g, isMiss);
@@ -173,7 +178,7 @@ test('every arrow is in the shot log, and the log adds up to the score', () => {
   assert.equal(logs.filter((l) => l.left === 0).length, 3);
 });
 
-test('resting: only between arrows and once the clearing burst was seen, never in aim or flight', () => {
+small('resting: only between arrows and once the clearing burst was seen, never in aim or flight', () => {
   const g = rig(); g.start();
   assert.equal(g.play.resting, false);
   g.s.home = false;
@@ -197,7 +202,7 @@ test('resting: only between arrows and once the clearing burst was seen, never i
   assert.equal(g.play.resting, false);
 });
 
-test('a hit in the last 5 s is slow also when it clears the stage and slowmo is near 1', () => {
+small('a hit in the last 5 s is slow also when it clears the stage and slowmo is near 1', () => {
   const slowest = (left) => {
     const g = rig(); g.start();
     for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
@@ -214,7 +219,7 @@ test('a hit in the last 5 s is slow also when it clears the stage and slowmo is 
   assert.equal(slowest(4), cfg.get('endSlow'));
 });
 
-test('next stage in the same realm starts clean', () => {
+small('next stage in the same realm starts clean', () => {
   const g = rig(); g.start();
   clearStage(g);
   g.until(() => g.calls.cleared === 1);
@@ -234,7 +239,7 @@ const ended = (g) => {
   assert.equal(g.calls.cleared, 0);
 };
 
-test('zero while aiming, with the last five seconds announced', () => {
+small('zero while aiming, with the last five seconds announced', () => {
   const g = rig(); g.start();
   burnTo(g, 5.5);
   g.until(() => g.calls.over === 1);
@@ -244,7 +249,7 @@ test('zero while aiming, with the last five seconds announced', () => {
   assert.equal(g.play.shoot(-1.5), false);
 });
 
-test('zero during a drag: the drag is dropped and the lift fires nothing', () => {
+small('zero during a drag: the drag is dropped and the lift fires nothing', () => {
   const g = rig(); g.start();
   const ev = (y) => ({ pointerId: 1, button: 0, clientX: 100, clientY: y, timeStamp: g.ctx.rt * 1000, preventDefault() {} });
   g.handlers.pointerdown(ev(100)); g.handlers.pointermove(ev(220));
@@ -257,7 +262,7 @@ test('zero during a drag: the drag is dropped and the lift fires nothing', () =>
   ended(g);
 });
 
-test('zero while the camera comes home', () => {
+small('zero while the camera comes home', () => {
   const g = rig(); g.start();
   g.s.home = false;
   g.play.shoot(angleFor(g, isPlant));
@@ -268,7 +273,7 @@ test('zero while the camera comes home', () => {
   ended(g);
 });
 
-test('zero in flight: the arrow flies on and counts double', () => {
+small('zero in flight: the arrow flies on and counts double', () => {
   const g = rig(); g.start();
   uncover(g);
   g.play.shoot(angleFor(g, isHit));
@@ -284,7 +289,7 @@ test('zero in flight: the arrow flies on and counts double', () => {
   ended(g);
 });
 
-test('a late arrow that clears the stage ends the run, not the stage', () => {
+small('a late arrow that clears the stage ends the run, not the stage', () => {
   const g = rig(); g.start();
   for (let k = 0; k < 30 && g.run.hits < 3; k++) shot(g, angleFor(g, isHit) === null ? isPlant : (p) => p.hits.length === 1);
   uncover(g);
@@ -295,7 +300,7 @@ test('a late arrow that clears the stage ends the run, not the stage', () => {
   ended(g);
 });
 
-test('the miss that empties the clock ends the run at arrowend', () => {
+small('the miss that empties the clock ends the run at arrowend', () => {
   const g = rig(); g.start();
   g.play.shoot(angleFor(g, isMiss));
   burnTo(g, g.ctx.flight.path.len / g.ctx.flight.speed + 1);
@@ -306,7 +311,7 @@ test('the miss that empties the clock ends the run at arrowend', () => {
   ended(g);
 });
 
-test('slow motion never slows the clock: a second on screen costs a second', () => {
+small('slow motion never slows the clock: a second on screen costs a second', () => {
   const g = rig(); g.start();
   cfg.set('holdSlow', 0.2);
   g.play.shoot(angleFor(g, isMiss));
@@ -317,7 +322,7 @@ test('slow motion never slows the clock: a second on screen costs a second', () 
   assert.ok(Math.abs(t - g.run.time - 0.5) < 1e-6);
 });
 
-test('fast-forward costs less time, never more', () => {
+small('fast-forward costs less time, never more', () => {
   const cost = (skip) => {
     const g = rig(); g.start();
     const t = g.run.time;
@@ -329,7 +334,7 @@ test('fast-forward costs less time, never more', () => {
   assert.ok(cost(true) < cost(false));
 });
 
-test('same hits, score and time at 30 and 120 fps', () => {
+small('same hits, score and time at 30 and 120 fps', () => {
   const round = (fps) => {
     const g = rig(); g.start(1, fps);
     for (let k = 0; k < 30 && g.run.hits < 4; k++) {
@@ -344,7 +349,7 @@ test('same hits, score and time at 30 and 120 fps', () => {
   assert.ok(Math.abs(a.time - b.time) < 0.25, `${a.time} vs ${b.time}`);
 });
 
-test('a stage-shaping slider rebuilds and restarts the hit count; a points slider does not', () => {
+small('a stage-shaping slider rebuilds and restarts the hit count; a points slider does not', () => {
   const g = rig(); g.start();
   uncover(g);
   shot(g, (p) => p.hits.length === 1);
@@ -360,7 +365,7 @@ test('a stage-shaping slider rebuilds and restarts the hit count; a points slide
   cfg.reset();
 });
 
-test('classic mode: the same event stream as HEAD', async () => {
+small('classic mode: the same event stream as HEAD', async () => {
   const src = fileURLToPath(new URL('../src/', import.meta.url));
   const old = execFileSync('git', ['show', 'HEAD:./play.js'], { cwd: src, encoding: 'utf8' })
     .replace(/from '\.\/([\w-]+\.js)'/g, (_, f) => `from '${pathToFileURL(path.join(src, f))}'`);
@@ -398,7 +403,7 @@ function barStage(n, want) {
   assert.fail('no such stage');
 }
 
-test('barriers come with score stages; each new kind gets one hint', () => {
+small('barriers come with score stages; each new kind gets one hint', () => {
   save.set('seenBars', []);
   const g = rig(), hints = [];
   g.run.on('hint', (e) => hints.push(e.type));
@@ -414,7 +419,7 @@ test('barriers come with score stages; each new kind gets one hint', () => {
   cfg.reset();
 });
 
-test('a barrier slider rebuilds the stage', () => {
+small('a barrier slider rebuilds the stage', () => {
   const g = rig(); g.start();
   const n = g.names('stage').length;
   cfg.set('barriers', 0); g.step(60, 60);
@@ -423,7 +428,7 @@ test('a barrier slider rebuilds the stage', () => {
   cfg.reset();
 });
 
-test('the movers stand while the run clock is stopped', () => {
+small('the movers stand while the run clock is stopped', () => {
   const g = rig();
   g.play.startStage({ n: 1, seed: 7 }); g.run.begin(1);
   const t0 = g.ctx.stage.t;
@@ -439,7 +444,7 @@ test('the movers stand while the run clock is stopped', () => {
   assert.equal(g.ctx.stage.t, t2);
 });
 
-test('the aim line is traced anew each frame while barriers stand', () => {
+small('the aim line is traced anew each frame while barriers stand', () => {
   const g = rig(); g.start();
   const ev = (y) => ({ pointerId: 1, button: 0, clientX: 100, clientY: y, timeStamp: g.ctx.rt * 1000, preventDefault() {} });
   g.handlers.pointerdown(ev(100)); g.handlers.pointermove(ev(220)); g.step();
@@ -448,7 +453,7 @@ test('the aim line is traced anew each frame while barriers stand', () => {
   assert.notEqual(g.ctx.aim.path, first);
 });
 
-test('a ring arms x2 and the next glass takes it, with its own pop and log', () => {
+small('a ring arms x2 and the next glass takes it, with its own pop and log', () => {
   const { g, got } = barStage(4, (g) => (g.ctx.stage.barriers?.some((b) => b.type === 'ring') ? angleFor(g, (p) => p.hits.some((h) => h.x2)) : null));
   const x2 = [];
   g.run.on('x2', (e) => x2.push(e.on));
@@ -467,7 +472,7 @@ test('a ring arms x2 and the next glass takes it, with its own pop and log', () 
   cfg.reset();
 });
 
-test('portal and bar bounces reach the bus', () => {
+small('portal and bar bounces reach the bus', () => {
   const portal = barStage(6, (g) => angleFor(g, (p) => p.events.some((e) => e.type === 'portal')));
   portal.g.play.shoot(portal.got);
   portal.g.until(() => !portal.g.ctx.flight);
@@ -478,5 +483,64 @@ test('portal and bar bounces reach the bus', () => {
   wall.g.until(() => !wall.g.ctx.flight);
   const b = wall.g.names('bounce').find((b) => b.kind === 'bar');
   assert.ok(b.bar >= 0 && b.barType === 'slide' && b.free === false);
+  cfg.reset();
+});
+
+// ---- slice 8: Big stage ----
+small('Big stage (own process)', () => {
+  const env = { ...process.env, GA_BIG: '1' };
+  delete env.NODE_TEST_CONTEXT;
+  execFileSync(process.execPath, ['--test', fileURLToPath(import.meta.url)], { env, stdio: 'pipe' });
+});
+
+big('Big: 300 s run, 10 glass, Big bounces and flight length', () => {
+  const g = rig(); g.start();
+  assert.equal(g.ctx.stage.size, 'big');
+  assert.equal(g.ctx.stage.discs.length, 10);
+  assert.equal(g.ctx.stage.need, 4);
+  assert.equal(g.run.size, 'big');
+  assert.ok(g.run.time > 299 && g.run.time <= 300);
+  g.play.shoot(angleFor(g, isMiss) ?? -1.5);
+  assert.ok(g.ctx.flight.path.len <= 124 + 1e-6 && g.ctx.flight.path.bounces.length <= 8);
+});
+
+big('Big: the glassBig slider rebuilds the stage', () => {
+  const g = rig(); g.start();
+  cfg.set('glassBig', 6); g.step(60, 60);
+  assert.equal(g.ctx.stage.discs.length, 6);
+  cfg.reset();
+});
+
+big('Big: the 4th hit clears with 6 glass standing, a 5th break in that flight pays nothing', () => {
+  const two = (p) => p.hits.length >= 2;
+  let g = null, last = null;
+  for (let seed = 1; seed <= 40 && last === null; seed++) {
+    g = rig({ seed }); cfg.set('plantCover', 0); g.start();
+    for (let k = 0; k < 20 && g.run.hits < 3; k++) {
+      if (angleFor(g, (p) => p.hits.length === 1) === null) break;
+      shot(g, (p) => p.hits.length === 1);
+    }
+    if (g.run.hits !== 3) continue;
+    /* an angle that would break two or more if the stage did not end at the 4th */
+    const need = g.ctx.stage.need;
+    g.ctx.stage.need = 10;
+    last = angleFor(g, two);
+    g.ctx.stage.need = need;
+  }
+  assert.notEqual(last, null, 'no stage with a double shot');
+  const score = g.run.score;
+  assert.ok(g.play.shoot(last));
+  g.until(() => g.calls.cleared === 1);
+  g.step(60, 900);
+  const breaks = g.names('break');
+  assert.equal(breaks.length, 4);
+  assert.deepEqual(breaks.map((b) => b.last), [false, false, false, true]);
+  assert.equal(R.standing(g.ctx.stage), 6);
+  assert.ok(R.cleared(g.ctx.stage));
+  assert.equal(g.run.score, score + breaks[3].pts + 20);
+  assert.equal(g.play.shoot(-1.5), false);
+  const log = g.run.logs.at(-1);
+  assert.equal(log.hall.length, 1);
+  assert.ok([1, 2, 3].includes(log.hall[0]));
   cfg.reset();
 });

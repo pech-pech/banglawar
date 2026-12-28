@@ -1,11 +1,12 @@
 // Mirror desert: noon ruins in the dunes. Tiled yard half under sand, sandstone walls, turning bronze mirrors.
 // Ground light is closed form (walls, turning mirrors, their thrown light): no shadow map read, so a turning mirror costs nothing.
 import * as THREE from 'three';
-import { YARD, AH, WALL_H, mulberry32, clamp } from '../layout.js';
+import { BIG, YARD, AH, WALL_H, BLOCK_H, mulberry32, clamp } from '../layout.js';
+import { shift } from '../spread.js';
 import { PI, V, lerp, ss, CZ, HX, HZ, canvas, Kit, M4, stoneGeo } from '../field-land.js';
 import { skyDome, runePlates, nearRail, weather, noise } from '../world-kit.js';
 
-const NB = 4, WT = .5;                                     // blocker slots, wall thickness
+const NB = BIG ? 8 : 4, WT = .5;                                     // blocker slots, wall thickness
 const STONE = 0xb98a58, STONE2 = 0xa37549, BRONZE = 0x7a4c1e, OUT = YARD.z0 - WT;
 
 /* ---------- dunes: long gentle windward side, crisp crest, steep lee side. Same maths in JS and GLSL ---------- */
@@ -87,7 +88,7 @@ void main(){ vec2 p = vP.xz; float d = yardD(p), dist = length(cameraPosition-vP
   float h0 = dh(p); vec3 n = normalize(vec3(h0-dh(p+vec2(e,0.)), e, h0-dh(p+vec2(0.,e))));
   float n1 = texture2D(uNo,p*.021).r, n2 = texture2D(uNo,p*.083+.3).r, n3 = texture2D(uNo,p*.31+.1).r, fine = texture2D(uNo,p*1.3).b;
   // how much sand lies here: drifts at the walls, tongues across the tiles
-  float ed = min(min(5.-abs(p.x), p.y+6.5), 40.), cov = in_ > .5 ? smoothstep(.50,.66, n1*.55+n2*.42+n3*.14 + .34*smoothstep(1.3,.0,ed+n2*.8-.3) - .03) : 1.;
+  float ed = min(min(${BIG ? `${HX.toFixed(1)}-abs(p.x), p.y+${(-YARD.z0).toFixed(1)}` : '5.-abs(p.x), p.y+6.5'}), 40.), cov = in_ > .5 ? smoothstep(.50,.66, n1*.55+n2*.42+n3*.14 + .34*smoothstep(1.3,.0,ed+n2*.8-.3) - .03) : 1.;
   // wind ripples
   vec2 rp = mat2(.94,.34,-.34,.94)*p; float ph = rp.y*11. + 5.*n2 + 2.2*n3 + sin(rp.x*.8)*1.1, rk = smoothstep(46.,9.,dist)*mix(.6,1.,1.-in_), rip = sin(ph+.55*sin(ph));
   vec3 sand = mix(vec3(.205,.112,.042), vec3(.265,.152,.060), n1*.6+n2*.4); sand *= mix(.88,.60,in_)*(.90+.2*fine); sand *= 1.+.17*rip*rk;
@@ -145,7 +146,7 @@ void main(){ vec2 p = vP.xz; float d = yardD(p), dist = length(cameraPosition-vP
     diffuseColor.rgb *= 1.-.55*k*side*smoothstep(.8,.45,a);` : ''}
     float gy = ${carve ? 'atmP.y' : 'atmP.y-.2'}; diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.40,.255,.12), .75*smoothstep(.34,.02,gy-.35*a)); }                      // sand blown up the foot`); }; return A.atmos(m); };
   const wallM = stoneMat(true), ruinM = stoneMat(false);
-  { const k = new Kit(), box = new THREE.BoxGeometry(1, 1, 1), stone = stoneGeo(3), T = 1.18;
+  if (!BIG) { const k = new Kit(), box = new THREE.BoxGeometry(1, 1, 1), stone = stoneGeo(3), T = 1.18;   // Big: walls and rail are arena.js's
     const run = (len, at) => { for (let s = 0; s < len - .01;) { const w = Math.min(len - s, 1.1 + rnd() * .5), l = len - s - w < .5 ? len - s : w, o = (rnd() - .5) * .03;
       k.add(box, at(s + l / 2, .47, l - .012, .94, .32, -.10), rnd() < .5 ? STONE : STONE2, .22, rnd); k.add(box, at(s + l / 2, T / 2, l - .012, T, .22, .13 + o), rnd() < .5 ? STONE : STONE2, .22, rnd);
       if (rnd() > .10) k.add(stone, at(s + l / 2, T + .075, l + .01, .19, .34, .14, (rnd() - .5) * .03), 0xc99c68, .22, rnd); s += l; } };
@@ -153,25 +154,25 @@ void main(){ vec2 p = vP.xz; float d = yardD(p), dist = length(cameraPosition-vP
     run(YARD.w, (s, y, l, h, t, o, tilt = 0) => M4(-HX + s, y, YARD.z0 - WT / 2 - o, l, h, t, 0, 0, tilt));
     for (const sx of [-1, 1]) for (const z of [-6.75, .6, 8, 15.5]) { const x = sx * (HX + .32); k.add(box, M4(x, .68, z, .62, 1.36, .66), 0xc39560, .1, rnd); k.add(stone, M4(x, 1.42, z, .76, .2, .8), 0xd2a874, .1, rnd); k.add(new THREE.SphereGeometry(.2, 10, 6), M4(x, 1.6, z), 0xd2a874); }
     put(k.geo(), wallM, { name: 'walls', castShadow: true, receiveShadow: true }); }
-  { const k = new Kit(), stone = stoneGeo(5); for (let x = -4.6; x < 4.8; x += 1.02) if (rnd() > .12) k.add(stone, M4(x, .16, 15.82, .98, .36, .42, 0, (rnd() - .5) * .08), STONE, .25, rnd);
+  if (!BIG) { const k = new Kit(), stone = stoneGeo(5); for (let x = -4.6; x < 4.8; x += 1.02) if (rnd() > .12) k.add(stone, M4(x, .16, 15.82, .98, .36, .42, 0, (rnd() - .5) * .08), STONE, .25, rnd);
     for (const x of [-3.4, 3.4]) k.add(flute(.2, .18, .8), M4(x, .4, 15.82), 0xc39560); nearRail(ctx, put(k.geo(), ruinM, { name: 'near-rail' })); }
 
   /* ---------- ruins: arches, columns, half-buried mirrors. One stone mesh + its cast shadow, drawn as shaded sand ---------- */
   const ruin = new Kit(), brass = new Kit(), faces = [];
   { const st = [stoneGeo(1), stoneGeo(2)], one = (m, c = STONE) => ruin.add(st[rnd() * 2 | 0], m, c, .3, rnd);
     // arch: at x,z, turned ry, clear width w, pillar height h, keep = how much of the ring still stands from each foot
-    const archAt = (x, z, ry, w, h, kl, kr, s = 1) => { const c = Math.cos(ry), sn = Math.sin(ry), y0 = dh(x, z) - .5, R = w / 2 + .45 * s, put1 = (a, y, sx, sy, sz, rz) => one(new THREE.Matrix4().makeTranslation(x + a * c, y0 + y, z - a * sn).multiply(new THREE.Matrix4().makeRotationY(ry)).multiply(M4(0, 0, 0, sx, sy, sz, 0, 0, rz)));
+    const archAt = (x, z, ry, w, h, kl, kr, s = 1) => { const [mx, mz] = shift(x, z); x += mx; z += mz; const c = Math.cos(ry), sn = Math.sin(ry), y0 = dh(x, z) - .5, R = w / 2 + .45 * s, put1 = (a, y, sx, sy, sz, rz) => one(new THREE.Matrix4().makeTranslation(x + a * c, y0 + y, z - a * sn).multiply(new THREE.Matrix4().makeRotationY(ry)).multiply(M4(0, 0, 0, sx, sy, sz, 0, 0, rz)));
       for (const sd of [-1, 1]) { const keep = sd < 0 ? kl : kr, H = keep > 0 ? h : h * (.35 + .3 * rnd()), n = Math.ceil(H / (.8 * s)); for (let i = 0; i < n; i++) put1(sd * R, (i + .5) * H / n, 1 * s * (1 - i * .01), H / n * 1.01, 1.1 * s, 0); if (keep > 0) put1(sd * R, H + .1 * s, 1.25 * s, .24 * s, 1.35 * s, 0);
         const m = Math.round(PI * R / 2 / (.62 * s)); for (let i = 0; i < m * Math.min(keep, 1); i++) { const a = (i + .5) / m * PI / 2; put1(sd * Math.cos(a) * R, h + .22 * s + Math.sin(a) * R, .95 * s, PI * R / 2 / m * 1.06, 1.05 * s, sd * a); } }
       for (let i = 0; i < 4; i++) { const a = (rnd() - .5) * w * 1.5, b = 1 + rnd() * 2, X = x + a, Z = z + b; one(M4(X, dh(X, Z) + .15, Z, .8 * s, .6 * s, .7 * s, rnd(), rnd() * 3, rnd())); } };
     archAt(-1.6, -13.5, .08, 4.2, 3.6, 1, .55); archAt(5.9, -15, -.18, 3.2, 2.9, .4, 0); archAt(-9.5, -21, .35, 4.4, 4.6, 1, 1, 1.15); archAt(10.5, -31, -.3, 6, 6, 1, .7, 1.5); archAt(-22, -44, .5, 7, 8, .8, 1, 1.9); archAt(26, -58, -.4, 8, 9, 1, 1, 2.2);
     archAt(-12, 3, 1.3, 3, 2.8, .6, 0); archAt(15, 9, -1.2, 3.6, 3.4, 1, 1); archAt(-9, 40, .4, 5, 4, 1, .8, 1.2); archAt(14, 52, -.3, 6, 6, 1, 1, 1.6);
-    const col = (x, z, h, r = .42) => { const y = dh(x, z); ruin.add(flute(r, r * .9, h), M4(x, y + h / 2 - .3, z, 1, 1, 1, (rnd() - .5) * .08, rnd(), (rnd() - .5) * .08), 0xc79a64, .2, rnd); one(M4(x, y + .02, z, r * 3, .4, r * 3)); };
+    const col = (x, z, h, r = .42) => { const [mx, mz] = shift(x, z); x += mx; z += mz; const y = dh(x, z); ruin.add(flute(r, r * .9, h), M4(x, y + h / 2 - .3, z, 1, 1, 1, (rnd() - .5) * .08, rnd(), (rnd() - .5) * .08), 0xc79a64, .2, rnd); one(M4(x, y + .02, z, r * 3, .4, r * 3)); };
     [[-7.4, -8.5, 3.2], [7.6, -8.8, 2.1], [-7.6, -3, 1.5], [7.5, -2.5, 2.7], [-7.5, 6.5, 2.6], [7.7, 8.8, 1.3], [-7.6, 13, 1.1], [7.5, 14.2, 2.2], [-4.5, 27, 2.4], [5.5, 30, 3.4], [-13, 26, 4]].forEach((q) => col(...q));
-    for (const [x, z, a] of [[8.8, 1.8, .5], [-9.4, -9.8, 1.9], [2.7, -10.2, 1.2], [-9.6, 10, 2.6]]) for (let i = 0; i < 3; i++) { const X = x + Math.cos(a) * i * 1.12, Z = z + Math.sin(a) * i * 1.12; ruin.add(flute(.44, .43, 1), M4(X, dh(X, Z) + .26, Z, 1, 1, 1, PI / 2, 0, 0).premultiply(new THREE.Matrix4().makeTranslation(-X, 0, -Z)).premultiply(new THREE.Matrix4().makeRotationY(PI / 2 - a + (rnd() - .5) * .3)).premultiply(new THREE.Matrix4().makeTranslation(X, 0, Z)), 0xc79a64, .2, rnd); }
+    for (const [x, z, a] of [[8.8, 1.8, .5], [-9.4, -9.8, 1.9], [2.7, -10.2, 1.2], [-9.6, 10, 2.6]]) for (let i = 0; i < 3; i++) { const [mx, mz] = shift(x, z), X = x + mx + Math.cos(a) * i * 1.12, Z = z + mz + Math.sin(a) * i * 1.12; ruin.add(flute(.44, .43, 1), M4(X, dh(X, Z) + .26, Z, 1, 1, 1, PI / 2, 0, 0).premultiply(new THREE.Matrix4().makeTranslation(-X, 0, -Z)).premultiply(new THREE.Matrix4().makeRotationY(PI / 2 - a + (rnd() - .5) * .3)).premultiply(new THREE.Matrix4().makeTranslation(X, 0, Z)), 0xc79a64, .2, rnd); }
     // x, z, radius, turn, lean back, share under the sand
     for (const [x, z, R, ry, back, dip] of [[-12.6, -13, 3.1, .45, .75, .35], [12.8, -18.5, 4.3, -.5, .6, .3], [-24, -31, 6, .5, .45, .3], [10.2, 4.6, 1.7, -.7, .8, .35], [-10.2, 7.4, 1.5, .8, .85, .3], [4, -46, 6.5, -.1, .4, .35], [38, -52, 10, -.5, .35, .4], [11, 38, 4, PI - .5, .5, .35], [-20, 58, 8, PI + .4, .4, .4]]) {
-      const m = M4(x, dh(x, z) + R * Math.cos(back) * (1 - dip * 2), z, 1, 1, 1).multiply(new THREE.Matrix4().makeRotationY(ry)).multiply(new THREE.Matrix4().makeRotationX(-back));
+      const [mx, mz] = shift(x, z), m = M4(x + mx, dh(x + mx, z + mz) + R * Math.cos(back) * (1 - dip * 2), z + mz, 1, 1, 1).multiply(new THREE.Matrix4().makeRotationY(ry)).multiply(new THREE.Matrix4().makeRotationX(-back));
       brass.add(new THREE.TorusGeometry(R, R * .055, 6, 44), m, BRONZE); brass.add(new THREE.TorusGeometry(R * .9, R * .018, 5, 44), m, 0xc08a44); brass.add(new THREE.CircleGeometry(R, 32), m.clone().multiply(M4(0, 0, -R * .05, 1, 1, 1, 0, PI)), 0x5a4024);
       for (let i = 0; i < 12; i++) { const a = i / 12 * 2 * PI; brass.add(new THREE.SphereGeometry(R * .05, 6, 4), m.clone().multiply(M4(Math.cos(a) * R * .97, Math.sin(a) * R * .97, R * .04)), 0xd09a50); }
       faces.push(new THREE.CircleGeometry(R * .97, 40).applyMatrix4(m)); }
@@ -207,13 +208,13 @@ ${big ? `  float fl = pow(.5+.5*sin(uTime*.55+floor(vP.x*.02+9.)*2.1+vN.x*9.),24
       'uniform sampler2D uCa; varying vec2 vU; varying vec3 vP; varying float vK; void main(){ vec4 t = texture2D(uCa,vU); if (t.a < .4) discard; vec3 k = mod(vK,3.)<.5?vec3(.55,.07,.05):mod(vK,3.)<1.5?vec3(.05,.30,.34):vec3(.62,.36,.06); vec3 c = mix(vec3(.085,.042,.022),k*.45,step(.25,t.g))*t.r*(uSkyCol*.8+uSunCol*(.10+.25*smoothstep(.45,.95,vU.y))); gl_FragColor = vec4(applyFog(c,vP,cameraPosition),1.); }', { side: THREE.DoubleSide }, { uCa: { value: camelTex() } }), { name: 'caravan' }); }
 
   /* ---------- sand blowing off the crests ---------- */
-  let drift; { const at = []; for (let i = 0; i < 60 && at.length < 18 * 3; i++) { const x = (rnd() - .5) * 110; let z = -14 - rnd() * 55; for (let j = 0; j < 120; j++, z -= .2) { const f = fr(du(x, z)); if (f > .72 && f < .75) break; } if (yd(x, z) > 14 && dh(x, z) > 1.1) at.push(x, dh(x, z), z); }
+  let drift; { const at = []; for (let i = 0; i < 60 && at.length < 18 * 3; i++) { const x = (rnd() - .5) * 110; let z = (BIG ? -54 : -14) - rnd() * 55; for (let j = 0; j < 120; j++, z -= .2) { const f = fr(du(x, z)); if (f > .72 && f < .75) break; } if (yd(x, z) > 14 && dh(x, z) > 1.1) at.push(x, dh(x, z), z); }
     const g = drift = new THREE.InstancedBufferGeometry(), q = new THREE.PlaneGeometry(1, 1); g.index = q.index; g.setAttribute('position', q.attributes.position); g.setAttribute('uv', q.attributes.uv); g.setAttribute('aD', new THREE.InstancedBufferAttribute(new Float32Array(at), 3)); g.instanceCount = at.length / 3; drift.full = g.instanceCount;
     put(g, shader('attribute vec3 aD; varying vec2 vU; varying vec3 vP; varying float vS; void main(){ vU = uv; vS = aD.x; vec3 q = aD+vec3((uv.x-.2)*11., (uv.y-.12)*2.6+uv.x*.5, -uv.x*1.5); vP = q; gl_Position = projectionMatrix*viewMatrix*vec4(q,1.); }',
       'varying vec2 vU; varying vec3 vP; varying float vS; void main(){ float a = texture2D(uNo,vec2(vU.x*.55-uTime*.16+vS,vU.y*.42-vU.x*.12+vS*.3)).r, b = texture2D(uNo,vec2(vU.x*1.3-uTime*.33,vU.y*.9+vS)).r; float e = smoothstep(0.,.18,vU.x)*smoothstep(1.,.35,vU.x)*smoothstep(0.,.14,vU.y)*smoothstep(.25+.75*vU.x,.05,vU.y-.1), g = .5+.5*sin(uTime*.5+vS); vec3 c = vec3(.50,.34,.19)*(uSunCol*.30+uSkyCol*.5); gl_FragColor = vec4(applyFog(c,vP,cameraPosition), e*smoothstep(.42,.8,a*.6+b*.5)*(.25+.55*g)); }', { transparent: true, depthWrite: false, side: THREE.DoubleSide }), { name: 'spindrift', renderOrder: 7 }); }
 
   /* ---------- blockers: turning mirrors, or stubs of columns ---------- */
-  const glassM = faceM(false), slots = Array.from({ length: NB }, () => { const g = new THREE.Group(); g.visible = false; G.add(g); return { g, body: put(new THREE.BufferGeometry(), bronzeM, { castShadow: true }, g), face: put(new THREE.BufferGeometry(), glassM, {}, g), ang: null, dir: 1, up: 1, half: [0, 0] }; });
+  const glassM = faceM(false), slots = Array.from({ length: BIG ? 0 : NB }, () => { const g = new THREE.Group(); g.visible = false; G.add(g); return { g, body: put(new THREE.BufferGeometry(), bronzeM, { castShadow: true }, g), face: put(new THREE.BufferGeometry(), glassM, {}, g), ang: null, dir: 1, up: 1, half: [0, 0] }; });
   const H = WALL_H + .05;
   function mirrorGeo(w, t) {     // long side on x, middle at 0
     const k = new Kit(), box = new THREE.BoxGeometry(1, 1, 1), hw = w / 2, ht = t / 2, R = Math.min(.62, hw * .8), b = .11;
@@ -248,6 +249,8 @@ ${big ? `  float fl = pow(.5+.5*sin(uTime*.55+floor(vP.x*.02+9.)*2.1+vN.x*9.),24
   }
   function live(dt) {
     const bs = ctx.stage?.blocks || [];
+    if (BIG) { for (let i = 0; i < NB; i++) { const b = bs[i]; if (!b) { uB.value[i].set(0, 0, 0, 0); continue; }     // hall walls stand in arena.js: here only their shade on the sand
+      uB.value[i].set(b.x + b.w / 2, b.z + b.h / 2, b.w / 2, b.h / 2); uBr.value[i].set(1, 0, BLOCK_H, 0); } return; }
     for (let i = 0; i < NB; i++) { const s = slots[i], b = bs[i], q = uB.value[i], r = uBr.value[i]; if (!b || !s.g.visible) { q.set(0, 0, 0, 0); continue; }
       const a0 = b.ang || 0, a = a0 + s.flip, x = b.cx ?? b.x + b.w / 2, z = b.cz ?? b.z + b.h / 2; if (s.ang !== null && Math.abs(a0 - s.ang) > 1e-6) s.dir = Math.sign(a0 - s.ang); s.ang = a0;
       s.up = Math.min(1, s.up + dt * 1.8); const e = 1 - (1 - s.up) ** 3; s.g.position.set(x, (e - 1) * 1.7, z); s.g.rotation.y = -a;
@@ -255,9 +258,9 @@ ${big ? `  float fl = pow(.5+.5*sin(uTime*.55+floor(vP.x*.02+9.)*2.1+vN.x*9.),24
   }
   build(); slots.forEach((s) => { s.up = 1; }); live(0); bus.on('stage', build);
 
-  const runes = runePlates(ctx, { slate: 0x5d564c }), dust = weather(ctx, { kind: 'dust', count: 420, box: [44, 7, 50], color: 0xffdca6, size: .03, speed: 1.3 });
-  function walk() { for (let i = 0; i < CAM; i++) { const x = ((ctx.time * .55 + 62 - i * 5.4 + (i % 3) * .7) % 150 + 150) % 150 - 75, z = -50 + 4 * Math.sin(x * .05); caravan[i * 4] = x; caravan[i * 4 + 1] = dh(x, z); caravan[i * 4 + 2] = z; caravan[i * 4 + 3] = i; } caravanA.needsUpdate = true; }
+  const runes = BIG ? null : runePlates(ctx, { slate: 0x5d564c }), dust = weather(ctx, { kind: 'dust', count: 420, box: [44, 7, 50], color: 0xffdca6, size: .03, speed: 1.3 });
+  function walk() { for (let i = 0; i < CAM; i++) { const x = ((ctx.time * .55 + 62 - i * 5.4 + (i % 3) * .7) % 150 + 150) % 150 - 75, z = (BIG ? -90 : -50) + 4 * Math.sin(x * .05); caravan[i * 4] = x; caravan[i * 4 + 1] = dh(x, z); caravan[i * 4 + 2] = z; caravan[i * 4 + 3] = i; } caravanA.needsUpdate = true; }
   function setTier(t) { coarse(t < 2); dust.setCount?.([.25, .4, .75, 1][t] ?? .75); drift.instanceCount = t < 2 ? drift.full >> 1 : drift.full; }
   setTier(ctx.tier ?? 2); walk();
-  return { update(dt = 0) { live(dt); walk(); runes.update?.(dt); dust.update?.(dt); }, setTier, runePos: (wall, idx, out) => runes.runePos(wall, idx, out) };
+  return { update(dt = 0) { live(dt); walk(); runes?.update?.(dt); dust.update?.(dt); }, setTier, ...(runes && { runePos: (wall, idx, out) => runes.runePos(wall, idx, out) }) };
 }

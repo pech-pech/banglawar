@@ -1,11 +1,11 @@
 // Shared ground maths and mesh kit of the green fields level (lead's file: read only for field.js and fieldset.js).
 import * as THREE from 'three';
-import { YARD, WALL_H, BLOCK_H, noise2, mulberry32, clamp } from './layout.js';
+import { YARD, WALL_H, BLOCK_H, BIG, ROOM, noise2, mulberry32, clamp } from './layout.js';
 
 export const PI = Math.PI, V = (x, y, z) => new THREE.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k;
 export const ss = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 export const CZ = (YARD.z0 + YARD.z1) / 2, HX = YARD.x1, HZ = YARD.h / 2;
-export const FZ = -10.5;                                                       // plane of the window frames, same as atmos ATM_WZ
+export const FZ = ROOM.z0;                                                     // plane of the window frames, same as atmos ATM_WZ
 /* ---------- ground height, same maths in JS and GLSL ---------- */
 export function hAt(x, z) {
   const d = Math.hypot(Math.max(Math.abs(x) - HX, 0), Math.max(Math.abs(z - CZ) - HZ, 0)), k = ss(5, 30, d), f = ss(24, 150, d);
@@ -23,13 +23,16 @@ float gustAt(vec2 p, float t){
   float w = .5+.5*sin(a*.52 - t*2.1), v = .5+.5*sin(a*.23 - t*1.15 + 2. + b*.07);
   return w*w*w*(.35+.65*v) + .35*v*v*(.5+.5*sin(a*1.3 - t*3.4 + b*.3));
 }`;
+// Small: stone walls 1.3 high at +-5.25 and -6.75. Big: the arena's walls, and five hall walls among the blockers.
+export const NSHADE = BIG ? 5 : 3;
+const [WX, WZ, WE, WS, HI, LO] = BIG ? ['17.25', '-46.75', '17.55', '-47.', (WALL_H + .12).toFixed(2), (WALL_H - .12).toFixed(2)] : ['5.25', '-6.75', '5.55', '-7.', '1.42', '1.18'];
 export const SHADE = /* glsl */`
-uniform vec4 uBlk[3];
+uniform vec4 uBlk[${NSHADE}];
 // walls and blockers, closed form: grass needs no shadow map
 float wallShade(vec3 p){
   vec3 L = uSunDir; float s = 1., t, y; vec2 q;
-  t = (-6.75 - p.z)/L.z; if (t > 0.) { q = p.xy + L.xy*t; s *= 1. - smoothstep(1.42, 1.18, q.y)*step(abs(q.x), 5.55); }
-  for (int i = 0; i < 3; i++) { t = i > 1 ? -1. : ((i == 0 ? -5.25 : 5.25) - p.x)/L.x; if (t > 0.) { y = p.y + L.y*t; float z = p.z + L.z*t; s *= 1. - smoothstep(1.42, 1.18, y)*step(-7., z)*step(z, 15.5); }
+  t = (${WZ} - p.z)/L.z; if (t > 0.) { q = p.xy + L.xy*t; s *= 1. - smoothstep(${HI}, ${LO}, q.y)*step(abs(q.x), ${WE}); }
+  for (int i = 0; i < ${NSHADE}; i++) { t = i > 1 ? -1. : ((i == 0 ? -${WX} : ${WX}) - p.x)/L.x; if (t > 0.) { y = p.y + L.y*t; float z = p.z + L.z*t; s *= 1. - smoothstep(${HI}, ${LO}, y)*step(${WS}, z)*step(z, 15.5); }
     vec2 c = uBlk[i].xy + uBlk[i].zw*.5, h = uBlk[i].zw*.5; if (h.x > 0.) { vec2 m = (c - p.xz)/L.xz, e = h/abs(L.xz); float a = max(m.x-e.x, m.y-e.y), b = min(m.x+e.x, m.y+e.y);
       if (b > max(a, 0.)) s *= smoothstep(${(BLOCK_H - .12).toFixed(2)}, ${(BLOCK_H + .1).toFixed(2)}, p.y + L.y*max(a, 0.)); } }
   return s;
@@ -59,13 +62,13 @@ export function arch(P, f, o = 0) {
 }
 /* ---------- small mesh kit ---------- */
 export class Kit {
-  constructor() { this.p = []; this.n = []; this.c = []; this.i = []; }
+  constructor() { this.move = [0, 0]; this.p = []; this.n = []; this.c = []; this.i = []; }
   add(g, m, col, jit = 0, rnd) { const b = this.p.length / 3, P = g.attributes.position, N = g.attributes.normal, v = V(), nm = new THREE.Matrix3().getNormalMatrix(m), c = new THREE.Color(col), k = 1 + (rnd ? (rnd() - .5) * jit : 0);
-    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m); this.p.push(v.x, v.y, v.z); v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); this.n.push(v.x, v.y, v.z); this.c.push(c.r * k, c.g * k, c.b * k); }
+    for (let i = 0; i < P.count; i++) { v.fromBufferAttribute(P, i).applyMatrix4(m); this.p.push(v.x + this.move[0], v.y, v.z + this.move[1]); v.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); this.n.push(v.x, v.y, v.z); this.c.push(c.r * k, c.g * k, c.b * k); }
     if (g.index) for (const q of g.index.array) this.i.push(b + q); else for (let i = 0; i < P.count; i++) this.i.push(b + i); return this; }
   tube(pts, r0, r1, col, seg = 7) { let prev = null; const c = new THREE.Color(col), up = V(0, 1, 0), n = pts.length;
     for (let i = 0; i < n; i++) { const d = pts[Math.min(n - 1, i + 1)].clone().sub(pts[Math.max(0, i - 1)]).normalize(), a = Math.abs(d.y) > .95 ? V(1, 0, 0) : up, x = d.clone().cross(a).normalize(), y = d.clone().cross(x), r = lerp(r0, r1, i / (n - 1)), b = this.p.length / 3;
-      for (let j = 0; j < seg; j++) { const t = j / seg * 2 * PI, q = x.clone().multiplyScalar(Math.cos(t)).addScaledVector(y, Math.sin(t)); this.p.push(pts[i].x + q.x * r, pts[i].y + q.y * r, pts[i].z + q.z * r); this.n.push(q.x, q.y, q.z); this.c.push(c.r, c.g, c.b); }
+      for (let j = 0; j < seg; j++) { const t = j / seg * 2 * PI, q = x.clone().multiplyScalar(Math.cos(t)).addScaledVector(y, Math.sin(t)); this.p.push(pts[i].x + q.x * r + this.move[0], pts[i].y + q.y * r, pts[i].z + q.z * r + this.move[1]); this.n.push(q.x, q.y, q.z); this.c.push(c.r, c.g, c.b); }
       if (prev !== null) for (let j = 0; j < seg; j++) { const k = (j + 1) % seg; this.i.push(prev + j, prev + k, b + j, prev + k, b + k, b + j); } prev = b; } return this; }
   geo() { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setIndex(this.i); return g; }
 }

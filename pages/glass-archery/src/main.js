@@ -4,7 +4,7 @@ import {
   NoToneMapping, ACESFilmicToneMapping, PCFShadowMap, HalfFloatType,
 } from 'three';
 import { createEngine, showError } from './engine.js';
-import { FIELDS, NEW_WORLD, LEVEL, WORLD } from './layout.js';
+import { FIELDS, NEW_WORLD, LEVEL, WORLD, BIG, SIZE } from './layout.js';
 import { twistOf } from './config.js';
 import { barrierCfg } from './barriers.js';
 
@@ -31,13 +31,18 @@ const MODULES = NEW_WORLD ? [
   ['fx', 'Lighting the runes', 2], ['vol', 'Letting the light in', 1], ['post', 'Letting the light in', 2],
   ['audio', 'Tuning the glass', 1], ['play', 'Setting the class', 1],
 ];
+if (BIG) {   // the Grand Arena: no mirror floor, no beds, no books; the arena's own floor and walls, and the mini-map
+  for (const n of ['floor', 'plants', 'props']) { const i = MODULES.findIndex((m) => m[0] === n); if (i >= 0) MODULES.splice(i, 1); }
+  MODULES.splice(MODULES.findIndex((m) => m[0] === 'glass'), 0, ['arena', 'Raising the three halls', 4]);
+  MODULES.push(['map', 'Drawing the map', 1]);
+}
 // Every file is named here, so tools/bundle_game.mjs can pack them all into dist/main.js. A new module or world needs its line.
 const FILES = {
   ui: () => import('./ui.js'), light: () => import('./light.js'), sky: () => import('./sky.js'), room: () => import('./room.js'),
   floor: () => import('./floor.js'), plants: () => import('./plants.js'), props: () => import('./props.js'),
   field: () => import('./field.js'), fieldset: () => import('./fieldset.js'), glass: () => import('./glass.js'), cover: () => import('./cover.js'), barriers: () => import('./barrier-view.js'), bow: () => import('./bow.js'), looks: () => import('./looks.js'),
   cam: () => import('./cam.js'), fx: () => import('./fx.js'), vol: () => import('./vol.js'), post: () => import('./post.js'),
-  audio: () => import('./audio.js'), play: () => import('./play.js'),
+  audio: () => import('./audio.js'), play: () => import('./play.js'), arena: () => import('./arena.js'), map: () => import('./minimap.js'),
 };
 const WORLD_FILES = {
   lake: () => import('./world/lake.js'), clouds: () => import('./world/clouds.js'), desert: () => import('./world/desert.js'),
@@ -56,7 +61,7 @@ const host = (() => { try { return globalThis.parent !== globalThis && globalThi
 const query = new URLSearchParams(location.search);
 const poke = (n, fn, ...a) => { try { return eng.ctx.api[n]?.[fn]?.(...a); } catch (e) { console.error(`[glass] ${n}.${fn} failed`, e); } };
 const realm = host && {
-  level: LEVEL, ctx: null,
+  level: LEVEL, size: SIZE, ctx: null,
   // drop: toMenu lets go of the shell's run; one listener left there would keep this whole world in memory
   wake() { eng?.wake(); }, sleep() { eng?.sleep(); }, drop() { if (eng) { poke('play', 'toMenu'); eng.drop(); } eng = realm.ctx = null; }, quality: () => eng.quality(),
   /** The stage goes live. ui.show('hud') reads the saved settings again: they may have moved while this realm was being built. */
@@ -106,7 +111,7 @@ async function boot() {
 
   try {   // the real first yard, so modules built before play.js start from the right places
     const r = api.rules = await import('./rules.js'), st = r.makeStage(ctx.seed, { discR: ctx.tw('discR'), blockers: ctx.tw('blockers'), cover: (WORLD.cover || 0) * (ctx.tw('plantCover') ?? 1),
-      ...(host && { score: { n: Number(query.get('n')) || 1, big: ctx.tw('sizeBig'), med: ctx.tw('sizeMed'), small: ctx.tw('sizeSmall'), movers: ctx.tw('movers'), speed: ctx.tw('moveSpeed'), span: ctx.tw('moveSpan') }, barriers: barrierCfg(ctx.tw) }) });
+      ...(host && { score: { n: Number(query.get('n')) || 1, big: ctx.tw('sizeBig'), med: ctx.tw('sizeMed'), small: ctx.tw('sizeSmall'), movers: ctx.tw('movers'), speed: ctx.tw('moveSpeed'), span: ctx.tw('moveSpan'), ...(BIG && { glass: ctx.tw('glassBig'), disc: ctx.tw('discBig') }) }, barriers: barrierCfg(ctx.tw) }) });
     if (st?.discs?.length) ctx.stage = st;
     ctx.cfg = { get twist() { return twistOf(WORLD.twist); } };      // the twist numbers in use (settings list, world files)
   } catch (e) { console.error('[glass] rules failed', e); }

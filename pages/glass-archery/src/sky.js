@@ -1,6 +1,6 @@
 // Dusk beyond the glass (owner L): sky, clouds, sun, lake and hills, and the towers of Wrenlight in three hazy layers.
 import * as THREE from 'three';
-import { mulberry32, noise2, fbm2 } from './layout.js';
+import { BIG, mulberry32, noise2, fbm2 } from './layout.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
 
 const LAKE_Y = -16;                                     // the school stands on a crag over a lake
@@ -164,7 +164,7 @@ void main() {
   float flock = aS.w, sp = mix(0.055, -0.08, flock);
   float a = uTime * sp + flock * 2.4 + (aS.x - 0.5) * mix(0.55, 0.9, flock);
   float R = mix(52.0, 34.0, flock) + (aS.y - 0.5) * 9.0;
-  vec3 c = vec3(-10.0 + 12.0 * flock + cos(a) * R, mix(21.0, 27.0, flock) + aS.z * 6.0 + sin(uTime * 0.4 + aS.x * 20.0) * 1.2, -62.0 + sin(a) * R * 0.45);
+  vec3 c = vec3(-10.0 + 12.0 * flock + cos(a) * R, mix(21.0, 27.0, flock) + aS.z * 6.0 + sin(uTime * 0.4 + aS.x * 20.0) * 1.2, ${BIG ? '-104.0' : '-62.0'} + sin(a) * R * 0.45);
   vec3 f = normalize(vec3(-sin(a), 0.0, cos(a) * 0.45)) * sign(sp), r = normalize(cross(f, vec3(0, 1, 0)));
   float w = abs(position.x), beat = uTime * (5.0 + aS.y * 3.0) + aS.x * 30.0;
   float glide = smoothstep(-0.2, 0.6, sin(uTime * 0.5 + aS.z * 25.0));
