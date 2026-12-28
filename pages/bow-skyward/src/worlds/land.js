@@ -72,10 +72,12 @@ function noise3(x, y, z) {
 const fbm3 = (x, y, z) => 0.6 * noise3(x, y, z) + 0.3 * noise3(x * 2.1, y * 2.1, z * 2.1) + 0.15 * noise3(x * 4.3, y * 4.3, z * 4.3);
 
 /* ---------- geometry builder: position, aMix (plant, sand/snow, path, bare), aAO (shade, ice, glow, bob) ---------- */
+const byte = (v) => (v > 0 ? (v < 1 ? v * 255 : 255) : 0);
 class Geo {
   constructor() { this.p = []; this.m = []; this.a = []; this.i = []; }
   get n() { return this.p.length / 3; }
-  v(x, y, z, g, s, path, bare, ao = 1, ice = 0, glow = 0, bob = 0) { this.p.push(x, y, z); this.m.push(g * 255, s * 255, path * 255, bare * 255); this.a.push(ao * 255, ice * 255, glow * 255, bob * 255); return this.p.length / 3 - 1; }
+  v(x, y, z, g, s, path, bare, ao = 1, ice = 0, glow = 0, bob = 0) { // bytes must be held to 0..1: 1.02 wraps round to black
+    this.p.push(x, y, z); this.m.push(byte(g), byte(s), byte(path), byte(bare)); this.a.push(byte(ao), byte(ice), byte(glow), byte(bob)); return this.p.length / 3 - 1; }
   t(a, b, c) { this.i.push(a, b, c); }
   ring(r0, r1, M) { for (let i = 0; i < M; i++) { const j = (i + 1) % M; this.t(r0 + i, r0 + j, r1 + i); this.t(r0 + j, r1 + j, r1 + i); } } // stitch ring r0 (upper) to r1 (lower), M points each, angle growing
   build() {
@@ -391,6 +393,7 @@ function groundMaterial(ctx) {
     uGrassA: col(look.grassA), uGrassB: col(look.grassB), uCrack: col(look.glow || [0, 0, 0]), uDustCol: col(dust || look.high.map((v) => Math.min(1, v * 1.25 + 0.03))),
     uLook: { value: new THREE.Vector4(look.band, look.snow, look.gloss, dust ? 0.4 : +look.dust || 0) }, uQ: { value: 2 },
   };
+  if (SNOWY) uni.uSpot = { value: ISLANDS.slice(0, 3).map((I) => new THREE.Vector4(I.station.x, I.station.z, -Math.sin(I.station.yaw), -Math.cos(I.station.yaw))) };
   return isleMaterial(ctx, 'land-ground' + (look.glow ? '-glow' : ''), {}, {
     pars: `attribute vec4 aMix, aAO; varying vec4 vMix, vAO; varying vec3 vWP, vWN;`,
     normal: `vec3 objectNormal = normal;`,
@@ -398,7 +401,19 @@ function groundMaterial(ctx) {
   }, {
     pars: /* glsl */`varying vec4 vMix, vAO; varying vec3 vWP, vWN; vec3 gN; float gCrack, gSpark;
     uniform vec3 uLow, uHigh, uSteep, uDark, uPath, uBandB, uGrassA, uGrassB, uCrack, uDustCol; uniform vec4 uLook; uniform float uQ;
-    float lHash(vec2 p){ vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`,
+    float lHash(vec2 p){ vec3 q = fract(p.xyx * vec3(.1031, .1030, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    ${SNOWY ? `uniform vec4 uSpot[${Math.min(3, ISLANDS.length)}];
+    float lSeg(vec2 p, vec2 b){ return length(p - b * clamp(dot(p, b) / dot(b, b), 0., 1.)); }
+    // prints in the snow round an archer spot. q: along, across. A three-toed track crosses in front, boot prints lead up from behind.
+    float lPrints(vec2 q){
+      float s = q.x * .42 + q.y * .91, c = q.y * .42 - q.x * .91 + 1.55 + .25 * sin(s * .6), k = floor(s / .85);
+      vec2 a = vec2(s - (k + .5) * .85, c - (mod(k, 2.) - .5) * .42);
+      float d = min(lSeg(a, vec2(.24, 0.)), min(lSeg(a, vec2(.17, .16)), lSeg(a, vec2(.17, -.16)))) - .06;
+      float m = smoothstep(.05, -.02, d) * (1. - smoothstep(7., 10., abs(s)));
+      float j = floor(q.x / .55); vec2 b = vec2(q.x - (j + .5) * .55, q.y - .75 - (mod(j, 2.) - .5) * .3 - .2 * q.x);
+      float boot = (length(b / vec2(.19, .11)) - 1.) * .11;
+      return max(m, smoothstep(.035, -.02, boot) * step(q.x, 2.8) * smoothstep(-9., -6., q.x));
+    }` : ''}`,
     map: /* glsl */`
     vec3 N0 = normalize(vWN); vec3 iCam = vWP - cameraPosition; float iD = length(iCam);
     float band = uLook.x, snowK = uLook.y; bool full = uQ > 1.5; // tiers 0 and 1 read the textures about half as often
@@ -438,8 +453,9 @@ function groundMaterial(ctx) {
     float rip = sin(wx * 3.1 + nl.a * 9. + nz.r * 5. + sin(wz * .33) * 2.);
     float ripK = (1. - smoothstep(14., 70., iD)) * smoothstep(.35, .65, nl.a);
     vec3 cover = mix(uHigh * 1.16 * (.86 + .26 * nz.g + .05 * rip * ripK), mix(uHigh, uLow, smoothstep(.56, .30, nl.r * .7 + nz.r * .3)) * (.94 + .12 * nz.g), snowK);
+    ${STYLE === 'ember' ? 'cover *= .6; soil *= .8; // black sand' : ''}
     vec3 col = mix(soil, cover, sand);
-    vec3 dn = vec3(ry.x - .5, 0., ry.y - .5) * detail * mix(mix(.42, .25, snowK), .14, sand);
+    vec3 dn = vec3(ry.x - .5, 0., ry.y - .5) * detail * mix(mix(.34, .25, snowK), .14, sand);
     dn.xz += iWDir * cos(wx * 3.1 + nl.a * 9. + nz.r * 5. + sin(wz * .33) * 2.) * .2 * ripK * sand;
     dn.xz += ((full ? texture2D(iNoise, vWP.xz * .031).ga : nl.ga) - .5) * mix(.14, .5, snowK);            // soft drifts and dunes
     float gW = smoothstep(.42, .80, vMix.x + (nz.r - .5) * .5) * (1. - rockK);
@@ -453,6 +469,18 @@ function groundMaterial(ctx) {
     }
     float pathK = smoothstep(.2, .7, vMix.z + (nz.r - .5) * .5);
     col = mix(col, uPath * (.78 + .36 * nz.g + .2 * ry.b), pathK);
+    ${SNOWY ? `{ // wind-packed drifts, and tracks by the archer spots
+      float open = sand * (1. - rockK);
+      col *= mix(vec3(1.), vec3(.87, .91, .99), smoothstep(.35, 1., rip) * ripK * open);
+      for (int i = 0; i < ${Math.min(3, ISLANDS.length)}; i++) {
+        vec2 o = vWP.xz - uSpot[i].xy;
+        if (dot(o, o) < 110.) {
+          vec2 q = vec2(dot(o, uSpot[i].zw), dot(o, vec2(-uSpot[i].w, uSpot[i].z)));
+          float m = lPrints(q), lip = max(0., lPrints(q + vec2(.07, .04)) - m);
+          col = mix(col, col * vec3(.52, .62, .86), m * open * .85) + uHigh * lip * open * .2;
+        }
+      }
+    }` : ''}
     dn = mix(dn, dnR, rockK); col = mix(col, rock, rockK);
     // snow lies on every ledge of the rock
     float ledge = snowK * rockK * smoothstep(.52, .72, normalize(N0 + dnR * .8).y + (nz.r - .5) * .3);

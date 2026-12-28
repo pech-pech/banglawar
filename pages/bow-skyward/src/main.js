@@ -41,6 +41,10 @@ const states = () => (ISLANDS.length > 2 ? [...STATES, 'spot3'] : STATES.slice()
 let extrasDone; const extras = new Promise((r) => { extrasDone = r; });
 async function buildExtras(make) {
   if (!BIG || query.has('only')) return;
+  try { // the dinosaurs' favourite places wander over the land (worlds/roam.js), moving with the terrain like the air does
+    const roam = ctx.api.roam = (await import('./worlds/roam.js')).createRoam(ctx), ground = ctx.api.terrain;
+    if (ground?.update) { const go = ground.update; ground.update = (dt) => { go.call(ground, dt); try { roam.update(dt); } catch (e) { if (!roam.failed) console.error('[skyward] roaming stopped', roam.failed = e); } }; }
+  } catch (e) { console.error('[skyward] no roaming', e); }
   const file = import('./worlds/air.js'); file.catch(() => {});
   await file.catch(() => {}); // wait for the download first: nothing else may run while the module is owner-tagged
   await make('air', file, 'createAir');

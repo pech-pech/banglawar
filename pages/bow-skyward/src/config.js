@@ -20,6 +20,7 @@ export const TWEAKS = [
   T('dinoHit', 'Dinosaur hit size', 'Hunt', 0.6, 2.5, 0.1, 1.3),
   T('aimHelp', 'Aim help (metres)', 'Hunt', 0, 4, 0.25, 1), // the arrow bends to a live dinosaur this close to its path
   T('dinoSpeed', 'Dinosaur speed', 'Hunt', 0, 3, 0.1, 1),
+  T('roaming', 'Roaming (new worlds)', 'Hunt', 0, 2, 0.1, 1),   // how much the herd wanders the land (worlds/roam.js)
   T('dinoFun', 'Dinosaur tricks', 'Hunt', 0, 2, 0.1, 1),    // how often they do something special
   T('roundTargets', 'Round targets (0 off, 1 bonus, 2 count)', 'Hunt', 0, 2, 1, 0),
   T('targetR', 'Round target size', 'Hunt', 0.5, 2, 0.1, 1),

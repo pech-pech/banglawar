@@ -2,7 +2,7 @@
 import * as config from './config.js';
 import * as save from './save.js';
 import { ISLANDS, WORLD, WORLDS, BIG, K } from './layout.js';
-import { savePick } from './worlds/pick.js';
+import { savePick, LAND_K } from './worlds/pick.js';
 import { labelOf } from './kinds.js';
 
 const S = save.data;
@@ -150,6 +150,7 @@ export function createUI(ctx) {
 
   /* ---------- another world: keep the pick, say where we go, load the page again ---------- */
   let travelling = false;
+  let keptLand = LAND_K; // the saved land size; Sky Meadows runs at 1 whatever it is
   function travel(w, land) {
     travelling = true;
     clearTimeout(fadeTimer);
@@ -169,12 +170,13 @@ export function createUI(ctx) {
   }
   function pickWorld(w) {
     if (travelling || w === WORLD) return;
-    savePick(w.id);
-    travel(w);
+    savePick(w.id, keptLand);
+    travel(w, keptLand);
   }
   function loadWorld() { // the Load world button of the tweak menu
     const w = WORLDS[pending.worldPick] || WORLD, land = pending.landSize;
     if (travelling) return true;
+    keptLand = land;
     if (w === WORLD && (!BIG || land === K)) { savePick(w.id, land); return false; }
     savePick(w.id, land);
     travel(w, land);
@@ -593,7 +595,7 @@ export function createUI(ctx) {
         btn('Load world', 'sk-loadworld', () => { if (!loadWorld()) renderSettings('That world is already loaded.'); })]]),
       btn('Reset all', 'sk-resetall', () => {
         config.reset?.(); pending = running(); pinWorld(); pending.landSize = 1; keepTweaks();
-        if (!BIG) savePick(WORLD.id, 1); // no big land runs: forget a saved size at once
+        if (!BIG) savePick(WORLD.id, keptLand = 1); // no big land runs: forget a saved size at once
         renderSettings(BIG && K !== 1 ? 'All tweaks reset. Press Load world to set the land size back.' : 'All tweaks reset');
       }),
       el('h4', { text: 'Presets' }),

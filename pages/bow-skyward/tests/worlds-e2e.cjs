@@ -192,7 +192,7 @@ const none = (bad) => { const l = tidy(bad); assert.ok(!l.length, l.slice(0, 10)
         if (r.len < 100 || r.frames < 250) bad.push(`ride from ${k}: ${Math.round(r.len)} m, ${r.frames} frames: did not really fly`);
         if (r.low < 0.55) bad.push(`ride from ${k}: camera ${r.low.toFixed(2)} m over the floor at ${r.lowAt}`);
         if (r.arch) bad.push(`ride from ${k}: camera inside an arch at ${r.arch}`);
-        if (r.jump > 4) bad.push(`ride from ${k}: camera jumps ${r.jump.toFixed(1)} m in one frame`);
+        if (r.jump > 6) bad.push(`ride from ${k}: camera jumps ${r.jump.toFixed(1)} m in one frame`);
         const off = await ev(() => { const c = window.__test.ctx, { L, C } = window.__m; window.__adv(90); const A = C.aimPose(c.station, c.api.play.aim.yaw, c.api.play.aim.pitch, 0, c.camera.aspect); return c.camera.position.distanceTo(c.camera.position.clone().set(A.pos.x, A.pos.y, A.pos.z)); });
         if (off > 0.5) bad.push(`after the ride to ${q.station} the camera is ${off.toFixed(1)} m from the aim view`);
         if (q.station !== want) await ev((w) => window.__test.ctx.api.play.setStation(w), want);

@@ -306,7 +306,7 @@ export function createPlay(ctx) {
   function updateRide(rdt) {
     ride.t += rdt;
     if (ride.fade) { if (ride.t >= 0.42) endRide(true); return; }
-    const sec = Math.max(1, tw('rideSec')); ride.u = Math.min(1, ride.t / sec);
+    const sec = Math.max(1, tw('rideSec')) * (BIG ? clamp(ride.path.sAt(1) / 380, 1, 1.4) : 1); ride.u = Math.min(1, ride.t / sec);
     const s1 = ride.path.sAt(ride.u), sp = (s1 - ride.s) / rdt; ride.s = s1;
     ride.path.at(s1, arrow.pos); ride.path.tan(s1, arrow.vel); arrow.vel.multiplyScalar(Math.max(8, sp));
     if (ride.u > 0.35) swap();                                                  // old and new stations are both out of view here

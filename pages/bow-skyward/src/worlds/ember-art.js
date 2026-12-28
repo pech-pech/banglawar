@@ -38,7 +38,7 @@ const mul = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
 const mix = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
 /* =============================== props =============================== */
-const BASALT = [0.040, 0.030, 0.034], CAP = [0.120, 0.072, 0.056], FOOT = [0.012, 0.010, 0.013], GLASS = [0.014, 0.013, 0.022], SHEEN = [0.12, 0.085, 0.14],
+const BASALT = [0.040, 0.030, 0.034], CAP = [0.230, 0.135, 0.100], FOOT = [0.012, 0.010, 0.013], GLASS = [0.014, 0.013, 0.022], SHEEN = [0.12, 0.085, 0.14],
   ROPE = [0.030, 0.023, 0.028], EMBER = [2.6, 0.55, 0.05], HOT = [0.55, 0.09, 0.02];
 const gy = (x, z) => { const y = groundY(x, z); return y === null ? 0 : y; };
 
@@ -51,7 +51,7 @@ function column(G, R, x, z, r, y0, h, lx, lz) {
   }
   const f = mul(FOOT, shade), m = hot ? HOT : mul(BASALT, shade * 0.85), t = mul(BASALT, shade * 1.35);
   for (let i = 0; i < 6; i++) {
-    const j = (i + 1) % 6, k = 0.8 + 0.4 * ((i * 7) % 3) / 2;
+    const j = (i + 1) % 6, k = i % 3 === 0 ? 2.1 : 0.9 + 0.4 * ((i * 7) % 3) / 2;
     G.tri(low[i], mid[i], mid[j], f, mul(m, k), mul(m, k)); G.tri(low[i], mid[j], low[j], f, mul(m, k), f);
     G.tri(mid[i], top[i], top[j], mul(m, k), mul(t, k), mul(t, k)); G.tri(mid[i], top[j], mid[j], mul(m, k), mul(t, k), mul(m, k));
   }
@@ -112,7 +112,7 @@ function tooth(G, R, x, z, r, h, lean, yaw) {
   for (let i = 0; i < n; i++) { const a = a0 + i / n * TAU, k = 0.7 + R() * 0.6; base.push([x + Math.cos(a) * r * k, y - 1.6, z + Math.sin(a) * r * k]); mid.push([x + Math.cos(a) * r * k * 0.5 + lx * 0.45, y + h * (0.35 + R() * 0.25), z + Math.sin(a) * r * k * 0.5 + lz * 0.45]); }
   const tip = [x + lx, y + h, z + lz];
   for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n, k = 0.6 + R() * 0.8, lo = mul(FOOT, 1.2), md = mix(mul(BASALT, k * 1.5), CAP, k * 0.3), hi = mix(mul(BASALT, k * 1.8), CAP, 0.9);
+    const j = (i + 1) % n, k = 0.6 + R() * 0.8, lo = mul(BASALT, 1.1), md = mix(mul(BASALT, k * 2), CAP, k * 0.4), hi = mix(mul(BASALT, k * 2), CAP, 1);
     G.tri(base[i], mid[j], base[j], lo, md, lo); G.tri(base[i], mid[i], mid[j], lo, md, md); G.tri(mid[i], tip, mid[j], md, hi, md);
   }
 }
@@ -191,7 +191,7 @@ function frond(G, x, y, z, yaw, len, rise, droop, wide, n, bend0, shade, teeth) 
     const u0 = i / n, u1 = (i + 1) / n, a = at(u0), b = at(u1), w = wide * Math.sin(Math.PI * (0.12 + 0.82 * u0)), c0 = mul(mix(RED0, RED1, u0), shade), c1 = mul(mix(RED1, TIP, smooth(0.45, 1, u1)), shade);
     const b0 = bend0 + (1 - bend0) * u0, b1 = bend0 + (1 - bend0) * u1;
     if (teeth) { // two swept leaflets
-      for (const s of [-1, 1]) G.leaf(a, [b[0] + sx * w * s, b[1] - w * 0.25, b[2] + sz * w * s], b, c0, mul(c1, 1.15), c1, b0, b1, b1);
+      const e = at(u1 + 0.75 / n); for (const s of [-1, 1]) G.leaf(a, [b[0] + sx * w * s, b[1] - w * 0.3, b[2] + sz * w * s], e, c0, mul(c1, 1.15), c1, b0, b1, b1); // long leaflets that overlap the next pair, so the frond reads whole
     } else { // a flat blade in two halves
       const v = w * 0.8, w1 = wide * 0.8 * Math.sin(Math.PI * (0.12 + 0.82 * u1)) * (i === n - 1 ? 0 : 1), L = [a[0] + sx * v, a[1] - v * 0.2, a[2] + sz * v], Rr = [a[0] - sx * v, a[1] - v * 0.2, a[2] - sz * v];
       G.leaf(L, [b[0] + sx * w1, b[1] - w1 * 0.2, b[2] + sz * w1], Rr, c0, c1, c0, b0, b1, b0); if (w1 > 0) G.leaf(Rr, [b[0] + sx * w1, b[1] - w1 * 0.2, b[2] + sz * w1], [b[0] - sx * w1, b[1] - w1 * 0.2, b[2] - sz * w1], c0, c1, c1, b0, b1, b1);
@@ -212,9 +212,11 @@ function treeFern(lite) {
   const top = [0.34, 3.1, 0.1], m1 = [0.02, 1.1, 0.0], m2 = [0.12, 2.2, 0.03], sides = lite ? 3 : 5;
   if (lite) limb(G, [0, -0.2, 0], top, 0.26, 0.15, 3, TRUNK, TRUNK, 0, 0.25);
   else { limb(G, [0, -0.2, 0], m1, 0.30, 0.21, sides, mul(TRUNK, 0.6), TRUNK, 0, 0.05); limb(G, m1, m2, 0.24, 0.18, sides, mul(TRUNK, 0.7), mul(TRUNK, 1.4), 0.05, 0.12); limb(G, m2, top, 0.20, 0.17, sides, mul(TRUNK, 0.8), mul(TRUNK, 1.6), 0.12, 0.25); }
-  const n = lite ? 7 : 11;
-  for (let i = 0; i < n; i++) { const a = i / n * TAU + R() * 0.3; frond(G, top[0], top[1], top[2], a, 2.0 + R() * 0.6, 0.75 + R() * 0.35, 1.1 + R() * 0.7, lite ? 0.55 : 0.5, lite ? 3 : 6, 0.3, 0.85 + R() * 0.3, !lite); }
-  if (!lite) for (let i = 0; i < 4; i++) frond(G, top[0], top[1], top[2], i * 1.7 + 0.4, 0.8, 1.0, 0.1, 0.16, 2, 0.3, 1.5, false); // young fronds standing up
+  // two tiers: long hanging fronds below, shorter lighter ones arching above them
+  const low = lite ? 5 : 9, up = lite ? 4 : 7;
+  for (let i = 0; i < low; i++) { const a = i / low * TAU + R() * 0.55; frond(G, top[0], top[1] - 0.12, top[2], a, 1.8 + R() * 0.9, 0.35 + R() * 0.35, 1.7 + R() * 0.8, lite ? 0.42 : 0.34, lite ? 3 : 6, 0.3, 0.5 + R() * 0.25, !lite); }
+  for (let i = 0; i < up; i++) { const a = (i + 0.5) / up * TAU + R() * 0.5; frond(G, top[0], top[1] + 0.12, top[2], a, 1.2 + R() * 0.7, 0.95 + R() * 0.4, 0.75 + R() * 0.45, lite ? 0.36 : 0.27, lite ? 2 : 4, 0.3, 0.9 + R() * 0.35, !lite); }
+  if (!lite) for (let i = 0; i < 3; i++) frond(G, top[0], top[1] + 0.1, top[2], i * 2.1 + 0.4, 0.55, 0.95, 0.05, 0.1, 2, 0.3, 1.5, false); // young fronds standing up
   return G.geo();
 }
 function groundFern(lite) {

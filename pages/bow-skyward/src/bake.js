@@ -70,8 +70,8 @@ export async function write(ver, key, data) {
   const db = await openStore();
   try { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(data, storeName(ver, key)); await new Promise((yes, no) => { t.oncomplete = yes; t.onerror = t.onabort = () => no(t.error); }); } finally { db.close(); }
 }
-// Shapes of earlier game versions and of other land sizes go. Other worlds at size 1 stay.
-const stale = (name, ver) => { const [v, dir = ''] = name.split('/'); return v !== ver || (dir !== HOME && (dir === WORLD.id || dir.includes('@'))); };
+// Shapes of earlier game versions and of this world's other land sizes go. Other worlds stay, at any size.
+const stale = (name, ver) => { const [v, dir = ''] = name.split('/'); return v !== ver || (dir !== HOME && dir.split('@')[0] === WORLD.id); };
 async function dropOld(ver) {
   const db = await openStore();
   try { const s = db.transaction(STORE, 'readwrite').objectStore(STORE); for (const k of await ask(s.getAllKeys())) if (stale(String(k), ver)) s.delete(k); } finally { db.close(); }

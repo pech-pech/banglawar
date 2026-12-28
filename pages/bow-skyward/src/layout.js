@@ -87,7 +87,7 @@ export function inArch(x, y, z) { for (const A of ARCHES) for (const b of A) { c
 // One home per station: where the herd stands. marks: [x, z, r] per runner, near ones first in view. ruins: [x, z, r] things to keep clear of. lap, dream: the flyer's loop, and its loop as a ghost.
 // skim: metres in front of the archer where the flyer crosses. lake: the wading lake is in this home. ln: the long-neck can be hunted from here (else it is scenery).
 const xz = (l) => l.map(([x, z, r]) => [x * K, z * K, r]);
-export const HOMES = WORLD.homes.map((h) => (BIG ? { ...h, px: h.px * K, pz: h.pz * K, reach: h.reach * K, marks: xz(h.marks), ruins: xz(h.ruins), lap: P(h.lap), dream: P(h.dream) } : h));
+export const HOMES = WORLD.homes.map((h) => (BIG ? { ...h, px: h.px * K, pz: h.pz * K, reach: h.reach * K, postR: h.reach * K + 8, marks: xz(h.marks), ruins: xz(h.ruins), lap: P(h.lap), dream: P(h.dream) } : h));
 
 // Ring target spots per station. base = foot of post (y filled below), r = target radius m. Targets never move.
 export const TARGET_SPOTS = WORLD.spots.map((l) => l.map((s) => ({ ...s, x: s.x * K, z: s.z * K })));

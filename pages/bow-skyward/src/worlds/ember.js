@@ -92,7 +92,7 @@ const arches = RIBS.map(([x0, z0, x1, z1, h, th]) => {
 // colours are linear
 const look = {
   ground: {
-    low: [0.118, 0.086, 0.088], high: [0.250, 0.158, 0.126], steep: [0.180, 0.108, 0.088], dark: [0.026, 0.020, 0.028], pathCol: [0.400, 0.300, 0.250],
+    low: [0.038, 0.032, 0.046], high: [0.064, 0.052, 0.064], steep: [0.072, 0.048, 0.047], dark: [0.012, 0.010, 0.017], pathCol: [0.115, 0.090, 0.092],
     band: 0.4, bandB: [0.15, 0.045, 0.024], snow: 0, gloss: 0.3, glow: [3.0, 0.72, 0.07], grassA: [0.20, 0.018, 0.014], grassB: [0.40, 0.085, 0.018], dust: [0.115, 0.078, 0.078],
   },
   // -> [plant cover, black sand, path, bare rock]

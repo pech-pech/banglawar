@@ -1,8 +1,8 @@
 // Redrock Reach: the big still props (cap rocks, balanced rocks, fallen slabs, boulders, bone-white wood) and the plants.
 // Runs in the page and in workers: no DOM. Same shapes on every call (seeded).
 import * as THREE from '../../vendor/three.module.js';
-import { TAU, clamp, lerp, mulberry32, noise2, fbm2, K, ISLANDS, TARGET_SPOTS, HOMES, groundY, nextStation } from '../layout.js';
-import { BUTTES, TABLES, gorgeD } from './redrock.js';
+import { TAU, clamp, lerp, smooth, mulberry32, noise2, fbm2, K, ISLANDS, TARGET_SPOTS, HOMES, groundY, nextStation } from '../layout.js';
+import { BUTTES, TABLES, LIP, gorgeD } from './redrock.js';
 
 /* ================================================================ triangle soup with colour and bend */
 class Mesh {
@@ -51,28 +51,46 @@ function tube(M, pts, radii, sides, col, bend = () => 0, cap = 0.8) {
 
 /* ================================================================ rock */
 const RED = [0.36, 0.105, 0.045], ORANGE = [0.55, 0.23, 0.085], PALE = [0.66, 0.39, 0.2], DEEP = [0.15, 0.048, 0.042], BONE = [0.66, 0.6, 0.48];
-// the layers: the same height has the same colour on every rock, as on the cliffs
+// the layers: the same height has the same colour on every rock, as on the cliffs: mostly dark red, thin pale beds
 function strata(y) {
   const v = noise2(y * 1.35 + 4.2, 3.7) + 0.5 * noise2(y * 3.1, 9.1);
-  return v > 0.35 ? PALE : v > 0.05 ? ORANGE : v < -0.45 ? DEEP : RED;
+  return v > 0.5 ? PALE : v > 0.2 ? ORANGE : v < -0.25 ? DEEP : RED;
 }
-const shade = (col, ny, k) => mul3(col, (0.78 + 0.3 * clamp(ny, -1, 1)) * k);
-function face(M, a, b, c, tint) {
+const shade = (col, ny, k) => mul3(col, (ny < 0 ? 0.62 + 0.24 * ny : 0.62 + 0.26 * ny) * k);
+const BED = 1.05; // height of one painted bed, metres
+/** a rock face, cut along the bed planes so every face carries hard bands; low: the foot of the rock, darker there */
+function face(M, a, b, c, tint, low) {
   const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-  const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, ny = y / (Math.hypot(x, y, z) || 1);
-  const col = (p) => shade(ny > 0.7 ? mix3(strata(p[1]), ORANGE, 0.55) : strata(p[1]), ny, tint);
-  M.tri(a, b, c, col(a), col(b), col(c));
+  const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, len = Math.hypot(x, y, z) || 1, ny = y / len;
+  const facet = tint * (0.8 + 0.4 * Math.abs(noise2(a[0] * 2.3 + c[2], b[1] * 3.1 + a[2] * 1.7))); // no two facets alike
+  const paint = (p, band) => mul3(shade(ny > 0.7 ? mix3(band, ORANGE, 0.12) : band, ny, facet * 0.82), lerp(0.55, 1, clamp((p[1] - low) / 1.1, 0, 1)));
+  const emit = (poly, mid) => { const band = strata(mid); for (let i = 1; i + 1 < poly.length; i++) M.tri(poly[0], poly[i], poly[i + 1], paint(poly[0], band), paint(poly[i], band), paint(poly[i + 1], band)); };
+  const y0 = Math.min(a[1], b[1], c[1]), y1 = Math.max(a[1], b[1], c[1]);
+  if (len < 5 || y1 - y0 < BED * 0.8 || ny > 0.8) { emit([a, b, c], (a[1] + b[1] + c[1]) / 3); return; } // small or flat: one bed
+  let rest = [a, b, c], from = y0;
+  for (let h = (Math.floor(y0 / BED) + 1) * BED; h < y1 - 0.12; h += BED) {
+    if (h < y0 + 0.12) continue;
+    const under = [], over = [];
+    for (let i = 0; i < rest.length; i++) {
+      const p = rest[i], q = rest[(i + 1) % rest.length];
+      (p[1] <= h ? under : over).push(p);
+      if ((p[1] - h) * (q[1] - h) < 0) { const t = (h - p[1]) / (q[1] - p[1]), m = [lerp(p[0], q[0], t), h, lerp(p[2], q[2], t)]; under.push(m); over.push(m); }
+    }
+    if (under.length > 2) emit(under, (from + h) / 2);
+    rest = over; from = h;
+  }
+  if (rest.length > 2) emit(rest, (from + y1) / 2);
 }
 const ICO = [0, 1].map((d) => new THREE.IcosahedronGeometry(1, d).attributes.position.array);
 /** lumpy faceted boulder; sx sy sz half sizes, centre p */
-function boulder(M, p, sx, sy, sz, R, detail = 1) {
+function boulder(M, p, sx, sy, sz, R, detail = 1, jag = 1) {
   const src = ICO[detail], k = R() * 50, yaw = R() * TAU, co = Math.cos(yaw), si = Math.sin(yaw), tint = 0.85 + 0.3 * R();
   const v = (i) => {
-    const x = src[i], y = src[i + 1], z = src[i + 2], w = 1 + 0.34 * noise2(x * 1.9 + k, z * 1.9 + y * 1.3) + 0.14 * noise2(y * 4 + k, x * 4 - z * 3);
+    const x = src[i], y = src[i + 1], z = src[i + 2], w = 1 + 0.34 * jag * noise2(x * 1.9 + k, z * 1.9 + y * 1.3) + 0.14 * jag * noise2(y * 4 + k, x * 4 - z * 3);
     const qx = clamp(x * w * 1.25, -1, 1) * sx, qy = clamp(y * w * 1.3, -0.85, 0.95) * sy, qz = clamp(z * w * 1.25, -1, 1) * sz; // clamped: blocky, bedded rock
     return [p[0] + qx * co - qz * si, p[1] + qy, p[2] + qx * si + qz * co];
   };
-  for (let i = 0; i < src.length; i += 9) face(M, v(i), v(i + 3), v(i + 6), tint);
+  for (let i = 0; i < src.length; i += 9) face(M, v(i), v(i + 3), v(i + 6), tint, p[1] - sy * 0.7);
 }
 /** flat irregular slab: stacked outlines [y, radius factor] from top to bottom, tilted by (tx, tz) metres per metre */
 function slab(M, p, rx, rz, layers, n, R, tx = 0, tz = 0, yaw = R() * TAU) {
@@ -89,9 +107,10 @@ function slab(M, p, rx, rz, layers, n, R, tx = 0, tz = 0, yaw = R() * TAU) {
   const mid = (j) => [p[0], p[1] + layers[j][0] + (j ? 0 : 0.12), p[2]], end = rings.length - 1;
   for (let i = 0; i < n; i++) {
     const t = (i + 1) % n;
-    face(M, mid(0), rings[0][t], rings[0][i], tint);
-    for (let j = 0; j < end; j++) { face(M, rings[j][i], rings[j][t], rings[j + 1][t], tint); face(M, rings[j][i], rings[j + 1][t], rings[j + 1][i], tint); }
-    face(M, mid(end), rings[end][i], rings[end][t], tint);
+    const low = p[1] + layers[end][0];
+    face(M, mid(0), rings[0][t], rings[0][i], tint, low);
+    for (let j = 0; j < end; j++) { face(M, rings[j][i], rings[j][t], rings[j + 1][t], tint, low); face(M, rings[j][i], rings[j + 1][t], rings[j + 1][i], tint, low); }
+    face(M, mid(end), rings[end][i], rings[end][t], tint, low);
   }
 }
 
@@ -119,7 +138,7 @@ export function props() {
   // ---- cap rock: a hard overhanging bed on every butte and table rock, the shapes you read from far away
   BUTTES.forEach(([x, z, r], i) => {
     const y = g(x, z); if (y === null) return;
-    slab(M, [x * K, y - 0.2, z * K], r * 0.8 * K, r * 0.74 * K, [[0.7, 0.9], [0.1, 1.05], [-1.2, 1.0], [-1.7, 0.86], [-3.4, 0.82]], 20, R);
+    slab(M, [x * K, y - 0.2, z * K], r * 0.8 * K, r * 0.74 * K, [[1.1, 0.55], [0.5, 0.82], [-0.1, 0.98], [-1.7, 0.92], [-3.4, 0.86]], 18, R);
     if (i % 2 === 0) slab(M, [(x + r * 0.15) * K, y + 1.4, (z - r * 0.1) * K], r * 0.36 * K, r * 0.3 * K, [[1.3, 0.6], [0.7, 1], [-0.9, 0.9]], 11, R); // a second, smaller crown
     for (let j = 0; j < 7; j++) { // fallen blocks round the foot
       const a = R() * TAU, d = r * (1.2 + 0.35 * R()), s = 0.8 + R() * R() * 2.2;
@@ -130,22 +149,28 @@ export function props() {
     const y = g(x, z); if (y === null) continue;
     slab(M, [x * K, y, z * K], r * 1.06 * K, r * 1.0 * K, [[-0.08, 0.86], [-0.3, 1.06], [-1.1, 1.0], [-1.5, 0.82], [-2.6, 0.8]], 18, R);
   }
-  { // the big table rock: ledges along its two sides and its back (the front is the ramp)
-    const y = g(48, -76);
-    for (const [x, z, rx, rz] of [[36, -78, 3.4, 5], [35.5, -69, 2.8, 4], [60, -78, 3.6, 5], [60.5, -68, 2.6, 4], [42, -84, 5, 3], [53, -84.5, 5.5, 3.2]]) {
-      slab(M, [x * K, y - 1.1, z * K], rx * K, rz * K, [[0.5, 0.75], [0.15, 1], [-0.8, 0.92], [-1.3, 0.7], [-2.8, 0.62]], 10, R, 0, 0, 0);
-      rock(x + (x - 48) * 0.3, z + (z + 70) * 0.25, 1.5, 1.2, 1.4);
+  { // the big table rock: a kerb of bedded stones along the front lip (the banded edge in the picture), loose ones down both sides, ledges behind
+    for (let x = 38.4; x <= 57.8;) { // uneven lengths and heights, so it is a broken rock edge and not a fence
+      const rx = 0.8 + R() * R() * 1.9, z = -70 + (LIP + 0.1 + (R() - 0.5) * 0.9) / K, y = g(48, -70 + 4.8 / K), top = R() * R() * 0.42 - 0.06;
+      slab(M, [(x + rx * 0.6) * K, y + top, z * K], rx, 0.55 + R() * 0.55, [[0.1, 0.82], [-0.05, 1], [-0.45, 0.93], [-0.6, 1.08], [-1.7, 0.9], [-3.2, 0.7]], 9, R, (R() - 0.5) * 0.16, (R() - 0.5) * 0.16, (R() - 0.5) * 0.5);
+      x += rx * 1.45;
     }
+    for (const side of [-1, 1]) for (let z = -78; z <= -66; z += 2.6) rock(48 + side * (9.2 + R() * 0.5), z, 0.5 + R() * 0.6, 0.45 + R() * 0.3, 0.8 + R() * 0.6, 0, 0.3);
+    for (const [x, z, rx, rz] of [[40, -84, 4, 3], [55, -84.5, 4.5, 3]]) slab(M, [x * K, 7.6, z * K], rx * K, rz * K, [[0.5, 0.75], [0.15, 1], [-0.8, 0.92], [-1.3, 0.7], [-2.8, 0.62]], 10, R, 0, 0, 0);
   }
 
   // ---- balanced rocks: a thin waisted pillar with a heavy head
   for (const [x, z, h, s] of [[22, 58, 5.5, 2.2], [-82, 44, 7, 2.8], [76, -52, 6, 2.4], [-24, -74, 8, 3], [38, 70, 4.2, 1.7], [-21, 47, 2.6, 1.1], [92, 12, 6.5, 2.5], [-96, -40, 7.5, 3]]) {
     const y = g(x, z); if (y === null) continue;
-    const X = x * K, Z = z * K, col = (yy) => shade(strata(yy), 0.1, 1);
-    const pts = [], rad = [], hs = [0, 0.14, 0.34, 0.55, 0.72, 0.86, 1], rs = [0.8, 0.52, 0.6, 0.36, 0.3, 0.42, 0.34];
-    hs.forEach((t, i) => { pts.push([X + noise2(i * 3.1, x) * 0.2 * s, y - 0.4 + t * h, Z + noise2(i * 2.3, z) * 0.2 * s]); rad.push(rs[i] * s * (0.9 + 0.2 * R())); });
-    tube(M, pts, rad, 7, (i) => col(pts[i][1]), () => 0, 0.3);
-    boulder(M, [X + 0.15 * s, y - 0.4 + h + s * 0.45, Z], s * 1.05, s * 0.62, s * 0.9, R, 1);
+    const X = x * K, Z = z * K;
+    let at = y - 0.4; // a leaning stack of broken beds: thick foot, thin waist, a heavy lopsided block on top
+    [[0.3, 0.85], [0.18, 0.56], [0.2, 0.66], [0.14, 0.4], [0.18, 0.32]].forEach(([t, w], i) => {
+      const th = t * h, ox = noise2(i * 3.1, x) * 0.28 * s, oz = noise2(i * 2.3, z) * 0.28 * s;
+      slab(M, [X + ox, at, Z + oz], w * s, w * s * 0.85, [[th * 1.04, 0.8], [th * 0.7, 1.08], [0, 0.9]], 7, R, (R() - 0.5) * 0.12, (R() - 0.5) * 0.12);
+      at += th;
+    });
+    slab(M, [X + 0.3 * s, at, Z - 0.1 * s], s * 1.15, s * 0.78, [[s * 0.95, 0.5], [s * 0.72, 0.95], [s * 0.22, 1.05], [-0.1, 0.45]], 8, R, (R() - 0.5) * 0.25, (R() - 0.5) * 0.25);
+    boulder(M, [X - 0.5 * s, at + s * 0.85, Z + 0.2 * s], s * 0.55, s * 0.45, s * 0.55, R, 0, 1.6);
     for (let j = 0; j < 3; j++) { const a = R() * TAU; rock(x + Math.cos(a) * s * 1.3, z + Math.sin(a) * s * 1.3, s * 0.35, s * 0.28, s * 0.3, 0); }
   }
 
@@ -173,8 +198,8 @@ export function props() {
     }
   }
   // foreground stones: low, just inside the edge of each first view
-  for (const [x, z, s] of [[-22.3, 68, 0.95], [-21.6, 65.5, 0.55], [-22.5, 58, 0.75], [-34.5, 68, 0.45], [42.3, -60.5, 0.8], [43.4, -62, 0.4], [54.5, -59, 0.7], [-66.5, -48, 1.1], [-65.4, -46.6, 0.5], [-53.6, -47, 0.65]]) rock(x, z, s, s * 0.72, s * 0.85, 1, 0.25);
-  for (let i = 0, n = 0; i < 700 && n < 70 && M.tris < 12600; i++) {
+  for (const [x, z, s] of [[-22.3, 68, 0.95], [-21.6, 65.5, 0.55], [-22.5, 58, 0.75], [-34.5, 68, 0.45], [-66.5, -48, 1.1], [-65.4, -46.6, 0.5], [-53.6, -47, 0.65]]) rock(x, z, s, s * 0.72, s * 0.85, 1, 0.25);
+  for (let i = 0, n = 0; i < 700 && n < 18 && M.tris < 15000; i++) {
     const a = R() * TAU, d = Math.sqrt(R()) * 108, x = Math.cos(a) * d, z = Math.sin(a) * d, s = 0.3 + R() ** 3 * 1.6;
     if (gorgeD(x, z) < 14 || !free(x, z, s + 1) || fbm2(x * 0.05, z * 0.05, 2) < -0.05) continue;
     rock(x, z, s, s * (0.55 + 0.3 * R()), s * (0.7 + 0.4 * R()), 0); n++;
@@ -188,7 +213,7 @@ export function props() {
     tube(M, pts, [rad, rad * 0.75, rad * 0.55, rad * 0.3], depth > 1 ? 6 : 4, (i, s) => bone(0.72 + 0.12 * i + (s % 2) * 0.1), () => 0, 1.6);
     if (depth > 0) for (let j = 0; j < 2; j++) limb(pts[1 + j], norm([d[0] + (R() - 0.5) * 1.8, 0.35 + R() * 0.6, d[2] + (R() - 0.5) * 1.8]), len * 0.65, rad * 0.5, depth - 1);
   };
-  for (const [x, z, h] of [[-23.5, 62, 2.6], [56.5, -60, 2.4], [-69, -44, 2.8], [-58, 36, 3.4], [22, 38, 3.8], [70, -34, 3], [-84, -52, 3.6]]) {
+  for (const [x, z, h] of [[-23.5, 62, 2.6], [-69, -44, 2.8], [-58, 36, 3.4], [22, 38, 3.8], [70, -34, 3], [-84, -52, 3.6]]) {
     const y = g(x, z); if (y === null) continue;
     limb([x * K, y - 0.2, z * K], [(R() - 0.5) * 0.5, 1, (R() - 0.5) * 0.5], h, h * 0.085, 2);
   }

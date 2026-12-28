@@ -23,8 +23,14 @@ const WALL = [[0, FLOOR], [4.6, FLOOR], [6.2, -12], [7.6, -11.2], [8.8, -5.6], [
 
 // ---------- stepped buttes [x, z, r, h] (the far landmarks) and small flat table rocks [x, z, r, h] (high ground for rings)
 export const BUTTES = [[-92, 10, 17, 22], [-46, -98, 18, 30], [60, 88, 18, 28], [-76, 92, 13, 24], [94, -24, 15, 18], [30, -100, 13, 15], [78, 40, 12, 13]];
-export const TABLES = [[-68, 12, 6, 5], [68, 2, 6, 6], [-84, -18, 6, 6], [30, 62, 5, 4]];
-const TABLE = { x: 48, z: -70, h: 6 }; // the big table rock of spot two: cliffs at the back and sides, a long ramp down in front
+export const TABLES = [[-68, 12, 6, 5], [68, 2, 6, 10], [74, -40, 5, 10], [25, -34, 4, 9], [-84, -18, 6, 6], [30, 62, 5, 4]];
+// The big table rock of spot two: a flat top 9 m up, cliffs all round, the herd on the ground below. The archer stands on a knob 2 m higher, so
+// the eye clears the lip. The front lip is LIP metres ahead at every land size (the camera does not grow with the land).
+const TABLE = { x: 48, z: -70, h: 9, knob: 2, half: 9 };
+export const LIP = 6.2;
+// a side bay of the gorge right in front of spot one, with a still pool in it: the drop you look into from the lip
+const BAY = { x0: -20.5, x1: -10, z: 59 };
+const bayD = (x, z) => Math.hypot(x - (x < BAY.x0 ? BAY.x0 : x > BAY.x1 ? BAY.x1 : x), z - BAY.z);
 
 function height(x, z) {
   let y = 1.15 * fbm2(x * 0.03 + 9, z * 0.03 - 4, 3) + 0.14 * noise2(x * 0.31, z * 0.31);
@@ -40,11 +46,13 @@ function height(x, z) {
     y = lerp(y, b[3], smooth(b[2] + 2.4, b[2] - 0.8, Math.sqrt(q) + 0.5 * noise2(x * 0.3, z * 0.3)));
   }
   const tx = Math.abs(x - TABLE.x), tz = z - TABLE.z;
-  if (tx < 18 && tz > -18 && tz < 31) {
-    const w = 0.9 * noise2(x * 0.22, z * 0.22);
-    const k = smooth(16, 10, tx + w) * smooth(-15, -10, tz + w) * (1 - smooth(6, 30, tz));
-    y = lerp(y, TABLE.h, k);
+  if (tx < 14 && tz > -17 && tz < 16) {
+    const w = 0.7 * noise2(x * 0.22, z * 0.22);
+    const k = smooth(TABLE.half + 2.6, TABLE.half, tx + w) * smooth(-15, -12, tz + w) * smooth(LIP + 2.6, LIP, tz * LAND_K + 0.6 * w);
+    y = lerp(y, TABLE.h + TABLE.knob * smooth(4.5, 0.5, Math.hypot(tx, tz) * LAND_K), k);
   }
+  const rise = Math.hypot(x + 28, z - 80); // spot one stands on a low outcrop over the bay
+  if (rise < 12) y += 3 * smooth(12, 7, rise);
   let d = gorgeD(x, z);
   if (d < 15) {
     d += 1.3 * noise2(x * 0.11 + 3, z * 0.11) * smooth(4, 8, d);
@@ -53,6 +61,12 @@ function height(x, z) {
       const a = WALL[i - 1], b = WALL[i], k = smooth(a[0], b[0], d), w = lerp(a[1], b[1], k);
       y = i === WALL.length - 1 ? lerp(a[1], y, k) : w + (i > 2 ? 0.35 * noise2(x * 0.4, z * 0.4) : 0);
     }
+  }
+  let e = bayD(x, z);
+  if (e < 10) {
+    e += 0.6 * noise2(x * 0.3, z * 0.3 + 5);
+    const bay = e < 5.6 ? -7 : e < 6.9 ? lerp(-7, -3.6, smooth(5.6, 6.9, e)) : e < 7.6 ? -3.4 : lerp(-3.4, y, smooth(7.6, 9.2, e));
+    if (bay < y) y = bay;
   }
   return y;
 }
@@ -86,19 +100,19 @@ const stations = [
 // ---------- herds
 const home = (px, pz, marks, o) => ({ px, pz, reach: 40, rim: 0.86, marks, skim: 24, lake: false, ln: false, ...o });
 const homes = [
-  home(-38, 50, [[-34, 62, 2.6], [-45, 55, 3.4], [-36, 48, 2.4], [-29, 41, 3.6], [-47, 60, 4], [-40, 37, 2.2], [-50, 30, 4]],
+  home(-38, 50, [[-31, 61, 2.6], [-45, 55, 3.4], [-36, 48, 2.4], [-29, 41, 3.6], [-47, 60, 4], [-40, 37, 2.2], [-50, 30, 4]],
     { ruins: [[-38, 20, 6], [-68, 12, 9]], lap: { cx: -40, cy: 38, cz: 24, rx: 32, rz: 30 }, dream: { cx: -37, cy: 14, cz: 56, rx: 13, rz: 9 } }),
-  home(48, -40, [[51, -52, 2.6], [41, -47, 3.4], [50, -43, 2.4], [58, -35, 3.6], [42, -30, 4], [46, -24, 2.2], [61, -24, 4]],
+  home(49, -34, [[50, -42, 2.6], [42, -38, 3.4], [53, -36, 2.4], [60, -33, 3.6], [40, -28, 4], [47, -23, 2.2], [57, -25, 4]],
     { ln: true, ruins: [[68, 2, 9]], lap: { cx: 46, cy: 28, cz: -20, rx: 34, rz: 30 }, dream: { cx: 48, cy: 18, cz: -40, rx: 15, rz: 10 } }),
   home(-60, -28, [[-58, -43, 2.6], [-65, -36, 3.4], [-57, -33, 2.4], [-51, -23, 3.6], [-67, -16, 4], [-60, -12, 2.2], [-46, -13, 4]],
     { ruins: [[-49, -37, 4], [-75, -23, 4], [-84, -18, 9]], lap: { cx: -52, cy: 34, cz: -6, rx: 30, rz: 30 }, dream: { cx: -60, cy: 22, cz: -30, rx: 13, rz: 9 } }),
 ];
 const kinds = { // [spot one, spot two, spot three]
-  horn: [[-34, 52, 6], [43, -46, 6], [-55, -38, 6]],
-  plate: [[-46, 50, 6], [59, -46, 6], [-69, -33, 6]],
-  rex: [[-39, 42, 10], [50, -36, 10], [-58, -25, 9]],
-  spino: [[-49, 58, 8], [37, -40, 8], [-70, -16, 7]],
-  raptor: [[-33, 58, 5], [55, -52, 5], [-50, -27, 5]],
+  horn: [[-34, 52, 6], [43, -41, 6], [-55, -38, 6]],
+  plate: [[-46, 50, 6], [56, -40, 6], [-69, -33, 6]],
+  rex: [[-39, 42, 10], [50, -30, 10], [-58, -25, 9]],
+  spino: [[-49, 58, 8], [38, -31, 8], [-70, -16, 7]],
+  raptor: [[-33, 58, 5], [52, -43, 5], [-50, -27, 5]],
 };
 
 // ---------- ring targets: near ground, far ground, across the gorge, table rock tops, islets
@@ -106,7 +120,7 @@ const S = (x, z, r, up = 2.4, islet = -1) => ({ x, z, r, up, islet });
 const islets = [{ x: -145, y: 14, z: 24, r: 9 }, { x: 142, y: 24, z: 40, r: 8 }, { x: 30, y: 18, z: -152, r: 9 }, { x: -74, y: 8, z: -146, r: 7 }, { x: 58, y: 12, z: 148, r: 9 }, { x: -129.5, y: 14, z: -6, r: 4 }];
 const spots = [
   [S(-41, 58, 1.1), S(-30, 44, 1.2), S(-48, 34, 1.3), S(-30, 8, 1.5), S(-68, 12, 1.4, 2.4), S(4, 44, 1.6, 2.6), S(-20, -6, 1.8, 2.8)],
-  [S(44, -48, 1.1), S(58, -38, 1.2), S(40, -22, 1.4), S(68, 2, 1.5, 2.4), S(34, -2, 1.6), S(30, 12, 1.7), S(16, 4, 1.9, 2.8)],
+  [S(43, -42, 1.2), S(57, -37, 1.3), S(40, -22, 1.4), S(68, 2, 1.5, 2.4), S(34, -2, 1.6), S(30, 12, 1.7), S(16, 4, 1.9, 2.8)],
   [S(-64, -40, 1.1), S(-53, -28, 1.2), S(-66, -12, 1.3), S(-84, -18, 1.4, 2.4), S(-60, 4, 1.5), S(-44, 6, 1.7), S(-50, 27, 1.9, 2.8), S(-129.5, -6, 2.3, 3, 5)],
 ];
 
@@ -140,10 +154,10 @@ export default {
   stations,
   herdHome: { x: -38, z: 48, r: 16 }, herdStage: { x: -36, z: 56, r: 6 }, longneck: { x: 57, z: -20, yaw: 1.3 }, flyer: { cx: 0, cy: 44, cz: 0, rx: 92, rz: 92 },
   islets, homes, kinds, spots, rides, arches,
-  pools: [{ kind: 'river', y: WATER, pts: [[-9, 100, 2.6], [-10, 80, 2.2], [-11, 56, 2.8], [-14, 36, 2.4], [-13, 18, 3], [-4, 0, 2.4], [8, -18, 2.6], [10, -42, 2.2], [-2, -64, 2.8], [-14, -92, 2.4], [-16, -110, 2.6]] }],
+  pools: [{ kind: 'river', y: WATER, pts: [[-9, 100, 2.6], [-10, 80, 2.2], [-11, 56, 2.8], [-14, 36, 2.4], [-13, 18, 3], [-4, 0, 2.4], [8, -18, 2.6], [10, -42, 2.2], [-2, -64, 2.8], [-14, -92, 2.4], [-16, -110, 2.6]] }, { kind: 'river', x: -22, z: 59, r: 4.2, y: -6.3 }],
   vents: [{ kind: 'dust', x: -44, z: 44, r: 10 }, { kind: 'dust', x: 52, z: -34, r: 10 }, { kind: 'dust', x: -62, z: -20, r: 9 }, { kind: 'dust', x: 20, z: 40, r: 14 }, { kind: 'dust', x: -13, z: 18, r: 8 }],
   height,
-  noGo: (x, z) => gorgeD(x, z) < 13.2,
+  noGo: (x, z) => gorgeD(x, z) < 13.2 || bayD(x, z) < 9.6,
   look: {
     ground: {
       low: [0.45, 0.17, 0.065], high: [0.56, 0.27, 0.11], steep: [0.34, 0.095, 0.045], dark: [0.13, 0.042, 0.04], pathCol: [0.62, 0.36, 0.17],
@@ -151,7 +165,7 @@ export default {
     },
     // [plant cover, sand, path, bare rock]; x, z come at land size 1
     mix(x, z, y, slope, t) {
-      const bare = Math.max(smooth(0.35, 0.8, slope), smooth(3.5, 9, y), smooth(17, 12, gorgeD(x, z)), smooth(0.88, 0.97, t));
+      const bare = Math.max(smooth(0.35, 0.8, slope), smooth(12, 18, y), smooth(17, 12, gorgeD(x, z)), smooth(11, 8.5, bayD(x, z)), smooth(0.88, 0.97, t));
       const sand = Math.max(smooth(-14, -17, y), smooth(0.15, 0.6, noise2(x * 0.045 - 7, z * 0.045 + 3)) * (1 - bare));
       let path = 0;
       for (let i = 0; i < 3; i++) { const h = homes[i], s = stations[i].station, ux = h.px - s.x, uz = h.pz - s.z; // a trodden trail from each spot to its herd ground
