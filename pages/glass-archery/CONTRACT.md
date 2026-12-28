@@ -449,3 +449,87 @@ Viewer: `node tests/look-view.cjs --look wasps --out <dir> [--bg dark|snow|grass
 
 ## Rules for all
 Zero waits: a neighbour's file may be absent; code against this contract, stub in /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/ (I only), no installs, no network, no subagents. Seeded RNG only. `export NODE_PATH=$(npm root -g)`; anything that opens a browser runs under `flock /tmp/ga/gl0.lock` or `gl1.lock` (4 cores for everybody), always with a time limit. LOOK at your pictures and fix what is weak before you return. Return: paths + max 3 lines.
+
+---
+# SLICE 7 (2026-12-28): barriers on the small stages. Adds to all slices above; outranks them where they differ.
+M's words: "Introduce more barriers/walls in game. They may move, impart effects etc." M's picks (do not re-ask): six barriers = sliding wall, spinning paddle, gate, bumper, portal pair, bonus ring. Small stages: 1 in stage 1, up to 3 by stage 5, random mix by seed. Small run stays 90 s. The Big stage (Grand Arena) is slice 8, NOT now, but nothing here may assume there are at most 3 barriers (allow 16) or that the yard is YARD (take an `area`).
+Score attack only. Classic levels have none (admin default). With `barriers` 0 a stage, a plan and every score are exactly what they were before this slice.
+
+## Types, colours, sizes (metres; slot = its colour everywhere: 3D, hint, how-to)
+| type | colour | rule |
+|---|---|---|
+| slide | amber 0xffb52e | bounce wall w 2.2, d .32, slides along its own length (x or z) by sine, amp 1.3, top speed v 1.5..3 m/s by seed |
+| paddle | cyan 0x4fdcf0 | bounce wall w 2.2, d .28, turns about its middle at rate 20..45 deg/s, either way, by seed |
+| gate | pink 0xff5fae | leaf w 1.7, d .3 between two fixed jambs (.35 x .45, always solid), shut gateShut s then open gateOpen s, phase by seed; `warn` true in the last .5 s before each change |
+| bumper | orange 0xff8a3d | round post r .42; bounce is free (not counted against Bounces) and the arrow flies bumpBoost times faster for bumpTime s |
+| portal | violet 0xa77bff | ONE barrier entry with two mouths `a`, `b`, each a round mouth on a yard wall (L, R or F, never N), half width .78, on different walls or at least 5 m apart. In at one, out at the other: same angle to the face, same speed, no bounce used, both ways |
+| ring | gold 0xffd23e | standing hoop, half width .62, faces roughly the bow; fly through = the next glass this shot breaks scores x ringMult. Once per shot; a second ring adds nothing |
+BAR_H = 1.35 (tops of slide, paddle, gate, bumper). Portal mouth and ring: centre at AH, so ring spans y .43..1.67.
+
+## src/barriers.js (owner B): pure, no THREE, no DOM. Imports from layout.js only
+```
+export const BAR_TYPES = ['slide','bumper','paddle','ring','gate','portal']   // order of first appearance
+export const BAR_COLOR = {slide:0xffb52e, ...}, BAR_NAME = {slide:'Sliding wall', paddle:'Spinning paddle', gate:'Gate', bumper:'Bumper', portal:'Portal pair', ring:'Bonus ring'}
+export const BAR_H = 1.35
+export function barrierCfg(tw)  -> { amount, mix, on:{slide:true,...}, slideSpeed, paddleSpeed, gateShut, gateOpen, bumpBoost, bumpTime }   // tw(key) reads a tweak
+export function countFor(n, cfg) // stage n from 1: 1,1,2,2,3,3,3.. times amount, rounded, 0..6
+export function typesFor(seed, n, cfg) // mix 0: stage k <= 6 always holds BAR_TYPES[k-1] (skipping switched-off types) and fills up with random EARLIER types; from 7 on random distinct types. mix 1: random distinct types from all from stage 1
+export function placeBarriers(seed, n, stage, cfg, area = {x0,x1,z0,z1: ZONE_Z}) -> Barrier[]   // seeded, reads stage.discs (whole slide range), blocks, lanterns, fires; never changes them
+export function poseOf(b, t, out = {}) -> { x, z, ang, open, warn }   // open 0|1 (gate rule), warn bool. gate also `k` 0..1 smooth leaf height for looks (1 = shut), .25 s ease
+export function castBarriers(x, z, dx, dz, maxT, list, t0, s0, speed, skip) -> null | hit   // earliest within maxT
+export function ringCross(b, x, z, dx, dz, len) -> distance along the ray or -1
+export function portalAt(list, wall, x, z) -> null | { bar, from:'a'|'b' }      // does a wall hit at x,z fall in a mouth
+export function portalOut(b, from, x, z, dx, dz) -> { x, z, dx, dz }
+```
+Barrier = { type, x, z (home / middle; portal: mouth a), ang (rad, +x toward +z as in castTurned; long side along ang; ring: long side of the hoop's plane), w, d, r, plus: slide {amp, v, ph, ax, az (unit axis)}, paddle {rate, ang0}, gate {shut, open, ph}, portal {a:{wall,x,z,nx,nz}, b:{...}, pair 1..}, seed }.
+hit = { t, nx, nz, bar, ux, uz (surface speed m/s at the touch), free }.
+Clock: at path length s the barriers stand where poseOf(b, t0 + s / speed) says; speed = release speed. speed = Infinity means frozen (aim line).
+Moving boxes: conservative advancement on the signed distance to the turned box, step = f / (1 + vmax/speed), until f < 1e-5; exact, no fixed time step. A barrier the ray starts inside (or has just left, `skip`) is ignored until the ray is outside it. Gate leaf: solid only if shut at the moment the arrow gets to its face; jambs always.
+Placement: clear of glass (with range), plants, blockers, each other, walls (.5), the bow's zone, by the whole range the barrier can ever fill; does not hide glass from the aim lens (use the HIDE_GAP idea with BAR_H). Not enough room: shrink to 80 %, then 65 %, then another place, last of all leave one out. At least 95 % of default stages get their full count. Must cost < 4 ms per call.
+
+## src/rules.js (owner R)
+- trace(x, z, angle, maxBounce, maxLen, blocks, live) : live = {list, t0, speed} optional; without it byte for byte the old result. Bar bounce: reflect in the frame of the moving surface: v' = v - 2((v - u).n) n with v = dir * speed, then normalise (frozen: u = 0). bounces entry kind 'bar', bar: index, barType, block -1, wall '', idx -1, free bool. Only non-free bounces count against maxBounce. A segment that starts at a portal exit has `jump: true` and path.jumps = [{seg, s, bar, from:{x,z,dx,dz}, to:{x,z,dx,dz}}] (path.jumps only when there are any).
+- planShot: uses stage.barriers and stage.barCfg. New events: {type:'portal', at, seg, bar, from, to} ; {type:'ring', at, seg, bar} (only the first ring of a shot) ; {type:'pace', at, seg, boost} when the bumper speed ends. Bumper bounce event has `boost` (ice x bump); hits gain `x2: true` for the glass that takes the ring's bonus. plan.use = {slide, paddle, gate, bumper, portal, ring} counts, only when stage.barriers has any. bumpTime s = that many seconds at the boosted speed, turned into path length.
+- makeStage opts gains `barriers: cfg` (from barrierCfg). makeScoreStage: after the glass is placed, stage.barriers = placeBarriers(...), stage.barCfg = cfg. Then check every glass can be reached: 90 rays at 3 release times must touch each disc at least once (cover or break); if not, place again with another seed (up to 6), then drop barriers from the end. Whole makeStage < 40 ms on this machine. No cfg or amount 0: no `barriers` field at all.
+- tick/flyTo need nothing: poses follow stage.t. settle() must stay right.
+
+## play.js, main.js, run.js, config.js, shell.js, save.js (owner G)
+- config.js group 'Barriers': barriers 'Barriers per stage (x)' 0..2 step .25 def 1; barMix 'Barrier order' 0..1 def 0 names ['One new type per stage','All types at once']; barSlide, barPaddle, barGate, barBumper, barPortal, barRing 0..1 def 1 names ['Off','On'] labels = BAR_NAME; slideSpeed 'Sliding speed (x)' 0..2 .1 1; paddleSpeed 'Paddle speed (x)' 0..3 .1 1; gateShut, gateOpen (s) .5..5 .25 2; bumpBoost 'Bumper speed (x)' 1..2 .05 1.3; bumpTime (s) .5..5 .25 2; ringMult 'Bonus ring (x)' 1..5 .5 2.
+- play.js + main.js pass barriers: barrierCfg(tw) in score mode; a changed Barriers slider rebuilds the stage like the score sliders do. Aim: trace with live {list, t0: stage.t, speed: Infinity}, refreshed every frame while a drag is on and barriers exist. Movers stand still (no tick) while the run clock is stopped: settings open, page hidden, regrow.
+- bus: 'bounce' gains `bar`, `barType`, `free`; new 'portal' {bar, from:V3, to:V3, dirIn:V3, dirOut:V3}; 'ring' {bar, pos:V3}. In reduced motion everything still works.
+- run.js: hit({..., x2}) multiplies by cfg('ringMult') (DEF 2) and tallies `rings`; run.ring(on) emits 'x2' {on}; run.hint(type) emits 'hint' {type}. play.js calls run().ring(true) at the ring event, ring(false) when used or the arrow ends, and at startStage run().hint(type) for the first type on this stage not yet in save 'seenBars' (array of types; store it then).
+- Copy report: per shot `bars` (types on the stage) and `use` (plan.use without zeros); run summary `size: 'small'`, `barriers` {stage: types}.
+
+## 3D (owners K, M, P)
+- src/barrier-skins.js (K): `makeSkins(ctx) -> { body: Material, trim: Material, dark: Material, light(type) -> Material, U, setTier(t), update(dt) }`. body/trim = this LEVEL's own stuff (hall oak and brass, fields drystone, lake ice, clouds marble and gold, desert bronze and sandstone, river lacquered wood, autumn bark and copper, forge basalt and iron, moon grey rock and silver, storm wet timber and rope-iron), lit like the world (api.atmos.atmos(material), see world/autumn.js `lit`), textured by a small shader noise, vertex colours optional. light(type) = glowing colour of the type, reads on snow, white cloud, black lava, green and dusk (dark rim or backing; HDR 1.2..2.2 in thin lines only, never big blown areas). `U.uGhost`. Works for plain BufferGeometry and InstancedMesh. Also exports `boxy(w,h,d,bevel)`, `mergeGeos(list)` (BufferGeometry helpers, three/addons are NOT in vendor).
+- src/barrier-movers.js (M): `createMovers(ctx, skins) -> {root, build(list), update(dt), bounce(e), setTier(t)}` for slide, paddle, gate. Slide: a wall on a floor rail that shows its whole range, end stops, amber band on both long edges and top. Paddle: hub post, turning wall, floor circle of its reach, cyan edges. Gate: two jambs, leaf that sinks into the floor by poseOf().k, pink bars, lamp on each jamb: steady when shut, off when open, blinking while `warn`. Ghost: while ctx.aim exists, a faint copy of each mover's outline at the pose for stage.t + distance(BOW, home) / arrow speed (tw('speed')).
+- src/barrier-spots.js (P): `createSpots(ctx, skins) -> same shape + portal(e), ringHit(e)` for bumper, portal, ring. Bumper: mushroom post with orange ring, squashes and flashes on a hit. Portal: violet round mouth standing just inside the wall (centre at AH, slightly leaned back so the top lens sees it), swirling depth inside, its pair number as a drawn numeral on the frame and on the floor in front; flash at both mouths on use. Ring: gold hoop with small wings, 'x2' plate readable from the top lens, bursts and dims once taken this shot, comes back at the next.
+- Each reads ctx.stage.barriers with entry index = e.bar. build() on every 'stage'. Budget all barriers together: 6 draws of own + < 9K triangles at tier 2, one shadow caster set, nothing allocated per frame, geometry reused between stages. Meshes appear also in the floor mirror like other yard objects (layer 1).
+- src/barrier-view.js (lead's integrator I): `createBarriers(ctx)` = skins + movers + spots wired to the bus; module name 'barriers', loaded right after 'cover'.
+
+## Portal jump and speed in the rest of the picture (owner J: fx.js, cam.js, bow.js, looks.js, looks/*.js, look-kit.js)
+A path may now jump (segs[i].jump, path.jumps, bus 'portal'). No ribbon, trail, water jet, string of butterflies, aim line, light or shadow may be drawn across the jump: the part behind the jump stays at the entry and runs out into it, the rest comes out of the exit. Tail and dive cameras: on 'portal' cut to the exit behind the arrow (no fly-across), third/top: ease as usual. Reading back distance d behind the tip (S.at) gives the point on the entry side when d passes the jump, plus `o.jump = true` count change so ribbons can break. Aim line: draws path.segs one by one, skips the gap, in all three views. bounce with kind 'bar': spark in the type's colour (import BAR_COLOR).
+
+## Sound (owner A: audio.js; new src/barrier-audio.js)
+Short procedural accents through play(): slide/paddle/gate bounce (wood/stone/metal clack by world is NOT needed, one good clack), bumper boing up, portal whoosh in/out, ring chime, gate tick .5 s before a change (quiet, only in aim and flight, only gate). < 25 ms to make, on first use.
+
+## Screens (owner U: score-ui.js, css/score.css, ui.js, css/ui.css)
+Hint: run.on('hint') shows one line for 3 s under the top bar with the type's drawn icon and colour: slide "Sliding wall. Time the gap." paddle "Spinning paddle. The bounce turns with it." gate "Gate. It opens and shuts on a beat." bumper "Bumper. Free bounce, faster arrow." portal "Portals. In one, out the other." ring "Bonus ring. Next glass pays ×2." Never takes a touch, never covers the clock, bow or lookbtn. run.on('x2') shows a gold ×2 badge by the score while armed. How to play gains one compact line row with the six icons and names. pop text for an x2 hit: '+N ×2 ring' (G passes the text). Tweak menu: group 'Barriers' right after 'Score attack'. End card: unchanged. Sizes 475x638, 344x882, 624x912, 704x783, 816x568.
+
+## Slices
+| Maker | Files |
+|---|---|
+| B | src/barriers.js, tests/barriers.test.mjs |
+| R | src/rules.js, tests/barrier-plan.test.mjs (500 seeds: plan replayed in tiny steps against poseOf agrees; energy, no tunnelling; amount 0 = old) |
+| G | src/play.js, src/main.js, src/run.js, src/config.js, src/shell.js, src/save.js, tests/play-score.test.mjs, tests/run.test.mjs |
+| K | src/barrier-skins.js |
+| M | src/barrier-movers.js |
+| P | src/barrier-spots.js |
+| J | src/fx.js, src/cam.js, src/bow.js, src/looks.js, src/look-kit.js, src/looks/*.js |
+| A | src/audio.js, src/barrier-audio.js |
+| U | src/score-ui.js, src/ui.js, css/score.css, css/ui.css |
+| T | tests/e2e-barriers.cjs, tests/bots-score.mjs |
+| I | src/barrier-view.js, sw.js, bundle.json, dist/, tests/pack.test.mjs, joins all |
+
+## Rules for all makers
+Zero waits: a neighbour's file may be absent or half written; code against this contract, stub in /tmp/ga/<letter>/, label a guess `// admin default`. Edit only your files. Never commit, never touch dist/, no installs, no network, no subagents. Seeded RNG only. `export NODE_PATH=$(npm root -g)`; anything that opens a browser runs under `flock /tmp/ga/gl0.lock` or `gl1.lock` with `timeout 200` (4 cores for everybody, software GL is slow: small pictures, few runs). Pictures of single modules: `node /tmp/ga/shot.cjs --mods light,<...>` (read its head; copy it to your own folder if you need changes). Code style of the folder: compact, short plain comments. Self-test, look at your pictures. Return: paths + max 3 lines.
