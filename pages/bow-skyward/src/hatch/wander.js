@@ -1,6 +1,7 @@
 // Skyward HATCH mode, maker WANDER: slow walks of the ground dinosaurs. Pure maths (node), no allocation in step.
 // item.yaw: +Z forward, heading (sin yaw, cos yaw). item.pitch: + = nose down. Flyers and air items belong to flock.js.
-import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, TAU, clamp, noise2, smooth, mulberry32, islandAt, edgeT, groundY } from '../layout.js';
+import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, TAU, clamp, noise2, smooth, mulberry32, islandAt, edgeT, groundY, BIG, LANDS, poolAt, noGo } from '../layout.js';
+import { cramped } from './rules.js';
 import { STRIDE } from '../fly/flypose.js'; // the packer bundles it into hatch.js (contract, SPINE)
 
 const IDLE = 0, WALK = 1, LOOK = 2, FLEE = 3; // FLEE: standing somewhere forbidden (grown, born there), walking out
@@ -13,10 +14,20 @@ const radius = (it) => it.r || (it.h || HEIGHT[it.kind] || 2) * 0.45;
 function isletTop(i, x, z) { const I = ISLETS[i], d = Math.hypot(x - I.x, z - I.z) / I.r; return I.y + 0.35 * noise2(x * 0.3 + 5, z * 0.3) * smooth(0.12, 0.5, d) - 1.6 * smooth(0.6, 1.1, d) ** 2; }
 /** metres of water over ground height y (0 on dry land) */
 function waterDepth(I, x, z, y) {
+  if (BIG) { const p = poolAt(x, z); return p && p.kind !== 'ice' ? 9 : 0; }
   if (I.id !== 1) return 0;
   if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r * 1.25) return Math.max(0, LAKE.y - y);
   if (z > RIVER.z0 - 4 && Math.abs(x - RIVER.x) < RIVER.half * 1.8 + 1.2) return Math.max(0, FALLS.topY - y);
   return 0;
+}
+
+// cramped() for every step would cost 8 height looks each: remembered per half metre (0 unknown, 1 free, 2 cramped).
+const CELLS = 641, seen = BIG ? new Uint8Array(CELLS * CELLS) : null;
+function tight(x, z) {
+  const i = Math.round(x * 2) + 320, j = Math.round(z * 2) + 320;
+  if (i < 0 || j < 0 || i >= CELLS || j >= CELLS) return true;
+  const k = j * CELLS + i;
+  return (seen[k] || (seen[k] = cramped((i - 320) / 2, (j - 320) / 2) ? 2 : 1)) === 2;
 }
 
 export function createWander(ctx) {
@@ -40,6 +51,7 @@ export function createWander(ctx) {
     if (depth > wade) c += (depth - wade) * 4;
     const slope = Math.hypot((ax === null ? y : ax) - y, (az === null ? y : az) - y);
     if (slope > STEEP) c += (slope - STEEP) * 3;
+    if (BIG && c === 0 && (noGo(x, z) || tight(x, z))) c = 6; // gorge and its lip, hot rock, steep wall, arch foot
     return c;
   }
   const height = (it, x, z) => (it.m.islet >= 0 ? isletTop(it.m.islet, x, z) : groundY(x, z));
@@ -81,7 +93,7 @@ export function createWander(ctx) {
       home.x = I.x; home.z = I.z;
     } else {
       if (!islandAt(item.x, item.z)) { // should not happen: pull in from off the island
-        let I = ISLANDS[0]; if (Math.hypot(item.x - ISLANDS[1].c[0], item.z - ISLANDS[1].c[2]) - ISLANDS[1].R < Math.hypot(item.x - I.c[0], item.z - I.c[2]) - I.R) I = ISLANDS[1];
+        let I = LANDS[0]; for (const J of LANDS) if (Math.hypot(item.x - J.c[0], item.z - J.c[2]) - J.R < Math.hypot(item.x - I.c[0], item.z - I.c[2]) - I.R) I = J;
         for (let k = 0; k < 80 && !(islandAt(item.x, item.z) && edgeT(I, item.x, item.z) < 0.92); k++) { item.x += (I.c[0] - item.x) * 0.05; item.z += (I.c[2] - item.z) * 0.05; }
       }
       home.x = item.x; home.z = item.z;

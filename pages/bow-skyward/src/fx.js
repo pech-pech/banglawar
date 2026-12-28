@@ -2,7 +2,7 @@
 // All motion is solved in the vertex shader from birth time, so the CPU only writes a particle once, when it is born.
 // Draw calls: burst pool 1, arrow trail 1, ambient (pollen, leaves, fireflies) 1. No allocation per frame.
 import * as THREE from '../vendor/three.module.js';
-import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y } from './layout.js';
+import { TAU, clamp, mulberry32, groundY, islandAt, ISLANDS, HERD_HOME, LAKE, CLOUD_Y, BIG, LANDS, HOMES, POOLS, waterAt, poolAt } from './layout.js';
 
 const GLOW = 0, SPARK = 1, PETAL = 2, PUFF = 3, RING = 4, STAR = 5, BLOOM = 6, SWIRL = 7, SWIRLP = 9; // SWIRL, SWIRLP = glow and petal that climb a spiral: vel = (radius, start angle, climb speed), phy = (radius growth, spin, wind, extra)
 const STRIDE = 21; // last float: fly mode odometer at birth, -1 = stays put
@@ -347,6 +347,8 @@ export function createFx(ctx) {
     if (Math.abs(ny) < 0.95) { const q = Math.hypot(nz, nx); ux = nz / q; uy = 0; uz = -nx / q; } else { ux = 1; uy = 0; uz = 0; const d = nx; ux -= d * nx; uy -= d * ny; uz -= d * nz; const q = Math.hypot(ux, uy, uz); ux /= q; uy /= q; uz /= q; }
     wx = ny * uz - nz * uy; wy = nz * ux - nx * uz; wz = nx * uy - ny * ux;
   }
+  // Surface of the water over this place, null on dry ground: the lake of Sky Meadows, the rivers of the new lands.
+  const waterTop = (x, z) => (BIG ? waterAt(x, z) : Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? LAKE.y : null);
   function faceStation(p) { const s = ISLANDS[ctx.station | 0].station; basis(s.x - p.x, 0, s.z - p.z); }
 
   const WHITE = [1, 1, 1], WARM = [1, 0.8, 0.5], GOLD = [1, 0.6, 0.16], CYAN = [0.3, 0.8, 1], ROSE = [1, 0.32, 0.5], LILAC = [0.66, 0.45, 1],
@@ -397,7 +399,7 @@ export function createFx(ctx) {
   }
   function ghostBurst(pos, r = 1, kind = '') { // the animal turns to light: soft flash, ring on the ground, petals and motes that climb a spiral
     const R = clamp(r, 0.5, 6), s = Math.sqrt(R), x = pos.x, y = pos.y, z = pos.z, calm = ctx.reduced ? 0.5 : 1, air = kind === 'flyer', g = air ? null : groundY(x, z);
-    let base = g === null ? y - R : Math.max(g, Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? LAKE.y : g) + 0.12; if (y - base > R * 2.5) base = y - R;
+    let base = g === null ? y - R : Math.max(g, waterTop(x, z) ?? g) + 0.12; if (y - base > R * 2.5) base = y - R;
     emit(x, y, z, 0, 0, 0, 0.5, MOON, 0.42 * calm, 1, 1.3 * s, 0.7 * s, GLOW, 0, 0, 0, 0);
     emit(x, y, z, 0, 0, 0, 0.34, PEARL, 1.1 * calm, 1, 1.9 * s, 0.5, STAR, 0, 0, 0, 0);
     emit(x, base, z, 0, 1, 0, 1.5, MOON, 1.3 * calm, 1, 0.4 * s, 3.4 * s, RING, 0, 0, 0, 0.09);
@@ -435,9 +437,9 @@ export function createFx(ctx) {
       else emit(x, y, z, 1.8 + 1.4 * rng(), (i & 1) * Math.PI + f * 5, 4 + 5 * rng(), 2.4 + 1.6 * rng(), c, 0.8, 0.12, 0.16, 0.22, SWIRLP, 1.2, 1.8, 0.2, 0.8); }
     delay = 0;
   }
-  const wet = (p) => { const g = groundY(p.x, p.z); return Math.hypot(p.x - LAKE.x, p.z - LAKE.z) < LAKE.r && g !== null && g < LAKE.y - 0.05; };
+  const wet = (p) => { const g = groundY(p.x, p.z), w = waterTop(p.x, p.z); return w !== null && g !== null && g < w - 0.05; };
   function stomp(pos, big) {
-    if (wet(pos)) { tmp.set(pos.x, LAKE.y, pos.z); splash(tmp, true); emit(pos.x, LAKE.y + 0.06, pos.z, 0, 1, 0, 1.6, WATER, 0.6, 0.6, 0.4, big ? 5.5 : 2.2, RING, 0, 0, 0, 0.08); return; }
+    if (wet(pos)) { const w = waterTop(pos.x, pos.z); tmp.set(pos.x, w, pos.z); splash(tmp, true); emit(pos.x, w + 0.06, pos.z, 0, 1, 0, 1.6, WATER, 0.6, 0.6, 0.4, big ? 5.5 : 2.2, RING, 0, 0, 0, 0.08); return; }
     const b = big ? 1 : 0.4, g = groundY(pos.x, pos.z), y = (g === null ? pos.y : g) + 0.1 + 0.4 * b; // a low ring of dust that rolls outward
     for (let i = nK(big ? 26 : 12); i--;) { const a = rng() * TAU, sp = (5 + 4 * rng()) * b, ca = Math.cos(a), sa = Math.sin(a); emit(pos.x + ca * b, y, pos.z + sa * b, ca * sp, 0.3 + 0.7 * rng(), sa * sp, 1 + 0.9 * rng(), DUST, 0.9, 0, 0.35 * b, (1.1 + 0.8 * rng()) * b, PUFF, 2.8, -0.16, 0.4, 0.38); }
     for (let i = nK(big ? 14 : 6); i--;) { const a = rng() * TAU, sp = (1 + 3 * rng()) * b; emit(pos.x, y, pos.z, Math.cos(a) * sp, 2 + 3 * rng(), Math.sin(a) * sp, 0.6 + 0.5 * rng(), rng() < 0.6 ? GRASS : DUST, 1, 0, 0.03 + 0.04 * rng(), 0.02, PETAL, 0.8, 9.8, 0.1, 0); }
@@ -453,10 +455,23 @@ export function createFx(ctx) {
     for (let i = nK(12 * big); i--;) { const a = rng() * TAU, sp = 1 + 3 * rng(); emit(x, y, z, Math.cos(a) * sp, 2 + 3.5 * rng(), Math.sin(a) * sp, 0.6 + 0.6 * rng(), rock ? ROCK : rng() < 0.6 ? GRASS : DUST, 1, 0, 0.025 + 0.03 * rng(), 0.02, PETAL, 0.8, 9.8, 0.15, 0); }
   }
   function splash(pos, big = false) {
-    const b = big ? 2 : 1, x = pos.x, z = pos.z, y = (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? Math.max(pos.y, LAKE.y) : pos.y) + 0.05; // a wader's foot or snout is below the surface
+    const b = big ? 2 : 1, x = pos.x, z = pos.z, y = Math.max(pos.y, waterTop(x, z) ?? pos.y) + 0.05; // a wader's foot or snout is below the surface
     emit(x, y, z, 0, 1, 0, 0.9 * b, WATER, 0.7, 0.6, 0.15, 1.6 * b, RING, 0, 0, 0, 0.1);
     for (let i = nK(26 * b); i--;) { const a = rng() * TAU, sp = (0.5 + 1.8 * rng()) * b; emit(x, y, z, Math.cos(a) * sp, (2.4 + 3.6 * rng()) * Math.sqrt(b), Math.sin(a) * sp, 0.55 + 0.5 * rng() * b, WATER, 1.1, 0.45, 0.022 + 0.02 * rng(), 0.012, SPARK, 0.5, 9.8, 0.2, 0.035); }
     for (let i = nK(7 * b); i--;) emit(x, y, z, rs() * b, 1 + 1.6 * rng() * b, rs() * b, 0.6 + 0.5 * rng(), CLOUD, 0.8, 0, 0.15, 0.6 * b, PUFF, 2.4, 2, 0.5, 0.3);
+  }
+  function lavaFlare(pos, big = 1) { // an arrow into the melt: a flash, a spray of hot drops and a puff of smoke
+    const x = pos.x, y = pos.y + 0.1, z = pos.z, calm = ctx.reduced ? 0.5 : 1;
+    emit(x, y + 0.2, z, 0, 0, 0, 0.55, AMBER, 1.5 * calm, 1, 1.8 * big, 0.5, GLOW, 0, 0, 0, 0);
+    emit(x, y, z, 0, 1, 0, 0.9, GOLD, 1.2 * calm, 1, 0.3, 2.4 * big, RING, 0, 0, 0, 0.1);
+    for (let i = nK(34 * big); i--;) { const a = rng() * TAU, sp = 0.6 + 2.6 * rng(); emit(x, y, z, Math.cos(a) * sp, 2.5 + 5 * rng(), Math.sin(a) * sp, 0.6 + 0.8 * rng(), rng() < 0.6 ? AMBER : GOLD, 2.4, 1, 0.04 + 0.04 * rng(), 0.01, SPARK, 0.5, 8, 0.2, 0.05); }
+    for (let i = nK(7 * big); i--;) emit(x, y + 0.2, z, rs() * 0.8, 1 + 1.4 * rng(), rs() * 0.8, 1.2 + 0.9 * rng(), ROCK, 0.7, 0, 0.2, (0.8 + 0.6 * rng()) * big, PUFF, 2, -0.5, 0.5, 0.3);
+  }
+  function iceChip(pos, big = 1) { // white chips that skate off, a little frost
+    const x = pos.x, y = pos.y + 0.08, z = pos.z;
+    emit(x, y, z, 0, 0, 0, 0.3, CLOUD, 1.2, 1, 0.8 * big, 0.2, STAR, 0, 0, 0, 0);
+    for (let i = nK(22 * big); i--;) { const a = rng() * TAU, sp = 1 + 3.5 * rng(); emit(x, y, z, Math.cos(a) * sp, 1.5 + 3 * rng(), Math.sin(a) * sp, 0.5 + 0.6 * rng(), WATER, 1.3, 0.4, 0.03 + 0.04 * rng(), 0.02, PETAL, 0.8, 9.8, 0.15, 0); }
+    for (let i = nK(6 * big); i--;) { const a = rng() * TAU, sp = 0.6 + 1.4 * rng(); emit(x, y, z, Math.cos(a) * sp, 0.3 + 0.7 * rng(), Math.sin(a) * sp, 0.7 + 0.6 * rng(), CLOUD, 0.9, 0, 0.1, (0.35 + 0.3 * rng()) * big, PUFF, 3, -0.1, 0.6, 0.5); }
   }
   function cloudPuff(pos) {
     if (ctx.mode === 'fly' || ctx.mode === 'hatch') { // hatch: the flyer's birth is the show // an arrow that flew past: a small puff where it went, not a billow from the sea
@@ -552,7 +567,21 @@ export function createFx(ctx) {
   {
     const p = new Float32Array(AMB_MAX * 4), r = new Float32Array(AMB_MAX * 4), g = mulberry32(((ctx.seed | 0) ^ 0xF1EF) >>> 0);
     const fly = [0, 0, 0];
+    const rivers = POOLS.filter((q) => q.kind === 'river');
+    const placeBig = () => { // one big land: by the herds, before each archer spot, along the river banks, anywhere
+      for (let k = 0; k < 40; k++) {
+        const w = g(), a = g() * TAU; let cx, cz, rad;
+        if (w < 0.35) { const h = HOMES[(g() * HOMES.length) | 0]; cx = h.px; cz = h.pz; rad = 26 * Math.sqrt(g()); }
+        else if (w < 0.6) { const s = ISLANDS[(g() * ISLANDS.length) | 0].station; cx = s.x; cz = s.z - Math.cos(s.yaw) * 14; rad = 14 * Math.sqrt(g()); }
+        else if (w < 0.85 && rivers.length) { const p = rivers[(g() * rivers.length) | 0]; if (p.pts) { const i = 1 + ((g() * (p.pts.length - 1)) | 0), u = p.pts[i - 1], v = p.pts[i], t = g(); cx = u[0] + (v[0] - u[0]) * t; cz = u[1] + (v[1] - u[1]) * t; rad = u[2] * (0.8 + g()); } else { cx = p.x; cz = p.z; rad = p.r * (0.75 + 0.55 * g()); } }
+        else { const L = LANDS[(g() * LANDS.length) | 0]; cx = L.c[0]; cz = L.c[2]; rad = L.R * 0.8 * Math.sqrt(g()); }
+        const x = cx + Math.cos(a) * rad, z = cz + Math.sin(a) * rad, y = groundY(x, z);
+        if (y === null || poolAt(x, z)?.kind === 'lava') continue;
+        fly[0] = x; fly[1] = Math.max(y, waterAt(x, z) ?? y) + 0.5 + 2.2 * g() * g(); fly[2] = z; return;
+      }
+    };
     const place = () => {
+      if (BIG) return placeBig();
       for (let k = 0; k < 40; k++) {
         const w = g(), a = g() * TAU; let cx, cz, rad;
         if (w < 0.3) { cx = HERD_HOME.x; cz = HERD_HOME.z; rad = 26 * Math.sqrt(g()); } else if (w < 0.55) { cx = 0; cz = 16; rad = 14 * Math.sqrt(g()); } else if (w < 0.85) { cx = LAKE.x; cz = LAKE.z; rad = LAKE.r * (0.75 + 0.55 * g()); } else { cx = 6; cz = -238; rad = 16 * Math.sqrt(g()); }
@@ -600,7 +629,7 @@ export function createFx(ctx) {
   on('release', (e) => { drawP = 0; tN = 0; uPower.value = e?.power ?? 1; setLook(); release(uPower.value); });
   on('arrowmove', (e) => { if (e?.pos && e.vel) trailMove(e.pos, e.vel); });
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
-  on('miss', (e) => { if (!e?.pos) return; const small = ctx.mode === 'hatch'; if (e.surface === 'water') splash(e.pos, !small); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, small ? 0.45 : 1, e.surface === 'rock'); });
+  on('miss', (e) => { if (!e?.pos) return; const small = ctx.mode === 'hatch'; if (e.surface === 'water') splash(e.pos, !small); else if (e.surface === 'cloud') cloudPuff(e.pos); else if (e.surface === 'lava') lavaFlare(e.pos, small ? 0.6 : 1); else if (e.surface === 'ice') iceChip(e.pos, small ? 0.6 : 1); else dust(e.pos, small ? 0.45 : 1, e.surface === 'rock'); });
   on('hatchopen', (e) => { if (e?.pos) hatchSparkle(e.pos, e.kind); });
   on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
   on('flygrade', (e) => { const a = ctx.api.archer; if (e?.grade !== 'perfect' || !a?.muzzle) return; const r = a.muzzle(tmp) || tmp; pin = true; sparkle(r.x, r.y, r.z, 0.5); pin = false; });
@@ -614,7 +643,7 @@ export function createFx(ctx) {
   on('splash', (e) => { if (e?.pos) splash(e.pos, !!e.big); });
   on('step', (e) => { // feet: only where it can be seen, and never on the lake (splash does that)
     if (!e?.pos || ctx.tier < 1) return; const p = e.pos, c = ctx.camera.position, d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
-    if (d > (e.big ? 90 : 32) || (islandAt(p.x, p.z)?.id === 1 && Math.hypot(p.x - LAKE.x, p.z - LAKE.z) < LAKE.r)) return;
+    if (d > (e.big ? 90 : 32) || (BIG ? waterAt(p.x, p.z) !== null : islandAt(p.x, p.z)?.id === 1 && Math.hypot(p.x - LAKE.x, p.z - LAKE.z) < LAKE.r)) return;
     const n = e.big ? 5 : 1; for (let i = 0; i < n; i++) emit(p.x, p.y + 0.08, p.z, rs() * (e.big ? 1.6 : 0.5), 0.3 + 0.4 * rng(), rs() * (e.big ? 1.6 : 0.5), 0.7 + 0.5 * rng(), DUST, 0.8, 0, 0.08, e.big ? 1.1 : 0.32, PUFF, 2.5, -0.1, 0.5, 0);
   });
   on('roar', (e) => { if (!e?.pos) return; const p = e.pos, c = ctx.camera.position; for (let i = 0; i < 3; i++) { delay = 0.22 * i; emit(p.x, p.y, p.z, c.x - p.x, c.y - p.y, c.z - p.z, 1.5, i & 1 ? CYAN : CREAM, 0.7, 1, 0.6, 9 + 3 * i, RING, 0, 0, 0, 0.14); } delay = 0; });

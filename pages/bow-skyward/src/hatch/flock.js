@@ -1,18 +1,19 @@
 // Hatch mode: where the flyers go (maker FLOCK). Pure maths: no three, no DOM, no allocation in step().
 // Born in the air (a miss): get clear of the rock, then circle in front of the archer's station, wherever that is now.
 // Born on land: stand on folded wings on the spot, run, then low slow circles round that spot for good.
-import { TAU, clamp, mulberry32, groundY, rimR, ISLANDS, ISLETS } from '../layout.js';
+import { TAU, clamp, mulberry32, groundY, rimR, ISLANDS, LANDS, ISLETS, BIG } from '../layout.js';
 
 const PI = Math.PI;
-const RA = ISLANDS.map((I) => I.R * 1.18 + 6);              // horizontal keep-out round the hanging rock
+const RA = LANDS.map((I) => I.R * 1.18 + 6);              // horizontal keep-out round the hanging rock
 export const STAND = 4, RUN = 1;                            // on land: seconds stood (once stepped), then the take-off run
 const frac = (v) => v - Math.floor(v);
 const wrap = (a) => a - TAU * Math.round(a / TAU);
 
-/** Index of the island whose rock column is nearest (negative gap = inside it). */
+/** Index in LANDS of the land whose rock column is nearest (negative gap = inside it). */
 function nearest(x, z) {
-  const a = Math.hypot(x - ISLANDS[0].c[0], z - ISLANDS[0].c[2]) - RA[0];
-  return a < Math.hypot(x - ISLANDS[1].c[0], z - ISLANDS[1].c[2]) - RA[1] ? 0 : 1;
+  let best = 0, gap = Infinity;
+  for (let k = 0; k < LANDS.length; k++) { const q = Math.hypot(x - LANDS[k].c[0], z - LANDS[k].c[2]) - RA[k]; if (q <= gap) { gap = q; best = k; } }
+  return best;
 }
 
 export function createFlock(ctx) {
@@ -22,7 +23,7 @@ export function createFlock(ctx) {
 
   function start(item, vel) {
     const m = item.m || (item.m = {});
-    const i = nearest(item.x, item.z), I = ISLANDS[i], dx = item.x - I.c[0], dz = item.z - I.c[2], d = Math.hypot(dx, dz);
+    const i = nearest(item.x, item.z), I = LANDS[i], dx = item.x - I.c[0], dz = item.z - I.c[2], d = Math.hypot(dx, dz);
     let vx = vel ? vel.x || 0 : 0, vy = vel ? vel.y || 0 : 0, vz = vel ? vel.z || 0 : 0;
     const vh = Math.hypot(vx, vz), out = d > 0.5 ? Math.atan2(dx, dz) : vh > 0.1 ? Math.atan2(vx, vz) : R() * TAU;
     n++;
@@ -36,6 +37,11 @@ export function createFlock(ctx) {
     let yaw = vh > 0.1 ? Math.atan2(vx, vz) : out;
     if (!item.air) { // born on land: stands where it is, as it faces
       for (let k = 0; k < ISLETS.length; k++) { const L = ISLETS[k]; if (Math.hypot(item.x - L.x, item.z - L.z) < L.r * 1.2 && Math.abs(item.y - L.y) < 4) m.islet = k; }
+      m.clear = -1e9; // height it must reach over its own spot before the ring opens out
+      if (BIG && m.islet < 0) for (let k = 0; k < 96; k++) { // buttes and walls beside it: the ring goes over them
+        const a = (k % 24) / 24 * TAU, q = k < 24 ? m.ring * 0.5 : m.ring + 7 * (Math.floor(k / 24) - 1), g = groundY(item.x + Math.sin(a) * q, item.z + Math.cos(a) * q);
+        if (g !== null && g - item.y + 6 > m.up) { m.up = g - item.y + 6; m.clear = g + 2; }
+      }
       m.mode = 0; m.v = 0; item.pitch = 0; item.roll = 0; item.walk = 0; item.phase = 0; item.idle = 0;
       return;
     }
@@ -77,7 +83,7 @@ export function createFlock(ctx) {
     }
 
     const hx = Math.sin(item.yaw), hz = Math.cos(item.yaw);
-    const i = nearest(x, z), I = ISLANDS[i], ix = x - I.c[0], iz = z - I.c[2], d = Math.hypot(ix, iz), out = d > 0.5 ? Math.atan2(ix, iz) : item.yaw;
+    const i = nearest(x, z), I = LANDS[i], ix = x - I.c[0], iz = z - I.c[2], d = Math.hypot(ix, iz), out = d > 0.5 ? Math.atan2(ix, iz) : item.yaw;
     const gy = groundY(x, z), under = m.mode === 2 && d < RA[i] && y < I.c[1] + 8 && (gy === null || y < gy - 0.5);
     let yawd, gd, vd;
 
@@ -89,7 +95,7 @@ export function createFlock(ctx) {
     } else {
       if (m.mode === 3) { // low and slow round the birth spot
         const ux = x - m.hx, uz = z - m.hz, u = Math.hypot(ux, uz), o = u > 0.5 ? Math.atan2(ux, uz) : item.yaw;
-        yawd = o + m.dir * (PI / 2 + clamp((u - m.ring) / 7, -1.3, 1.1));
+        yawd = o + m.dir * (PI / 2 + clamp((u - (y < m.clear ? 5 : m.ring)) / 7, -1.3, 1.1)); // beside a butte: up first, then out
         gd = clamp((m.hy + m.up - y) * 0.15, -0.3, 0.5);
         vd = 6.5 + (m.spd - 8) * 0.5;
       } else { // the lane in front of the archer, whichever station that is now
@@ -140,8 +146,8 @@ export function createFlock(ctx) {
 
     // the big islands come last, they win: straight out from under, or slide past a cliff ahead while low
     if (under) yawd = out;
-    else if (m.mode === 2) for (let k = 0; k < 2; k++) {
-      const J = ISLANDS[k], ux = x - J.c[0], uz = z - J.c[2], u = Math.hypot(ux, uz);
+    else if (m.mode === 2) for (let k = 0; k < LANDS.length; k++) {
+      const J = LANDS[k], ux = x - J.c[0], uz = z - J.c[2], u = Math.hypot(ux, uz);
       if (y < J.c[1] + 9 && u < RA[k] + 22 && (gy === null || y < gy) && Math.sin(yawd) * ux + Math.cos(yawd) * uz < (u < RA[k] + 6 ? u * 0.25 : -u * 0.25)) {
         const o = Math.atan2(ux, uz); yawd = o + (wrap(item.yaw - o) < 0 ? -1.35 : 1.35);
       }

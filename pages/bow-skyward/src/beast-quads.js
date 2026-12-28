@@ -78,7 +78,7 @@ function quad(kit, K) {
   // q = the mind, shared with the character
   const q = { kit, K, rig, B, a, legs, L, R, H, P, M, goal, fear, belly, state: 'idle', st: 0, T: 0, u: -1, said: false, n: 0, foot: FL, side: 1, look: 0, cry: 0, last: '', swing: 0, swingT: 0, dt: 0 };
   let delay = 0, follow = 9, graze = 0, lie = 0, bodyPitch = 0, bodyRoll = 0, dip = 0, stuck = 0, flash = 0, gait = 0, seen = false, squat = 0;
-  const home = () => kit.home(), mark = () => { const m = SPOTS[K.who][home().id ? 1 : 0]; spotAt.x = m[0]; spotAt.z = m[1]; return spotAt; };
+  const home = () => kit.home(), mark = () => { const m = SPOTS[K.who][home().id]; spotAt.x = m[0]; spotAt.z = m[1]; return spotAt; };
   const set = q.set = (n, T) => { q.state = n; q.st = 0; q.T = T; q.u = -1; q.said = false; q.n = 0; };
   const say = q.say = (call, pos) => kit.say(K.who, call, pos || headPos(rig, at), true), chat = q.chat = (call) => kit.chat(K.who, call, headPos(rig, at));
   q.thud = (pos, call, k = 1) => { heave.v -= 1.1 * k; at.copy(pos); say(call, at); say('dig', at); }; // 'dig' = the dust
@@ -95,7 +95,7 @@ function quad(kit, K) {
   };
   const trick = (n) => { const t = K.tricks[n]; if (!t) return false; q.last = n; q.foot = R() < 0.5 ? FL : FR; q.side = R() < 0.5 ? -1 : 1; set(n, t[1]); K.start?.(q, n); return true; };
   const next = () => {
-    const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), m = mark(), far = Math.hypot(a.x - m.x, a.z - m.z) > SPOTS[K.who][home().id ? 1 : 0][2] + 2;
+    const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), m = mark(), far = Math.hypot(a.x - m.x, a.z - m.z) > SPOTS[K.who][home().id][2] + 2;
     if (night > 0.55 && r < (q.state === 'rest' ? 0.85 : 0.35) && !far) return set('rest', 12 + R() * 12);
     if (!far && R() < 0.5 * kit.fun()) { let w = 0; for (const n in K.tricks) if (n !== q.last) w += K.tricks[n][0]; w *= R(); for (const n in K.tricks) if (n !== q.last && (w -= K.tricks[n][0]) <= 0) { trick(n); return; } } // never the same trick twice running
     if (far || r < 0.3) { if (fresh()) return set('walk', 24); }

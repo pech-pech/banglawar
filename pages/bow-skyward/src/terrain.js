@@ -5,7 +5,7 @@ import { atmos } from './atmos.js';
 import { take } from './bake.js';
 import {
   TAU, clamp, lerp, smooth, mulberry32, noise2, fbm2, ISLANDS, LAKE, RIVER, FALLS, HERD_HOME, ISLETS, TARGET_SPOTS,
-  rimR, rimZ, edgeT, groundY,
+  rimR, rimZ, edgeT, groundY, BIG,
 } from './layout.js';
 
 /* ---------- 3D value noise (deterministic, world shaping) ---------- */
@@ -464,6 +464,7 @@ function glyphMaterial(ctx) {
 
 /* ---------- module ---------- */
 export async function createTerrain(ctx) {
+  if (BIG) return (await import('./worlds/land.js')).createLand(ctx);
   const pause = () => new Promise(r => setTimeout(r, 0));
   isleTextures(await take('isleTex', isleTexData)); treeSpots(); const mat = terrainMaterial(ctx), group = new THREE.Group(); group.name = 'terrain';
   const add = (g, cast) => { const m = new THREE.Mesh(g, mat); m.receiveShadow = true; m.castShadow = !!cast; m.matrixAutoUpdate = false; m.renderOrder = 3; group.add(m); return m; }; // after grass, trees, dinos and archer: the ground shader skips every pixel they hide

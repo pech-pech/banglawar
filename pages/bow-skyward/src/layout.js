@@ -40,12 +40,12 @@ export const FLYER_PATH = P(WORLD.flyer);                                     //
 export const ISLETS = WORLD.islets.map(P);                                    // small floating rocks, flat-ish top at y
 /** Water, ice and lava of the new worlds: discs { kind, x, z, r, y } and ribbons { kind, y, pts: [[x, z, half width], ...] }. kind: 'river' | 'ice' | 'lava'. */
 export const POOLS = (WORLD.pools || []).map((p) => { const q = P(p); if (p.pts) q.pts = p.pts.map((a) => a.map((v) => v * K)); return q; });
-/** Things that stand in the air and stop an arrow, besides the ground: chains of balls [[x, y, z, r], ...] (stone and ice arches). */
+/** Things that stand in the air and stop an arrow, besides the ground: chains of balls [[x, y, z, r], ...] (stone and ice arches). The land size moves the balls, it does not make them thicker. */
 export const ARCHES = (WORLD.arches || []).map((a) => a.map(([x, y, z, r]) => [x * K, y, z * K, r]));
 /** Points where steam comes out, birds sit ...: { kind, x, z, ... }, for worlds/air.js */
 export const VENTS = (WORLD.vents || []).map((v) => { const q = P(v); if (typeof v.r === 'number') q.r = v.r; return q; });
 
-export function rimR(isl, ang) { const k = isl.seed * 37.7; return isl.R * (1 + 0.15 * fbm2(Math.cos(ang) * 1.7 + k, Math.sin(ang) * 1.7 + k, 3)); }
+export function rimR(isl, ang) { const k = (isl.seed ?? isl.id) * 37.7; return isl.R * (1 + 0.15 * fbm2(Math.cos(ang) * 1.7 + k, Math.sin(ang) * 1.7 + k, 3)); }
 export function rimZ() { // z of the waterfall lip on island 1 at x = FALLS.x (Sky Meadows only)
   if (!WORLD.falls) return NONE;
   const I = ISLANDS[1]; let z = I.c[2] + I.R * 0.7; while (edgeT(I, FALLS.x, z) < 0.985) z += 0.25; return z; }
@@ -116,6 +116,11 @@ function autoRide(i) {
     view.push([(k + 1) / (n + 1.6), near(Math.atan2(-(tx / tl + 0.8 * mx / ml), -(tz / tl + 0.8 * mz / ml)) * D), -11]);
   }
   view.push([1, near(S.yaw * D), -4]);
+  for (let it = 0; it < 120; it++) { // even out the swing: no key may turn faster than the hand-made rides do
+    let worst = 0; for (let k = 1; k < view.length; k++) worst = Math.max(worst, Math.abs(view[k][1] - view[k - 1][1]) / (view[k][0] - view[k - 1][0]));
+    if (worst < 320) break;
+    for (let k = 1; k < view.length - 1; k++) { const A = view[k - 1], B = view[k], C = view[k + 1]; B[1] = lerp(B[1], lerp(A[1], C[1], (B[0] - A[0]) / (C[0] - A[0])), 0.35); }
+  }
   return { via, view };
 }
 export const RIDES = ISLANDS.map((I, i) => WORLD.rides?.[i] || autoRide(i));

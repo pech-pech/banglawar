@@ -1,5 +1,5 @@
 // Skyward hunt (owner: lead). The goal of the game: shoot dinosaurs, each one turns into a ghost, enough ghosts open the beacon. Big ones take more than one hit.
-import { ISLANDS } from './layout.js';
+import { ISLANDS, clamp, nextStation } from './layout.js';
 
 export function createHunt(ctx) {
   const tw = (k, d) => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : d; };
@@ -8,12 +8,12 @@ export function createHunt(ctx) {
   let hits = 0, cur = null, hurt = null; // hurt: the big one we have started on
   const prey = () => ctx.api.dinos?.prey?.() || [];
   const left = () => Math.max(0, need() - hits);
-  const beacon = () => ctx.api.targets?.beacon?.(ctx.station ? 0 : 1);
+  const beacon = () => ctx.api.targets?.beacon?.(nextStation(ctx.station || 0));
   const count = () => { hits++; }; // targets.js sees `open`, raises the stones once you look and emits 'beaconopen'
   const api = {
     get hits() { return hits; }, get need() { return need(); }, get left() { return left(); },
     get open() { return !left(); },
-    visit(st) { hits = 0; cur = hurt = null; ctx.api.dinos?.visit?.(st ? 1 : 0); },
+    visit(st) { hits = 0; cur = hurt = null; ctx.api.dinos?.visit?.(clamp(st | 0, 0, ISLANDS.length - 1)); },
     reseed() { hits = 0; cur = hurt = null; },
     hit(who, pos, dist = 0) { // true when a living dinosaur was turned
       const d = prey().find((q) => q.who === who && !q.ghost); if (!d) return false;
@@ -29,7 +29,7 @@ export function createHunt(ctx) {
     round() { if (tw('roundTargets', 0) >= 1.5) count(); }, // round targets that count (Tweak)
     // What to shoot next: the closest living dinosaur, then the beacon. Sticks to one until another is clearly closer, and to a hurt one as long as it lives.
     goal() {
-      out.left = left(); const S = ISLANDS[ctx.station ? 1 : 0].station;
+      out.left = left(); const S = ISLANDS[ctx.station | 0].station;
       if (out.left) {
         let best = null, bd = 1e9;
         for (const q of prey()) if (!q.ghost) {

@@ -31,7 +31,18 @@ textarea, input[type=text] { user-select: text; -webkit-user-select: text; }
 
 .sk-menu { width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: space-between; align-items: center; gap: 16px; padding: clamp(28px, 9vh, 96px) 24px 16px; text-align: center; overflow-y: auto; }
 .sk-sub { font-size: 16px; letter-spacing: 0.12em; margin-top: 8px; text-shadow: 0 1px 10px rgba(20, 10, 40, 0.9); }
-.sk-menu nav { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(320px, 100%); }
+.sk-menu nav { display: flex; flex-direction: column; align-items: stretch; gap: 12px; width: min(360px, 100%); }
+.sk-worlds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sk-world { display: flex; flex-direction: column; align-items: stretch; min-width: 0; min-height: 56px; padding: 0 0 6px; overflow: hidden; border-radius: 18px; border: 2px solid var(--line); background: rgba(26, 27, 58, 0.78); text-align: center; cursor: pointer; }
+.sk-wpic { position: relative; display: block; height: clamp(44px, 8.5vh, 72px); }
+.sk-wpic svg { display: block; width: 100%; height: 100%; }
+.sk-world b { padding: 4px 4px 0; font-size: 14px; font-weight: 500; line-height: 1.2; letter-spacing: 0.03em; }
+.sk-world small { padding: 1px 6px 0; font-size: 11.5px; line-height: 1.25; color: var(--soft); }
+.sk-world:active { background: rgba(244, 200, 112, 0.3); }
+.sk-world[aria-pressed=true] { border-color: var(--gold2); background: rgba(84, 62, 58, 0.9); box-shadow: 0 0 18px rgba(244, 200, 112, 0.5); }
+.sk-world[aria-pressed=true] b { color: var(--gold2); }
+.sk-world[aria-pressed=true] .sk-wpic::after { content: "\2713"; position: absolute; right: 5px; top: 5px; width: 20px; height: 20px; border-radius: 50%; background: var(--gold2); color: #2B1B33; font: 700 13px/20px system-ui, sans-serif; box-shadow: 0 1px 6px rgba(20, 10, 40, 0.6); }
+.sk-flynote { margin-top: -6px; font-size: 12px; line-height: 1.3; color: var(--ink); text-shadow: 0 1px 8px rgba(20, 10, 40, 0.95), 0 0 3px rgba(20, 10, 40, 0.9); }
 .sk-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 .sk-btn { min-height: 56px; min-width: 56px; padding: 8px 18px; border-radius: 28px; border: 1px solid var(--line); background: var(--glass); letter-spacing: 0.04em; cursor: pointer; flex: none; }
@@ -141,6 +152,9 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 @keyframes sk-rise { 0% { opacity: 0; transform: translate(-50%, -20%) scale(0.8); } 14% { opacity: 1; transform: translate(-50%, -60%) scale(1.1); } 70% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -170%); } }
 .sk-veil { position: absolute; inset: 0; background: #0E0D24; opacity: 0; transition-property: opacity; transition-timing-function: linear; }
 .sk-veil.sk-dark { opacity: 1; pointer-events: auto; }
+.sk-veil.sk-travel { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.sk-travel b { font-size: 34px; font-weight: 100; letter-spacing: 0.18em; text-transform: uppercase; }
+.sk-travel span { font-size: 14px; letter-spacing: 0.08em; color: var(--soft); }
 
 /* weapon button and drawer */
 .sk-weapon { position: absolute; right: max(12px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 66px); width: 60px; height: 60px; display: grid; place-items: center; padding: 0; overflow: hidden;
@@ -189,7 +203,8 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 @media (orientation: landscape) and (max-height: 700px) {
   .sk-menu { padding-top: 40px; }
   .sk-menu .sk-title { font-size: 60px; }
-  .sk-menu nav { width: min(420px, 100%); }
+  .sk-menu { padding-top: 28px; }
+  .sk-menu nav { width: min(440px, 100%); gap: 10px; }
   .sk-how { width: min(700px, calc(100% - 24px)); display: grid; grid-template-columns: 1fr 1.3fr; column-gap: 24px; }
   .sk-how h2 { grid-column: 1 / -1; }
   .sk-how > div:not(.sk-go) { grid-column: 1; grid-row: 2 / span 3; align-self: center; }

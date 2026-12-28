@@ -2,7 +2,7 @@
 // 5 draw calls: surface, falls, drops, mist, bow. Tier 2 adds a dino-only mirror pass, tier 3 a full mirror pass.
 import * as THREE from '../vendor/three.module.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
-import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, RIVER, FALLS, ISLETS, rimZ, CLOUD_Y } from './layout.js';
+import { BIG, TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, RIVER, FALLS, ISLETS, rimZ, CLOUD_Y } from './layout.js';
 
 const REFL_LAYER = 7;            // admin default: private layer used by the tier 2 dino mirror
 const RIPPLES = 8;
@@ -351,6 +351,7 @@ function quads(n, attrs) {
 
 // ================================================================ createWater
 export function createWater(ctx) {
+  if (BIG) return import('./worlds/pools.js').then((m) => m.createPools(ctx)); // the new worlds: river, lava, ice
   const rnd = mulberry32(((ctx.seed | 0) * 31 + 4711) >>> 0), { renderer, scene, U } = ctx;
   const group = new THREE.Group(); group.name = 'water'; group.matrixAutoUpdate = false; scene.add(group);
   const noise = makeNoiseTex(20261 /* the look is fixed, not seeded */); noise.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
