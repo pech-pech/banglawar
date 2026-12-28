@@ -35,6 +35,12 @@ export const TWEAKS = [
   t('bumpBoost', 'Bumper speed (x)', 'Barriers', 1, 2, 0.05, 1.3),
   t('bumpTime', 'Bumper speed lasts (s)', 'Barriers', 0.5, 5, 0.25, 2),
   t('ringMult', 'Bonus ring (x)', 'Barriers', 1, 5, 0.5, 2),
+  // Slice 8: these act on the Big stage only, all other sliders on both sizes.
+  t('lenBig', 'Big run (s)', 'Big stage', 60, 600, 10, 300),
+  t('bounceBig', 'Bounces on Big', 'Big stage', 0, 12, 1, 8),
+  t('flightBig', 'Flight length on Big (yards)', 'Big stage', 1, 3, 0.1, 2),
+  t('glassBig', 'Targets on Big', 'Big stage', 4, 10, 1, 10),
+  t('discBig', 'Disc size on Big (x)', 'Big stage', 1, 2, 0.05, 1),
   t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 9),
   t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.6),
   t('bounces', 'Bounces', 'Shot', 0, 5, 1, 4),

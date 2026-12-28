@@ -1,4 +1,4 @@
-// One 90 second score run: clock, score, world order (slice 5). Pure: no DOM, no THREE.
+// One score run (Small 90 s, Big 300 s): clock, score, world order (slice 5). Pure: no DOM, no THREE.
 import { mulberry32 } from './layout.js';
 import { LEVEL_IDS } from './worlds.js';
 
@@ -6,12 +6,13 @@ const NEED = 4;                // target hits that clear a stage
 const LOG = 60;                // shots kept for Copy report
 const WARN = 5;                // seconds left that get a 'sec'
 const SIZE_KEY = { big: 'ptsBig', medium: 'ptsMed', small: 'ptsSmall' };
-const DEF = { runLen: 90, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20, ringMult: 2 };
+const DEF = { runLen: 90, lenBig: 300, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20, ringMult: 2 };
 
-export function createRun({ seed = 0, cfg } = {}) {
+export function createRun({ seed = 0, cfg, size = 'small' } = {}) {
   seed = seed >>> 0;
   const c = (k) => { const v = cfg?.(k); return Number.isFinite(v) ? v : DEF[k]; };
-  const length = c('runLen');
+  size = size === 'big' ? 'big' : 'small';              // the whole run is one stage size
+  const length = c(size === 'big' ? 'lenBig' : 'runLen');
   const subs = new Map(), now = { t: length };          // `now` is reused: tick allocates nothing
   const tally = { hits: { big: 0, medium: 0, small: 0 }, bulls: 0, movers: 0, plants: 0, shots: 0, good: 0, misses: 0, late: 0, stages: 0, rings: 0 };
   let fresh = false;                                    // the arrow in the air has not broken glass yet
@@ -53,7 +54,7 @@ export function createRun({ seed = 0, cfg } = {}) {
   }
 
   const run = {
-    seed, score: 0, time: length, stage: 0, hits: 0, phase: 'load', running: false, logs: [],
+    seed, size, score: 0, time: length, stage: 0, hits: 0, phase: 'load', running: false, logs: [],
     world, stageSeed, on,
     barriers: {},                                       // stage -> barrier types, for Copy report
     bars(n, types) { if (types.length) run.barriers[n] = Array.from(types, String); },   // a copy, as in log()
@@ -78,7 +79,7 @@ export function createRun({ seed = 0, cfg } = {}) {
     },
     /** One broken target. pts leaves out the clear bonus. */
     hit({ size, bull, moving, disc, x2 }) {
-      if (run.phase === 'over') return { pts: 0, clear: false };
+      if (run.phase === 'over' || run.hits >= NEED) return { pts: 0, clear: false };   // a cleared stage pays nothing more
       const late = run.phase === 'late';
       const pts = Math.round(c(SIZE_KEY[size] || 'ptsMed') * (bull ? c('bullMult') : 1) * (moving ? c('moveMult') : 1) * (late ? c('lateMult') : 1) * (x2 ? c('ringMult') : 1));
       const clear = ++run.hits === NEED, bonus = clear ? c('clearBonus') : 0;
@@ -107,7 +108,7 @@ export function createRun({ seed = 0, cfg } = {}) {
     },
     summary() {
       const { good, hits, rings, ...t } = tally;
-      return { score: run.score, hits: { ...hits }, ...t, ...(rings && { rings }), accuracy: t.shots ? Math.min(1, good / t.shots) : 0, seed, length };
+      return { score: run.score, hits: { ...hits }, ...t, ...(rings && { rings }), accuracy: t.shots ? Math.min(1, good / t.shots) : 0, seed, length, size };
     },
     finish() {
       if (run.phase === 'over') return;

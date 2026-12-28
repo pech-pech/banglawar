@@ -3,10 +3,14 @@
 //  2. beams: 12 sheared cylinders in the scene with a closed-form thickness. Tier 0, or when post / half-float is missing.
 // Fields: the march follows the cloud gaps (fieldGap) and the coloured fans of the window frames, both from atmos.js.
 import * as THREE from 'three';
-import { ROOM, WIN, FRAMES, OUTDOOR, NEW_WORLD, WORLD, RING_COLORS, mulberry32 } from './layout.js';
+import { ROOM, WIN, FRAMES, OUTDOOR, NEW_WORLD, WORLD, RING_COLORS, BIG, mulberry32 } from './layout.js';
 import { ATMOS_GLSL } from './atmos.js';
 
 const f = (v) => { const s = String(+v.toFixed(5)); return /[.e]/.test(s) ? s : s + '.0'; };
+// Big: 70 m of air instead of 30. Longer marches, depth falloffs and window haze thinned by DEEP (admin default).
+const DEEP = BIG ? 30.5 / (ROOM.z1 - ROOM.z0) : 1;
+const big = (small, v) => (BIG ? f(v) : small);   // Small keeps its exact shader text
+const dot0 = (v) => f(v).replace(/\.0$/, '.');     // 21 -> "21."
 const R = WIN.rose;
 const WB = { // box round all windows, in far-wall coords
   x0: Math.min(R.x - R.r, ...WIN.lancets.concat(WIN.low).map((l) => l.x - l.w / 2)) - 0.1,
@@ -43,7 +47,7 @@ vec4 glassTile(vec2 q, float tile){
   vec2 tl = vec2(mod(tile, 2.), floor(tile * .5));
   return textureLod(uGlassTex, (tl + clamp(q, -1., 1.) * .48 + .5) * .5, 0.);
 }
-vec4 winAt(vec2 w){ return textureLod(uWinTex, vec2((w.x - ${f(-10.5)}) / 21., w.y / 13.), 0.); }
+vec4 winAt(vec2 w){ return textureLod(uWinTex, vec2((w.x - ${f(ROOM.x0)}) / ${dot0(ROOM.x1 - ROOM.x0)}, w.y / ${dot0(ROOM.ridge)}), 0.); }
 `;
 
 const VERT = `in vec3 position; out vec2 vUv; void main(){ vUv = position.xy * .5 + .5; gl_Position = vec4(position.xy, 0., 1.); }`;
@@ -53,7 +57,7 @@ const RAYS = NEW_WORLD && WORLD.gap > 0.03 ? WORLD.shafts : 0;
 const LIFT = NEW_WORLD ? Math.min(1.9, Math.max(0.85, Math.sqrt(4.4 / (WORLD.sunCol[0] * 0.2126 + WORLD.sunCol[1] * 0.7152 + WORLD.sunCol[2] * 0.0722)))) : 1;
 const SHAFTS = NEW_WORLD ? /* glsl */`  // 1. NEW WORLDS: shafts from the gaps only
   vec2 k = L.xy / min(L.z, -.05);
-${RAYS ? `  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = min(tm, 60.);
+${RAYS ? `  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = min(tm, ${big('60.', 105)});
   clipSlab(ro.y, rd.y, 0., mix(24., 11., hi), t0, t1);
   if (t1 > t0) {
     float acc = 0., dt = (t1 - t0) / float(uSteps);
@@ -65,7 +69,7 @@ ${RAYS ? `  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = mi
   }
 ` : ''}` : OUTDOOR ? /* glsl */`  // 1. FIELD: shafts from the cloud gaps, and the coloured fan of the free-standing windows
   vec2 k = L.xy / min(L.z, -.05);
-  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = min(tm, mix(62., 60., hi));
+  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = min(tm, ${big('mix(62., 60., hi)', 105)});
   clipSlab(ro.y, rd.y, 0., mix(24., 11., hi), t0, t1);
   if (t1 > t0) {
     vec3 acc = vec3(0.), aw = vec3(0.); float dt = (t1 - t0) / float(uSteps);
@@ -75,13 +79,13 @@ ${RAYS ? `  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = mi
       float g = fieldGap(p), den = (.35 + 1.1 * dust) * exp(-max(p.y, 0.) * .06);
       float sat = max(w.r, max(w.g, w.b)) - min(w.r, min(w.g, w.b));
       acc += w.rgb * w.a * (g * g * g - .20) * den;
-      aw += vivid(w.rgb, 2.2) * w.a * smoothstep(.04, .2, sat) * (.4 + .6 * g) * den * exp((ZW - p.z) * .05);
+      aw += vivid(w.rgb, 2.2) * w.a * smoothstep(.04, .2, sat) * (.4 + .6 * g) * den * exp((ZW - p.z) * ${big('.05', 0.05 * DEEP)});
     }
     acc = max(acc, 0.); sum += (acc * mix(.0026, .0046, hi) + aw * mix(.0060, .013, hi)) * dt * mix(min(ph, 1.), 1.1, hi) * uSunCol;
   }
 ` : /* glsl */`  // 1. window shafts: march only the slab of air the windows can light
   vec2 k = L.xy / min(L.z, -.05), w0 = ro.xy + k * (ZW - ro.z), dw = rd.xy - k * rd.z;
-  float t0 = .05, t1 = min(tm, 60.);
+  float t0 = .05, t1 = min(tm, ${big('60.', 105)});
   clipSlab(w0.x, dw.x, ${f(WB.x0)}, ${f(WB.x1)}, t0, t1); clipSlab(w0.y, dw.y, ${f(WB.y0)}, ${f(WB.y1)}, t0, t1);
   clipSlab(ro.z, rd.z, ZW, ${f(ROOM.z1)}, t0, t1); clipSlab(ro.y, rd.y, 0., ${f(ROOM.ridge)}, t0, t1);
   clipSlab(ro.x, rd.x, ${f(ROOM.x0)}, ${f(ROOM.x1)}, t0, t1);
@@ -94,11 +98,11 @@ ${RAYS ? `  float hi = smoothstep(4., 14., ro.y), t0 = mix(2.5, .3, hi), t1 = mi
       float st = texture(uNoise, vec3(w * vec2(.25, .035), uTime * .006)).r;
       float dust = texture(uNoise, p * .085 + drift).r;
       float den = pow(smoothstep(.34, .74, st), 1.8) * 2.1 + .015;
-      den *= (.45 + 1.1 * dust) * exp(-max(p.y, 0.) * .07) * exp((ZW - p.z) * .028) * smoothstep(${f(ROOM.z1)}, 11., p.z);
+      den *= (.45 + 1.1 * dust) * exp(-max(p.y, 0.) * .07) * exp((ZW - p.z) * ${big('.028', 0.028 * DEEP)}) * smoothstep(${f(ROOM.z1)}, 11., p.z);
       vec3 h = p - uHit.xyz; den *= 1. + .7 * exp(-dot(h, h) * .7 - uHit.w * 1.6) * smoothstep(0., .8, t - dot(uHit.xyz - ro, rd));
       acc += vivid(s.rgb, 2.9) * s.a * den;
     }
-    acc *= dt * .0165 * ph * mix(.55, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
+    acc *= dt * ${big('.0165', 0.0165 * DEEP)} * ph * mix(.55, 1.9, smoothstep(4., 10., ro.y));   // seen from above nothing scatters forward: lift
     float la = lum(acc * sunW);
     sum += acc * sunW * la / (la + mix(.3, .11, smoothstep(4., 10., ro.y)));                         // toe: thin haze falls to black, only real shafts remain
   }
@@ -205,17 +209,17 @@ void main(){
   vec3 N = cross(Y, X); float nl = dot(L, N); if (abs(nl) < .06) discard;
   float s0 = dot(C - ro, N) / nl, ds = -dot(rd, N) / nl; vec3 q0 = ro + L * s0 - C, dq = rd + L * ds;
   vec2 a0 = vec2(dot(q0, X), dot(q0, Y)) / R, da = vec2(dot(dq, X), dot(dq, Y)) / R;
-  float ta = .05, tb = 80.; clipSlab(s0, ds, 0., 60., ta, tb); clipSlab(ro.y, rd.y, 0., 30., ta, tb); clipSlab(ro.z, rd.z, ZW, ${f(ROOM.z1)}, ta, tb);
+  float ta = .05, tb = ${big('80.', 150)}; clipSlab(s0, ds, 0., ${big('60.', 130)}, ta, tb); clipSlab(ro.y, rd.y, 0., 30., ta, tb); clipSlab(ro.z, rd.z, ZW, ${f(ROOM.z1)}, ta, tb);
   if (tb <= ta || !clipCircle(a0, da, ta, tb)) discard;
   float len = tb - ta, ph = phase(dot(rd, L)); vec3 c = vec3(0.);
   for (int j = 0; j < 3; j++) {
     float t = ta + len * (float(j) + .5) / 3.; vec2 q = a0 + da * t; float e = 1. - dot(q, q);
     if (disc) { vec4 g = glassTile(q, uDiscX[i].w); c += vivid(g.rgb, 1.25) * g.a * exp(-(s0 + ds * t) * .22) * smoothstep(0., .3, e); }
     else { vec2 w = C.xy + q * R; vec4 s = winAt(w); float st = texture(uNoise, vec3(w * vec2(.21, .13), uTime * .006)).r;
-      c += vivid(s.rgb, 1.7) * s.a${OUTDOOR ? ' * smoothstep(.04, .2, max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b)))' : ''} * (pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03) * smoothstep(0., .25, e) * exp((ZW - (ro + rd * t).z) * .035); }
+      c += vivid(s.rgb, 1.7) * s.a${OUTDOOR ? ' * smoothstep(.04, .2, max(s.r, max(s.g, s.b)) - min(s.r, min(s.g, s.b)))' : ''} * (pow(smoothstep(.3, .76, st), 1.5) * 1.9 + .03) * smoothstep(0., .25, e) * exp((ZW - (ro + rd * t).z) * ${big('.035', 0.035 * DEEP)}); }
   }
   c *= len / 3. * ph * on * uRays;
-  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * ${OUTDOOR ? '.0035' : '.008'};
+  c *= disc ? mix(uSunCol, vec3(lum(uSunCol)), .72) * .2 : mix(uSunCol, vec3(lum(uSunCol)), .22) * ${OUTDOOR ? big('.0035', 0.0035 * DEEP) : big('.008', 0.008 * DEEP)};
   // readability: shafts step back in front of a standing disc
   float m = 0.;
   for (int k = 0; k < 4; k++) { if (uDiscY[k].w < .01) continue; vec3 n = cross(uDiscY[k].xyz, uDiscX[k].xyz); float dn = dot(rd, n);
@@ -302,7 +306,7 @@ export function createVol(ctx) {
       uDirect.value = ctx.api?.post?.render ? 1 : 0.22;
       beams.visible = own.uRays.value > 0.001 && !useMarch();
     },
-    setTier(t) { tier = t; march.uniforms.uSteps.value = (OUTDOOR ? [8, 8, 14, 22] : [8, 8, 12, 20])[t] ?? 12; march.uniforms.uDSteps.value = [2, 2, 3, 5][t] ?? 3; },
+    setTier(t) { tier = t; march.uniforms.uSteps.value = (BIG ? (OUTDOOR ? [8, 10, 18, 28] : [8, 10, 16, 26]) : OUTDOOR ? [8, 8, 14, 22] : [8, 8, 12, 20])[t] ?? 12; march.uniforms.uDSteps.value = [2, 2, 3, 5][t] ?? 3; },
     // Called by post after the scene pass. depth = resolved depth texture, w/h = full size in pixels.
     // Returns {texture (rgb light, a view depth), w, h} or null. Leaves the render target to the caller.
     render(depth, w, h) {

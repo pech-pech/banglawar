@@ -1,13 +1,18 @@
 // Room: the glasshouse of Wrenlight. Far wall with rose window, iron side walls, roof, balustrade with runes, blockers.
 // Everything static is merged into a few meshes; all light tricks (window bleed, lamps, metal sheen) are analytic.
 import * as THREE from 'three';
-import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN, RUNES_SIDE, RUNES_FAR, ARCANE, MARKS, mulberry32, noise2, fbm2, clamp, smooth } from './layout.js';
+import { YARD, AH, WALL_H, BLOCK_H, ROOM, WIN as WINW, RUNES_SIDE, RUNES_FAR, ARCANE, MARKS, BIG, mulberry32, noise2, fbm2, clamp, smooth } from './layout.js';
 
 const PI = Math.PI, TAU = PI * 2;
 const lin = (hex, k = 1) => { const c = new THREE.Color(hex); return [c.r * k, c.g * k, c.b * k]; };
 const STONE = lin(0xb3a291), STONE_D = lin(0x82757a), SOIL = lin(0x2b211c), IRON = lin(0x2c4244), LEAD = lin(0x35383f), BRASS = lin(0xd6a850), BRASS_D = lin(0x8a6a38), BRONZE = lin(0x3b2f2a);
-const Z0 = ROOM.z0, BAY = 4.3, NBAY = 7, FRAMES = Array.from({ length: NBAY + 1 }, (_, k) => Z0 + k * BAY), END = FRAMES[NBAY]; // last frame 19.6, just inside ROOM.z1
+// The hall is built in Small-hall units. Big is the same hall grown by SK about (0, 0, Z0), so nothing is stretched; it gets one bay more.
+const Z0 = ROOM.z0, SK = ROOM.x1 / 10.5, NBAY = BIG ? 8 : 7, BAY = BIG ? 8.8 / SK : 4.3, FRAMES = Array.from({ length: NBAY + 1 }, (_, k) => Z0 + k * BAY), END = FRAMES[NBAY]; // last frame 19.6 (Big 19.9 grown), just inside ROOM.z1
+const grow = (p) => { if (BIG) for (let i = 0; i < p.length; i += 3) { p[i] *= SK; p[i + 1] *= SK; p[i + 2] = Z0 + (p[i + 2] - Z0) * SK; } return p; };
 const ZN = YARD.z1, MIDZ = (Z0 + END) / 2, LENZ = END - Z0;
+// layout.js gives the far windows in world metres: back to hall units, so they grow once, with the hall
+const shrink = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v / SK]));
+const WIN = !BIG ? WINW : { rose: shrink(WINW.rose), lancets: WINW.lancets.map(shrink), low: WINW.low.map(shrink) };
 const LANCET_H = 1.65, LOW_H = 1.1;
 const TILT = 0.62;                               // rune plates lean back so the high camera can read them
 const NB = 8, NRUNE = RUNES_SIDE * 2 + RUNES_FAR;
@@ -80,7 +85,8 @@ class Build {
     const p = this.p, n = this.n, k = (i) => hid(p[i * 3], p[i * 3 + 1], n[i * 3], n[i * 3 + 1], n[i * 3 + 2]), out = [];
     for (let t = 0; t < this.i.length; t += 3) { const a = this.i[t], b = this.i[t + 1], c = this.i[t + 2]; if (!(k(a) && k(b) && k(c))) out.push(a, b, c); } this.i = out; return this;
   }
-  done() {
+  done(stone) {
+    grow(this.p); if (BIG && stone) this.u = this.u.map((v) => v * SK); // stone courses keep their real size
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.u, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3)); g.setIndex(this.i); return g;
   }
@@ -194,7 +200,8 @@ function paintBanner() { // left half plum, right half teal; bottom strip = mott
 }
 
 /* ---------- shared GLSL ---------- */
-const LAMP_GLSL = /* glsl */`
+const glf = (v) => (Number.isInteger(v) ? v + '.' : String(v));
+const LAMP_SMALL = /* glsl */`
 uniform float uLamp; uniform vec3 uSunDir;
 float r_l1(vec3 d, vec3 n, float k){ float q=dot(d,d); return (.55-.45*dot(n,d)/sqrt(q+.02))/(1.+k*q); }
 vec3 roomLamps(vec3 p, vec3 n){
@@ -205,6 +212,10 @@ vec3 roomLamps(vec3 p, vec3 n){
 vec3 roomEnv(vec3 r){ // cheap dusk hall reflection
   float h=r.y; vec3 c=mix(vec3(.05,.035,.08),vec3(.20,.17,.46),smoothstep(-.25,.75,h));
   float f=max(-r.z,0.); c+=vec3(1.5,.62,.42)*f*f*exp(-(h-.2)*(h-.2)*7.); c+=vec3(5.,2.7,1.1)*pow(max(dot(r,uSunDir),0.),14.); c+=vec3(.5,.24,.1)*exp(-h*h*30.)*(1.-f); return c; }`;
+const LAMP_GLSL = !BIG ? LAMP_SMALL : LAMP_SMALL // Big: ask in Small-hall units, the hall's own far wall at z -10.5
+  .replace('vec3 d=vec3(', `p=vec3(p.x,p.y,p.z-(${Z0.toFixed(1)}))/${SK.toFixed(6)}-vec3(0.,0.,10.5); vec3 d=vec3(`)
+  .replace('mod(p.z+1.9+2.15,4.3)-2.15', `mod(p.z+${(10.5 + BAY / 2).toFixed(4)},${BAY.toFixed(4)})-${(BAY / 2).toFixed(4)}`)
+  .replace(`smoothstep(${(END - 2.5).toFixed(2)},${(END - .7).toFixed(2)},p.z)`, `smoothstep(${(NBAY * BAY - 13).toFixed(2)},${(NBAY * BAY - 11.2).toFixed(2)},p.z)`);
 const FLASH_GLSL = /* glsl */`
 uniform vec4 uFlash[3];
 vec3 roomFlash(vec3 p){ vec3 c=vec3(0.); for(int i=0;i<3;i++){ vec4 f=uFlash[i]; if(f.w>2.5) continue; float d=distance(p,f.xyz), r=d-f.w*7.; c+=vec3(.16,.9,.75)*(exp(-d*d*5.)*4.*exp(-f.w*3.5)+exp(-r*r*10.)*1.1*exp(-f.w*2.8)); } return c; }`;
@@ -223,7 +234,7 @@ export function createRoom(ctx) {
   const { scene, bus, U } = ctx, A = ctx.api.atmos, hasSun = !!A?.ATMOS_GLSL, aniso = Math.min(4, ctx.renderer.capabilities.getMaxAnisotropy());
   const own = {
     uLamp: { value: 1 }, uFlash: { value: [0, 1, 2].map(() => new THREE.Vector4(0, -50, 0, 9)) }, uCrack: { value: Array.from({ length: NB }, () => new THREE.Vector4(0, -50, 0, 999)) }, uHeal: { value: 1 },
-    uRune: { value: new Float32Array(NRUNE) }, uOver: { value: 1 }, uPull: { value: 0 },
+    uRune: { value: new Float32Array(BIG ? 1 : NRUNE) }, uOver: { value: 1 }, uPull: { value: 0 },
   };
   U.uWinTex.value = paintWindows(1024, aniso);
   const winHi = ctx.tier === 0 ? U.uWinTex.value : paintWindows(2048, aniso);
@@ -247,14 +258,17 @@ export function createRoom(ctx) {
     const ck = mat.customProgramCacheKey; mat.customProgramCacheKey = function () { return 'room-' + key + '|' + ck.call(this); };
     return mat;
   };
+  // Big: the light round the far windows is looked up where it sits in the Small hall
+  const hallUnits = (f) => !BIG ? f : f.replace('smoothstep(-8.6,-10.2,vRoomP.z)', `smoothstep(-8.6,-10.2,(vRoomP.z-(${Z0.toFixed(1)}))/${SK.toFixed(6)}-10.5)`)
+    .replace('vec2((vRoomP.x+10.5)/21.,vRoomP.y/13.)', `vec2(vRoomP.x/${(21 * SK).toFixed(4)}+.5,vRoomP.y/${ROOM.ridge.toFixed(4)})`).replace('step(vRoomP.z,-10.48)', `step(vRoomP.z,${(Z0 + .04).toFixed(2)})`);
   const [stC, stN] = stoneTextures(ctx.tier === 0 ? 256 : 512);
-  const stoneMat = patch(new THREE.MeshStandardMaterial({ map: stC, normalMap: stN, normalScale: new THREE.Vector2(.9, .9), vertexColors: true, roughness: .86, metalness: 0 }), 'stone', /* glsl */`
+  const stoneMat = patch(new THREE.MeshStandardMaterial({ map: stC, normalMap: stN, normalScale: new THREE.Vector2(.9, .9), vertexColors: true, roughness: .86, metalness: 0 }), 'stone', hallUnits(/* glsl */`
     float farK=smoothstep(-8.6,-10.2,vRoomP.z); vec2 wuv=vec2((vRoomP.x+10.5)/21.,vRoomP.y/13.);
     vec4 wb=textureLod(uWinTexR,wuv,5.2), wc=textureLod(uWinTexR,wuv,6.6);   // light bleeding round the windows
     vec3 bleed=(wb.rgb*wb.a*vec3(.50,.27,.24)+wc.rgb*vec3(.12,.08,.16))*farK; float rev=1.+2.2*smoothstep(.5,.95,1.-abs(rN.z))*step(vRoomP.z,-10.48);
     float low=smoothstep(2.6,0.,vRoomP.y), mn=texture2D(map,vRoomP.xy*.21+vRoomP.zz*.17).g; float moss=smoothstep(.55,.8,low*.75+mn*.45)*smoothstep(-.4,.7,rN.y+low*.6);
     diffuseColor.rgb*=mix(vec3(.62,.60,.72),vec3(.9,.86,.84),mn); diffuseColor.rgb=mix(diffuseColor.rgb*(1.-.35*low),vec3(.035,.075,.03)*(.6+mn),moss*.75);
-    totalEmissiveRadiance+=diffuseColor.rgb*(bleed*rev+roomLamps(vRoomP,rN)*1.9+roomFlash(vRoomP)*.35);`);
+    totalEmissiveRadiance+=diffuseColor.rgb*(bleed*rev+roomLamps(vRoomP,rN)*1.9+roomFlash(vRoomP)*.35);`));
   const METAL_FRAG = /* glsl */`
     float fr=pow(1.-max(dot(-rV,rN),0.),4.); vec3 rr=reflect(rV,rN); float wear=texture2D(map,vRoomP.xy*.9+vRoomP.zz*.7).g;
     diffuseColor.rgb*=mix(vec3(.62,.80,.72),vec3(1.12),smoothstep(.35,.85,wear)); vec3 sp=mix(diffuseColor.rgb,vec3(1.),fr*.35);
@@ -267,9 +281,9 @@ export function createRoom(ctx) {
   const add = (geo, mat, o = {}) => { geo.computeBoundingSphere(); const m = new THREE.Mesh(geo, mat); m.castShadow = !!o.cast; m.receiveShadow = !!o.recv; m.renderOrder = o.order || 0; if (o.mirror) m.layers.enable(1); (o.parent || room).add(m); m.matrixAutoUpdate = !!o.move; m.updateMatrix(); return m; };
 
   // far and near half of a long mesh share their buffers, so the half behind a low camera is culled
-  const add2 = (build, mat, o) => {
-    const far = build.done(), near = far.clone(), P = build.p, ix = [[], []], g2 = [far, near]; near.attributes = { ...far.attributes };
-    for (let t = 0; t < build.i.length; t += 3) { const q = build.i.slice(t, t + 3); ix[(P[q[0] * 3 + 2] + P[q[1] * 3 + 2] + P[q[2] * 3 + 2]) / 3 < MIDZ ? 0 : 1].push(...q); }
+  const add2 = (build, mat, o, stone) => {
+    const far = build.done(stone), near = far.clone(), P = build.p, ix = [[], []], g2 = [far, near]; near.attributes = { ...far.attributes };
+    for (let t = 0; t < build.i.length; t += 3) { const q = build.i.slice(t, t + 3); ix[(P[q[0] * 3 + 2] + P[q[1] * 3 + 2] + P[q[2] * 3 + 2]) / 3 < (BIG ? Z0 + (MIDZ - Z0) * SK : MIDZ) ? 0 : 1].push(...q); }
     g2.forEach((g, k) => { g.setIndex(ix[k]); add(g, mat, o); const b = new THREE.Box3(), w = new THREE.Vector3(); for (const i of ix[k]) b.expandByPoint(w.fromArray(P, i * 3)); b.getBoundingSphere(g.boundingSphere); });
   };
 
@@ -335,7 +349,7 @@ export function createRoom(ctx) {
     for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { for (let k = 0; k < 3; k++) T.p.push(P[k] + U1[k] * a * w / 2 + V1[k] * c * h / 2); T.n.push(...n); T.q.push(a * w / 2, c * h / 2, w, h); T.k.push(kind, seed); }
     T.i.push(b, b + 1, b + 2, b, b + 2, b + 3);
   };
-  const paneGeo = (T) => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3)); g.setAttribute('aQ', new THREE.Float32BufferAttribute(T.q, 4)); g.setAttribute('aK', new THREE.Float32BufferAttribute(T.k, 2)); g.setIndex(T.i); return g; };
+  const paneGeo = (T) => { grow(T.p); if (BIG) T.q = T.q.map((v) => v * SK); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(T.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(T.n, 3)); g.setAttribute('aQ', new THREE.Float32BufferAttribute(T.q, 4)); g.setAttribute('aK', new THREE.Float32BufferAttribute(T.k, 2)); g.setIndex(T.i); return g; };
   function bay(b, len) { // iron pointed window in local space: x along the wall, z = 0 plane, faces +z
     const a = len / 2 - .3, F = [0, 0, 1]; b.sweep(arch(0, a, 1.2, 8.35, 2.6, 8).map((p) => [p[0], p[1], 0]), F, poly(.075, 6, .1), false, IRON); b.sweep(arch(0, a - .16, 1.2, 8.12, 2.5, 6).map((p) => [p[0], p[1], .02]), F, poly(.022, 3), false, BRASS_D);
     for (const q of [-1, 0, 1]) b.bar([q * a / 2, 1.2, 0], [q * a / 2, q ? 6.1 : 5.7, 0], q ? .026 : .038, IRON, 5);
@@ -354,13 +368,20 @@ export function createRoom(ctx) {
       if (k < NBAY) sconce(M, s * 9.98, 4.0, z, ry);
     });
     // bed kerbs and soil, side
+    if (BIG) continue; // the arena stands where the beds were; 12 m near-end bays would block the aim lens
     K.at(); for (let j = 0; j < 23; j++) K.box(s * 7.55, .19, -7.6 + j * 1.0243, .26, .4, 1.005, STONE, 0); K.box(s * 6.45, .1, (ZN - 6.9) / 2, 2.0, .22, ZN + 6.9, SOIL, .02); K.box(s * 6.45, .19, ZN + .16, 2.42, .4, .28, STONE, .05);
     // near end: iron bay on each side of the open court, seen when the camera looks back
     M.at(s * 8.1, 0, END - .1, PI); M.m.multiply(new THREE.Matrix4().makeScale(1, .62, 1)); bay(M, 4.4); K.at(); K.box(s * 8.1, .5, END, 4.6, 1.0, .4, STONE_D, .06); column(K, s * 5.75, END - .1, .2, 5.6, 10); K.lathe([[.2, 5.7], [.3, 5.8], [.22, 5.95], [.08, 6.2], [.12, 6.28], [0, 6.42]], s * 5.75, END - .1, 10, STONE);
     pane(G, [s * 8.1, 3.4, END - .05], [-1, 0, 0], [0, 1, 0], 4.5, 4.6, 0, 20 + s);
   }
+  if (!BIG) {
   for (let j = 0; j < 15; j++) K.box(-7.3 + j * 1.043, .19, -8.65, 1.02, .4, .26, STONE, .05); K.box(0, .1, -7.85, 14.8, .22, 1.5, SOIL, .02);
   for (let j = 0; j < 9; j++) K.box(-4.6 + j * 1.15, .2, END - .1, 1.13, .4, .42, STONE, .06); // low near kerb
+  } else { // paving between the arena's outer walls and the glasshouse (world metres, set back into hall units)
+    const hz = (z) => Z0 + (z - Z0) / SK, col = STONE_D.map((v) => v * .6);
+    const flag = (x0, x1, z0, z1) => { const P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => [x / SK, -.01, hz(z)]); K.quad(...P, [0, 1, 0], col); };
+    K.at(); flag(ROOM.x0, -17.4, Z0, END); flag(17.4, ROOM.x1, Z0, END); flag(-17.4, 17.4, Z0, YARD.z0 - .4); flag(-17.4, 17.4, ZN + .2, Z0 + (END - Z0) * SK);
+  }
 
   /* ---- roof: hidden from above ---- */
   {
@@ -374,9 +395,9 @@ export function createRoom(ctx) {
       }
       O.lathe([[0, 11.7], [.05, 11.78], [.1, 11.95], [.22, 12.1], [.26, 12.3], [.2, 12.5], [0, 12.6]], 0, z, 8, BRASS);
     }
-    for (const s of [-1, 1]) for (const t of [.25, .5, .75]) O.bar([s * 10.5 * (1 - t), 9 + 4 * t, -10.5], [s * 10.5 * (1 - t), 9 + 4 * t, END], .045, IRON, 5);
-    O.bar([0, 13, -10.5], [0, 13, END], .1, IRON, 6);
-    for (const s of [-1, 1]) for (let z = -10.5 + BAY / 4; z < END; z += BAY / 4) O.bar([s * 10.5, 9.03, z], [0, 13.03, z], .02, IRON, 4);
+    for (const s of [-1, 1]) for (const t of [.25, .5, .75]) O.bar([s * 10.5 * (1 - t), 9 + 4 * t, Z0], [s * 10.5 * (1 - t), 9 + 4 * t, END], .045, IRON, 5);
+    O.bar([0, 13, Z0], [0, 13, END], .1, IRON, 6);
+    for (const s of [-1, 1]) for (let z = Z0 + BAY / 4; z < END - (BIG ? .01 : 0); z += BAY / 4) O.bar([s * 10.5, 9.03, z], [0, 13.03, z], .02, IRON, 4);
     // lantern chains
     for (const s of [-1, 1]) for (let k = 1; k < NBAY; k++) { const z = FRAMES[k], x = s * 6.6, y = 6.6 + (k % 2) * .7, top = 10.9; for (let j = 0, n = Math.floor((top - y - .75) / .34); j < n; j++) { O.at(x, y + .86 + j * .34, z, j % 2 ? PI / 2 : 0); O.sweep([[0, .195, 0], [.045, .11, 0], [.045, -.11, 0], [0, -.195, 0], [-.045, -.11, 0], [-.045, .11, 0]], F, poly(.009, 3), true, BRASS_D); } lantern(O, x, y, z); }
     const T = { p: [], n: [], q: [], k: [], i: [] }, l = Math.hypot(10.5, 4); for (const s of [-1, 1]) for (let k = 0; k < NBAY; k++) pane(T, [s * 5.25, 11.05, FRAMES[k] + BAY / 2], [0, 0, 1], [-s * 10.5 / l, 4 / l, 0], BAY, l, 3, 30 + k + s * NBAY);
@@ -390,7 +411,7 @@ export function createRoom(ctx) {
   /* ---- balustrade: one module per metre, local x along, z = 0 inner face, +z away from the yard ---- */
   const RU = { p: [], u: [], id: [], n: [] }, runeRnd = mulberry32(2207); let lastG = -1;
   const mtx = new THREE.Matrix4(), vv = new THREE.Vector3(), runeXYZ = new Float32Array(NRUNE * 3);
-  const modules = []; for (let k = 0; k < RUNES_SIDE; k++) modules.push([YARD.x0, YARD.z0 + .5 + k, -PI / 2]); for (let k = 0; k < RUNES_SIDE; k++) modules.push([YARD.x1, YARD.z0 + .5 + k, PI / 2]); for (let k = 0; k < RUNES_FAR; k++) modules.push([YARD.x0 + .5 + k, YARD.z0, PI]);
+  const modules = []; if (!BIG) for (let k = 0; k < RUNES_SIDE; k++) modules.push([YARD.x0, YARD.z0 + .5 + k, -PI / 2]); if (!BIG) for (let k = 0; k < RUNES_SIDE; k++) modules.push([YARD.x1, YARD.z0 + .5 + k, PI / 2]); if (!BIG) for (let k = 0; k < RUNES_FAR; k++) modules.push([YARD.x0 + .5 + k, YARD.z0, PI]);
   modules.forEach(([x, z, ry], id) => {
     K.at(x, 0, z, ry); K.box(0, .13, .22, .985, .28, .4, STONE, .045);
     B.at(x, 0, z, ry); const F = [0, 0, 1], zc = .2;
@@ -407,18 +428,26 @@ export function createRoom(ctx) {
     const c = Math.cos(ry), s = Math.sin(ry), U1 = [-c, 0, s], at = (y) => [x + s * zc, y, z + c * zc]; // faces the yard
     pane(G, at(.565), U1, [0, 1, 0], .92, .5, 1, 40 + id); pane(G, at(1.485), U1, [0, 1, 0], .92, .32, 1, 90 + id);
   });
-  for (const [x, z] of [[-5.2, -6.7], [5.2, -6.7], [-5.2, ZN + .12], [5.2, ZN + .12]]) { // newels
+  for (const [x, z] of BIG ? [] : [[-5.2, -6.7], [5.2, -6.7], [-5.2, ZN + .12], [5.2, ZN + .12]]) { // newels
     K.at(); K.box(x, .2, z, .5, .4, .5, STONE, .06); C.at(); C.box(x, 1.1, z, .22, 2.2, .22, IRON, 0); B.at(); B.box(x, .95, z, .2, 1.5, .2, IRON, .04); for (const y of [.5, 1.05, 1.6]) B.box(x, y, z, .25, .07, .25, BRASS, .02);
     B.lathe([[.17, 1.7], [.19, 1.76], [.07, 1.83], [.1, 1.9], [.15, 2.0], [.14, 2.1], [.06, 2.24], [.03, 2.34], [0, 2.4]], x, z, 10, BRASS);
   }
-  { // near rail: own mesh, so the low 3rd person view can hide it while aiming; too thin to need a shadow
+  if (!BIG) { // near rail: own mesh, so the low 3rd person view can hide it while aiming; too thin to need a shadow
     const N = new Build(), z = ZN + .06; N.bar([-5.1, AH, z], [5.1, AH, z], .032, BRASS, 8); N.bar([-5.1, AH - .14, z], [5.1, AH - .14, z], .012, BRASS_D, 5);
     for (const x of [-3.4, -1.7, 0, 1.7, 3.4]) N.lathe([[.07, 0], [.07, .04], [.025, .09], [.018, .5], [.032, .53], [.018, .56], [.018, AH - .1], [.04, AH - .03], [0, AH]], x, z, 7, BRASS_D);
     const rail = add(N.done(), metalMat), sync = () => { rail.visible = !(ctx.view === 'third' && (ctx.state === 'aim' || ctx.state === 'draw')); };
     bus.on('view', sync); bus.on('state', sync); sync();
   }
   const hidSide = (x, y, nx, ny) => (Math.abs(x) > 9.9 && nx * Math.sign(x) > .93) || (ny < -.9 && y < .3);
-  add(S.cull((x, y, nx, ny, nz) => nz < -.9 || (ny < -.9 && y < .3)).done(), stoneMat); add(W.done(), stoneMat).layers.set(1); add2(K.cull(hidSide), stoneMat, { recv: true }); add2(M.cull(hidSide), metalMat); { const n = B.i.length, o = B.p.length / 3; B.p.push(...C.p); B.n.push(...C.n); B.u.push(...C.u); B.c.push(...C.c); for (const i of C.i) B.i.push(i + o); const m = add(B.done(), metalMat, { mirror: true, cast: true }); A?.passRanges?.(m, { main: [0, n], shadow: [n, C.i.length], mirror: [n, C.i.length] }); } add2(O, overMat, { parent: overhead });
+  if (BIG) { // near end: a wall for the tail camera after a bounce back. Only faces that look into the hall, so the aim lens outside sees through it
+    const E = new Build(), z = END - .03, N = [0, 0, -1], q = (x0, x1, y0, y1, d, col) => E.quad([x0, y0, z - d], [x1, y0, z - d], [x1, y1, z - d], [x0, y1, z - d], N, col), dim = STONE.map((v) => v * .5), wood = lin(0x4a3226);
+    q(-10.6, 10.6, -.1, 9.1, 0, dim); E.tri(E.vert([-10.6, 9.1, z], N, dim), E.vert([10.6, 9.1, z], N, dim), E.vert([0, 13.2, z], N, dim));
+    for (const x of [-9.9, -6.2, -2.5, 2.5, 6.2, 9.9]) q(x - .28, x + .28, 0, 8.6, .1, STONE);
+    for (const [y, h] of [[0, .5], [4.6, .22], [8.6, .5]]) q(-10.6, 10.6, y, y + h, .14, STONE_D);
+    q(-1.5, 1.5, .5, 4.1, .12, STONE_D); q(-1.2, -.03, .1, 3.8, .16, wood); q(.03, 1.2, .1, 3.8, .16, wood); for (const y of [.8, 2, 3.2]) q(-1.2, 1.2, y, y + .1, .18, IRON);
+    add(E.done(true), stoneMat);
+  }
+  add(S.cull((x, y, nx, ny, nz) => nz < -.9 || (ny < -.9 && y < .3)).done(true), stoneMat); if (!BIG) add(W.done(), stoneMat).layers.set(1); add2(K.cull(hidSide), stoneMat, { recv: true }, true); add2(M.cull(hidSide), metalMat); if (!BIG) { const n = B.i.length, o = B.p.length / 3; B.p.push(...C.p); B.n.push(...C.n); B.u.push(...C.u); B.c.push(...C.c); for (const i of C.i) B.i.push(i + o); const m = add(B.done(), metalMat, { mirror: true, cast: true }); A?.passRanges?.(m, { main: [0, n], shadow: [n, C.i.length], mirror: [n, C.i.length] }); } add2(O, overMat, { parent: overhead });
 
   /* ---- glass shaders ---- */
   const base = { uTime: U.uTime, uSunDir: U.uSunDir, uSunCol: U.uSunCol, uFogCol: U.uFogCol, uFogDen: U.uFogDen, uWinTex: U.uWinTex, uSkyCol: U.uSkyCol, ...own };
@@ -431,10 +460,10 @@ export function createRoom(ctx) {
     fragmentShader: /* glsl */`precision highp float; varying highp vec3 vP; varying vec4 vQ; uniform sampler2D uHi; uniform float uTime,uLamp; uniform vec3 uSunDir;
     float h2(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
     float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+1.),f.x),f.y); }
-    void main(){ vec2 u=vec2((vP.x+10.5)/21.,vP.y/13.); float w=n2(vP.xy*9.),w2=n2(vP.xy*vec2(26.,5.)); vec4 t=texture2D(uHi,u+(vec2(w,w2)-.5)*.0006);
+    void main(){ vec2 u=vec2((vP.x+${glf(ROOM.x1)})/${glf(ROOM.x1 * 2)},vP.y/${glf(ROOM.ridge)}); float w=n2(vP.xy*9.),w2=n2(vP.xy*vec2(26.,5.)); vec4 t=texture2D(uHi,u+(vec2(w,w2)-.5)*.0006);
       float gl=dot(t.rgb,vec3(.3,.5,.2)); vec3 c=max(mix(vec3(gl),t.rgb,1.12),0.); c=pow(c,vec3(1.8))*1.12; vec3 d=normalize(vP-cameraPosition); float s=max(dot(d,uSunDir),0.);
       float breathe=.9+.1*sin(uTime*.5+vP.x*.7+vP.y*.4); float k=(.42+.24*w+.12*w2)*breathe;
-      vec3 warm=mix(vec3(.80,.74,1.08),vec3(1.1,.90,.80),smoothstep(9.5,1.5,vP.y)); c*=warm*k*(1.+1.1*pow(s,10.)+2.2*pow(s,60.));
+      vec3 warm=mix(vec3(.80,.74,1.08),vec3(1.1,.90,.80),smoothstep(${glf(9.5 * SK)},${glf(1.5 * SK)},vP.y)); c*=warm*k*(1.+1.1*pow(s,10.)+2.2*pow(s,60.));
       gl_FragColor=vec4(mix(vec3(.012,.010,.016),c,t.a),1.); }`,
   });
   add(paneGeo(farP), farMat, { order: 5, mirror: true });
@@ -466,7 +495,7 @@ export function createRoom(ctx) {
   add(paneGeo(G), paneMat, { order: 5, mirror: true }); add(overhead.userData.panes, paneMat, { order: 5, parent: overhead });
 
   /* ---- runes ---- */
-  {
+  if (!BIG) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(RU.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(RU.n, 3)); g.setAttribute('aU', new THREE.Float32BufferAttribute(RU.u, 4)); g.setAttribute('aId', new THREE.Float32BufferAttribute(RU.id, 1));
     add(g, new THREE.ShaderMaterial({
       uniforms: { ...base, uGl: { value: paintGlyphs() }, uCol: { value: new THREE.Color(ARCANE) } }, side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
@@ -482,12 +511,12 @@ export function createRoom(ctx) {
   /* ---- lamp sprites ---- */
   const lampMat = new THREE.ShaderMaterial({
     uniforms: base, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
-    vertexShader: /* glsl */`attribute vec3 aO; varying vec2 vO; varying float vS; void main(){ vO=aO.xy; vS=aO.z; vec4 v=viewMatrix*vec4(position,1.); v.xy+=aO.xy*.85; v.z+=.12; gl_Position=projectionMatrix*v; }`,
+    vertexShader: /* glsl */`attribute vec3 aO; varying vec2 vO; varying float vS; void main(){ vO=aO.xy; vS=aO.z; vec4 v=viewMatrix*vec4(position,1.); v.xy+=aO.xy*${BIG ? '1.8' : '.85'}; v.z+=${BIG ? '.26' : '.12'}; gl_Position=projectionMatrix*v; }`,
     fragmentShader: /* glsl */`precision highp float; varying vec2 vO; varying float vS; uniform float uTime,uLamp; void main(){ float t=uTime*6.+vS*9., f=.9+.1*sin(t)*sin(t*.37+vS); vec2 p=vO*.85; p.x+=sin(t*.8+p.y*20.)*.012*smoothstep(-.05,.15,p.y); float r=length(vO);
       float fl=smoothstep(.055,.0,length(p*vec2(1.5-min(p.y,0.)*2.+max(p.y,0.)*5.,.62))); float cage=smoothstep(.17,.05,length(p*vec2(1.,.75))); float halo=pow(max(1.-r,0.),3.);
       gl_FragColor=vec4((vec3(5.,2.9,1.1)*fl+vec3(1.1,.5,.16)*cage*.8+vec3(1.,.46,.16)*halo*.34)*f*uLamp,1.); }`,
   });
-  const lamps = (list) => { const p = [], o = [], ix = []; list.forEach((l, i) => { for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { p.push(...l); o.push(a, b, i * 1.37 % 5); } ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3); }); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aO', new THREE.Float32BufferAttribute(o, 3)); g.setIndex(ix); return g; };
+  const lamps = (list) => { const p = [], o = [], ix = []; list.forEach((l, i) => { grow(l); for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { p.push(...l); o.push(a, b, i * 1.37 % 5); } ix.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3); }); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aO', new THREE.Float32BufferAttribute(o, 3)); g.setIndex(ix); return g; };
   const wl = [[-1.1, 2.88, Z0 + .42], [1.1, 2.88, Z0 + .42], [-6.3, 3.13, Z0 + .42], [6.3, 3.13, Z0 + .42]], ol = []; for (const s of [-1, 1]) for (let k = 1; k < NBAY; k++) { wl.push([s * 9.58, 4.28, FRAMES[k]]); ol.push([s * 6.6, 6.87 + (k % 2) * .7, FRAMES[k]]); }
   add(lamps(wl), lampMat, { order: 9, mirror: true }); add(lamps(ol), lampMat, { order: 9, parent: overhead });
 
@@ -505,7 +534,7 @@ export function createRoom(ctx) {
     const P = new Build(); for (const [x, y, w] of [[-3.74, 6.18, 1.12], [3.74, 6.18, 1.12], [-9.35, 7.63, 1.42], [9.35, 7.63, 1.42]]) { P.at(); P.bar([x - w / 2, y, z], [x + w / 2, y, z], .028, BRASS, 6); P.bar([x, y, z], [x, y + .1, Z0], .018, BRASS_D, 5); for (const s of [-1, 1]) { P.at(x + s * w / 2, y, z); P.lathe([[0, -.06], [.05, -.03], [.055, .02], [0, .08]], 0, 0, 7, BRASS); } }
     // motto and wren in brass inlay, one merged draw with the poles
     add(P.done(), metalMat, { mirror: true });
-    const g = new THREE.PlaneGeometry(6.5, .46), uv = g.attributes.uv; for (let i = 0; i < 4; i++) uv.setY(i, uv.getY(i) * .125 + .0078); g.translate(0, 1.31, Z0 + .015);
+    const g = new THREE.PlaneGeometry(6.5, .46), uv = g.attributes.uv; for (let i = 0; i < 4; i++) uv.setY(i, uv.getY(i) * .125 + .0078); g.translate(0, 1.31, Z0 + .015); grow(g.attributes.position.array);
     add(g, new THREE.ShaderMaterial({ uniforms: { ...base, uT: { value: tex } }, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, vertexShader: 'varying vec2 vU; varying float vX; void main(){ vU=uv; vX=position.x; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); }', fragmentShader: 'precision highp float; varying vec2 vU; varying float vX; uniform sampler2D uT; uniform float uTime,uLamp; void main(){ vec3 t=texture2D(uT,vU).rgb; float s=sin(vX*.6-uTime*.45); gl_FragColor=vec4(t*(.62+.7*pow(max(s,0.),12.))*uLamp,1.); }' }), { order: 5 });
   }
 
@@ -515,7 +544,8 @@ export function createRoom(ctx) {
   const halfDepth = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); halfDepth.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('void main() {', 'void main() { if(mod(floor(gl_FragCoord.x)+floor(gl_FragCoord.y),2.)<.5) discard;'); }; halfDepth.customProgramCacheKey = () => 'room-half';
   function buildBlocks() {
     if (blkM) { blk.remove(blkM, blkP); blkM.geometry.dispose(); blkP.geometry.dispose(); blkM = blkP = null; }
-    const list = ctx.stage?.blocks || []; if (!list.length) return; const b = new Build(), T = { p: [], n: [], q: [], k: [], i: [] };
+    const list = ctx.stage?.blocks || []; if (BIG || !list.length) return; // Big: arena.js draws the hall walls
+    const b = new Build(), T = { p: [], n: [], q: [], k: [], i: [] };
     list.forEach((o, n) => {
       const cx = o.x + o.w / 2, cz = o.z + o.h / 2, w = o.w, d = o.h, H = BLOCK_H, t = .07; b.at(cx, 0, cz);
       b.box(0, .07, 0, w + .04, .14, d + .04, LEAD, .035); b.box(0, .165, 0, w - .02, .05, d - .02, BRASS_D, .015);
@@ -541,29 +571,29 @@ export function createRoom(ctx) {
   const queue = (id, t, a) => { if (delay[id] < 0 || a > amp[id]) { delay[id] = t; amp[id] = a; } };
   bus.on('bounce', (e) => {
     const p = e.pos; own.uCrack.value[cN++ % NB].set(p.x, p.y, p.z, 0); own.uFlash.value[fN++ % 3].set(p.x, p.y, p.z, 0); pulse = Math.max(pulse, .25);
-    if (e.kind !== 'wall') return; const w = e.wall, n = w === 'F' ? RUNES_FAR : RUNES_SIDE, i = clamp(Math.floor(w === 'F' ? p.x - YARD.x0 : p.z - YARD.z0), 0, n - 1), id = slot(w, i); if (id < 0) return; // index from the position: always agrees with the plates
+    if (BIG || e.kind !== 'wall') return; const w = e.wall, n = w === 'F' ? RUNES_FAR : RUNES_SIDE, i = clamp(Math.floor(w === 'F' ? p.x - YARD.x0 : p.z - YARD.z0), 0, n - 1), id = slot(w, i); if (id < 0) return; // index from the position: always agrees with the plates
     target[id] = 1.05; queue(id, 0, 4.2); for (let k = 1; k < 6; k++) for (const s of [-1, 1]) if (i + s * k >= 0 && i + s * k < n) queue(id + s * k, k * .06, 1.5 * Math.pow(.62, k - 1));
   });
   bus.on('break', (e) => { pulse = Math.max(pulse, e.last ? .9 : .45); });
-  bus.on('end', (e) => { if (e.win) for (let i = 0; i < NRUNE; i++) queue(i, i * .035, 1.6); });
+  bus.on('end', (e) => { if (e.win && !BIG) for (let i = 0; i < NRUNE; i++) queue(i, i * .035, 1.6); });
   bus.on('draw', (e) => { pull = e.pull; }); bus.on('cancel', () => { pull = 0; }); bus.on('release', () => { pull = 0; });
   bus.on('stage', () => { healing = true; target.fill(0); pend = true; riseV = -1; if (!blkM) { buildBlocks(); pend = false; rise = 0; riseV = 1; } });
 
   const v = new THREE.Vector3();
   return {
     group: room, overhead,
-    runePos(wall, idx, out = new THREE.Vector3()) { const id = slot(wall, idx); if (id < 0) return out.set(YARD.x0 + .5 + idx, AH, YARD.z1); return out.set(runeXYZ[id * 3], runeXYZ[id * 3 + 1], runeXYZ[id * 3 + 2]); },
+    runePos(wall, idx, out = new THREE.Vector3()) { const id = BIG ? -1 : slot(wall, idx); if (id < 0) return out.set(YARD.x0 + .5 + idx, AH, YARD.z1); return out.set(runeXYZ[id * 3], runeXYZ[id * 3 + 1], runeXYZ[id * 3 + 2]); },
     setTier(t) { metalMat.roughness = t ? .38 : .45; },
     update(dt) {
       const t = U.uTime.value, k = 1 - Math.exp(-dt * 3.2);
-      for (let i = 0; i < NRUNE; i++) { if (delay[i] >= 0) { delay[i] -= dt; if (delay[i] < 0) { rv[i] = Math.max(rv[i], amp[i]); amp[i] = 0; } } rv[i] += (target[i] - rv[i]) * k; }
+      for (let i = 0; i < rv.length; i++) { if (delay[i] >= 0) { delay[i] -= dt; if (delay[i] < 0) { rv[i] = Math.max(rv[i], amp[i]); amp[i] = 0; } } rv[i] += (target[i] - rv[i]) * k; }
       for (let i = 0; i < 3; i++) own.uFlash.value[i].w += dt;
       for (let i = 0; i < NB; i++) { const c = own.uCrack.value[i]; if (c.w < 900) c.w += dt; }
       if (healing) { own.uHeal.value = Math.max(0, own.uHeal.value - dt / (Math.max(.3, ctx.tw('regrow')) * .7)); if (own.uHeal.value === 0) { for (let i = 0; i < NB; i++) own.uCrack.value[i].w = 999; own.uHeal.value = 1; healing = false; } }
       if (riseV < 0) { rise = Math.max(0, rise - dt / .3); if (rise === 0) { if (pend) buildBlocks(); pend = false; riseV = 1; } } else if (rise < 1) rise = Math.min(1, rise + dt / .85);
       blk.scale.y = Math.max(.001, rise < 1 && riseV > 0 ? 1 - Math.pow(1 - rise, 3) * Math.cos(rise * 7) : rise); blk.visible = rise > .002;
       pulse *= Math.exp(-dt * 2.2); own.uLamp.value = 1 + pulse * 1.2 + .05 * Math.sin(t * 2.3) * Math.sin(t * 5.1); own.uPull.value += ((pull || ctx.aim?.pull || 0) - own.uPull.value) * Math.min(1, dt * 10);
-      ctx.camera.getWorldPosition(v); const o = v.z > ROOM.z1 + 1.5 || Math.abs(v.x) > 11 ? 0 : 1 - smooth(6.8, 8.2, v.y); own.uOver.value = o; overhead.visible = o > .02; /* 0, 1 = iron, then panes and lamps */ for (let i = 2; i < overhead.children.length; i++) overhead.children[i].visible = o > .5;
+      ctx.camera.getWorldPosition(v); const o = v.z > ROOM.z1 + 1.5 || Math.abs(v.x) > 11 * SK ? 0 : 1 - smooth(6.8 * SK, 8.2 * SK, v.y); own.uOver.value = o; overhead.visible = o > .02; /* 0, 1 = iron, then panes and lamps */ for (let i = 2; i < overhead.children.length; i++) overhead.children[i].visible = o > .5;
     },
   };
 }

@@ -1,7 +1,7 @@
 // Shared light model (owner L): sunlight that is coloured by the far-wall windows and by the discs, magic glows, fog, dusk sky.
 // Everything is linear HDR. Albedo x light convention: lit = albedo * (uSunCol * NdotL * sunAt + ambient + glowAt).
 import * as THREE from 'three';
-import { SUN, WIN, ROOM, FRAMES, OUTDOOR, NEW_WORLD, WORLD } from './layout.js';
+import { SUN, WIN, ROOM, FRAMES, OUTDOOR, NEW_WORLD, WORLD, BIG } from './layout.js';
 
 let U = null;
 const UNIFORMS = {   // name: GLSL declaration
@@ -15,10 +15,12 @@ const rgb = (hall, fields, key) => new THREE.Color().setRGB(...(NEW_WORLD ? WORL
 const num = (v) => { const s = String(+v.toFixed(5)); return /[.e]/.test(s) ? s : s + '.0'; };
 const vec = (a) => `vec3(${a.map(num).join(', ')})`;
 const lumOf = (a) => a[0] * 0.2126 + a[1] * 0.7152 + a[2] * 0.0722;
+// Far-wall plane of uWinTex: x ROOM.x0..x1, y 0..ridge (21 x 13 m Small, x K Big).
+const WX = num(ROOM.x1), WL = num(-ROOM.x0), WW = num(ROOM.x1 - ROOM.x0), WH = num(ROOM.ridge);
 const DEFAULTS = {
   uTime: () => 0, uSunDir: () => new THREE.Vector3(...SUN), uSunCol: () => rgb([6, 3.4, 1.7], [5.6, 4.25, 2.45], 'sunCol'),
   uSkyCol: () => rgb([0.26, 0.27, 0.52], [0.40, 0.58, 0.84], 'skyCol'), uGndCol: () => rgb([0.20, 0.13, 0.13], [0.17, 0.22, 0.08], 'gndCol'),
-  uFogCol: () => rgb([0.20, 0.14, 0.26], [0.36, 0.52, 0.60], 'fogCol'), uFogDen: () => (NEW_WORLD ? WORLD.fogDen : OUTDOOR ? 0.0016 : 0.0045),
+  uFogCol: () => rgb([0.20, 0.14, 0.26], [0.36, 0.52, 0.60], 'fogCol'), uFogDen: () => (NEW_WORLD ? WORLD.fogDen : OUTDOOR ? 0.0016 : 0.0045) * (BIG ? 0.5 : 1),   // Big: twice the distances
   uWinTex: () => null, uGlassTex: () => null, uDisc: () => v4s(4), uDiscX: () => v4s(4), uDiscY: () => v4s(4),
   uGlow: () => v4s(8), uGlowCol: () => Array.from({ length: 8 }, () => new THREE.Vector3()),
 };
@@ -42,9 +44,9 @@ vec4 fieldFrame(vec3 p) {
   float t = (ATM_WZ - p.z) / min(uSunDir.z, -0.05);
   if (t <= 0.0) return vec4(1.0);
   vec3 q = p + uSunDir * t;
-  if (abs(q.x) > 10.4 || q.y > 12.9) return vec4(1.0);
-  float lod = log2(max(1.0, t * 0.006 * float(textureSize(uWinTex, 0).x) / 21.0));
-  return textureLod(uWinTex, vec2((q.x + 10.5) / 21.0, q.y / 13.0), lod);
+  if (abs(q.x) > ${num(ROOM.x1 - 0.1)} || q.y > ${num(ROOM.ridge - 0.1)}) return vec4(1.0);
+  float lod = log2(max(1.0, t * 0.006 * float(textureSize(uWinTex, 0).x) / ${WW}));
+  return textureLod(uWinTex, vec2((q.x + ${WL}) / ${WW}, q.y / ${WH}), lod);
 }
 vec3 atmWindow(vec3 p) {
   vec4 w = fieldFrame(p); float s = max(w.r, max(w.g, w.b)) - min(w.r, min(w.g, w.b));
@@ -56,19 +58,19 @@ vec3 atmWindow(vec3 p) {
   float t = (ATM_WZ - p.z) / min(uSunDir.z, -0.05);
   if (t <= 0.0) return vec3(1.0);                        // already outside
   vec3 q = p + uSunDir * t;
-  float side = max(abs(q.x) - 10.5, (q.y - 13.0 + 0.381 * abs(q.x)) * 0.93);   // > 0: the ray left through side wall or roof slope
+  float side = max(abs(q.x) - ${WX}, (q.y - ${WH} + 0.381 * abs(q.x)) * 0.93);   // > 0: the ray left through side wall or roof slope
   vec3 c = vec3(0.0);
   if (side < 0.3) {
-    vec2 uv = vec2((q.x + 10.5) / 21.0, q.y / 13.0);
+    vec2 uv = vec2((q.x + ${WL}) / ${WW}, q.y / ${WH});
     // sun is not a point: edges soften with the distance the light has travelled (needs mips, light.js switches them on)
-    float lod = log2(max(1.0, t * 0.0085 * float(textureSize(uWinTex, 0).x) / 21.0));
+    float lod = log2(max(1.0, t * 0.0085 * float(textureSize(uWinTex, 0).x) / ${WW}));
     vec4 w = textureLod(uWinTex, uv, lod);
     c = w.rgb * w.a * (1.0 - smoothstep(-0.05, 0.05, side));
   }
   if (side > -0.05) {                                    // plain old glass of side wall and roof, iron bars
-    float ts = (sign(uSunDir.x) * 10.5 - p.x) / uSunDir.x;
+    float ts = (sign(uSunDir.x) * ${WX} - p.x) / uSunDir.x;
     float z = p.z + uSunDir.z * ts, y = p.y + uSunDir.y * ts;
-    float bar = smoothstep(0.05, 0.16, abs(fract(z / 1.5) - 0.5) * 1.5) * smoothstep(0.05, 0.16, abs(fract(y / 2.25 + 0.5) - 0.5) * 2.25);
+${BIG ? `    float bar = 0.72 + 0.28 * smoothstep(0.05, 0.45, abs(fract(z / 4.8) - 0.5) * 4.8) * smoothstep(0.05, 0.45, abs(fract(y / 7.2 + 0.5) - 0.5) * 7.2);   // Big: the glass is far off, its bars are wide and nearly lost in the haze` : `    float bar = smoothstep(0.05, 0.16, abs(fract(z / 1.5) - 0.5) * 1.5) * smoothstep(0.05, 0.16, abs(fract(y / 2.25 + 0.5) - 0.5) * 2.25);`}
     c += vec3(0.62, 0.55, 0.50) * bar * smoothstep(2.6, 3.6, y) * smoothstep(-0.05, 0.05, side);
   }
   return c + vec3(0.050, 0.042, 0.040);                  // stray light, so no black holes
@@ -235,9 +237,10 @@ function pixelTex(r, g, b, a) {
 function standInWindow() {
   if (typeof document === 'undefined') return pixelTex(255, 230, 200, 255);
   const c = document.createElement('canvas'); c.width = 1024; c.height = 634;
-  const g = c.getContext('2d'); g.scale(1024 / 21, -634 / 13); g.translate(10.5, -13);
+  const g = c.getContext('2d'), x0 = ROOM.x0, W = ROOM.x1 - x0, H = ROOM.ridge, k = H / 13;   // same aspect in Big
+  g.scale(1024 / W, -634 / H); g.translate(-x0, -H);
   if (OUTDOOR) {                                           // white = open air, a frame = stone round tinted glass
-    g.fillStyle = '#fff'; g.fillRect(-10.5, 0, 21, 13);
+    g.fillStyle = '#fff'; g.fillRect(x0, 0, W, H);
     for (const [col, o] of [['#000', 0.35], ['#e8c070', 0]]) for (const w of FRAMES) {
       const r = w.w / 2 + o; g.fillStyle = col; g.beginPath(); g.moveTo(w.x - r, o ? 0 : w.y0); g.lineTo(w.x - r, w.ys);
       g.quadraticCurveTo(w.x - r * 0.8, w.ys + r * 1.2, w.x, w.ys + r * 1.71); g.quadraticCurveTo(w.x + r * 0.8, w.ys + r * 1.2, w.x + r, w.ys); g.lineTo(w.x + r, o ? 0 : w.y0); g.fill();
@@ -248,9 +251,9 @@ function standInWindow() {
   const arch = (w) => { const r = w.w / 2; g.beginPath(); g.moveTo(w.x - r, w.y0); g.lineTo(w.x - r, w.y1 - r); g.quadraticCurveTo(w.x - r, w.y1 - r * 0.3, w.x, w.y1); g.quadraticCurveTo(w.x + r, w.y1 - r * 0.3, w.x + r, w.y1 - r); g.lineTo(w.x + r, w.y0); g.fill(); };
   WIN.lancets.forEach(arch); WIN.low.forEach(arch);
   const R = WIN.rose; g.beginPath(); g.arc(R.x, R.y, R.r, 0, 7); g.fill();
-  g.globalCompositeOperation = 'destination-out'; g.lineWidth = 0.09;
+  g.globalCompositeOperation = 'destination-out'; g.lineWidth = 0.09 * k;
   for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; g.beginPath(); g.moveTo(R.x, R.y); g.lineTo(R.x + Math.cos(a) * R.r, R.y + Math.sin(a) * R.r); g.stroke(); }
-  for (const r of [0.8, 1.9]) { g.beginPath(); g.arc(R.x, R.y, r, 0, 7); g.stroke(); }
+  for (const r of [0.8, 1.9]) { g.beginPath(); g.arc(R.x, R.y, r * k, 0, 7); g.stroke(); }
   return new THREE.CanvasTexture(c);
 }
 

@@ -1,13 +1,13 @@
 // The plant clump that hides every disc (owner A, slice 4): leaves + flowers, stems, glint = 3 draws.
 // All leaf motion lives in the vertex shader. Per frame the CPU only moves uCov / uCovHit / uCovDir (one vec4 per disc each).
 import * as THREE from 'three';
-import { AH, DISC_R, DISC_TILT, WORLD, LEVEL, RING_COLORS, mulberry32, clamp, smooth } from './layout.js';
+import { BIG, DISC_COUNT, AH, DISC_R, DISC_TILT, WORLD, LEVEL, RING_COLORS, mulberry32, clamp, smooth } from './layout.js';
 import { LOOK, paintLeaves } from './cover-looks.js';
 import { COVER_FX, FX_LEN } from './cover-fx.js';
 
-const TAU = Math.PI * 2, ND = 4, NL = 530;                        // leaves per disc, flowers included
+const TAU = Math.PI * 2, ND = DISC_COUNT, LK = BIG ? 0.85 : 1, NL = Math.round(530 * LK);                       // leaves per disc, flowers included
 const NFEW = 90, FEWBIG = 1.7;                                   // leaves per disc in the mirror and shadow passes, and how much larger they are
-const N = { mat: 118, tufts: 14, skirt: 104, stem: 22 }, STAND = WORLD.stand !== false;
+const N = { mat: Math.round(118 * LK), tufts: 14, skirt: Math.round(104 * LK), stem: Math.round(22 * LK) }, NFLOWER = Math.round(LOOK.flower.n * LK), STAND = WORLD.stand !== false;
 const REACH = 1.12 * DISC_R, TOP = 0.66, SLOPE = Math.tan(DISC_TILT);
 const V = (x, y, z) => new THREE.Vector3(x, y, z), lerp = (a, b, k) => a + (b - a) * k;
 const f3 = (v) => { const s = String(+v.toFixed(4)); return /[.e]/.test(s) ? s : s + '.'; };
@@ -57,7 +57,7 @@ function plan(rnd, fill) {
     put({ k, p: V(x * DISC_R - d.x * s * (r > 0.72 ? 0.3 : 0.4), 0.05 + 0.10 * (1 - r * r) + 0.05 * rnd(), z * DISC_R - d.z * s * (r > 0.72 ? 0.3 : 0.4)), d, n: V((rnd() - 0.5) * 0.5, 1, (rnd() - 0.5) * 0.5), s, ao: 0.42, born: 0.52 + 0.2 * (1 - r), rank: 0.12 + 0.72 * open(x, z) + 0.16 * rnd(), hue: rnd() * 0.5 });
   }
   // 2 the dome: rosettes, inner leaves upright, outer ones flat
-  const nd = NL - N.mat - N.skirt - N.stem - LOOK.flower.n, tufts = [];
+  const nd = NL - N.mat - N.skirt - N.stem - NFLOWER, tufts = [];
   for (let i = 0; i < N.tufts; i++) {
     const r = i ? 0.80 * Math.sqrt((i + 0.1) / (N.tufts - 1)) : 0.06, t = i * 2.39996 + rnd() * 0.5;
     const x = r * Math.cos(t), z = r * Math.sin(t); tufts.push({ x, z, r, h: high(r) - 0.07 + 0.09 * rnd(), n: V(x * 0.85, 1, z * 0.85).normalize(), hue: rnd(), rank: open(x, z), tw: rnd() * TAU, k: 0 });
@@ -84,7 +84,7 @@ function plan(rnd, fill) {
     put({ k, p, d: V(x, STAND ? 0.35 : -0.9, z), n: V(x * 0.3, 1, z * 0.3), s, ao: 0.4, born: STAND ? 0.05 + 0.25 * v : 0.4 + 0.2 * v, rank: rnd() * 0.8, hue: rnd() });
   }
   // 5 flowers: on top, faces up and toward the player
-  const nf = LOOK.flower.n, F = { tile: 3, curl: 0 };
+  const nf = NFLOWER, F = { tile: 3, curl: 0 };
   for (let i = 0; i < nf; i++) {
     const r = 0.88 * Math.sqrt((i + 0.45) / nf), t = i * 2.39996 + 0.9 + rnd() * 0.5, x = r * Math.cos(t), z = r * Math.sin(t), y = rnd() * TAU;
     put({ k: F, flower: true, p: V(x * DISC_R, high(r) + 0.15 + 0.05 * rnd(), z * DISC_R), d: V(Math.cos(y), 0, Math.sin(y)), n: V(x * 0.6 + (rnd() - 0.5) * 0.3, 1, z * 0.6 + 0.45), s: LOOK.flower.size * (1.05 + 0.45 * rnd()), ao: 1, born: 0.88 + 0.12 * rnd(), rank: -1 + rnd() * 0.1, hue: rnd() });
@@ -107,7 +107,7 @@ function leafGeo(fill) {
     const rnd = mulberry32(0xc07e + d * 7919);
     plan(rnd, fill).forEach((o, k) => { const i = (k * ND + d) * 4;   // disc by disc in turn, so a shorter count thins all four alike
       A.aP.set([o.p.x, o.p.y, o.p.z, o.ao], i); A.aD.set([o.d.x, o.d.y, o.d.z, o.s], i); A.aN.set([o.n.x, o.n.y, o.n.z, (o.flower ? -0.5 : (0.35 + 1.5 * o.k.curl) * (o.bend || 1)) * (0.7 + 0.6 * rnd())], i);
-      A.aR.set([rnd(), rnd(), rnd(), rnd()], i); A.aT.set([o.k.tile * 4 + d, o.hue, o.flower ? 1 : 0, o.born], i); });
+      A.aR.set([rnd(), rnd(), rnd(), rnd()], i); A.aT.set([o.k.tile * ND + d, o.hue, o.flower ? 1 : 0, o.born], i); });
   }
   for (const k in A) g.setAttribute(k, new THREE.InstancedBufferAttribute(A[k], 4));
   g.instanceCount = n; return g;
@@ -131,7 +131,7 @@ function stemGeo() {     // 5 tendrils a disc, 7 rings of 3
 
 /* ================================ shaders ================================ */
 const LIB = /* glsl */`
-uniform vec4 uCov[4], uCovHit[4], uCovDir[4]; uniform float uCovR[4], uCovR0, uCovSway, uCovBig, uCovSeed[4]; uniform vec4 uArrow;
+uniform vec4 uCov[${ND}], uCovHit[${ND}], uCovDir[${ND}]; uniform float uCovR[${ND}], uCovR0, uCovSway, uCovBig, uCovSeed[${ND}]; uniform vec4 uArrow;
 // wind in slow gusts, then the push of an arrow that flies close by. k = how free this part hangs
 vec3 covWind(vec3 p, float k, float ph){
   float g = .55 + .45*sin(uTime*.55 + p.x*.35 + p.z*.22), t = uTime;
@@ -152,7 +152,7 @@ varying vec2 vU; flat varying float vTile; varying vec4 vFx;
 ${depth ? '' : `uniform vec3 uCA[4], uCB[4], uCT[4], uPet[3]; uniform vec4 uCK[4];
 varying vec3 vN, vW, vCol, vTip, vSun, vAmb, vGl, vDome; flat varying vec4 vK, vR; varying vec4 vFog; varying float vAo;`}
 void main(){
-  int d = int(mod(aT.x + .5, 4.)); float tile = floor(aT.x/4. + .01); vec4 C = uCov[d], H = uCovHit[d];
+  int d = int(mod(aT.x + .5, ${ND}.)); float tile = floor(aT.x/${ND}. + .01); vec4 C = uCov[d], H = uCovHit[d];
   float R = uCovR[d], g = smoothstep(aT.w*.78, aT.w*.78 + .22, C.w), k = R/${f3(DISC_R)}, rel = R/uCovR0;   // rel: this disc against the stage's usual one
   if (g <= 0.) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float lift = aP.z*${f3(SLOPE)};   // height above the tilted disc is aP.y + lift: a small glass gets a lower bush
@@ -243,12 +243,12 @@ void main(){ vec3 N = normalize(vN), V = normalize(cameraPosition - vW); float f
 // Worlds whose ground works out its light by formula read no shadow map: there the bush lays one soft spot down itself, in the glint's draw.
 const SPOT = { fields: [0.12, 0.42], lake: [0.02, 0.50], desert: [0.02, 0.50], autumn: [0.03, 0.40] }[LEVEL];
 // The glint shows where a ring is: its place on the disc is true, so a patient eye learns where the middle lies.
-const GL_VS = /* glsl */`uniform vec4 uCov[4], uCovHit[4]; uniform float uCovR[4], uGk[4], uClock; uniform vec3 uRing[5]; attribute float aI; varying vec2 vU; varying vec3 vC; varying float vSh; uniform vec3 uSunDir;
+const GL_VS = /* glsl */`uniform vec4 uCov[${ND}], uCovHit[${ND}]; uniform float uCovR[${ND}], uGk[${ND}], uClock; uniform vec3 uRing[5]; attribute float aI; varying vec2 vU; varying vec3 vC; varying float vSh; uniform vec3 uSunDir;
 float gH(float n){ return fract(sin(n*127.1 + 3.7)*43758.55); }
-void main(){ int d = int(mod(aI, 4.) + .5); vU = position.xy; vSh = 0.;${SPOT ? `
-  if (aI > 7.5) { vec4 C = uCov[d]; float h = uCovHit[d].w; vSh = ${f3(SPOT[1])}*smoothstep(.3, .9, C.w)*(h < 0. ? 1. : 1. - smoothstep(.05, .6, h)); vC = vec3(0.); vec2 s = uSunDir.xz/uSunDir.y, f = normalize(uSunDir.xz);
+void main(){ int d = int(mod(aI, ${ND}.) + .5); vU = position.xy; vSh = 0.;${SPOT ? `
+  if (aI > ${2 * ND - 1}.5) { vec4 C = uCov[d]; float h = uCovHit[d].w; vSh = ${f3(SPOT[1])}*smoothstep(.3, .9, C.w)*(h < 0. ? 1. : 1. - smoothstep(.05, .6, h)); vC = vec3(0.); vec2 s = uSunDir.xz/uSunDir.y, f = normalize(uSunDir.xz);
     vec2 q = C.xz - s*(C.y + .1) + (vec2(f.y, -f.x)*vU.x*1.45 + f*vU.y*(1.35 + .28*length(s)))*uCovR[d]; gl_Position = vSh < .003 ? vec4(2., 2., 2., 1.) : projectionMatrix*viewMatrix*vec4(q.x, ${f3(SPOT[0])}, q.y, 1.); return; }` : ''}
-  float lane = floor(aI/4. + .01), t = uClock/2.4 + float(d)*.37 + lane*.5, sl = floor(t), f = fract(t), id = sl*7.13 + aI*31.7 + 5.;
+  float lane = floor(aI/${ND}. + .01), t = uClock/2.4 + float(d)*.37 + lane*.5, sl = floor(t), f = fract(t), id = sl*7.13 + aI*31.7 + 5.;
   float r = sqrt(gH(id))*.92, a = gH(id + 1.3)*6.2832, on = smoothstep(.0, .10, f)*smoothstep(.42, .14, f), amt = on*uGk[d];
   float R = uCovR[d]; vec3 p = uCov[d].xyz + vec3(cos(a)*r*R, .06, sin(a)*r*R); p.y -= sin(a)*r*R*${f3(SLOPE)}; vec3 to = cameraPosition - p; float l = length(to); p += to/l*min(.75, l*.4);   // in front of the leaves, on the same line of sight
   vec3 X = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), Y = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]); float w = max(.17, l*.0115)*(.7 + .5*on);
@@ -261,7 +261,7 @@ void main(){ float r = length(vU); if (vSh > 0.) { gl_FragColor = vec4(0., 0., 0
 export function createCover(ctx) {
   const { scene, bus, U } = ctx, A = ctx.api.atmos, lin = (h) => { const c = new THREE.Color(h); return V(c.r, c.g, c.b); };
   const { tex, fill, res } = leafLayers(512), v4 = (y) => Array.from({ length: ND }, () => new THREE.Vector4(0, y, 0, 0));
-  const uCov = { value: v4(AH) }, uCovHit = { value: v4(-1) }, uCovDir = { value: v4(0) }, seeds = { value: [0, 0, 0, 0] }, gk = { value: [0, 0, 0, 0] }, clock = { value: 0 };
+  const uCov = { value: v4(AH) }, uCovHit = { value: v4(-1) }, uCovDir = { value: v4(0) }, seeds = { value: Array(ND).fill(0) }, gk = { value: Array(ND).fill(0) }, clock = { value: 0 };
   for (const h of uCovHit.value) h.w = -1;
   const own = { uCov, uCovHit, uCovDir, uCovSeed: seeds, uCovR: { value: Array(ND).fill(DISC_R) }, uCovR0: { value: DISC_R }, uCovSway: { value: 1 }, uCovBig: { value: 1 }, uArrow: U.uArrow, uTime: U.uTime };
   const K = [0, 1, 2].map((t) => LOOK.leaves.find((l) => l.tile === t) || LOOK.leaves[0]), F = LOOK.flower;
@@ -284,7 +284,7 @@ export function createCover(ctx) {
     leaves.onBeforeShadow = () => { sBefore(); few(); }; leaves.onAfterShadow = () => { sAfter(); all(); }; } leaves.layers.enable(1);
   const stems = put(stemGeo(), mat('cover-stems', STEM_VS, STEM_FS, { ...A.atmosUniforms(ctx), ...own, uStem: { value: lin(LOOK.stem) }, uEmber: uni.uEmber }), { name: 'cover-stems' });
 
-  const gg = new THREE.BufferGeometry(), gp = [], ga = [], gi = []; for (let i = SPOT ? -4 : 0; i < 8; i++) { for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { gp.push(x, y, 0); ga.push(i < 0 ? 12 + i : i); } const b = gp.length / 3 - 4; gi.push(b, b + 1, b + 2, b, b + 2, b + 3); }
+  const gg = new THREE.BufferGeometry(), gp = [], ga = [], gi = []; for (let i = SPOT ? -ND : 0; i < 2 * ND; i++) { for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { gp.push(x, y, 0); ga.push(i < 0 ? 3 * ND + i : i); } const b = gp.length / 3 - 4; gi.push(b, b + 1, b + 2, b, b + 2, b + 3); }
   gg.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3)); gg.setAttribute('aI', new THREE.Float32BufferAttribute(ga, 1)); gg.setIndex(gi);
   const glint = put(gg, new THREE.ShaderMaterial({ name: 'cover-glint', uniforms: { ...own, uSunDir: U.uSunDir, uGk: gk, uClock: clock, uRing: { value: RING_COLORS.map(lin) } }, vertexShader: GL_VS, fragmentShader: GL_FS,
     transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), { name: 'cover-glint', renderOrder: 9 });

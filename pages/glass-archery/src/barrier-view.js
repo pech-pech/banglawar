@@ -1,15 +1,15 @@
 // Barriers in the picture (integrator I, slice 7): one set of skins, the movers and the still ones, wired to the bus.
 // Module 'barriers', loaded right after 'cover'. Where things stand comes from barriers.js; nothing here changes a rule.
 import * as THREE from 'three';
-import { LEVEL } from './layout.js';
+import { LEVEL, BIG } from './layout.js';
 import { poseOf, BAR_H, GATE_JAMB } from './barriers.js';
 import { makeSkins } from './barrier-skins.js';
 import { createMovers } from './barrier-movers.js';
 import { createSpots } from './barrier-spots.js';
 
 /* Ground that works out its light by formula reads no shadow map (see SPOT in cover.js): there the barriers lay their own
-   shadow down. [height of the sheet, darkness] */
-const SHADE = { fields: [0.12, 0.46], lake: [0.02, 0.5], desert: [0.02, 0.5], autumn: [0.03, 0.42], clouds: [0.24, 0.3] }[LEVEL];
+   shadow down. [height of the sheet, darkness] Big: the arena's floor reads the shadow map, only these two keep their ground. */
+const SHADE = BIG && LEVEL !== 'fields' && LEVEL !== 'desert' ? null : { fields: [0.12, 0.46], lake: [0.02, 0.5], desert: [0.02, 0.5], autumn: [0.03, 0.42], clouds: [0.24, 0.3] }[LEVEL];
 
 /** One draw: a quad per box, the shadow of an upright box worked out exactly (its foot swept along the sun). */
 function createShade(ctx) {

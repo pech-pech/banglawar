@@ -1,7 +1,8 @@
 // Autumn forest (level id autumn): earth and moss yard under a loose leaf layer, mossy stone walls with fallen logs,
 // cut trunks as blockers, red-gold wood all round, brook and footbridge, low fog, light shafts, three deer.
 import * as THREE from 'three';
-import { YARD, AH, WALL_H, SUN, ARCANE, mulberry32, noise2, clamp } from '../layout.js';
+import { YARD, AH, WALL_H, SUN, ARCANE, BIG, mulberry32, noise2, clamp } from '../layout.js';
+import { spread, shift, HOME_GLSL } from '../spread.js';
 import { PI, V, lerp, CZ, hAt, LAND, canvas, Kit, M4, stoneGeo } from '../field-land.js';
 import { skyDome, runePlates, nearRail, noise } from '../world-kit.js';
 
@@ -17,13 +18,14 @@ vec3 leafHue(float h){ vec3 c = mix(vec3(.30,.018,.012), vec3(.56,.055,.012), sm
 // the aim lens hangs 30 m up: full fog would lay a pale veil over the yard
 vec3 wFog(vec3 c, vec3 p, vec3 cam){ return mix(c, applyFog(c,p,cam), mix(.80,.28,smoothstep(5.,16.,cam.y))); }
 // where leaves lie in the yard: loose drifts and the wall foot, 0..1
-float drift(vec2 p){ float n = textureLod(uNo,p*.055+.21,0.).r*.7+textureLod(uNo,p*.16+.6,0.).r*.3; return max(smoothstep(.50,.66,n), smoothstep(1.1,.1,min(5.-abs(p.x),p.y+6.5)+(n-.5)*1.2)); }
+${HOME_GLSL}
+float drift(vec2 p){ float n = textureLod(uNo,p*.055+.21,0.).r*.7+textureLod(uNo,p*.16+.6,0.).r*.3; return max(smoothstep(.50,.66,n), smoothstep(1.1,.1,min(${BIG ? '17.-abs(p.x),p.y+46.5' : '5.-abs(p.x),p.y+6.5'})+(n-.5)*1.2)); }
 float brook(vec2 p){ return abs(p.y + 12.4 - 1.1*sin(p.x*.21+.6) - .5*sin(p.x*.53)) - .95 - .25*sin(p.x*.9); }
 // side walls, far wall and cut trunks, closed form
-float shade(vec3 p){ vec3 L = uSunDir; float s = 1., t = (-6.75-p.z)/L.z; vec2 q;
-  if (t > 0.) { q = p.xy + L.xy*t; s *= 1. - smoothstep(1.40,1.14,q.y)*step(abs(q.x),5.55); }
-  t = (-5.27-p.x)/L.x; if (t > 0.) { float z = p.z+L.z*t; s *= 1. - smoothstep(1.40,1.14,p.y+L.y*t)*step(-7.,z)*step(z,15.5); }
-  t = (5.27-p.x)/L.x; if (t > 0.) { float z = p.z+L.z*t; s *= 1. - smoothstep(1.40,1.14,p.y+L.y*t)*step(-7.,z)*step(z,15.5); }
+float shade(vec3 p){ vec3 L = uSunDir; float s = 1., t = (${BIG ? '-46.75' : '-6.75'}-p.z)/L.z; vec2 q;
+  if (t > 0.) { q = p.xy + L.xy*t; s *= 1. - smoothstep(1.40,1.14,q.y)*step(abs(q.x),${BIG ? '17.55' : '5.55'}); }
+  t = (${BIG ? '-17.27' : '-5.27'}-p.x)/L.x; if (t > 0.) { float z = p.z+L.z*t; s *= 1. - smoothstep(1.40,1.14,p.y+L.y*t)*step(${BIG ? '-47.' : '-7.'},z)*step(z,15.5); }
+  t = (${BIG ? '17.27' : '5.27'}-p.x)/L.x; if (t > 0.) { float z = p.z+L.z*t; s *= 1. - smoothstep(1.40,1.14,p.y+L.y*t)*step(${BIG ? '-47.' : '-7.'},z)*step(z,15.5); }
   vec2 d = normalize(L.xz); float k = L.y/length(L.xz);
   for (int i=0;i<${NTRK};i++) { vec4 c = uTrk[i]; if (c.z <= 0.) continue; q = c.xy-p.xz; float a = dot(q,d); if (a < 0.) continue; float o = abs(q.x*d.y-q.y*d.x); s *= 1. - smoothstep(c.z+.02+a*.02, c.z-.02-a*.02, o)*smoothstep(${(WALL_H + .08).toFixed(2)},${(WALL_H - .1).toFixed(2)},p.y+k*(a-c.z)); }
   for (int i=0;i<${NBAR};i++) { vec4 c = uBar[i]; if (c.z <= 0.) continue; q = c.xy-p.xz; float a = dot(q,d), o = abs(q.x*d.y-q.y*d.x), w = .03+a*.012; if (a > 0.) s *= 1.-.62*smoothstep(c.z+w,c.z-w,o); }
@@ -77,9 +79,12 @@ export function createWorld(ctx) {
   for (let k = 0; k < 900 && trees.length < 92; k++) { const x = (rnd() - .5) * 96, z = lerp(-64, 62, rnd()), ax = Math.abs(x);
     if (ax < 8.4 || (z > 12 && z < 32 && ax < 15.5) || Math.abs(z - brookZ(x)) < 2.2 || (ax < 11 && z > -26 && z < -13)) continue;
     if (trees.some((t) => Math.hypot(t[0] - x, t[1] - z) < 3.4)) continue; trees.push([x, z, 12 + rnd() * 7, 0]); }
+  if (BIG) { for (const t of trees) [t[0], t[1]] = spread(t[0], t[1]);      // the wood stands round the arena, with more trunks along its long sides
+    for (let i = 0; i < 16; i++) trees.push([(i & 1 ? 1 : -1) * (20.5 + rnd() * 5), -45 + (i >> 1) * 7.5 + rnd() * 4, 12 + rnd() * 6, 0]);
+    for (const x of [-17, -8, 9, 18]) trees.push([x, -56 - rnd() * 6, 12 + rnd() * 5, 0]); }
 
   // trunks beyond the far wall throw long bars across the yard: x at the line z -6.5, half width
-  { let k = 0; for (const [x, z, h] of trees) { const t = (-6.5 - z) / -SUN[2], px = x - SUN[0] * t; if (z < -8 && z > -34 && px > -5 && px < 14 && k < NBAR) uBar.value[k++].set(x, z, .17 * h / 14 + .06, 0); } }
+  { let k = 0; for (const [x, z, h] of trees) { const t = (YARD.z0 - z) / -SUN[2], px = x - SUN[0] * t; if (z < YARD.z0 - 1.5 && z > YARD.z0 - 27.5 && px > YARD.x0 && px < YARD.x1 + 9 && k < NBAR) uBar.value[k++].set(x, z, .17 * h / 14 + .06, 0); } }
 
   /* ---------- sky: broken warm clouds ---------- */
   { const m = skyDome(ctx, /* glsl */`
@@ -88,7 +93,7 @@ export function createWorld(ctx) {
     c += vec3(7.,4.6,2.2)*smoothstep(.9990,.9997,s_) + vec3(1.3,.7,.28)*pow(s_,60.)*.7; }`); if (m && !m.parent) G.add(m); }
 
   /* ---------- the wood beyond the wood: three rings of trunks and crowns, one draw ---------- */
-  { const p = [], a = [], ix = []; [[128, 38, 2], [92, 31, 1], [64, 25, 0]].forEach(([R, h, k]) => { const b = p.length / 3, n = 96; for (let i = 0; i <= n; i++) { const t = i / n * 2 * PI - PI, x = Math.sin(t) * R, z = -Math.cos(t) * R; p.push(x, -4, z, x, h, z); a.push(t, 0, k, t, 1, k); if (i < n) { const q = b + i * 2; ix.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); } } });
+  { const p = [], a = [], ix = []; [[128, 38, 2], [92, 31, 1], [64, 25, 0]].forEach(([R, h, k]) => { const b = p.length / 3, n = 96; for (let i = 0; i <= n; i++) { const t = i / n * 2 * PI - PI, x = Math.sin(t) * R, z = -Math.cos(t) * R; const zo = BIG ? z - 20 : z; p.push(x, -4, zo, x, h, zo); a.push(t, 0, k, t, 1, k); if (i < n) { const q = b + i * 2; ix.push(q, q + 2, q + 1, q + 1, q + 2, q + 3); } } });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('aK', new THREE.Float32BufferAttribute(a, 3)); g.setIndex(ix);
     put(g, shader('attribute vec3 aK; varying vec3 vK, vP; void main(){ vK = aK; vP = position; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }', /* glsl */`
 varying vec3 vK, vP; float h1(float x){ return fract(sin(x*91.7+vK.z*17.)*4375.5); }
@@ -103,16 +108,16 @@ void main(){ float k = vK.z, R = 64.+k*32., u = vK.x*R, y = vP.y; vec3 d = norma
 
   /* ---------- ground: earth and moss, painted leaves, the brook ---------- */
   { const n = 76, g = new THREE.PlaneGeometry(1, 1, n, n), P = g.attributes.position, N = g.attributes.normal, w = (u) => { const a = Math.abs(u); return Math.sign(u) * (a * 42 + a ** 4 * 110); };
-    for (let i = 0; i < P.count; i++) { const x = w(P.getX(i) * 2), z = CZ - w(P.getY(i) * 2), e = .4, nv = V(hAt(x - e, z) - hAt(x + e, z), 2 * e, hAt(x, z - e) - hAt(x, z + e)).normalize(); P.setXYZ(i, x, hAt(x, z), z); N.setXYZ(i, nv.x, nv.y, nv.z); }
+    for (let i = 0; i < P.count; i++) { const x = w(P.getX(i) * 2), z = CZ - w(P.getY(i) * 2), e = .4, nv = V(hAt(x - e, z) - hAt(x + e, z), 2 * e, hAt(x, z - e) - hAt(x, z + e)).normalize(); P.setXYZ(i, x, hAt(x, z) - (BIG && x > YARD.x0 - .6 && x < YARD.x1 + .6 && z > YARD.z0 - .6 && z < YARD.z1 + .6 ? .1 : 0), z); N.setXYZ(i, nv.x, nv.y, nv.z); }
     put(g, shader('varying vec3 vP, vN; void main(){ vP = position; vN = normal; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }', LAND + /* glsl */`
 uniform sampler2D uCar; varying vec3 vP, vN;
-void main(){ vec2 p = vP.xz; float yd = yardD(p), in_ = 1.-smoothstep(-.02,.25,yd), dist = length(cameraPosition-vP), bd = brook(p); vec3 n = normalize(vN), v = normalize(cameraPosition-vP);
+void main(){ vec2 p = vP.xz; float yd = yardD(p), in_ = 1.-smoothstep(-.02,.25,yd), dist = length(cameraPosition-vP), bd = brook(${BIG ? 'homeOf(p)' : 'p'}); vec3 n = normalize(vN), v = normalize(cameraPosition-vP);
   float n1 = texture2D(uNo,p*.043).r, n2 = texture2D(uNo,p*.17+.3).r, f = texture2D(uNo,p*.9).g, f2 = texture2D(uNo,p*2.7).b;
   float path = smoothstep(1.7,.5,abs(p.x-.7*sin(p.y*.31))+(n2-.5)*1.6);                                      // trodden earth, moss to both sides
   vec3 earth = mix(vec3(.070,.036,.020), vec3(.150,.082,.045), n2*.6+f*.4)*(.7+.5*f2), moss = mix(vec3(.030,.052,.009), vec3(.098,.125,.020), f*.6+f2*.4);
   vec3 al = mix(earth, moss, smoothstep(.42,.60,n1*.55+n2*.45+.16*(1.-path)-.12*path)*mix(.75,.95,in_));
   // leaves: thin on the path, deep at the wall foot, a full carpet in the wood
-  float rim = smoothstep(1.5,0.,min(5.-abs(p.x),p.y+6.5)), cov = mix(.90, .34+.36*smoothstep(.40,.66,n1*.5+n2*.5)+.36*rim-.16*path, in_); cov *= smoothstep(-.1,.7,bd);
+  float rim = smoothstep(1.5,0.,min(${BIG ? '17.-abs(p.x),p.y+46.5' : '5.-abs(p.x),p.y+6.5'})), cov = mix(.90, .34+.36*smoothstep(.40,.66,n1*.5+n2*.5)+.36*rim-.16*path, in_); cov *= smoothstep(-.1,.7,bd);
   cov = mix(cov, .05+.50*drift(p), in_); vec4 l1 = texture2D(uCar,p*mix(.25,.125,step(.5,in_))), l2 = texture2D(uCar,mat2(.6,-.8,.8,.6)*p*.21+.37); float k1 = smoothstep(-.02,.03,l1.b-(1.-cov)), k2 = smoothstep(-.02,.03,l2.b-(1.-cov*.8));
   float far = smoothstep(16.,60.,dist); vec3 c1 = leafHue(mix(l1.r,.12+.75*n1,.35+.3*far))*(.18+1.05*l1.g), c2 = leafHue(mix(l2.r,.1+.8*n2,.4))*(.18+1.05*l2.g);
   al = mix(al, al*.62+vec3(.010,.006,.003), in_); al = mix(al, c2, k2*(1.-in_)); al = mix(al, c1, k1); al = pow(al, vec3(1.12))*mix(.78,.74,in_);
@@ -127,17 +132,17 @@ void main(){ vec2 p = vP.xz; float yd = yardD(p), in_ = 1.-smoothstep(-.02,.25,y
 
   /* ---------- loose leaves: each has a home spot; the arrow's wake and every break throw it up and it sails back ---------- */
   let leafG, fallG;
-  { const n = 12500, a = new Float32Array(n * 4); let i = 0; while (i < n) { const yard = i % 21 < 11, x = yard ? (rnd() - .5) * 9.9 : (rnd() - .5) * 34, z = yard ? lerp(-6.4, 15.4, rnd()) : lerp(-22, 21, rnd());
-      if (!yard && Math.abs(x) < 5.7 && z > -7.1 && z < 15.7) continue; if (Math.abs(z - brookZ(x)) < 1.3) continue; if (yard && rnd() > .30 + .5 * noise2(x * .8 + 30, z * .8 + 30, 5) + .5 * Math.max(0, 1 - Math.min(5 - Math.abs(x), z + 6.5) / 1.3)) continue; a.set([x, z, rnd(), rnd()], i++ * 4); }
+  { const n = 12500, a = new Float32Array(n * 4); let i = 0; while (i < n) { const yard = i % 21 < (BIG ? 15 : 11), x = yard ? (rnd() - .5) * 9.9 : (rnd() - .5) * 34, z = yard ? lerp(-6.4, 15.4, rnd()) : lerp(-22, 21, rnd());
+      if (!yard && Math.abs(x) < 5.7 && z > -7.1 && z < 15.7) continue; if (Math.abs(z - brookZ(x)) < 1.3) continue; if (yard && rnd() > .30 + .5 * noise2(x * .8 + 30, z * .8 + 30, 5) + .5 * Math.max(0, 1 - Math.min(5 - Math.abs(x), z + 6.5) / 1.3)) continue; a.set([...spread(x, z), rnd(), rnd()], i++ * 4); }
     leafG = inst(n, { aR: a }, quad);
     put(leafG, shader(/* glsl */`attribute vec4 aR; uniform vec4 uArrow, uLag, uBurst[${NBURST}]; varying vec2 vU; varying vec3 vC; varying vec3 vT;
-void main(){ vec2 p = aR.xy; float r = aR.z, r2 = aR.w, in_ = step(yardD(p),.001), y0 = hAt(p)+.012+.03*r2, lift = 0., spin = 0.; vec2 off = vec2(0.);
+void main(){ vec2 p = aR.xy; float r = aR.z, r2 = aR.w, in_ = step(yardD(p),.001), y0 = hAt(p)+.012+.03*r2${BIG ? '+.02*in_' : ''}, lift = 0., spin = 0.; vec2 off = vec2(0.);
   vec2 ab = uLag.xy-uArrow.xz; float s = clamp(dot(p-uArrow.xz,ab)/max(dot(ab,ab),1e-4),0.,1.); vec2 d = p-uArrow.xz-ab*s; float l = length(d), k = exp(-l*l*1.5)*uArrow.w*smoothstep(0.,.12,s+.05)*(1.-s*s);
   lift += k*(.18+.85*r); off += (d/max(l,.15)*.55 + normalize(ab+1e-4)*.7)*k*(.4+r2); spin += k*(5.+7.*r2);
   for (int i=0;i<${NBURST};i++) { vec4 b = uBurst[i]; if (b.z > 4.) continue; vec2 h = p-b.xy; float q = length(h), t = (b.z-q/7.)/(1.1+.9*r); if (t <= 0. || t >= 1.) continue; float m = b.w*exp(-q*.42), up = 4.*t*(1.-t)*(1.-.35*t); lift += m*up*(.35+1.0*r2); off += (h/max(q,.2)*.8+vec2(-h.y,h.x)/max(q,.2)*.9*(r-.4))*m*up; spin += m*(1.-t)*t*(14.+16.*r); }
   lift = min(lift,1.35); float g = gustAt(p,uTime)*uWind, sl = smoothstep(.55,1.1,g)*step(.55,r); off += vec2(.10,.04)*sl; lift += .05*sl*r2; spin += sl*.8;
-  float a = r*40.+spin*.4, tl = .10+.35*r2+spin, S = mix(.075+.0625*r2, .115+.075*r2, in_); if (in_ > .5 && fract(r*5.7+r2*9.1) > .04+.50*drift(p)) S = 0.; vec3 nn = normalize(vec3(sin(tl)*cos(r*17.),max(.05,cos(tl))+.02,sin(tl)*sin(r*17.))), x = normalize(cross(nn,vec3(cos(a),.01,sin(a)))), y = cross(nn,x);
-  vec3 c = vec3(p.x+off.x,y0+lift,p.y+off.y); if (in_ > .5) c.x = clamp(c.x,-4.95,4.95); for (int i=0;i<${NTRK};i++) if (uTrk[i].z > 0. && length(p-uTrk[i].xy) < uTrk[i].z+.02) S = 0.;
+  float a = r*40.+spin*.4, tl = .10+.35*r2+spin, S = mix(.075+.0625*r2, .115+.075*r2, in_); if (in_ > .5 && fract(r*5.7+r2*9.1) > ${BIG ? '.10+.80' : '.04+.50'}*drift(p)) S = 0.;${BIG ? ' S *= 1.+.3*in_;' : ''} vec3 nn = normalize(vec3(sin(tl)*cos(r*17.),max(.05,cos(tl))+.02,sin(tl)*sin(r*17.))), x = normalize(cross(nn,vec3(cos(a),.01,sin(a)))), y = cross(nn,x);
+  vec3 c = vec3(p.x+off.x,y0+lift,p.y+off.y); if (in_ > .5) c.x = clamp(c.x,${BIG ? '-16.95,16.95' : '-4.95,4.95'}); for (int i=0;i<${NTRK};i++) if (uTrk[i].z > 0. && length(p-uTrk[i].xy) < uTrk[i].z+.02) S = 0.;
   vec3 q = c + (x*position.x + y*position.y)*S + vec3(0.,1.,0.)*position.x*position.x*S*.30; vU = vec2((position.x*.5+.5+floor(r2*3.99))*.25, position.y*.5+.5);
   vec3 al = leafHue(fract(r*7.3+r2*3.1)*.93)*mix(1.,.80,in_), sun = sunAt(c)*shade(c)*mix(dapple(c),1.,.55*in_)*uSunCol; float nl = max(dot(nn,uSunDir),0.); vec3 vv = normalize(q-cameraPosition);
   vC = al*(sun*(.10+.62*nl) + mix(uGndCol,uSkyCol,.8) + glowAt(c,vec3(0.,1.,0.))); vT = al*sun*(.10+.8*pow(max(dot(vv,uSunDir),0.),2.))*min(1.,.25+lift*3.); vC = wFog(vC,q,cameraPosition); gl_Position = projectionMatrix*viewMatrix*vec4(q,1.); }`,
@@ -146,10 +151,10 @@ void main(){ vec2 p = aR.xy; float r = aR.z, r2 = aR.w, in_ = step(yardD(p),.001
   /* ---------- falling leaves ---------- */
   { const n = 520, a = new Float32Array(n * 4); for (let i = 0; i < a.length; i++) a[i] = rnd(); fallG = inst(n, { aR: a }, quad);
     put(fallG, shader(/* glsl */`attribute vec4 aR; varying vec2 vU; varying vec3 vC;
-void main(){ float r = aR.w, H = 12., T = uTime*(.55+.5*r), y = H - mod(aR.y*H+T,H), t = uTime*(.8+.7*r)+aR.x*50.; vec3 c = vec3((aR.x-.5)*38.+1.1*sin(t)+.12*(H-y)*uWind, y+.18*sin(t*2.), lerpz(aR.z)+.8*cos(t*.8));
-  float yin = smoothstep(6.6,5.6,abs(c.x))*smoothstep(-8.,-6.8,c.z), S = (.075+.05*fract(r*7.))*smoothstep(0.,.4,y)*mix(1.,smoothstep(1.85,1.35,y),yin); S *= smoothstep(1.2,3.,length(cameraPosition-c)); S = max(S, S*length(cameraPosition-c)*.055);   // lens and arrow air stays clear over the yard
+void main(){ float r = aR.w, H = 12., T = uTime*(.55+.5*r), y = H - mod(aR.y*H+T,H), t = uTime*(.8+.7*r)+aR.x*50.; vec3 c = vec3((aR.x-.5)*${BIG ? '62.' : '38.'}+1.1*sin(t)+.12*(H-y)*uWind, y+.18*sin(t*2.), lerpz(aR.z)+.8*cos(t*.8));
+  float yin = smoothstep(${BIG ? '18.6,17.6' : '6.6,5.6'},abs(c.x))*smoothstep(${BIG ? '-48.,-46.8' : '-8.,-6.8'},c.z), S = (.075+.05*fract(r*7.))*smoothstep(0.,.4,y)*mix(1.,smoothstep(1.85,1.35,y),yin); S *= smoothstep(1.2,3.,length(cameraPosition-c)); S = max(S, S*length(cameraPosition-c)*.055);   // lens and arrow air stays clear over the yard
   float a = t*1.3, b = sin(t)*1.1; vec3 x = vec3(cos(a),sin(b)*.5,sin(a)), y_ = normalize(cross(x,vec3(sin(b),1.,cos(b)))); vec3 q = c+(x*position.x+y_*position.y)*S; vU = vec2((position.x*.5+.5+floor(aR.y*3.99))*.25,position.y*.5+.5);
-  vec3 vv = normalize(c-cameraPosition), al = leafHue(.12+.78*fract(r*13.)); vC = wFog(al*(uSunCol*fieldGap(c)*(.24+.9*pow(max(dot(vv,uSunDir),0.),3.))+uSkyCol*.8),c,cameraPosition); gl_Position = projectionMatrix*viewMatrix*vec4(q,1.); }`.replace('void main', 'float lerpz(float k){ return -26.+k*46.; }\nvoid main'),
+  vec3 vv = normalize(c-cameraPosition), al = leafHue(.12+.78*fract(r*13.)); vC = wFog(al*(uSunCol*fieldGap(c)*(.24+.9*pow(max(dot(vv,uSunDir),0.),3.))+uSkyCol*.8),c,cameraPosition); gl_Position = projectionMatrix*viewMatrix*vec4(q,1.); }`.replace('void main', `float lerpz(float k){ return ${BIG ? '-56.+k*76.' : '-26.+k*46.'}; }\nvoid main`),
       'uniform sampler2D uSh; varying vec2 vU; varying vec3 vC; void main(){ vec2 t = texture2D(uSh,vU).rg; if (t.g < .4) discard; gl_FragColor = vec4(vC*(.3+.9*t.r),1.); }', { side: THREE.DoubleSide }, { uSh })).name = 'falling'; }
 
   /* ---------- lit materials: mossy stone, bark ---------- */
@@ -176,30 +181,33 @@ void main(){ float r = aR.w, H = 12., T = uTime*(.55+.5*r), y = H - mod(aR.y*H+T
   /* ---------- walls: two or three rows of mossy stone, fallen logs on top ---------- */
   const stones = [], core = new Kit(), logs = new Kit();
   const run = (len, at, H, seed) => { const rr = mulberry32(seed); for (let y = 0; y < H;) { const ch = .20 + rr() * .13; for (let s = -rr() * .3; s < len;) { const l = .36 + rr() * .55, a = Math.max(0, s), b = Math.min(len, s + l); s += l; if (b - a < .12) continue; const [x, z, yaw] = at((a + b) / 2); stones.push([x, y + ch / 2 + (rr() - .5) * .03, z, b - a - .02, ch * 1.05, .50 + rr() * .10, (rr() - .5) * .12, yaw + (rr() - .5) * .10, (rr() - .5) * .16, rr()]); } y += ch; } };
-  run(22.5, (s) => [-5.29, YARD.z0 - .5 + s, PI / 2], .88, 1); run(22.5, (s) => [5.29, YARD.z0 - .5 + s, PI / 2], .88, 2); run(10, (s) => [-5 + s, -6.79, 0], .88, 3);
-  for (const x of [-5.3, 5.3]) core.add(unit, M4(x, .5, 4.3, .34, 1.0, 22.3), 0); core.add(unit, M4(0, .5, -6.8, 10.6, 1.0, .34), 0);
   const log = (K, a, b, r0, r1, col = BARK, seg = 10) => { const pts = Array.from({ length: 6 }, (_, i) => a.clone().lerp(b, i / 5).add(V(0, (i % 5 ? 1 : 0) * .035 * Math.sin(i * 2.4 + a.z), 0))); K.tube(pts, r0, r1, col, seg);
     const d = b.clone().sub(a).normalize(); for (const [p, r, s] of [[a, r0, -1], [b, r1, 1]]) K.add(new THREE.CircleGeometry(r * .985, seg), new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), d.clone().multiplyScalar(s)), V(1, 1, 1)), CUT); };
+  if (!BIG) {   // Big: arena.js builds walls and rail
+  run(22.5, (s) => [-5.29, YARD.z0 - .5 + s, PI / 2], .88, 1); run(22.5, (s) => [5.29, YARD.z0 - .5 + s, PI / 2], .88, 2); run(10, (s) => [-5 + s, -6.79, 0], .88, 3);
+  for (const x of [-5.3, 5.3]) core.add(unit, M4(x, .5, 4.3, .34, 1.0, 22.3), 0); core.add(unit, M4(0, .5, -6.8, 10.6, 1.0, .34), 0);
   for (const sx of [-1, 1]) { let z = 15.45; const rr = mulberry32(sx + 40); while (z > -6.6) { const l = Math.min(z + 6.9, 3.6 + rr() * 2.4), r = .17 + rr() * .04; log(logs, V(sx * (5.34 + rr() * .05), 1.03 + rr() * .03, z), V(sx * (5.34 + rr() * .05), 1.03, z - l + .10), r, r * .84); if (rr() < .8) { const q = z - l * (.3 + .4 * rr()); logs.tube([V(sx * 5.4, 1.1, q), V(sx * 5.62, 1.28, q + .1), V(sx * 5.8, 1.33, q + .28)], .06, .035, BARK, 6); } z -= l; } }
   log(logs, V(-5.1, 1.03, -6.84), V(-.6, 1.04, -6.84), .19, .16); log(logs, V(-.45, 1.03, -6.84), V(5.1, 1.05, -6.84), .17, .20);
+  }
+  const to = (K, x, z) => { K.move = shift(x, z); };   // Big: each whole thing moves out by its own anchor
   // one great fallen trunk in the wood, cut rounds by the wall
-  log(logs, V(-7.2, .32, 12.6), V(-10.6, .5, 8.8), .36, .27, BARK, 12); log(logs, V(6.9, .28, -4.4), V(8.4, .34, 1.1), .32, .24, BARK, 12); log(logs, V(13, .4, -11), V(6.5, .55, -14.2), .42, .3, BARK, 12);
-  for (const [x, z, r, h] of [[-6.6, 1.6, .30, .5], [6.8, 5.2, .34, .42], [6.5, 11.4, .26, .55], [-6.7, -3.9, .36, .46], [-7.3, -8.2, .4, .5]]) log(logs, V(x, -.1, z), V(x + .02, h, z), r * 1.12, r, BARK, 12);
+  to(logs, -8.9, 10.7); log(logs, V(-7.2, .32, 12.6), V(-10.6, .5, 8.8), .36, .27, BARK, 12); to(logs, 7.6, -1.6); log(logs, V(6.9, .28, -4.4), V(8.4, .34, 1.1), .32, .24, BARK, 12); to(logs, 9.7, -12.6); log(logs, V(13, .4, -11), V(6.5, .55, -14.2), .42, .3, BARK, 12);
+  for (const [x, z, r, h] of [[-6.6, 1.6, .30, .5], [6.8, 5.2, .34, .42], [6.5, 11.4, .26, .55], [-6.7, -3.9, .36, .46], [-7.3, -8.2, .4, .5]]) { to(logs, x, z); log(logs, V(x, -.1, z), V(x + .02, h, z), r * 1.12, r, BARK, 12); }
   // footbridge over the brook
-  { const zc = brookZ(0), w = 1.0; for (let i = 0; i < 13; i++) { const t = i / 12, z = zc + (t - .5) * 4.4, y = .16 + .34 * Math.sin(t * PI); logs.add(unit, M4((rnd() - .5) * .06, y, z, w * 1.75, .07, .31, 0, (rnd() - .5) * .05, 0), 0xb58a58, .35, rnd); }
+  { const zc = brookZ(0), w = 1.0; to(logs, 0, zc); for (let i = 0; i < 13; i++) { const t = i / 12, z = zc + (t - .5) * 4.4, y = .16 + .34 * Math.sin(t * PI); logs.add(unit, M4((rnd() - .5) * .06, y, z, w * 1.75, .07, .31, 0, (rnd() - .5) * .05, 0), 0xb58a58, .35, rnd); }
     for (const s of [-1, 1]) { const arc = (o, k = 1) => Array.from({ length: 9 }, (_, i) => V(s * w * .92, .10 + o + .34 * Math.sin(i / 8 * PI), zc + (i / 8 - .5) * 4.5 * k)); logs.tube(arc(-.02), .08, .08, BARK, 6); logs.tube(arc(.78), .045, .045, 0x8a623e, 6); for (const t of [.06, .35, .65, .94]) { const y = .34 * Math.sin(t * PI); logs.tube([V(s * w * .92, y - .15, zc + (t - .5) * 4.5), V(s * w * .92, y + .98, zc + (t - .5) * 4.5)], .055, .05, 0x7a5434, 6); } } }
-  for (let i = 0; i < 90; i++) { const x = (rnd() - .5) * 44, s = rnd() < .5 ? -1 : 1, k = .25 + rnd() * .55; if (Math.abs(x) < 1.4) continue; stones.push([x, hAt(x, brookZ(x)) + .04, brookZ(x) + s * (1.05 + rnd() * .5), k, k * .6, k * .8, rnd() * .3, rnd() * 3, rnd() * .3, rnd()]); }
-  for (let i = 0; i < 36; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (6.1 + rnd() * 5), z = lerp(-9, 13, rnd()), k = .22 + rnd() * .5; stones.push([x, .06, z, k, k * .65, k * .8, 0, rnd() * 3, 0, rnd()]); }
+  for (let i = 0; i < 90; i++) { const x = (rnd() - .5) * 44, s = rnd() < .5 ? -1 : 1, k = .25 + rnd() * .55; if (Math.abs(x) < 1.4) continue; const [wx, wz] = spread(x, brookZ(x) + s * (1.05 + rnd() * .5)); stones.push([wx, hAt(wx, wz) + .04, wz, k, k * .6, k * .8, rnd() * .3, rnd() * 3, rnd() * .3, rnd()]); }
+  for (let i = 0; i < 36; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (6.1 + rnd() * 5), z = lerp(-9, 13, rnd()), k = .22 + rnd() * .5, [wx, wz] = spread(x, z); stones.push([wx, .06, wz, k, k * .65, k * .8, 0, rnd() * 3, 0, rnd()]); }
   const cols = [0x857866, 0x6d655b, 0x948268, 0x625d54, 0x7e6a54].map((c) => new THREE.Color(c)), tint = new THREE.Color();
   const stoneM = [];
   for (let k = 0; k < 2; k++) { const g = stoneGeo(k + 1), ix = [...g.index.array]; ix.splice(72, 24); g.setIndex(ix); g.clearGroups(); const part = stones.filter((_, i) => (i & 1) === k), m = new THREE.InstancedMesh(g, stoneMat, part.length); m.frustumCulled = false; m.receiveShadow = true; m.matrixAutoUpdate = false; G.add(m); stoneM.push(m); m.userData.all = part.length;
     part.forEach((s, j) => { m.setMatrixAt(j, M4(...s.slice(0, 9))); m.setColorAt(j, tint.copy(cols[s[9] * 5 | 0]).multiplyScalar(.6 + .4 * ((s[9] * 37) % 1))); }); }
-  put(core.geo(), new THREE.MeshBasicMaterial({ color: 0x0b0906 }), { castShadow: true });
+  if (!BIG) put(core.geo(), new THREE.MeshBasicMaterial({ color: 0x0b0906 }), { castShadow: true });
 
   /* ---------- mushrooms ---------- */
   const cap = new THREE.SphereGeometry(1, 9, 4, 0, 2 * PI, 0, PI / 2), stem = new THREE.CylinderGeometry(.7, 1, 1, 6, 1, true);
   const shroom = (K, x, y, z, r, col, yk = 1, xk = 1) => { K.add(stem, M4(x, y + r * .8 * yk, z, r * .32 * xk, r * 1.6 * yk, r * .32 * xk), 0xe8d8c4); K.add(cap, M4(x, y + r * 1.45 * yk, z, r * xk, r * .75 * yk, r * xk, .1, 0, .12), col); };
-  for (let i = 0; i < 46; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (5.75 + rnd() * 1.6), z = lerp(-8, 14.5, rnd()); for (let j = 0; j < 2; j++) shroom(logs, x + (rnd() - .5) * .3, 0, z + (rnd() - .5) * .3, .05 + rnd() * .07, rnd() < .6 ? 0xd23a1c : 0xe0a868); }
+  for (let i = 0; i < 46; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (5.75 + rnd() * 1.6), z = lerp(-8, 14.5, rnd()); to(logs, x, z); for (let j = 0; j < 2; j++) shroom(logs, x + (rnd() - .5) * .3, 0, z + (rnd() - .5) * .3, .05 + rnd() * .07, rnd() < .6 ? 0xd23a1c : 0xe0a868); }
   put(logs.geo(), barkMat, { castShadow: true, receiveShadow: true }).name = 'logs';
 
   /* ---------- blockers: cut trunks, unit radius, real height ---------- */
@@ -213,14 +221,15 @@ void main(){ float r = aR.w, H = 12., T = uTime*(.55+.5*r), y = H - mod(aR.y*H+T
     const u = 1 / .38; for (const [a, y, r, c] of [[.9, .50, .085, 0xe08a3a], [1.25, .62, .07, 0xe8a552], [.65, .70, .06, 0xe08a3a], [3.7, .34, .09, 0xd8482a], [4.0, .46, .07, 0xd8482a]]) K.add(cap, M4(Math.cos(a) * 1.02, y, Math.sin(a) * 1.02, r * u, r * .55, r * u), c);
     for (const [a, r] of [[2.2, .07], [2.45, .05], [5.4, .08]]) { const x = Math.cos(a) * 1.55, z = Math.sin(a) * 1.55; shroom(K, x, 0, z, r, 0xd23a1c, 1, u); }
     trunks = new THREE.InstancedMesh(K.geo(), lit('stump', true), NTRK); trunks.frustumCulled = false; trunks.castShadow = trunks.receiveShadow = true; trunks.count = 0; blk.add(trunks); trunks.layers.enable(1); }
-  function buildBlocks() { const l = (ctx.stage?.blocks || []).slice(0, NTRK); trunks.count = l.length;
+  function buildBlocks() { if (BIG) return;   // no trunks on Big: the hall walls are arena.js's
+    const l = (ctx.stage?.blocks || []).slice(0, NTRK); trunks.count = l.length;
     l.forEach((b, i) => { const rd = b.kind === 'round', cx = rd ? b.cx : b.x + b.w / 2, cz = rd ? b.cz : b.z + b.h / 2, rx = rd ? b.r : b.w / 2, rz = rd ? b.r : b.h / 2; trunks.setMatrixAt(i, M4(cx, 0, cz, rx, 1, rz, 0, rd ? i * 2.1 + cx : 0, 0)); uTrk.value[i].set(cx, cz, Math.max(rx, rz), 0); });
     for (let i = l.length; i < NTRK; i++) uTrk.value[i].z = 0; trunks.instanceMatrix.needsUpdate = true; }
   buildBlocks();
 
   /* ---------- trees ---------- */
   const sets = [0, 1].map(() => ({ wood: new Kit(), leaves: [] }));
-  const keep = (x, y, z) => Math.abs(x) > 6.5 && !(z > 12 && z < 32 && Math.abs(x) < 13 && y > 5);           // yard air and lens ray
+  const keep = (x, y, z) => Math.abs(x) > (BIG ? 18 : 6.5) && !(z > 12 && z < 32 && Math.abs(x) < 13 && y > 5);           // yard air and lens ray
   const card = (o, x, y, z, s, n, h) => { if (keep(x, y, z)) o.leaves.push([x, y, z, s, n.x, n.y, n.z, rnd(), clamp(h + (rnd() - .5) * .22, 0, .92)]); };
   const lobe = (o, c, r, m, size, C, R, h) => { const n = V(), q = V(); for (let i = 0; i < m; i++) { const u = rnd() * 1.7 - .7, a = rnd() * 6.283, e = Math.sqrt(Math.max(0, 1 - u * u)); n.set(e * Math.cos(a), u, e * Math.sin(a)); const k = r * (.62 + .6 * noise2(a * 1.6 + c.x + 90, u * 2.3 + c.z + 90, 8) + (i % 6 ? 0 : .25 * rnd())), x = c.x + n.x * k * 1.15, y = c.y + n.y * k * .68 - e * e * .15 * r, z = c.z + n.z * k * 1.15;
       q.set(x, y, z).sub(C); const deep = clamp(q.length() / R, 0, 1); q.normalize(); n.multiplyScalar(.75).addScaledVector(q, .55); n.y += .15; n.normalize().multiplyScalar(clamp(.30 + .30 * (u + .7) + .42 * deep * deep, .28, 1)); card(o, x, y, z, size * (.6 + .75 * rnd()), n, h); } };
@@ -230,7 +239,7 @@ void main(){ float r = aR.w, H = 12., T = uTime*(.55+.5*r), y = H - mod(aR.y*H+T
     const C = at(.72), nl = near ? 9 : 5, Rc = 3.3 * s; for (let k = 0; k < nl; k++) { const f = k / (nl - 1), a = k * 2.4 + i, rr = (birch ? .75 : 1) * Rc * Math.sin(lerp(.55, 2.75, f)) * (.45 + .35 * rnd()), b = at(lerp(.46, .97, f)), c = V(b.x + Math.cos(a) * rr + sx * .3, b.y + (rnd() - .5) * .8, b.z + Math.sin(a) * rr), r = (1.35 + rnd() * .7) * s * (near ? 1 : 1.3) * (birch ? .85 : 1);
       if (keep(c.x, c.y, c.z)) { o.wood.tube(near ? [at(lerp(.32, .85, f)), at(lerp(.40, .92, f)).lerp(c, .55), c] : [at(lerp(.34, .85, f)), c], .10 * s, .025, col, near ? 5 : 3); lobe(o, c, r, near ? 70 : d < 45 ? 30 : 20, (near ? .46 : d < 45 ? .80 : 1.05) * s, C, Rc * 1.35, hue); } } });
   // ferns and low scrub outside the walls
-  for (let i = 0; i < 46; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (7 + rnd() * 4.5), z = lerp(-10, 14, rnd()), r = .35 + rnd() * .5, c = V(x, .15 + r * .4, z); lobe(sets[0], c, r, 22, .24 + .1 * rnd(), c, r * 1.2, rnd() < .5 ? .84 : .5); }
+  for (let i = 0; i < 46; i++) { const s = rnd() < .5 ? -1 : 1, x = s * (7 + rnd() * 4.5), z = lerp(-10, 14, rnd()), r = .35 + rnd() * .5, [wx, wz] = spread(x, z), c = V(wx, .15 + r * .4, wz); lobe(sets[0], c, r, 22, .24 + .1 * rnd(), c, r * 1.2, rnd() < .5 ? .84 : .5); }
   { const mat = shader(/* glsl */`attribute vec4 aP, aN; attribute float aH; varying vec2 vU; varying vec3 vC, vT; varying float vA;
 void main(){ vU = uv; vec3 c = aP.xyz, v = normalize(cameraPosition-c), n = normalize(aN.xyz), f = normalize(v+n*.55), x = normalize(cross(vec3(0.,1.,.02),f)), y = cross(f,x); float ao = length(aN.xyz), a = aN.w*6.28, g = gustAt(c.xz,uTime)*uWind, up = smoothstep(1.,11.,c.y);
   a += (.05+.16*g)*sin(uTime*(2.1+1.6*aN.w)+aN.w*30.); float bob = sin(uTime*1.1+c.x*.7+c.z*.5)+.5*sin(uTime*1.9+c.y*1.3+c.x); vec3 q = c+vec3(.94,-.1,.34)*up*(.26*g+.045*bob)+x*.03*sin(uTime*3.1+aN.w*40.)*(.4+g);
@@ -249,7 +258,7 @@ void main(){ vU = uv; vec3 c = aP.xyz, v = normalize(cameraPosition-c), n = norm
       const b1 = K.p.length / 3; T([[.42, 1.10, 0], [.60, 1.32, 0], [.74, 1.60, 0]], .17, .085, FUR, 8); el(.84, 1.66, 0, .17, .095, .085, -.35, FUR); el(1.0, 1.59, 0, .085, .055, .05, -.35, DARK); for (const q of [-1, 1]) el(.70, 1.76, q * .13, .035, .10, .03, .3 * q, FUR);
       if (stag) for (const q of [-1, 1]) { T([[.74, 1.74, q * .05], [.62, 1.98, q * .24], [.66, 2.26, q * .36], [.80, 2.46, q * .30]], .030, .012, PALE, 5); T([[.65, 1.92, q * .20], [.86, 2.08, q * .24]], .022, .009, PALE, 4); T([[.63, 2.12, q * .31], [.88, 2.28, q * .36]], .020, .008, PALE, 4); T([[.65, 2.25, q * .36], [.50, 2.44, q * .44]], .018, .008, PALE, 4); }
       const e = K.p.length / 3, P = V(.42, 1.10, 0).applyMatrix4(m); for (let i = b0; i < e; i++) { const l = Math.hypot(K.p[i * 3] - P.x, K.p[i * 3 + 1] - P.y, K.p[i * 3 + 2] - P.z) / s; W.push(i < b1 ? 0 : clamp((l - .1) / .22, 0, 1), ph, yaw, s); pv.push(P.x, P.y, P.z); } };
-    deer(3.6, -18.6, 2.85, 1.3, true, 0); deer(6.4, -17.4, .25, 1.08, false, 2.3); deer(-4.4, -20.5, -.3, 1.05, false, 4.1);
+    deer(...spread(3.6, -18.6), 2.85, 1.3, true, 0); deer(...spread(6.4, -17.4), .25, 1.08, false, 2.3); deer(...spread(-4.4, -20.5), -.3, 1.05, false, 4.1);
     const g = K.geo(); g.setAttribute('aW', new THREE.Float32BufferAttribute(W, 4)); g.setAttribute('aV', new THREE.Float32BufferAttribute(pv, 3));
     put(g, shader(/* glsl */`attribute vec3 color, aV; attribute vec4 aW; varying vec3 vC;
 vec3 rot(vec3 v, vec3 k, float a){ return v*cos(a)+cross(k,v)*sin(a)+k*dot(k,v)*(1.-cos(a)); }
@@ -260,7 +269,7 @@ void main(){ vec3 sd = vec3(sin(aW.z),0.,cos(aW.z)); float t = uTime*.33+aW.y, d
   /* ---------- light shafts between the trunks ---------- */
   let beamG, beamM;
   { const at = [[-6.9, -9, 1.0], [7.2, -12, 1.3], [-7.6, 1.5, .9], [3.2, -17, 1.5], [7.6, -3, .8], [-3.4, -15, 1.0], [-12, -13, 1.6], [13, -9, 1.5], [-8.2, 9, .9], [.4, -26, 2.2], [15, -24, 2.4], [-16, -28, 2.6]];
-    beamG = inst(at.length, { aB: new Float32Array(at.flat()) }, (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]); return g; })());
+    beamG = inst(at.length, { aB: new Float32Array(at.flatMap(([x, z, w]) => [...spread(x, z), w])) }, (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 1, 0, 1, 1, 0], 3)); g.setIndex([0, 1, 2, 2, 1, 3]); return g; })());
     beamM = put(beamG, shader(/* glsl */`attribute vec3 aB; uniform float uBeam; varying vec2 vU; varying float vA, vS; varying vec3 vP;
 void main(){ float hi = smoothstep(4.,16.,cameraPosition.y), ph = aB.x*1.7+aB.y; vec2 at = aB.xy+vec2(.8,.2)*sin(uTime*.08+ph); vec3 p = vec3(at.x,hAt(at)-.2,at.y)+uSunDir*position.y*30., x = normalize(cross(uSunDir,cameraPosition-p)); p += x*position.x*aB.z*(1.+.2*position.y); vU = position.xy; vP = p; vS = aB.x*.37;
   vA = uBeam*(.75+.25*sin(uTime*.35+ph))*mix(.105,.060,hi); gl_Position = projectionMatrix*viewMatrix*vec4(p,1.); }`, /* glsl */`varying vec2 vU; varying float vA, vS; varying vec3 vP;
@@ -270,14 +279,14 @@ void main(){ float e = 1.-vU.x*vU.x; e *= e; float st = texture2D(uNo,vec2(vU.x*
 
   /* ---------- low fog: thin drifting sheets, almost none over the yard ---------- */
   let fogG;
-  { const p = [], ix = []; [.28, .62, 1.05].forEach((y, k) => { const b = k * 4; p.push(-46, y, 24, 46, y, 24, -46, y, -62, 46, y, -62); ix.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); }); fogG = new THREE.BufferGeometry(); fogG.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); fogG.setIndex(ix);
+  { const p = [], ix = []; [.28, .62, 1.05].forEach((y, k) => { const b = k * 4; const X = BIG ? 58 : 46, Z = BIG ? -102 : -62; p.push(-X, y, 24, X, y, 24, -X, y, Z, X, y, Z); ix.push(b, b + 1, b + 2, b + 2, b + 1, b + 3); }); fogG = new THREE.BufferGeometry(); fogG.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); fogG.setIndex(ix);
     put(fogG, shader('varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }', LAND + /* glsl */`varying vec3 vP;
-void main(){ vec2 p = vP.xz; float y = vP.y, yd = yardD(p), n = texture2D(uNo,p*.021+vec2(uTime*.0045,y*.7)).r, m = texture2D(uNo,p*.062+vec2(uTime*.009,-uTime*.003)+y).r, l = length(vP-cameraPosition); float a = smoothstep(.40,.78,n*.6+m*.4)*(.42-.12*y)*mix(.20,1.,smoothstep(0.,3.5,yd))*smoothstep(.6,5.,l)*smoothstep(46.,30.,abs(p.x))*smoothstep(-62.,-40.,p.y)*mix(1.,.38,smoothstep(5.,16.,cameraPosition.y));
+void main(){ vec2 p = vP.xz; float y = vP.y, yd = yardD(p), n = texture2D(uNo,p*.021+vec2(uTime*.0045,y*.7)).r, m = texture2D(uNo,p*.062+vec2(uTime*.009,-uTime*.003)+y).r, l = length(vP-cameraPosition); float a = smoothstep(.40,.78,n*.6+m*.4)*(.42-.12*y)*mix(.20,1.,smoothstep(0.,3.5,yd))*smoothstep(.6,5.,l)*smoothstep(${BIG ? '58.,42.' : '46.,30.'},abs(p.x))*smoothstep(${BIG ? '-102.,-80.' : '-62.,-40.'},p.y)*mix(1.,.38,smoothstep(5.,16.,cameraPosition.y));
   vec3 d = (vP-cameraPosition)/l; float s = max(dot(d,uSunDir),0.); a *= smoothstep(.02,.16,abs(d.y)+.05); gl_FragColor = vec4(mix(uFogCol*1.05,vec3(1.25,.75,.36),.25+.6*s*s*s)*(.7+.3*dapple(vP)),a); }`, { transparent: true, depthWrite: false, side: THREE.DoubleSide }), { renderOrder: 4 }).name = 'fog'; }
 
   /* ---------- rune plates, near rail (kit) ---------- */
-  const runes = runePlates(ctx, { color: ARCANE, slate: 0x38322a, y: 1.12, inset: .06, tilt: .8, w: .84, h: .70 }); if (runes.mesh && !runes.mesh.parent) G.add(runes.mesh);
-  { const K = new Kit(), pts = []; for (let i = 0; i <= 10; i++) pts.push(V(-5.2 + i * 1.04, AH - .08 + .025 * Math.sin(i * 1.7), 15.62)); K.tube(pts, .062, .052, BARK, 8); for (const x of [-5.2, -1.75, 1.75, 5.2]) K.tube([V(x, -.1, 15.66), V(x + .03, 1.14, 15.66)], .09, .07, BARK, 8); const r = put(K.geo(), barkMat); r.name = 'near-rail'; nearRail(ctx, r); }
+  const runes = BIG ? {} : runePlates(ctx, { color: ARCANE, slate: 0x38322a, y: 1.12, inset: .06, tilt: .8, w: .84, h: .70 }); if (runes.mesh && !runes.mesh.parent) G.add(runes.mesh);
+  if (!BIG) { const K = new Kit(), pts = []; for (let i = 0; i <= 10; i++) pts.push(V(-5.2 + i * 1.04, AH - .08 + .025 * Math.sin(i * 1.7), 15.62)); K.tube(pts, .062, .052, BARK, 8); for (const x of [-5.2, -1.75, 1.75, 5.2]) K.tube([V(x, -.1, 15.66), V(x + .03, 1.14, 15.66)], .09, .07, BARK, 8); const r = put(K.geo(), barkMat); r.name = 'near-rail'; nearRail(ctx, r); }
 
   /* ---------- live ---------- */
   const rings = uRing.value, bursts = uBurst.value; let rN = 0, bN = 0, healing = false, rise = 1, riseV = 1, pend = false;
@@ -286,7 +295,7 @@ void main(){ vec2 p = vP.xz; float y = vP.y, yd = yardD(p), n = texture2D(uNo,p*
   bus.on('break', (e) => burst(e.pos, 1)); bus.on('shatter', (e) => { if (e?.pos) burst(e.pos, 1); });
   bus.on('stage', () => { healing = true; pend = true; riseV = -1; if (!trunks.count) { buildBlocks(); pend = false; rise = 0; riseV = 1; } });
   let tier = ctx.tier ?? 2;
-  function setTier(t) { tier = t; leafG.instanceCount = LEAFN[t] ?? 10500; fallG.instanceCount = FALLN[t] ?? 420; beamG.instanceCount = BEAMS[t] ?? 11; for (const m of stoneM) m.count = m.userData.all - (t < 2 ? 55 : 0);   // the last ones are loose rocks
+  function setTier(t) { tier = t; leafG.instanceCount = LEAFN[t] ?? 10500; fallG.instanceCount = FALLN[t] ?? 420; beamG.instanceCount = BEAMS[t] ?? 11; for (const m of stoneM) m.count = m.userData.all - (t < 2 && !BIG ? 55 : 0);   // the last ones are loose rocks
     fogG.setDrawRange(0, t < 2 ? 12 : 18); for (const o of sets) o.geo.instanceCount = o.max * (CROWN[t] ?? 1) | 0; }
   setTier(tier);
   function update(dt = 0) {

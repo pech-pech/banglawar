@@ -25,7 +25,14 @@
 #score .sc-menu nav{display:flex;flex-direction:column;gap:10px;width:min(360px,100%)}
 #score .best{text-align:center;font-size:16px;letter-spacing:.14em;text-transform:uppercase;color:var(--brass-hi);text-shadow:0 0 3px #0c0620,0 1px 8px #0c0620;display:flex;justify-content:center;align-items:baseline;gap:12px}
 #score .best b{font-size:34px;letter-spacing:.04em}
-#score .sc-menu .primary{min-height:68px;font-size:26px}
+#score .starts{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#score .starts>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+#score .start{min-height:76px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 6px;letter-spacing:.08em;text-transform:none}
+#score .start>b{font-size:28px;line-height:1.1}
+#score .start>span{font-size:16px;line-height:1.2;letter-spacing:.06em}
+#score .starts .best{font-size:14px;letter-spacing:.1em;gap:8px}
+#score .starts .best b{font-size:26px;line-height:1.1}
+#score .note{font-size:16px;line-height:1.3;text-align:center;text-wrap:balance;color:#ffd9cf;background:rgba(60,10,24,.86);border:1px solid #ff8a7a;border-radius:12px;padding:6px 12px}
 #score .sc-menu .pair .btn{font-size:16px;letter-spacing:.05em;padding:8px 6px}
 #score .build{font-size:14px;text-align:center;color:var(--dim)}
 
@@ -113,6 +120,14 @@
 @keyframes sc-x2{35%{transform:scale(1.35)}}
 #score .sc-how .bars{display:flex;flex-wrap:wrap;gap:4px 12px}
 #score .sc-how .bars>span{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:14px}
+
+/* Big: the mini-map (ui.css .minimap) hangs under the bar on the left, 84 px wide. Lines start right of it, the badge goes under it */
+#score .big .barhint,#score .big.hinting:has(.urgent) .barhint{left:calc(100px + var(--sl));right:calc(72px + var(--sr))}
+#score .sc-hud.big .devbadge,#score .hinting.big .devbadge{top:calc(230px + var(--st))}
+@media (max-width:420px){
+  #score .big .barhint,#score .big.hinting:has(.urgent) .barhint{left:calc(82px + var(--sl));right:calc(68px + var(--sr))}
+  #score .sc-hud.big .devbadge,#score .hinting.big .devbadge{top:calc(288px + var(--st))}
+}
 
 /* TIME UP */
 #score .sc-up.on{display:block;pointer-events:auto;animation:none;background:radial-gradient(closest-side,rgba(10,6,24,.62),rgba(10,6,24,.3))}

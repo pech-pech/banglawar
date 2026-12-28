@@ -3,7 +3,7 @@
 // A stage lays the boxes out once; each frame only the moving ones get a new matrix (no allocation).
 // Poses come from barriers.js, looks from barrier-skins.js (its noise works in each box's own metres, so nothing swims).
 import * as THREE from 'three';
-import { BOW } from './layout.js';
+import { BOW, BIG } from './layout.js';
 import { poseOf, BAR_H, BAR_COLOR } from './barriers.js';
 import { boxy, FLOOR_LIFT } from './barrier-skins.js';
 
@@ -72,6 +72,7 @@ export function createMovers(ctx, skins) {
       add('dark', m, w - 0.06, 0.22, 0.016, 0, BAR_H - 0.24, z * (d / 2 - 0.024), 0, true);
       lamp(it, m, w - 0.14, 0.11, 0.016, 0, BAR_H - 0.24, z * (d / 2 - 0.012), 0, true, BAND);
     }
+    if (BIG) for (let i = 1, n = Math.round(w / 1.05); i < n; i++) for (const z of [-1, 1]) add('trim', m, 0.09, BAR_H - 0.4, 0.05, (i / n - 0.5) * w, (BAR_H - 0.4) / 2 + 0.12, z * (d / 2 - 0.02), 0, true);   // long leaves: a rib per metre
     for (const x of [-1, 1]) add('trim', m, 0.13, BAR_H - 0.06, d + 0.01, x * (w / 2 - 0.05), BAR_H / 2 - 0.02, 0, 0, true);
   }
   /** Arrow head on a flat face: two short strokes meeting at (x,z), pointing along angle a. */
@@ -103,7 +104,7 @@ export function createMovers(ctx, skins) {
     paddle(it, b) {
       const f = it.fix, R = Math.hypot(b.w / 2, b.d / 2) + 0.03, way = Math.sign(b.rate ?? 1) || 1;
       place(f, b.x, 0, b.z, 0);
-      const n = 28, seg = TAU * R / n;
+      const n = BIG ? Math.round(TAU * R / 0.33) : 28, seg = TAU * R / n;
       for (let i = 0; i < n; i++) {
         const a = i / n * TAU, x = Math.cos(a) * R, z = Math.sin(a) * R;
         add('dark', f, 0.13, 0.02, seg * 1.04, x, FL, z, a);
@@ -122,7 +123,8 @@ export function createMovers(ctx, skins) {
     gate(it, b) {
       const f = it.fix, m = it.move, w = b.w, d = b.d, jw = 0.35, jd = 0.45;
       place(f, b.x, 0, b.z, b.ang);
-      for (let i = 0; i < 6; i++) it.dashes.push(lamp(it, f, w / 6 * 0.5, 0.012, 0.06, -w / 2 + (i + 0.5) * w / 6, FL, 0, 0, true, MARK * 0.8));   // all that is left when open: a dim dashed line
+      const nd = BIG ? Math.round(w / 0.45) : 6;
+      for (let i = 0; i < nd; i++) it.dashes.push(lamp(it, f, w / nd * 0.5, 0.012, 0.06, -w / 2 + (i + 0.5) * w / nd, FL, 0, 0, true, MARK * 0.8));   // all that is left when open: a dim dashed line
       for (const e of [-1, 1]) {
         const x = e * (w / 2 + jw / 2);
         add('body', f, jw, BAR_H - 0.04, jd, x, (BAR_H - 0.04) / 2, 0);
@@ -140,7 +142,9 @@ export function createMovers(ctx, skins) {
       for (const z of [-1, 1]) {
         const zz = z * (d / 2 - 0.042);
         add('dark', m, lw - 0.06, h - 0.22, 0.016, 0, h / 2, zz, 0, true);
-        for (let i = 0; i < 5; i++) lamp(it, m, 0.075, h - 0.3, 0.02, (i - 2) * lw / 5.2, h / 2, zz + z * 0.014, 0, true, BAND);
+        const nb = BIG ? Math.round(lw / 0.45) : 5;                                   // big gate: bars repeat, a post every two metres
+        if (BIG) for (let i = 0, k = Math.round(lw / 2); i <= k; i++) add('trim', m, 0.12, h - 0.06, 0.05, (i / k - 0.5) * (lw - 0.12), h / 2, zz + z * 0.022, 0, true);
+        for (let i = 0; i < nb; i++) lamp(it, m, 0.075, h - 0.3, 0.02, (i - (nb - 1) / 2) * lw / (nb + 0.2), h / 2, zz + z * 0.014, 0, true, BAND);
         lamp(it, m, lw - 0.12, 0.05, 0.02, 0, h - 0.14, zz + z * 0.016, 0, true, BAND);
       }
     },

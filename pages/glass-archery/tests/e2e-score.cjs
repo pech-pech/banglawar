@@ -147,7 +147,7 @@ async function ready(n) {
   if (s.state !== 'aim') throw new Error('stage ' + n + ' never reached aim, state=' + s.state);
   return s;
 }
-const clickPlay = () => page.locator('#score .on [data-act=play]').click({ timeout: 60000 });
+const clickPlay = () => page.locator('#score .on [data-act=play]:not([data-size=big])').click({ timeout: 60000 });
 async function play() { await clickPlay(); return ready(1); }
 /** The hidden realm of the next stage stands: without it a slow machine would take the 15 s fallback. */
 const nextUp = () => poll(() => window.__test.next?.state === 'ready', null, 180000, 'next realm ready');
@@ -331,15 +331,16 @@ const JOBS = {
     const h = card.sum.hits;
     ok(+card.final === card.sum.score && card.sum.score > 0 && JSON.stringify(card.sizes) === JSON.stringify([h.big, h.medium, h.small]) && +card.facts[0] === card.sum.stages && card.facts[1] === Math.round(card.sum.accuracy * 100) + '%',
       'the end card shows run.summary()', JSON.stringify(card));
-    ok(card.saved === card.sum.score && card.line === 'New best!', 'the best is saved', JSON.stringify([card.saved, card.line]));
+    ok(card.saved === card.sum.score && card.line === 'New best on Small!', 'the best is saved', JSON.stringify([card.saved, card.line]));
     await sleep(1100);                                   // the card's buttons sleep for 1 s
     await clickPlay();
     await poll((n) => { const r = window.__E.run(); return r && r.phase === 'play' && r.stage === 1 && r.seed !== n; }, card.sum.seed, 180000, 'Play again');
     const again = await ready(1);
     ok(again.run.score === 0 && again.run.time > 88 && again.run.hits === 0 && again.shown === 1, 'Play again starts a fresh run', JSON.stringify(again));
     await load();
-    const best = await page.evaluate(() => +document.querySelector('#score .sc-menu .best b').textContent);
-    ok(best === card.sum.score, 'the best shows after a reload', `${best} want ${card.sum.score}`);
+    // each start button has its own best now: the Small run's number stands in one of them
+    const best = await page.evaluate(() => [...document.querySelectorAll('#score .sc-menu .best b, #score .sc-menu [data-size] b')].map((b) => +b.textContent));
+    ok(best.includes(card.sum.score), 'the best shows after a reload', `${best} want ${card.sum.score}`);
     noErrors();
   },
 

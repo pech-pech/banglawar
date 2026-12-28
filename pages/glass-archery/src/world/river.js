@@ -2,11 +2,13 @@
 // rune plates, mooring piers (blockers), lotus boats under the glass, bonus lanterns, boat-roofed houses, arched bridges, willows,
 // hundreds of small lanterns on the water and in the air. Own invented style: no real place, no real script.
 import * as THREE from 'three';
-import { YARD, AH, ARCANE, SUN, mulberry32, noise2, clamp } from '../layout.js';
+import { YARD, AH, ARCANE, SUN, BIG, DISC_COUNT, mulberry32, noise2, clamp } from '../layout.js';
+import { spread, shift, spreadGeo } from '../spread.js';
 import { PI, V, lerp, noiseTex, Kit, M4 } from '../field-land.js';
 import { runePlates, nearRail } from '../world-kit.js';
 
-const WATER = -0.045, NRIP = 10, NLAN = 8, NBOAT = 4, NBLK = 4, SINK = 2.1;
+const FX = BIG ? 11.2 : 3.3;                               // the three far quay lamps stand FX apart
+const WATER = -0.045, NRIP = 10, NLAN = 8, NBOAT = DISC_COUNT, NBLK = 4, SINK = 2.1;
 const LAMPS = 6, LS = YARD.h / LAMPS;                    // quay lamps: one every LS metres
 const rgb = (r, g, b) => new THREE.Color().setRGB(r, g, b);
 const WOOD = [rgb(.20, .105, .058), rgb(.155, .078, .046), rgb(.25, .135, .072)], DARK = rgb(.055, .032, .028), PLUM = rgb(.105, .050, .062), ROOF = rgb(.040, .105, .135), PAPER = rgb(1, .47, .15);
@@ -71,7 +73,7 @@ void main(){ vec3 d = normalize(vD), M = normalize(vec3(${SUN[0].toFixed(3)}, ${
     put(g, shader('varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }', /* glsl */`
 varying vec3 vP; uniform vec4 uRip[${NRIP}], uBoat[${NBOAT}], uLan[${NLAN}], uFl[${NLAN}], uArrow; uniform float uRipA[${NRIP}], uBoatOn;
 void main(){ vec2 p = vP.xz; vec3 cv = cameraPosition-vP; float dist = length(cv), T = uTime, far = smoothstep(10.,120.,dist), hi = smoothstep(4.,16.,cameraPosition.y); vec3 v = cv/dist;
-  bool yard = abs(p.x) < 5.1 && p.y > -6.7 && p.y < 17.;
+  bool yard = ${BIG ? 'false' : 'abs(p.x) < 5.1 && p.y > -6.7 && p.y < 17.'};            // Big: the arena floor lies over the yard
   vec2 a = texture2D(uNo, p*vec2(.105,.052)-vec2(.013*T,.030*T)).rg, b = texture2D(uNo, p*vec2(.31,.17)+vec2(.02*T,-.125*T)).rg, e = texture2D(uNo, p*vec2(.93,.50)-vec2(-.03*T,.40*T)).rg;
   vec2 k = (a-.5)*.16 + (b-.5)*.22 + (e-.5)*.16; k *= mix(1.,.22,far);
   float foam = 0.; vec3 warm = vec3(0.); float shade = 1.;
@@ -107,13 +109,14 @@ void main(){ vec2 p = vP.xz; vec3 cv = cameraPosition-vP; float dist = length(cv
     float g = texture2D(uNo,q*vec2(.22,1.9)).g, f = texture2D(uNo,q*vec2(.7,5.)+.3).b, n = texture2D(uNo,q*.21).r; diffuseColor.rgb *= .42+.65*g+.38*f*n; diffuseColor.rgb *= mix(vec3(.45,.75,.62),vec3(1.),smoothstep(-.02,.34+.2*n,atmP.y)); }`)
         .replace('#include <emissivemap_fragment>', /* glsl */`#include <emissivemap_fragment>
   { totalEmissiveRadiance += baseC*vE; vec3 w = vec3(0.);
-    ${near ? `float dz = (fract((atmP.z+6.5)/${LS.toFixed(4)})-.5)*${LS.toFixed(4)}, dx = abs(atmP.x)-5.8, dy = atmP.y-1.5; if (atmP.z > -6.5) w += vec3(1.,.40,.12)*5.2*exp(-(dz*dz*1.2+dx*dx*.9+dy*dy*.7));
-    float u = atmP.x/3.3; dx = (u-clamp(floor(u+.5),-1.,1.))*3.3; dz = atmP.z+7.1; w += vec3(1.,.40,.12)*4.6*exp(-(dx*dx*1.2+dz*dz*.9+dy*dy*.7));`
-    : 'w += vec3(1.,.36,.13)*(.75*exp(-max(atmP.y,0.)*.42)+.20)*smoothstep(90.,20.,-atmP.z);'}
+    ${near ? `float dz = (fract((atmP.z+${-YARD.z0})/${LS.toFixed(4)})-.5)*${LS.toFixed(4)}, dx = abs(atmP.x)-${BIG ? 18.7 : 5.8}, dy = atmP.y-${BIG ? '.9' : '1.5'}; if (atmP.z > ${YARD.z0}) w += vec3(1.,.40,.12)*5.2*exp(-(dz*dz*1.2+dx*dx*.9+dy*dy*.7));
+    float u = atmP.x/${FX}; dx = (u-clamp(floor(u+.5),-1.,1.))*${FX}; dz = atmP.z+${BIG ? 48.3 : 7.1}; w += vec3(1.,.40,.12)*4.6*exp(-(dx*dx*1.2+dz*dz*.9+dy*dy*.7));`
+    : `w += vec3(1.,.36,.13)*(.75*exp(-max(atmP.y,0.)*.42)+.20)*smoothstep(${BIG ? '130.,60.' : '90.,20.'},-atmP.z);`}
     totalEmissiveRadiance += diffuseColor.rgb*w*(1.-min(vE,1.)); }`); }; return A.atmos(m); };
   const matNear = woodMat(true), matFar = woodMat(false);
   const box = new THREE.BoxGeometry(1, 1, 1), cyl = new THREE.CylinderGeometry(1, 1, 1, 8), pick = () => WOOD[rnd() * 3 | 0];
-  const aP = [], aT = [], lamp = (x, y, z, s, col = rnd() * 3 | 0) => { aP.push(x, y, z, s); aT.push(rnd(), 0, 0, col); };          // hanging lanterns: x,y,z = hook
+  let mv = [0, 0];                                                 // Big: moves a whole house, post or stack of cargo
+  const aP = [], aT = [], lamp = (x, y, z, s, col = rnd() * 3 | 0) => { aP.push(x + mv[0], y, z + mv[1], s); aT.push(rnd(), 0, 0, col); };          // hanging lanterns: x,y,z = hook
 
   /* ---------- quays, lamp brackets, near rail ---------- */
   const quay = new GlowKit(), rail = new GlowKit();
@@ -125,15 +128,19 @@ void main(){ vec2 p = vP.xz; vec3 cv = cameraPosition-vP; float dist = length(cv
       for (let s = 0; s < L;) { const l = Math.min(L - s, 1.9 + r() * .8); B(s + l / 2, 1.235, .30, l - .02, .10, .50, WOOD[2], .006); s += l; }
       for (let s = .1; s < L; s += .30) B(s, 1.02, 1.42, .275, .07, 1.72 + r() * .10, pick(), .02);                                    // walkway boards
       for (let s = .6; s < L; s += 2.4) { const [x, , z] = at(s, 0, 2.16); quay.add(cyl, M4(x, .28, z, .11, 2.1, .11), WOOD[1], .3, r); } };
-    wall(23, (s, y, o) => [-5 - o, y, YARD.z0 - .5 + s, -PI / 2], 11); wall(23, (s, y, o) => [5 + o, y, YARD.z0 - .5 + s, PI / 2], 12); wall(10, (s, y, o) => [-5 + s, y, YARD.z0 - o, 0], 13);
+    if (!BIG) { wall(23, (s, y, o) => [-5 - o, y, YARD.z0 - .5 + s, -PI / 2], 11); wall(23, (s, y, o) => [5 + o, y, YARD.z0 - .5 + s, PI / 2], 12); wall(10, (s, y, o) => [-5 + s, y, YARD.z0 - o, 0], 13); }
+    else { const r = mulberry32(11), plank = (x, z, ry) => quay.add(box, M4(x, .11 + r() * .03, z, 1.7 + r() * .12, .07, .42, 0, ry, 0), WOOD[r() * 3 | 0], .3, r);   // Big: a low landing on the water outside the arena walls
+      for (let z = -47; z < 15.5; z += .46) for (const s of [-1, 1]) plank(s * 18.55, z, 0); for (let x = -17.5; x <= 17.6; x += .46) plank(x, -48.1, PI / 2);
+      for (let z = -46; z < 16; z += 2.4) for (const s of [-1, 1]) quay.add(cyl, M4(s * 19.45, -.35, z, .11, 1.3, .11), WOOD[1], .3, r); }
     const post = (x, z, dx, dz) => { quay.add(cyl, M4(x + dx * .62, 1.15, z + dz * .62, .055, 1.75, .055), WOOD[1]); quay.tube([V(x + dx * .62, 1.98, z + dz * .62), V(x + dx * .50, 2.09, z + dz * .50), V(x + dx * .18, 2.08, z + dz * .18), V(x, 1.98, z)], .035, .022, WOOD[1], 5); lamp(x, 1.97, z, .23, 0); };
-    for (let i = 0; i < LAMPS; i++) for (const s of [-1, 1]) post(s * 5.72, YARD.z0 + (i + .5) * LS, s, 0);
-    for (const x of [-3.3, 0, 3.3]) post(x, -7.15, 0, -1);
+    for (let i = 0; i < LAMPS; i++) for (const s of [-1, 1]) post(s * (BIG ? 18.7 : 5.72), YARD.z0 + (i + .5) * LS, s, 0);
+    for (const x of [-FX, 0, FX]) post(x, BIG ? -48.25 : -7.15, 0, -1);
     // cargo of the quay: tubs, bales, coils
-    for (let i = 0; i < 16; i++) { const s = i & 1 ? 1 : -1, z = -5.6 + i * 1.32 + rnd() * .5, h = .28 + rnd() * .22; if (i % 3) quay.add(cyl, M4(s * (6.55 + rnd() * .3), 1.05 + h / 2, z, .2 + rnd() * .1, h, .2 + rnd() * .1), pick(), .4, rnd); else quay.add(box, M4(s * 6.6, 1.05 + h / 2, z, .5, h, .62, 0, rnd()), pick(), .4, rnd); }
-    const pts = []; for (let i = 0; i <= 12; i++) pts.push(V(-5.1 + i * .85, AH - .05 - .05 * Math.sin(i / 12 * PI * 3) ** 2, 15.62)); rail.tube(pts, .045, .045, WOOD[2], 6); for (const x of [-5.1, -1.7, 1.7, 5.1]) rail.add(cyl, M4(x, .5, 15.64, .08, 1.3, .08), WOOD[1]); }
+    for (let i = 0; i < 16; i++) { const s = i & 1 ? 1 : -1, z = -5.6 + i * 1.32 + rnd() * .5, h = .28 + rnd() * .22; if (BIG) { const [dx, dz] = shift(s * 6.6, z); quay.move = [dx - s * .1, dz]; } const y0 = BIG ? .15 : 1.05; if (i % 3) quay.add(cyl, M4(s * (6.55 + rnd() * .3), y0 + h / 2, z, .2 + rnd() * .1, h, .2 + rnd() * .1), pick(), .4, rnd); else quay.add(box, M4(s * 6.6, y0 + h / 2, z, .5, h, .62, 0, rnd()), pick(), .4, rnd); }
+    quay.move = [0, 0];
+    if (!BIG) { const pts = []; for (let i = 0; i <= 12; i++) pts.push(V(-5.1 + i * .85, AH - .05 - .05 * Math.sin(i / 12 * PI * 3) ** 2, 15.62)); rail.tube(pts, .045, .045, WOOD[2], 6); for (const x of [-5.1, -1.7, 1.7, 5.1]) rail.add(cyl, M4(x, .5, 15.64, .08, 1.3, .08), WOOD[1]); } }
   put(quay.geo(), matNear, { castShadow: true, receiveShadow: true }).name = 'quay';
-  const railM = put(rail.geo(), matNear); railM.name = 'near-rail';
+  let railM; if (!BIG) { railM = put(rail.geo(), matNear); railM.name = 'near-rail'; }
 
   /* ---------- houses with boat-shaped roofs, bridges, banks ---------- */
   const K = new GlowKit(), fine = new GlowKit(), win = [];      // fine: lattice and railings, left out on slow phones
@@ -145,27 +152,28 @@ void main(){ vec2 p = vP.xz; vec3 cv = cameraPosition-vP; float dist = length(cv
       K.add(box, M4(px, y, pz, sx + .12, h + .14, sz + .12 * (face === 'z' ? 0 : 1)), DARK); const d = .05, qx = face === 'x' ? px - Math.sign(x) * d : px, qz = face === 'z' ? pz + d : pz; K.lit(e, () => K.add(box, M4(qx, y, qz, sx, h, sz), col));
       for (let b = 1; b < 3; b++) { const t = (b / 3 - .5) * w; fine.add(box, M4(face === 'x' ? qx - Math.sign(x) * .03 : qx + t, y, face === 'z' ? qz + .03 : qz + t, face === 'x' ? .05 : .035, h, face === 'x' ? .035 : .05), DARK); } fine.add(box, M4(face === 'x' ? qx - Math.sign(x) * .03 : qx, y + h * .12, face === 'z' ? qz + .03 : qz, face === 'x' ? .05 : w, .035, face === 'x' ? w : .05), DARK);
       if (e > .5) win.push([qx, y, qz, w * 1.3]); } };
-  const house = (s, z, w, l, h1, h2, gap = 0) => { const x = s * (10.1 + gap + w / 2), y0 = 1.15; for (const a of [-1, 0, 1]) for (const b of [-1, 1]) K.add(cyl, M4(x + b * (w / 2 + .3), .2, z + a * l * .47, .13, 2.2, .13), WOOD[1]);
+  const move = (x, z) => { mv = K.move = fine.move = shift(x, z); };
+  const house = (s, z, w, l, h1, h2, gap = 0) => { const x = s * (10.1 + gap + w / 2), y0 = 1.15, w0 = win.length; move(x, z); for (const a of [-1, 0, 1]) for (const b of [-1, 1]) K.add(cyl, M4(x + b * (w / 2 + .3), .2, z + a * l * .47, .13, 2.2, .13), WOOD[1]);
     K.add(box, M4(x, y0 - .08, z, w + 1.4, .16, l + 1.3), WOOD[0], .3, rnd); K.add(box, M4(x, y0 + h1 / 2, z, w, h1, l), PLUM, .4, rnd);
     for (const a of [-1, 1]) for (const b of [-1, 1]) K.add(box, M4(x + a * w / 2, y0 + h1 / 2, z + b * l / 2, .2, h1, .2), WOOD[1]);
     const f = x - s * (w / 2 + .02), nx = Math.max(2, l / 1.5 | 0); panes(f, y0 + h1 * .54, z, .92, h1 * .56, 'x', nx); panes(x, y0 + h1 * .54, z + l / 2 + .02, .8, h1 * .56, 'z', Math.max(2, w / 1.25 | 0));
     roof(x, y0 + h1 - .05, z, w + 1.9, l + 1.5, h2 ? .85 : 1.7);
     if (h2) { const y1 = y0 + h1 + .55, w2 = w * .72, l2 = l * .70; K.add(box, M4(x, y1 + h2 / 2, z, w2, h2, l2), PLUM, .4, rnd); panes(x - s * (w2 / 2 + .02), y1 + h2 * .58, z, .8, h2 * .48, 'x', Math.max(2, l2 / 1.4 | 0)); panes(x, y1 + h2 * .58, z + l2 / 2 + .02, .72, h2 * .48, 'z', 2); roof(x, y1 + h2 - .05, z, w2 + 1.7, l2 + 1.6, 1.5); }
     for (let i = 0; i < 9; i++) fine.add(box, M4(x - s * (w / 2 + .62), y0 + .32, z + (i / 8 - .5) * (l + 1.1), .06, .64, .06), WOOD[1]); K.add(box, M4(x - s * (w / 2 + .62), y0 + .64, z, .08, .07, l + 1.2), WOOD[2]);
-    lamp(x - s * (w / 2 + .6), y0 + h1 - .22, z + l * .5 + .3, .30); lamp(x - s * (w / 2 + .6), y0 + h1 - .22, z - l * .5 - .3, .30); };
+    lamp(x - s * (w / 2 + .6), y0 + h1 - .22, z + l * .5 + .3, .30); lamp(x - s * (w / 2 + .6), y0 + h1 - .22, z - l * .5 - .3, .30); for (const q of win.slice(w0)) { q[0] += mv[0]; q[2] += mv[1]; } move(0, 0); };
   [[-1, 9.5, 3.4, 5.2, 2.2, 0], [-1, 1.2, 4, 6, 2.2, 1.9], [-1, -7.4, 3.6, 5.4, 2.1, 0, .8], [-1, -24, 4.4, 6.4, 2.4, 2.0], [-1, -33, 4, 6, 2.2, 0], [-1, -43, 4.6, 7, 2.5, 2.2, .6], [-1, -56, 4, 7, 2.3, 1.9],
     [1, 6.6, 4, 6.2, 2.3, 1.8, .2], [1, -2.4, 3.4, 5, 2.1, 0], [1, -10.6, 4.2, 5.8, 2.4, 2.1, .4], [1, -20.5, 3.8, 5.6, 2.2, 0, .9], [1, -30, 4.4, 6.6, 2.4, 2.1], [1, -41, 4, 6, 2.2, 1.8], [1, -53, 4.6, 7, 2.4, 0],
     [-1, 25, 4, 6, 2.2, 0, 3], [1, 23, 4, 6.4, 2.2, 0, 3.4], [-1, 37, 4.4, 6.4, 2.3, 1.9, 1], [1, 36, 4, 6, 2.3, 1.9, 1]].forEach((a) => house(...a));
-  const bridge = (z, hs, y0, rise, wd, lamps, cx = 0) => { const n = 22, Y = (t) => y0 + rise * (1 - t * t); for (let i = 0; i < n; i++) { const t = ((i + .5) / n) * 2 - 1, sl = Math.atan(-2 * rise * t / hs), L = 2 * hs / n / Math.cos(sl) * 1.03, x = cx + t * hs;
+  const bridge = (z, hs, y0, rise, wd, lamps, cx = 0) => { move(cx, z); if (BIG) hs += 12; const n = 22, Y = (t) => y0 + rise * (1 - t * t); for (let i = 0; i < n; i++) { const t = ((i + .5) / n) * 2 - 1, sl = Math.atan(-2 * rise * t / hs), L = 2 * hs / n / Math.cos(sl) * 1.03, x = cx + t * hs;
         K.add(box, M4(x, Y(t), z, L, .16, wd, 0, 0, sl), pick(), .4, rnd); for (const s of [-1, 1]) { K.add(box, M4(x, Y(t) - .28, z + s * wd * .46, L, .42, .18, 0, 0, sl), WOOD[1]); K.add(box, M4(x, Y(t) + .95, z + s * wd * .5, L, .10, .14, 0, 0, sl), WOOD[2]); fine.add(box, M4(x, Y(t) + .50, z + s * wd * .5, L, .05, .06, 0, 0, sl), WOOD[0]); fine.add(box, M4(x, Y(t) + .5, z + s * wd * .5, .12, 1.05, .12), WOOD[1]); } }
       for (const q of [-.62, -.26, .26, .62]) for (const s of [-1, 1]) { const h = Y(q) + .8; K.add(cyl, M4(cx + q * hs, h / 2 - .8, z + s * wd * .36, .22, h, .22), WOOD[1]); K.tube([V(cx + q * hs, h * .45, z + s * wd * .36), V(cx + (q + .06 * Math.sign(q)) * hs, h * .72, z + s * wd * .4), V(cx + (q + .16 * Math.sign(q)) * hs, Y(q + .16 * Math.sign(q)) - .3, z + s * wd * .44)], .13, .10, WOOD[0], 5); }
-      for (let i = 0; i < lamps; i++) { const t = (i + .5) / lamps * 2 - 1; lamp(cx + t * hs, Y(t) - .40, z + wd * .5 + .12, .36, i & 1 ? 1 : 0); } };
+      for (let i = 0; i < lamps; i++) { const t = (i + .5) / lamps * 2 - 1; lamp(cx + t * hs, Y(t) - .40, z + wd * .5 + .12, .36, i & 1 ? 1 : 0); } move(0, 0); };
   bridge(-20.5, 11.5, 2.6, 3.0, 2.6, 9); bridge(-66, 19, 3.6, 6.2, 4, 11); bridge(-124, 34, 4, 11, 6, 11); bridge(47, 15, 3, 4, 3, 7);
   { const p = [], ix = [], c = rgb(.020, .042, .040); for (const s of [-1, 1]) { const b0 = p.length / 3, nz = 60, xs = [13.6, 15.2, 19, 28, 60, 150]; for (let i = 0; i <= nz; i++) xs.forEach((x, j) => { const z = 70 - i * 5; p.push(s * (x + (j < 5 ? 2.6 * (noise2(z * .13 + 40, s + 5, 3) - .3) + Math.max(0, -z - 60) * .10 : 0)), j ? [0, .7, 1.4, 2.2, 3.5, 6][j] + noise2(z * .2 + 50, j * 3 + s, 4) * j * .5 : -.5, z); if (i < nz && j < 5) { const b = b0 + i * 6 + j; s > 0 ? ix.push(b, b + 1, b + 6, b + 1, b + 7, b + 6) : ix.push(b, b + 6, b + 1, b + 1, b + 6, b + 7); } }); }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); g.computeVertexNormals(); K.add(g, new THREE.Matrix4(), c); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix); spreadGeo(g).computeVertexNormals(); K.add(g, new THREE.Matrix4(), c); }
   // strings of lanterns: over the river past the far quay, and along both rows of houses
-  const string = (a, b, sag, n, s) => { const pts = [], at = (t) => V(lerp(a.x, b.x, t), lerp(a.y, b.y, t) - sag * 4 * t * (1 - t), lerp(a.z, b.z, t)); for (let i = 0; i <= 14; i++) pts.push(at(i / 14)); K.tube(pts, .018, .018, DARK, 3); for (let i = 0; i < n; i++) { const q = at((i + .5) / n); lamp(q.x, q.y, q.z, s * (.85 + rnd() * .35), rnd() * 4 | 0); } };
-  const pole = (x, z, h) => K.add(cyl, M4(x, h / 2 - .4, z, .11, h + .8, .11), WOOD[1]);
+  const string = (a, b, sag, n, s) => { if (BIG) for (const v of [a, b]) [v.x, v.z] = spread(v.x, v.z); const pts = [], at = (t) => V(lerp(a.x, b.x, t), lerp(a.y, b.y, t) - sag * 4 * t * (1 - t), lerp(a.z, b.z, t)); for (let i = 0; i <= 14; i++) pts.push(at(i / 14)); K.tube(pts, .018, .018, DARK, 3); for (let i = 0; i < n; i++) { const q = at((i + .5) / n); lamp(q.x, q.y, q.z, s * (.85 + rnd() * .35), rnd() * 4 | 0); } };
+  const pole = (x, z, h) => K.add(cyl, M4(spread(x, z)[0], h / 2 - .4, spread(x, z)[1], .11, h + .8, .11), WOOD[1]);
   pole(-8.4, -12.2, 7); pole(8.7, -13.4, 7.2); pole(-8.6, -27, 7.4); pole(8.6, -26, 7.2);
   string(V(-8.4, 7, -12.2), V(8.7, 7.2, -13.4), 1.5, 9, .36); string(V(-8.4, 7, -12.2), V(8.6, 7.2, -26), 1.8, 10, .34); string(V(-8.6, 7.4, -27), V(8.7, 7.2, -13.4), 1.7, 9, .34); string(V(-10, 7.6, -38), V(10, 7.4, -37), 1.8, 9, .40); string(V(-10.4, 8, -50), V(10.4, 8, -49), 2, 9, .44);
   for (const s of [-1, 1]) { pole(s * 8.3, 12.6, 3.9); pole(s * 8.3, 2.6, 4.1); pole(s * 8.3, -6.6, 4.2); string(V(s * 8.3, 3.8, 12.6), V(s * 8.3, 4, 2.6), .7, 6, .25); string(V(s * 8.3, 4, 2.6), V(s * 8.3, 4.1, -6.6), .7, 6, .25); }
@@ -173,8 +181,9 @@ void main(){ vec2 p = vP.xz; vec3 cv = cameraPosition-vP; float dist = length(cv
 
   /* ---------- hanging lanterns (near mesh), river and sky lanterns (simple mesh), then halos and drawn-out reflections of them all ---------- */
   const nHang = aP.length / 4, NF = 330, NS = 210; { const p = [], t = [];
-    for (let i = 0; i < NF; i++) { const far = i % 3 === 0, lane = !far && i % 4 === 1, s = rnd() < .5 ? -1 : 1, x = far ? (rnd() - .5) * 30 : lane ? s * (7.75 + rnd() * 1.3) : (rnd() - .5) * 18, za = far ? -230 : -100, L = far ? 150 : lane ? 124 : 88.5; p.push(x, za, rnd() * L, .15 + rnd() * .09); t.push(rnd(), 1, L, rnd() * 4 | 0); }
-    for (let i = 0; i < NS; i++) { const a = (i * .618034 % 1 - .5) * 2.4, near = i % 5 === 0, back = i % 9 === 4, R = near ? 22 + rnd() * 26 : 50 + rnd() * 130; let x = Math.sin(a) * R, z = (back ? 1 : -1) * Math.cos(a) * R + (back ? 26 : 0); p.push(x, rnd() * 52, z, near ? .42 : .55 + rnd() * .3); t.push(rnd(), 2, 0, rnd() * 3 | 0); }
+    for (let i = 0; i < NF; i++) { const far = i % 3 === 0, lane = !far && i % 4 === 1, s = rnd() < .5 ? -1 : 1, x = far ? (rnd() - .5) * 30 : lane ? s * (7.75 + rnd() * 1.3) : (rnd() - .5) * 18, za = far ? -230 : -100, L = far ? 150 : lane ? 124 : 88.5; const L2 = BIG && lane ? L + 40 : L;          // Big: they float beside and beyond the arena, never through it
+      p.push(spread(x, 0)[0], BIG ? za - 40 : za, rnd() * L2, .15 + rnd() * .09); t.push(rnd(), 1, L2, rnd() * 4 | 0); }
+    for (let i = 0; i < NS; i++) { const a = (i * .618034 % 1 - .5) * 2.4, near = i % 5 === 0, back = i % 9 === 4, R = near ? 22 + rnd() * 26 : 50 + rnd() * 130; let x = Math.sin(a) * R, z = (back ? 1 : -1) * Math.cos(a) * R + (back ? 26 : 0); [x, z] = spread(x, z); p.push(x, rnd() * 52, z, near ? .42 : .55 + rnd() * .3); t.push(rnd(), 2, 0, rnd() * 3 | 0); }
     // shuffle river and sky together, so a lower tier thins both
     for (let i = NF + NS - 1; i > 0; i--) { const j = rnd() * (i + 1) | 0; for (let k = 0; k < 4; k++) { [p[i * 4 + k], p[j * 4 + k]] = [p[j * 4 + k], p[i * 4 + k]]; [t[i * 4 + k], t[j * 4 + k]] = [t[j * 4 + k], t[i * 4 + k]]; } }
     for (const w of win) { aP.push(w[0], w[1], w[2], w[3] * .5); aT.push(rnd(), 3, 0, 2); }
@@ -206,7 +215,7 @@ void main(){ float a; if (vK < .5) { float r = length(vU); a = max(1.-r,0.); a =
 
   /* ---------- willows: trunks in one mesh, hanging strands in one ---------- */
   let wilG, wilMax; { const T = new GlowKit(), a = [], b = [], bark = rgb(.075, .050, .045);
-    [[-10.4, -15.4, 6.6, 3.0], [11.2, -5.8 - 9.2, 6.9, 2.7], [-9.9, 5.6, 4.6, 1.5], [10.4, 11.8, 4.7, 1.7], [-15, -19, 8.6, 4.2], [16, -26, 8.8, 4.3], [-11.5, -50, 8, 4], [13, -47, 8, 4], [-13, 16, 5.4, 2.4], [14.5, 17, 5.6, 2.4], [15, 1, 7.6, 3.4], [-15.5, -4, 8, 3.4]].forEach(([x, z, h, r]) => {
+    [[-10.4, -15.4, 6.6, 3.0], [11.2, -5.8 - 9.2, 6.9, 2.7], [-9.9, 5.6, 4.6, 1.5], [10.4, 11.8, 4.7, 1.7], [-15, -19, 8.6, 4.2], [16, -26, 8.8, 4.3], [-11.5, -50, 8, 4], [13, -47, 8, 4], [-13, 16, 5.4, 2.4], [14.5, 17, 5.6, 2.4], [15, 1, 7.6, 3.4], [-15.5, -4, 8, 3.4]].forEach(([x, z, h, r]) => { [x, z] = spread(x, z);
       const lean = (rnd() - .5) * 1.2; T.tube([V(x, -.3, z), V(x + lean * .3, h * .3, z + .1), V(x + lean, h * .62, z), V(x + lean * .8, h * .86, z)], .32 * h / 7, .13, bark, 7);
       for (let i = 0; i < 6; i++) { const an = i / 6 * 2 * PI + rnd(); T.tube([V(x + lean, h * .6, z), V(x + lean + Math.cos(an) * r * .4, h * .92, z + Math.sin(an) * r * .4), V(x + lean + Math.cos(an) * r * .85, h * .9, z + Math.sin(an) * r * .85)], .09, .03, bark, 4); }
       for (let i = 0; i < 250; i++) { const an = rnd() * 2 * PI, q = Math.sqrt(rnd()), R = r * q, y = h * (1.02 - .22 * q * q) + (rnd() - .5) * .5; a.push(x + lean + Math.cos(an) * R, y, z + Math.sin(an) * R, y * (.35 + .42 * rnd()) * (.45 + .55 * q)); b.push(Math.cos(an), Math.sin(an), rnd(), q); } });
@@ -227,8 +236,9 @@ void main(){ float y = vU.y*5.5, i = floor(y), f = fract(y), sd = mod(i,2.)*2.-1
   matFar.shadowSide = THREE.DoubleSide; const raft = new THREE.InstancedMesh(boats, matFar, NBOAT); raft.frustumCulled = false; raft.castShadow = true; raft.count = 0; raft.name = 'lotus'; raft.instanceMatrix.setUsage(THREE.DynamicDrawUsage); G.add(raft);
 
   /* ---------- blockers: mooring piers with a small arched deck ---------- */
-  const pier = new THREE.Mesh(new THREE.BufferGeometry(), matNear); pier.name = 'piers'; pier.frustumCulled = false; pier.castShadow = pier.receiveShadow = true; G.add(pier);
-  function buildPiers() { const k = new GlowKit(), list = ctx.stage?.blocks || [], n = Math.min(list.length, NBLK);
+  const pier = new THREE.Mesh(new THREE.BufferGeometry(), matNear); pier.name = 'piers'; pier.frustumCulled = false; pier.castShadow = pier.receiveShadow = true; if (!BIG) G.add(pier);
+  function buildPiers() { if (BIG) return;           // the hall walls are the arena's
+    const k = new GlowKit(), list = ctx.stage?.blocks || [], n = Math.min(list.length, NBLK);
     for (let i = 0; i < n; i++) { const b = list[i], lx = b.w >= b.h, L = lx ? b.w : b.h, T = lx ? b.h : b.w, r = mulberry32(70 + i), m = new THREE.Matrix4().makeRotationY(lx ? 0 : PI / 2).setPosition(b.x + b.w / 2, 0, b.z + b.h / 2), at = (...a) => m.clone().multiply(M4(...a)), Y = (t) => 1.40 + .20 * (1 - t * t);
       k.add(box, at(0, .55, 0, L - .12, 1.5, T - .14), DARK);
       k.E = .10; for (const s of [-1, 1]) { for (let row = 0; row < 5; row++) k.add(box, at((r() - .5) * .02, .02 + row * .275, s * (T / 2 - .045), L - .06, .255, .075), WOOD[r() * 3 | 0], .4, r);
@@ -238,7 +248,8 @@ void main(){ float y = vU.y*5.5, i = floor(y), f = fract(y), sd = mod(i,2.)*2.-1
       k.E = 0; k.lit(2.2, () => k.add(box, at(0, .62, 0, L * .34, .035, T + .02), rgb(1, .42, .12))); k.lit(2.2, () => k.add(box, at(0, .62, 0, L + .015, .035, T * .30), rgb(1, .42, .12))); }                                                                  // candle slit in the pier ends
     pier.geometry.dispose(); pier.geometry = k.geo(); }
 
-  const runes = runePlates(ctx, { color: ARCANE, glow: .6, slate: 0x4a5a66, w: .82, h: .68, inset: .08 });
+  // Big: the arena has the rune plates and the near rail
+  const runes = BIG ? { runePos: (w, i, out) => ctx.api.arena?.runePos(w, i, out), update() {} } : runePlates(ctx, { color: ARCANE, glow: .6, slate: 0x4a5a66, w: .82, h: .68, inset: .08 });
 
   /* ---------- bonus lanterns: pale jade paper buds at arrow height (no colour of the glass) with a ring of jade sparks; gold and bright once hit ---------- */
   const budG = inst(lathe([[.02, 1.18, 0], [.05, 1.02, 0], [.30, .94, 0], [.33, .88, 1], [.62, .70, 1], [.88, .42, 1], [1, .08, 1], [.97, -.22, 1], [.80, -.52, 1], [.52, -.76, 1], [.27, -.88, 1], [.24, -.92, 0], [.06, -.96, 0], [.05, -1.25, 0], [.11, -1.30, 0], [.02, -1.75, 0]], 24), NLAN, { aL: new Float32Array(NLAN * 4).map((_, i) => (i % 4 ? 0 : i / 4)) });
@@ -265,7 +276,7 @@ void main(){ int i = int(aM.x+.5); vec4 l = uLan[i], f = uFl[i]; vec3 p; float s
   bus.on('lantern', (e) => { const i = clamp(e.i | 0, 0, NLAN - 1), l = ctx.stage.lanterns?.[i], x = e.pos?.x ?? l?.x ?? 0, z = e.pos?.z ?? l?.z ?? 0; uFl.value[i].set(l ? l.x : x, AH, l ? l.z : z, 0); ripple(x, z, 1.4); ctx.glow?.(uFl.value[i], 0xffc85a, 7, 5, 1.1); });
   bus.on('release', () => { last.x = 1e9; });
   bus.on('stage', () => { pend = true; riseV = -1; boatUp = 0; for (let i = 0; i < NLAN; i++) { uFl.value[i].w = 99; uLan.value[i].w = 0; } });
-  nearRail(ctx, railM);
+  if (!BIG) nearRail(ctx, railM);
   const mtx = new THREE.Matrix4(), qt = new THREE.Quaternion(), eu = new THREE.Euler(), pos = V(), one = V(1, 1, 1), size = new THREE.Vector2(), seen = Array.from({ length: NBOAT }, () => ({ x: 1e9, z: 0 }));
   buildPiers();
 
@@ -282,7 +293,7 @@ void main(){ int i = int(aM.x+.5); vec4 l = uLan[i], f = uFl[i]; vec3 p; float s
       const discs = S.discs || [], n = Math.min(discs.length, NBOAT); boatUp = Math.min(1, boatUp + dt / .9); const sink = (1 - boatUp) ** 3; uBoatOn.value = n ? boatUp : 0; raft.count = n;
       for (let i = 0; i < NBOAT; i++) { const b = uBoat.value[i]; if (i >= n) { b.set(0, -999, 0, 0); continue; } const d = discs[i], l = seen[i], jump = Math.abs(d.x - l.x) + Math.abs(d.z - l.z) > .8, f = Math.min(1, dt * 4);
         const vx = jump || dt <= 0 ? 0 : (d.x - l.x) / dt, vz = jump || dt <= 0 ? 0 : (d.z - l.z) / dt; b.z += (clamp(vx, -3, 3) - b.z) * f; b.w += (clamp(vz, -3, 3) - b.w) * f; b.x = l.x = d.x; b.y = l.z = d.z;
-        eu.set(.020 * Math.sin(T * 1.1 + i * 2), .14 * Math.sin(T * .23 + i * 1.7) + i, .022 * Math.sin(T * 1.3 + i)); mtx.compose(pos.set(d.x, WATER + .012 * Math.sin(T * 1.4 + i * 1.9) - sink * 1.4, d.z), qt.setFromEuler(eu), one); raft.setMatrixAt(i, mtx); }
+        eu.set(.020 * Math.sin(T * 1.1 + i * 2), .14 * Math.sin(T * .23 + i * 1.7) + i, .022 * Math.sin(T * 1.3 + i)); mtx.compose(pos.set(d.x, (BIG ? .03 : WATER) + .012 * Math.sin(T * 1.4 + i * 1.9) - sink * 1.4, d.z), qt.setFromEuler(eu), one); raft.setMatrixAt(i, mtx); }
       raft.instanceMatrix.needsUpdate = true;
       const lan = S.lanterns || []; for (let i = 0; i < NLAN; i++) { const u = uLan.value[i], l = lan[i]; uFl.value[i].w = Math.min(99, uFl.value[i].w + dt); if (!l) { u.z = 0; continue; } u.x = l.x; u.y = l.z; u.z = l.r * (1 - sink); u.w += ((l.lit ? 1 : 0) - u.w) * Math.min(1, dt * 7); }
       if (riseV < 0) { rise = Math.max(0, rise - dt / .3); if (rise === 0) { if (pend) buildPiers(); pend = false; riseV = 1; } } else if (rise < 1) rise = Math.min(1, rise + dt / .85);

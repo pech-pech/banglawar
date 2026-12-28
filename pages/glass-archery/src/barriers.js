@@ -1,6 +1,6 @@
 // Barriers of the score attack (slice 7), pure: no THREE, no DOM. What they are, where they stand, how they move and
 // where an arrow meets them. rules.js imports this file, never the other way round.
-import { YARD, ZONE_Z, BOW, AH, BLOCK_T, mulberry32, clamp } from './layout.js';
+import { YARD, HALLS, ZONE_Z, BOW, AH, BLOCK_T, mulberry32, clamp } from './layout.js';
 
 export const BAR_TYPES = ['slide', 'bumper', 'paddle', 'ring', 'gate', 'portal'];   // order of first appearance
 export const BAR_COLOR = { slide: 0xffb52e, paddle: 0x4fdcf0, gate: 0xff5fae, bumper: 0xff8a3d, portal: 0xa77bff, ring: 0xffd23e };
@@ -328,5 +328,77 @@ export function placeBarriers(seed, n, stage, cfg = barrierCfg(), area = { x0: Y
   const list = best.filter(Boolean);
   let pair = 0;
   for (const b of list) { if (b.type === 'portal') b.pair = ++pair; delete b.lean; }
+  return list;
+}
+
+/* ---- Big stage (slice 8): three barriers in the doorways, then fixed seats from the picture ---- */
+/** How many on stage n of a Big run: 6 on stage 1, 12 from stage 7, times the amount. */
+export const countBig = (n, cfg) => clamp(Math.round(Math.min(12, 5 + Math.max(1, n)) * (cfg?.amount ?? 1)), 0, 16);
+
+/* The doorways' own: two slides in the near wall, the gate in the far one. They touch the walls on purpose. */
+const DOORS = [{ type: 'slide', x: -7, z: -10, w: 4, d: SLIDE.d, amp: 1.6 }, { type: 'slide', x: 7, z: -10, w: 4, d: SLIDE.d, amp: 1.6 },
+  { type: 'gate', x: 0, z: -29, w: 9.3, d: GATE.d }];
+/** The doorway barriers as they stand on every Big stage (glass keeps clear of their feet, see feetOf). */
+export function doorsBig(seed, n, cfg = barrierCfg()) {
+  const rng = rngOf(seed, n, 0xd0025);
+  return DOORS.map((at) => {
+    const b = make(at.type, rng, cfg, 1);                       // v, ph and seed from the seed; size and place from the table
+    Object.assign(b, at, { ang: 0 });
+    if (b.type === 'slide') { b.ax = 1; b.az = 0; b.r = Math.hypot(b.w, b.d) / 2; }
+    else b.r = Math.hypot(b.w + 2 * GATE_JAMB.w, GATE_JAMB.d) / 2;
+    return b;
+  }).filter((b) => cfg.on?.[b.type] ?? true);
+}
+
+/* type, hall (0 near, 1 middle, 2 far), x, z, size; a portal: the z of its left and right mouth. In the order they come. */
+const bump = (x, z, r = BUMP_R) => ({ type: 'bumper', hall: 1, x, z, r });
+const SEATS = [
+  bump(0, -19.5, 0.6), { type: 'ring', hall: 2, x: 0, z: -38.5 }, { type: 'portal', L: -16.5, R: -40.5 },
+  { type: 'paddle', hall: 2, x: -9, z: -36.5, w: 5 }, bump(-7, -22.5), bump(7, -22.5), { type: 'paddle', hall: 2, x: 9, z: -36.5, w: 5 },
+  { type: 'ring', hall: 1, x: 0, z: -26 }, { type: 'portal', R: -16.5, L: -38.5 }, bump(-5, -15.5), bump(5, -15.5),
+  { type: 'slide', hall: 2, x: 0, z: -33 }];
+const JITTER = 1.5, OTHERS = 40;
+const hallOf = (z) => HALLS.find((h) => z >= h.z0 && z <= h.z1);
+
+/* The try-th place of a seat: 0 = the seat itself with a little jitter, then anywhere in the same hall. */
+function sit(b, s, rng, t) {
+  const j = () => (rng() * 2 - 1) * JITTER;
+  if (s.type === 'portal') {
+    const at = (wall, z0) => {
+      const h = hallOf(z0), g = b.w / 2 + 0.3, z = t ? h.z0 + g + rng() * (h.z1 - h.z0 - 2 * g) : clamp(z0 + j(), h.z0 + g, h.z1 - g);
+      return wall === 'L' ? { wall, x: YARD.x0, z, nx: 1, nz: 0 } : { wall, x: YARD.x1, z, nx: -1, nz: 0 };
+    };
+    b.a = at('L', s.L); b.b = at('R', s.R);
+    b.x = b.a.x; b.z = b.a.z; b.ang = Math.atan2(b.a.nx, -b.a.nz);
+    return;
+  }
+  const h = HALLS[s.hall], hx = b.type === 'slide' ? b.w / 2 + b.amp : b.r, hz = b.type === 'slide' ? b.d / 2 : b.r;
+  const x0 = YARD.x0 + WALL_GAP + hx, x1 = YARD.x1 - WALL_GAP - hx, z0 = h.z0 + WALL_GAP + hz, z1 = h.z1 - WALL_GAP - hz;
+  b.x = t ? x0 + rng() * (x1 - x0) : clamp(s.x + j(), x0, x1);
+  b.z = t ? z0 + rng() * (z1 - z0) : clamp(s.z + j(), z0, z1);
+  if (b.type === 'ring') b.ang = Math.atan2(BOW.z - b.z, BOW.x - b.x) - Math.PI / 2;
+}
+
+/** The barriers of a Big stage n, seeded. The doorways' three come first, then the seats in order until countBig. */
+export function placeBig(seed, n, stage, cfg = barrierCfg()) {
+  const count = countBig(n, cfg);
+  if (!count) return [];
+  const on = standing(stage), rng = rngOf(seed, n, 0xb16), list = doorsBig(seed, n, cfg).slice(0, count), bars = list.flatMap(feetOf);
+  for (const s of SEATS) {
+    if (list.length >= count) break;
+    if (!(cfg.on?.[s.type] ?? true)) continue;
+    const b = make(s.type, rng, cfg, 1);
+    if (s.type === 'bumper') { b.r = s.r; b.w = b.d = 2 * s.r; }
+    else if (s.type === 'paddle') { b.w = s.w; b.r = Math.hypot(b.w, b.d) / 2; }
+    else if (s.type === 'slide') { b.ang = 0; b.ax = 1; b.az = 0; }
+    delete b.lean;
+    for (let t = 0; t <= OTHERS; t++) {
+      sit(b, s, rng, t);
+      const feet = feetOf(b);
+      if (fits(b, feet, on, bars)) { list.push(b); bars.push(...feet); break; }
+    }
+  }
+  let pair = 0;
+  for (const b of list) if (b.type === 'portal') b.pair = ++pair;
   return list;
 }

@@ -1,10 +1,10 @@
 // The rules, pure: no THREE, no DOM. Port of pages/bow-ricochet/js/game-b.js (trace, cast, passes, ring,
 // multipliers, layout) in metres on YARD. z is the old y. This is the only truth about a shot.
-import { YARD, ZONE_Z, BOW, DISC_COUNT, DISC_R, BLOCK_T, BLOCK_H, AH, RUNES_SIDE, RUNES_FAR, WORLD, mulberry32, clamp } from './layout.js';
-import { countFor, placeBarriers, castBarriers, ringCross, portalAt, portalOut } from './barriers.js';
+import { YARD, ZONE_Z, BOW, DISC_COUNT, DISC_R, BLOCK_T, BLOCK_H, AH, RUNES_SIDE, RUNES_FAR, WORLD, BIG, NEED, VIEW, HALLS, HALL_WALLS, mulberry32, clamp } from './layout.js';
+import { countFor, placeBarriers, castBarriers, ringCross, portalAt, portalOut, placeBig } from './barriers.js';
 
-export const RULES = { bounces: 2, flightLen: 2.2, bounceMult: 1, hitMult: 1, discR: 1, blockers: 2, arrows: 4, spareBonus: 15, speed: 12 };
-export const MAX_FLIGHT_S = 14;      // only a guard for very long tweaked flights
+export const RULES = { bounces: BIG ? 8 : 2, flightLen: BIG ? 2 : 2.2, bounceMult: 1, hitMult: 1, discR: 1, blockers: 2, arrows: 4, spareBonus: 15, speed: BIG ? 9 : 12 };
+export const MAX_FLIGHT_S = BIG ? 22 : 14;      // only a guard for very long tweaked flights: past it the arrow gets faster
 export const ICE_CAP = 3;             // most speed a flight can gain from ice walls
 const EPS = 3e-8;          // 1e-6 px of the old game, in metres
 const FLAT = 1e-9;         // direction part that counts as zero
@@ -359,7 +359,8 @@ export function planShot(stage, angle, opts) {
   const bars = stage.barriers && stage.barriers.length ? stage.barriers : null;
   const { path, speed, t0 } = fly(stage, angle, o, bars);
   const up = stage.discs.map((d) => d.up), lid = stage.discs.map((d) => !!d.lid), hidden = stage.discs.map((d) => !!d.cover);
-  let left = up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1;
+  const some = stage.need !== undefined;               // Big: the need-th glass clears the stage, the rest stays
+  let left = some ? stillToHit(stage) : up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1;
   const hits = [], extra = [], covers = [];
   let fire = null;
   (stage.fires || []).forEach((f, i) => {
@@ -393,6 +394,7 @@ export function planShot(stage, angle, opts) {
       extra.push({ type: 'lid', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, pts: h.ring });
       if (!fire || fire.at > h.at) continue;           // a cold arrow leaves the glass standing
     }
+    if (some && left <= 0) continue;                   // cleared: this glass stays and pays nothing
     up[h.disc] = false;
     left--;
     if (stage.score !== undefined) {                  // score attack: points are run.js's job, the rules only say what was hit
@@ -462,6 +464,10 @@ function firstRing(path, bars) {
 }
 
 export const standing = (stage) => stage.discs.reduce((n, d) => n + (d.up ? 1 : 0), 0);
+/* Big: how many more glasses must break. */
+const stillToHit = (stage) => { const up = standing(stage); return Math.max(0, Math.min(up, stage.need - (stage.discs.length - up))); };
+/** Is this stage done? Small: no glass left. Big: stage.need glasses are broken. */
+export const cleared = (stage) => (stage.need === undefined ? standing(stage) : stillToHit(stage)) === 0;
 export const starsFor = (win, spare) => (win ? Math.min(3, spare + 1) : 0);
 
 /** Aim angle from a drag, launch = start minus finger. null inside the cancel zone. toYard maps screen to yard. */
@@ -596,13 +602,14 @@ function tryLayout(rng, R, maxBlocks, tw = {}, ex = null, amp = 1) {
 }
 
 /* Fires and lanterns: circles clear of every disc range and blocker. on = lines {x,z,dx,dz,a,b} to stand on, spot by spot. */
-function placeSpots(rng, n, r, R, st, on = []) {
+function placeSpots(rng, n, r, R, st, on = [], ok = null) {
   const spots = [];
   for (let i = 0; i < n; i++) for (let t = 0; t < 400; t++) {
     const line = t < 200 ? on[i] : null, k = line ? line.a + rng() * (line.b - line.a) : 0;
     const x = line ? line.x + line.dx * k : YARD.x0 + r + 0.3 + rng() * (YARD.w - 2 * r - 0.6);
     const z = line ? line.z + line.dz * k : YARD.z0 + r + 0.3 + rng() * (ZONE_Z - YARD.z0 - 2 * r - 0.6);
     if (Math.abs(x) > -YARD.x0 - r || z > ZONE_Z - r || z < YARD.z0 + r) continue;
+    if (ok && !ok(x, z, r)) continue;
     if (st.discs.some((d) => rangeGap(x, z, 0, 0, { x0: d.x, z0: d.z, ...d }) < (d.r ?? R) + r + 0.2)) continue;
     if (st.blocks.some((b) => clearOf(x, z, b) < r + 0.15) || spots.some((q) => Math.hypot(q.x - x, q.z - z) < 2 * r + 0.8)) continue;
     spots.push({ x, z, r });
@@ -611,15 +618,15 @@ function placeSpots(rng, n, r, R, st, on = []) {
   return spots;
 }
 /* Forge: which discs wear a lid, and a fire on the straight way to each of them that the bow can see. */
-function dressForge(rng, st, R, tw) {
-  const order = [0, 1, 2, 3].map((i) => [rng(), i]).sort((a, b) => a[0] - b[0]).map((q) => q[1]).slice(0, tw.lids);
+function dressForge(rng, st, R, tw, ids = [0, 1, 2, 3], ok = null) {
+  const order = ids.map((i) => [rng(), i]).sort((a, b) => a[0] - b[0]).map((q) => q[1]).slice(0, tw.lids);
   st.discs.forEach((d, i) => { d.lid = order.includes(i); });
   const on = [];
   for (const i of order) {
     const d = st.discs[i], l = Math.hypot(d.x - BOW.x, d.z - BOW.z), dx = (d.x - BOW.x) / l, dz = (d.z - BOW.z) / l;
     if (cast(BOW.x, BOW.z, dx, dz, st.blocks).t > l) on.push({ x: BOW.x, z: BOW.z, dx, dz, a: 2.5, b: l - (d.r ?? R) - tw.fires.r - 0.25 });
   }
-  st.fires = placeSpots(rng, tw.fires.n, tw.fires.r, R, st, on);
+  st.fires = placeSpots(rng, tw.fires.n, tw.fires.r, R, st, on, ok);
 }
 /** Can a plain greedy player clear it with n arrows? Works on a copy. wait = clock between arrows. */
 export function solvable(stage, n = RULES.arrows, rays = 240, wait = 1, opts) {
@@ -748,11 +755,133 @@ function makeScoreStage(seed, o, tw, cfg) {
   return st;
 }
 
+/* ---- Big stage (slice 8): three halls, ten glasses, any NEED of them clear it ---- */
+const SPLIT = [2, 4, 4];                            // near, middle, far; fewer glass: the far hall gives first, then the middle
+const HALL_SIZES = [['big', 'medium'], ['big', 'medium', 'medium', 'small'], ['medium', 'small', 'small', 'small']];
+/* Where the glass of a hall may stand. Near: only what the aim lens shows. */
+const AREAS = BIG ? HALLS.map((h, i) => ({ x0: i ? YARD.x0 : VIEW.x0, x1: i ? YARD.x1 : VIEW.x1, z0: h.z0, z1: i ? h.z1 : ZONE_Z })) : [];
+/* Fires and lanterns keep out of the doorways, where the slides and the gate run. */
+const inHall = (x, z, r) => HALLS.some((h) => z - r > h.z0 + 0.3 && z + r < h.z1 - 0.3);
+const RAYS_BIG = 360, MISS_BIG = 2;                 // this many far glasses may be out of reach
+const APART = 1.5;                                  // m of free floor asked between two glasses, less when it gets tight  // admin default
+
+/* One try: the widest glass first, each in its own hall. */
+function tryBig(rng, want, apart) {
+  const discs = [], placed = [], blocks = HALL_WALLS.map((b) => ({ ...b, kind: 'box', cx: b.x + b.w / 2, cz: b.z + b.h / 2 }));
+  let worst = Infinity;
+  const order = want.map((_, i) => i).sort((a, b) => want[b].r + want[b].ax + want[b].az - (want[a].r + want[a].ax + want[a].az) || a - b);
+  for (const i of order) {
+    const { r, ax, az, hall } = want[i], m = r + WALL_GAP, A = AREAS[hall - 1];
+    const x0 = A.x0 + m + ax, x1 = A.x1 - m - ax, z0 = A.z0 + m + az, z1 = A.z1 - m - az;
+    let best = null, bestGap = -Infinity;
+    for (let t = 0; t < 80 && bestGap < apart; t++) {
+      const x = x0 + rng() * (x1 - x0), z = z0 + rng() * (z1 - z0);
+      const room = Math.min(roomAt(x, z, r, [], blocks, ax, az), x1 - x0, z1 - z0);       // walls: 0 is enough
+      const gap = Math.min(room < 0 ? room : Infinity, roomAt(x, z, r, placed, [], ax, az));
+      if (gap > bestGap) { bestGap = gap; best = { x, z }; }
+    }
+    worst = Math.min(worst, bestGap);
+    discs[i] = { x: best.x, z: best.z, up: true, x0: best.x, z0: best.z, r };
+    placed.push({ ...discs[i], drift: want[i].moving ? { ax, az } : null });
+  }
+  return { discs, blocks, worst };
+}
+/* All near and middle glass and all but MISS_BIG of the far glass can be touched. */
+function reachableBig(st, o, bars) {
+  let todo = st.discs.filter((d) => d.hall < 3), far = st.discs.filter((d) => d.hall === 3), miss = Math.min(MISS_BIG, far.length);
+  for (const t of WAITS) for (let i = 0; i < RAYS_BIG; i++) {
+    const { path, speed } = fly(st, -Math.PI * ((i * 37) % RAYS_BIG + 0.5) / RAYS_BIG, o, bars, t);
+    const left = todo.concat(far), got = new Set(movingPasses(path, { discs: left, R: st.R }, t, speed).map((h) => left[h.disc]));
+    if (!got.size) continue;
+    todo = todo.filter((d) => !got.has(d)); far = far.filter((d) => !got.has(d));
+    if (!todo.length && far.length <= miss) return true;
+  }
+  return false;
+}
+/* cfg as for a score stage, plus glass (how many, 4..10) and disc (size factor) */
+function makeBigStage(seed, o, tw, cfg) {
+  const R = DISC_R * o.discR * (cfg.disc ?? 1), n = Math.max(1, Math.round(cfg.n || 1));
+  const pick = mulberry32((seed ^ 0x51ce5eed) >>> 0);
+  const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(pick() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const split = SPLIT.slice();
+  for (let over = DISC_COUNT - clamp(Math.round(cfg.glass ?? DISC_COUNT), NEED, DISC_COUNT); over > 0; over--) split[split[2] ? 2 : 1]--;
+  const factor = { big: cfg.big ?? 1.4, medium: cfg.med ?? 1, small: cfg.small ?? 0.65 };
+  const base = HALL_SIZES.flatMap((sizes, h) => shuffle(sizes.slice()).slice(0, split[h]).map((size) => ({ size, hall: h + 1 })));
+  const ids = base.map((_, i) => i), inH = (h) => ids.filter((i) => base[i].hall === h);
+  const count = clamp(Math.round((n <= 2 ? 3 : n <= 5 ? 4 : 6) * (cfg.movers ?? 1)), 0, base.length);
+  const [far, mid, near] = [3, 2, 1].map((h) => shuffle(inH(h))), span = cfg.span ?? 1.2;
+  if (n <= 2 && count > 1 && mid.length) far.unshift(mid.shift());                 // stages 1 and 2: one in the middle hall too  // admin default
+  const movers = [...far, ...mid, ...near].slice(0, count);                        // else the far hall first
+  const axis = ids.map(() => (pick() < 0.5 ? 'x' : 'z')).map((a) => tw.drift?.axis || a);
+  const w = 2 * Math.PI * Math.min(2, 1.1 ** (n - 1)) * (cfg.speed || 1) / 8;
+
+  const twist = { ...tw };
+  for (const k of ['drift', 'lids', 'trunks', 'mirrors']) delete twist[k];
+  if (twist.lanterns) twist.lanterns = { ...twist.lanterns, pts: 0 };
+  const cover = clamp(Number(o.cover) || 0, 0, 1.2);
+  const mark = (o, value) => Object.defineProperty(o, 'cover', { value, writable: true, configurable: true, enumerable: cover > 0 });
+
+  /* one whole stage without barriers from layout seed k */
+  const build = (k) => {
+    const s = (seed + k * 104729) >>> 0, level = Math.floor(k / 3), slide = span * Math.max(0.25, 1 - level * 0.25);
+    const shrink = Math.max(0.4, 1 - Math.max(0, level - 2) * 0.08);
+    const want = base.map((b, i) => {
+      const moving = movers.includes(i);
+      return { ...b, r: R * factor[b.size] * shrink, moving, ax: moving && axis[i] === 'x' ? slide : 0, az: moving && axis[i] === 'z' ? slide : 0 };
+    });
+    const got = tryBig(mulberry32(s), want, level ? 0 : APART), ex = mulberry32((s ^ 0x5eedf00d) >>> 0);
+    got.discs.forEach((d, i) => {
+      const { moving, ax, az, size, hall } = want[i];
+      d.size = size; d.hall = hall; d.moving = moving;
+      if (moving) d.drift = { ax, az, w, ph: 0, from: 0 };
+    });
+    if (tw.fires) dressForge(ex, got, R, { ...tw, lids: tw.lids ?? tw.fires.n }, inH(1), inHall);       // on the straight way to the near glass
+    if (tw.lanterns) got.lanterns = placeSpots(ex, tw.lanterns.n, tw.lanterns.r, R, got, [], inHall).map((l) => ({ ...l, lit: false }));
+    const st = { seed: seed >>> 0, R, size: 'big', need: NEED, discs: got.discs, blocks: got.blocks };
+    mark(st, cover);
+    for (const d of st.discs) { mark(d, cover > 0); if (tw.fires) d.lid = false; }
+    if (tw.lanterns) st.lanterns = got.lanterns;
+    if (tw.fires) st.fires = got.fires;
+    Object.assign(st, { twist, score: n, t: 0, still: 0 });
+    return { st, worst: got.worst };
+  };
+  /* first a layout with room, then barriers that leave enough glass within reach, else the next layout */
+  let best = null, tries = 0;
+  for (let k = 0; k < 60 && tries < 3; k++) {
+    const got = build(k);
+    if (got.worst >= 0) tries++;
+    if (!best || (best.worst < 0 && got.worst > best.worst)) best = got;
+    if (got.worst >= 0 && addBig(got.st, o, o.barriers)) { best = got; tries = 9; }
+  }
+  const st = best.st;
+  if (tries < 9 && o.barriers) {                       // nothing passed: drop them from the end, the doors' own three last
+    for (const list = placeBig(st.seed, st.score, st, o.barriers); list.length; list.splice(Math.max(3, list.length - 3))) {
+      if (list.length > 3 && !reachableBig(st, o, list)) continue;
+      st.barriers = list; st.barCfg = o.barriers;
+      break;
+    }
+  }
+  for (const d of st.discs) if (d.drift && cover > 0) d.drift.from = null;       // stays put until its plants break
+  return st;
+}
+/* Barriers for a Big stage, from its own seed or one other. true: enough glass is within reach. */
+function addBig(st, o, cfg) {
+  for (let k = 0; k < 2; k++) {
+    const list = cfg ? placeBig((st.seed + k * 15485863) >>> 0, st.score, st, cfg) : [];
+    if (!reachableBig(st, o, list.length ? list : null)) { if (list.length) continue; return false; }
+    if (list.length) { st.barriers = list; st.barCfg = cfg; }
+    return true;
+  }
+  return false;
+}
+
 /** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level),
  *  cover (plant growth, default 0 = none; the layout is the same with and without), score (a score attack stage),
+ *  On a Big page always the Grand Arena (score adds glass and disc: how many, size factor).
  *  barriers (barrierCfg(tw) of barriers.js: score stages only; none or amount 0 = no such field, the stage of old). */
 export function makeStage(seed, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = o.twist || WORLD.twist || {}, plain = !Object.keys(tw).length;
+  if (BIG) return makeBigStage(seed, o, tw, o.score || {});
   if (o.score) return makeScoreStage(seed, o, tw, o.score);
   const R = DISC_R * o.discR * (tw.lids ? FORGE_DISC : 1);
   let best = null;

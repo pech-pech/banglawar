@@ -120,7 +120,7 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'cover', 'barriers', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'looks', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'cover', 'barriers', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'arena', 'floor', 'plants', 'props', 'bow', 'looks', 'fx', 'vol', 'audio', 'map', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 
 const VIEWS = ['top', 'third'];
@@ -145,7 +145,7 @@ export function createEngine(THREE, canvas, query, host = null) {
   renderer.info.autoReset = false;
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, L.NEW_WORLD ? 700 : 220);   // the new worlds have far mountains and a 600 m sky
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, L.NEW_WORLD ? 700 : L.BIG ? 320 : 220);   // the new worlds have far mountains and a 600 m sky
   camera.position.set(0, 28.7, 25.7); camera.lookAt(0, 0, 4);      // stand-in until cam.js solves the rest pose for the 22 m yard
   scene.add(camera);
 
@@ -153,7 +153,9 @@ export function createEngine(THREE, canvas, query, host = null) {
   const px = (...c) => { const t = new THREE.DataTexture(new Uint8Array(c), 1, 1); t.needsUpdate = true; return t; };
   const seedQ = parseInt(query.get('seed'), 10);
   const seed = Number.isFinite(seedQ) ? seedQ >>> 0 : 7;          // admin default: the first yard is always seed 7
-  const discs = [[-2.7, -4.0], [2.5, -0.8], [-1.6, 3.6], [3.0, 7.4]].map(([x, z]) => ({ x, z, up: true }));
+  const discs = [[-2.7, -4.0], [2.5, -0.8], [-1.6, 3.6], [3.0, 7.4], [-9, -15], [8, -17], [-4, -24], [5, -36], [-10, -40], [11, -42]]
+    .slice(0, L.DISC_COUNT).map(([x, z]) => ({ x, z, up: true }));
+  const lit = discs.slice(0, L.NLIT);                             // the shaders know NLIT discs, glass.js picks which
   const bus = createBus(), api = {};
   const ctx = {
     renderer, scene, camera, bus, api, seed, time: 0, rt: 0, tier: 2, w: 1, h: 1, pr: 1,
@@ -163,16 +165,17 @@ export function createEngine(THREE, canvas, query, host = null) {
     host, get run() { return host ? host.run : null; },           // score attack: the shell and its live run (null in classic)
     hold: false,                                                  // play.js owns it: finger held in flight, tail camera wanted
     // placeholder yard so that modules built before play.js have something valid to read
-    stage: { seed, R: L.DISC_R, discs, blocks: [{ x: 0.2, z: -2.6, w: 0.5, h: 2.2 }, { x: -3.4, z: 1.2, w: 1.9, h: 0.5 }] },
+    lit: Int8Array.from({ length: L.NLIT }, (_, i) => i),         // disc id in each slot of uDisc/uDiscX/uDiscY; glass.js writes it
+    stage: { seed, R: L.DISC_R, discs, blocks: L.BIG ? L.HALL_WALLS.map((b) => ({ ...b })) : [{ x: 0.2, z: -2.6, w: 0.5, h: 2.2 }, { x: -3.4, z: 1.2, w: 1.9, h: 0.5 }] },
     stats: { fps: 0, p50: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, level: L.LEVEL, boot: {} },   // boot: name -> [fetch ms, build ms]
     U: {
       uTime: { value: 0 }, uSunDir: { value: V3(...L.SUN) }, uSunCol: { value: new THREE.Color(6, 3.4, 1.7) },
       uSkyCol: { value: new THREE.Color(0.5, 0.45, 0.9) }, uGndCol: { value: new THREE.Color(0.28, 0.16, 0.14) },
       uFogCol: { value: new THREE.Color(0.30, 0.16, 0.22) }, uFogDen: { value: 0.012 },
       uWinTex: { value: px(255, 225, 190, 255) }, uGlassTex: { value: px(255, 190, 110, 255) },
-      uDisc: { value: discs.map((d) => V4(d.x, L.AH, d.z, L.DISC_R)) },
-      uDiscX: { value: discs.map((d, i) => V4(1, 0, 0, i)) },
-      uDiscY: { value: discs.map(() => V4(0, Math.sin(L.DISC_TILT), -Math.cos(L.DISC_TILT), 1)) },
+      uDisc: { value: lit.map((d) => V4(d.x, L.AH, d.z, L.DISC_R)) },
+      uDiscX: { value: lit.map((d, i) => V4(1, 0, 0, i)) },
+      uDiscY: { value: lit.map(() => V4(0, Math.sin(L.DISC_TILT), -Math.cos(L.DISC_TILT), 1)) },
       uGlow: { value: Array.from({ length: 8 }, () => V4(0, -99, 0, 1)) },
       uGlowCol: { value: Array.from({ length: 8 }, () => V3()) },
       uArrow: { value: V4(L.BOW.x, L.AH, L.BOW.z, 0) }, uHit: { value: V4(0, 1, 0, 99) },
@@ -393,14 +396,17 @@ export function createEngine(THREE, canvas, query, host = null) {
   const run = (n, until) => { for (let i = 0; i < n; i++) { if (until?.()) return true; advance(F); } return !!until?.(); };
   const freeze = () => { frozen = true; cancelAnimationFrame(raf); raf = 0; };
 
+  /** The numbers play.js shoots with; RAYS = how finely the test bots look (a far disc is a thin target). */
+  const shotOpts = () => ({ bounces: get(L.BIG ? 'bounceBig' : 'bounces'), flightLen: get(L.BIG ? 'flightBig' : 'flightLen'), speed: get('speed') });
+  const RAYS = L.BIG ? 960 : 480;
   /** The angle that breaks most discs now (rules.js decides); without rules: straight at a standing disc.
    *  far = metres of free flight wanted before the first break. */
   function bestAngle(k, far = 0) {
     const st = ctx.stage, plan = api.rules?.planShot;
     if (plan) {
-      const o = { bounces: get('bounces'), flightLen: get('flightLen'), speed: get('speed') }; let best = -Math.PI / 2, n = -1;
-      for (let i = 0; i <= 480; i++) {
-        const a = -Math.PI * (0.03 + 0.94 * i / 480), p = plan(st, a, o), h = p.hits;   // the stage's own clock is the release time
+      const o = shotOpts(); let best = -Math.PI / 2, n = -1;
+      for (let i = 0; i <= RAYS; i++) {
+        const a = -Math.PI * (0.03 + 0.94 * i / RAYS), p = plan(st, a, o), h = p.hits;   // the stage's own clock is the release time
         let lids = 0; for (const e of p.events || []) if (e.type === 'lid' || e.type === 'cover') lids++;    // a black lid or plants are no hit, but they must go first
         const v = h.length + lids * 0.6 + (h.length ? h[0].ring * 0.01 - (h[0].at < far ? 10 : 0) : 0); if (v > n) { n = v; best = a; }
       }
@@ -431,9 +437,9 @@ export function createEngine(THREE, canvas, query, host = null) {
   const toOpen = () => { toAim(); clearCovers(); };
   /** The nearest straight shot into plants, or null. */
   function coverAngle() {
-    const plan = api.rules?.planShot, o = { bounces: get('bounces'), flightLen: get('flightLen'), speed: get('speed') }; let best = null, n = Infinity;
-    if (plan) for (let i = 0; i <= 480; i++) {
-      const a = -Math.PI * (0.03 + 0.94 * i / 480), p = plan(ctx.stage, a, o), e = (p.events || []).find((v) => v.type === 'cover');
+    const plan = api.rules?.planShot, o = shotOpts(); let best = null, n = Infinity;
+    if (plan) for (let i = 0; i <= RAYS; i++) {
+      const a = -Math.PI * (0.03 + 0.94 * i / RAYS), p = plan(ctx.stage, a, o), e = (p.events || []).find((v) => v.type === 'cover');
       if (e && e.at + 40 * p.path.bounces.length - e.ring * 0.05 < n) { n = e.at + 40 * p.path.bounces.length - e.ring * 0.05; best = a; }
     }
     return best;
@@ -452,7 +458,7 @@ export function createEngine(THREE, canvas, query, host = null) {
     flight() { toOpen(); shoot(); const s = Math.max(2, Math.min(6, firstHit() - 1.5)); run(600, () => !ctx.flight || ctx.flight.s >= s); },
     tail() {                                                       // held in flight, about 5 m before the first break
       toOpen(); shoot(12); const s = Math.max(2.5, firstHit() - 5);
-      run(600, () => !ctx.flight || ctx.flight.s >= s - 6);        // 6 m at half speed: the camera has settled behind the arrow
+      run(L.BIG ? 1200 : 600, () => !ctx.flight || ctx.flight.s >= s - 6);        // 6 m at half speed: the camera has settled behind the arrow
       hold(true); run(900, () => !ctx.flight || ctx.flight.s >= s);
     },
     third() { viewBack = ctx.view; showView('third'); toAim(); run(40); },   // not saved; the next goto gives the old view back

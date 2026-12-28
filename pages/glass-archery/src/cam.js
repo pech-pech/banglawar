@@ -10,14 +10,15 @@
 //   tail     (finger held in flight) chase lens behind the arrow, laid over whatever mode runs below: weight w 0..1
 //   third    rest pose of ctx.view 'third': low behind the bow, turns with the aim
 //   home     one curve that keeps the speed the lens already had, .6 s
-import { ROOM, YARD, BOW, AH, WALL_H, BLOCK_H, SUN, clamp, smooth } from './layout.js';
+import { BIG, YARD, VIEW, BOW, AH, WALL_H, BLOCK_H, SUN, clamp, smooth } from './layout.js';
 
 const RAD = Math.PI / 180, EYE = 0, LOOK = 3, FOV = 6, ROLL = 7, N = 8;   // pose = [ex,ey,ez, lx,ly,lz, fov, roll]
 // The contract keeps the yard above y 1.8 empty, and the near side is open: the free air for the lens.
-const AIR = { x: 4.75, z0: -5.9, z1: 22.6, y: 2.25 };
-const BOX = { x: 4.7, z0: -6.2, z1: 15.2, y: 1.2 };                          // tail camera stays in here
+const AIR = { x: YARD.x1 - 0.25, z0: YARD.z0 + 0.6, z1: 22.6, y: 2.25 };
+const BOX = { x: YARD.x1 - 0.3, z0: YARD.z0 + 0.3, z1: 15.2, y: 1.2 };      // tail camera stays in here
 const TURN = 345 * RAD, BEAT = 0.28, NEAR = 0.05;                           // admin default: fastest swing rad/s, still beat at the arrow's end s
 const HOME_T = 0.58, VMAX = 58;                                             // admin default: s, m/s
+const HOME_MAX = BIG ? 0.86 : Infinity, SEE = BIG ? 26 : 22;                 // Big: the way home is long but never slow; metres of path kept in the frame
 const MODES = ['aim', 'home', 'regrow', 'flight', 'shatter', 'menu', 'end'];
 
 /** Ease 0..1: speeds up, cruises, slows down. Lower top speed than a smoothstep. */
@@ -88,7 +89,7 @@ export function solveRest(w, h, tiltDeg, inset) {
   const tT = t * (1 - 2 * (64 + s.top + pad) / h), tB = t * (1 - 2 * (20 + s.bottom + pad) / h);
   const tL = t * aspect * (1 - 2 * (8 + s.left + pad) / w), tR = t * aspect * (1 - 2 * (8 + s.right + pad) / w);
   const pts = [];
-  for (const x of [YARD.x0, YARD.x1]) for (const z of [YARD.z0, YARD.z1]) pts.push(x, 0, z, x, WALL_H, z);
+  for (const x of [VIEW.x0, VIEW.x1]) for (const z of [VIEW.z0, VIEW.z1]) pts.push(x, 0, z, x, WALL_H, z);
   // tilt = angle of the ray to the yard's middle; the lens itself points higher when the yard sits low in the frame
   const e = [0, 0, 0]; let pitch = 0, depth = 0;
   for (let more = 0; more < 24; more++) {     // give the yard a little less height until the foot of the far wall shows too
@@ -97,7 +98,7 @@ export function solveRest(w, h, tiltDeg, inset) {
       pitch = (lo + hi) / 2; depth = fitEye(0, pitch, tL, tR, top, tB, pts, 8, 0.75, e);
       if (Math.atan2(e[1] - AH, Math.hypot(e[0], e[2])) > tiltDeg * RAD) hi = pitch; else lo = pitch;
     }
-    const dy = FAR_Y - e[1], dz = e[2] - ROOM.z0, sp = Math.sin(pitch), cp = Math.cos(pitch);
+    const dy = FAR_Y - e[1], dz = e[2] - (VIEW.z0 - 4), sp = Math.sin(pitch), cp = Math.cos(pitch);
     if (dy * cp + dz * sp < t * (dz * cp - dy * sp)) break;
   }
   return { pitch, pose: [e[0], e[1], e[2], e[0], e[1] - Math.sin(pitch) * depth, e[2] - Math.cos(pitch) * depth, fov, 0] };
@@ -120,8 +121,8 @@ export function createCam(ctx) {
   let rest = new Float64Array(N), W = 0, H = 0, tilt = 0, mode = 'aim', t = 0, dur = HOME_T, lastRt = NaN;
   let sway = 0, dragging = false, trauma = 0, shakeT = 0, shown = 0, clock = 0, bow = [0, 0, 0, 0];
   let plan = null, won = false, reach = 8, dive = 1, probe = null;
-  const base = new Float64Array(N), tail = new Float64Array(N);             // base = where the lens rests in this view
-  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0, passed = 0, jumped = false;
+  const base = new Float64Array(N), tail = new Float64Array(N), slid = new Float64Array(N);   // base = where the lens rests in this view
+  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0, passed = 0, jumped = false, vCap = 33, leaps = 0;
   const near0 = cam.near || 0.1;
   const shot = { disc: -1, x: 0, z: 0, az: 0, side: 1, r: 5, y: 2, t: 0 };
   const api = { update, setTier() {}, set, screenToYard, shake, isHome: () => mode === 'aim' && w === 0, restMatrix: null,
@@ -254,6 +255,8 @@ export function createCam(ctx) {
       wUp = up;
       const run = Math.hypot(tail[0] - cur[0], tail[1] - cur[1], tail[2] - cur[2]);
       wDur = Math.max(up ? 0.3 : 0.4, 1.316 * run / (f ? 26 : 34), 1.316 * Math.abs(twist) / (f ? 330 * RAD : 400 * RAD));
+      vCap = 33;
+      if (BIG && !up && !f) { wDur = Math.min(wDur, HOME_MAX - BEAT); vCap = Math.max(33, 1.6 * run / wDur); }   // with the still beat at the arrow's end: home in under .9 s
     }
     // no faster than ~33 m/s and ~380 deg/s: a long way takes longer
     const r0 = wRaw, was = w; let step = (up ? dt : -dt) / wDur;
@@ -263,7 +266,7 @@ export function createCam(ctx) {
       if (was === 0 || jumped || was === 1 && w === 1) break;   // after a portal the cut is meant
       const yo = yawOf(old), po = pitchOf(old), ya = yawOf(out), pa = pitchOf(out);
       const turn = Math.acos(clamp(Math.sin(po) * Math.sin(pa) + Math.cos(po) * Math.cos(pa) * Math.cos(ya - yo), -1, 1));
-      if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < 33 * dt && turn < 380 * RAD * dt) break;
+      if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < vCap * dt && turn < 380 * RAD * dt) break;
     }
     old.set(out);
   }
@@ -285,11 +288,11 @@ export function createCam(ctx) {
     if (m === 'flight' && mode === 'shatter' && ctx.flight === plan) return;
     if (m === 'shatter' && !(data && data.disc >= 0) && shot.disc < 0) return;
     from.set(cur); fromV.set(vel);
-    if (m === 'flight') { plan = null; won = false; reach = 8; dive = high(); shot.disc = -1; }
+    if (m === 'flight') { plan = null; won = false; leaps = 0; reach = 8; dive = high(); shot.disc = -1; }
     if (m === 'shatter' && data && data.disc >= 0) stageShot(data.disc);
     mode = m; t = 0;
     const way = Math.hypot(cur[0] - base[0], cur[1] - base[1], cur[2] - base[2]);
-    dur = m === 'home' ? Math.max(HOME_T, 1.316 * way / 32) : m === 'regrow' ? clamp(tw('regrow', 2.2) * 0.7, 0.5, 1.6) : 2.4;
+    dur = m === 'home' ? Math.min(HOME_MAX, Math.max(HOME_T, 1.316 * way / 32)) : m === 'regrow' ? clamp(tw('regrow', 2.2) * 0.7, 0.5, 1.6) : 2.4;
     if (ctx.reduced && m !== 'home') dur = 0.01;   // calm motion: cut instead of a sweep
     // a flight that ends in the first menu or a reload has no speed worth keeping
     if (m === 'menu' || m === 'end') for (let i = 0; i < N; i++) fromV[i] *= 0.4;
@@ -317,7 +320,7 @@ export function createCam(ctx) {
     const near = nextHit(f, f.s, b2), len = f.path.len; let want = 7;
     if (near < 1e9) {                         // open the frame for the hit after this one before the arrow gets here
       const then = Math.min(nextHit(f, near, a2), len), gap = near - f.s;
-      want = clamp(Math.max(gap + 1.5, gap + (then - near) * smooth(8, 2, gap)), 7, 22);
+      want = clamp(Math.max(gap + 1.5, gap + (then - near) * smooth(8, 2, gap)), 7, SEE);
     }
     reach += (want - reach) * (1 - Math.exp(-dt * (want > reach ? 18 : 5)));
     // where the arrow will be on average: turns smoothly through a bounce because the look-ahead already saw it
@@ -326,14 +329,24 @@ export function createCam(ctx) {
     let dx = (a2[0] - x0) / 7, dz = (a2[1] - z0) / 7;
     if (f.path.jumps) for (const j of f.path.jumps) if (j.s > f.s && j.s <= Math.min(len, f.s + 7)) { dx -= (j.to.x - j.from.x) / 7; dz -= (j.to.z - j.from.z) / 7; }   // a portal is not a turn
     const yaw = 0.7 * dx, pitch = (27 + 7 * Math.max(0, dz)) * RAD;
-    let n = 0;
-    for (let i = 0; i <= 12; i++) {
-      pathAt(f.path, clamp(f.s - 0.8 + (reach + 0.8) * i / 12, 0, len), a2);
-      pts[n++] = a2[0]; pts[n++] = AH; pts[n++] = a2[1];
-    }
-    if (near < 1e9) { pts[n++] = b2[0]; pts[n++] = AH; pts[n++] = b2[1]; }
     const as = W / H, fov = 50 + 12 * smooth(1, 0.45, as), k = Math.tan(fov * RAD / 2);
-    fitEye(yaw, pitch, k * as * 0.74, k * as * 0.74, k * 0.6, k * 0.66, pts, n / 3, 0.5, eye);
+    let j0 = 0, j1 = len;                     // Big: never frame both ends of a portal, they can be 40 m apart
+    if (BIG && f.path.jumps) for (const j of f.path.jumps) if (j.s <= f.s) j0 = Math.max(j0, j.s + 1e-3); else j1 = Math.min(j1, j.s - 1e-3);
+    const fit = (r) => {                      // the eye that sees the next r metres of the path
+      let n = 0;
+      for (let i = 0; i <= 12; i++) {
+        pathAt(f.path, clamp(f.s - 0.8 + (r + 0.8) * i / 12, j0, j1), a2);
+        pts[n++] = a2[0]; pts[n++] = AH; pts[n++] = a2[1];
+      }
+      if (near < 1e9 && (r === reach || near - f.s <= r) && (near <= j1 || j1 === len)) { pts[n++] = b2[0]; pts[n++] = AH; pts[n++] = b2[1]; }
+      fitEye(yaw, pitch, k * as * 0.74, k * as * 0.74, k * 0.6, k * 0.66, pts, n / 3, 0.5, eye);
+    };
+    fit(reach);
+    if (BIG && eye[2] > AIR.z1) {             // a wide crossing near the bow: the lens has no more room to back off, so look less far ahead or the arrow leaves the side
+      let lo = 2, hi = reach;
+      for (let i = 0; i < 8; i++) { const r = (lo + hi) / 2; fit(r); if (eye[2] > AIR.z1) hi = r; else lo = r; }
+      fit(lo);
+    }
     // never closer than 5.5 m: speed needs some floor rushing under the lens
     const cp = Math.cos(pitch), fx = Math.sin(yaw) * cp, fy = -Math.sin(pitch), fz = -Math.cos(yaw) * cp;
     const back = Math.max(0, 5.5 - ((x0 - eye[0]) * fx + (AH - eye[1]) * fy + (z0 - eye[2]) * fz));
@@ -342,6 +355,22 @@ export function createCam(ctx) {
     tgt[3] = eye[0] + fx * d; tgt[4] = AH; tgt[5] = eye[2] + fz * d;
     tgt[0] = clamp(eye[0], -AIR.x, AIR.x); tgt[1] = Math.max(AIR.y, eye[1]); tgt[2] = clamp(eye[2], AIR.z0, AIR.z1);
     tgt[FOV] = fov; tgt[ROLL] = -0.05 * dx;
+    if (BIG) keepIn(tgt, x0, z0, 0.72);       // where a wall held the lens back
+  }
+
+  /** Turns pose p sideways just enough to keep the arrow at (x, z) off the side edges. edge: 1 = the screen's rim. */
+  function keepIn(p, x, z, edge) {
+    const ax = x - p[0], az = z - p[2], lx = p[3] - p[0], lz = p[5] - p[2], pit = Math.atan2(p[1] - p[4], Math.hypot(lx, lz)), hd = Math.max(0.5, Math.hypot(ax, az));
+    const off = wrap(Math.atan2(ax, -az) - Math.atan2(lx, -lz)), dep = Math.max(0.5, hd * Math.cos(off) * Math.cos(pit) + (p[1] - AH) * Math.sin(pit));
+    const lim = Math.asin(Math.min(1, edge * Math.tan(p[FOV] * RAD / 2) * W / H * dep / hd)), more = clamp(off - clamp(off, -lim, lim), -0.7, 0.7), c = Math.cos(more), s = Math.sin(more);
+    p[3] = p[0] + lx * c - lz * s; p[5] = p[2] + lz * c + lx * s;
+  }
+  /** Calm motion in Big: the rest picture, slid along (x and z, no turn) far enough to keep the arrow in it. */
+  function slidePose(f) {
+    pathAt(f.path, f.s, a2); const third = ctx.view === 'third';
+    const x = third ? a2[0] - BOW.x : a2[0] - clamp(a2[0], VIEW.x0 + 2.5, VIEW.x1 - 2.5), z = third ? a2[1] - BOW.z : Math.min(0, a2[1] - VIEW.z0 - 4);
+    slid.set(base); slid[0] += x; slid[2] += z; slid[3] += x; slid[5] += z;
+    if (third) { slid[0] = clamp(slid[0], -AIR.x, AIR.x); slid[1] = Math.max(slid[1], floorAt(slid[0], slid[2])); }
   }
 
   /* ---------- last break ---------- */
@@ -446,8 +475,14 @@ export function createCam(ctx) {
     if (mode === 'flight' || mode === 'shatter') {
       if (mode === 'shatter') shatterPose(real); else if (f) flightPose(f, real);
       if (!f && mode === 'flight') tgt.set(base);
-      if (dive < 1) for (let i = 0; i < N; i++) tgt[i] = base[i] + (tgt[i] - base[i]) * dive;
-      spring(mode === 'shatter' ? 0.34 : 0.14, real);
+      if (dive < 1) { if (!BIG) slid.set(base); else if (f) slidePose(f); for (let i = 0; i < N; i++) tgt[i] = slid[i] + (tgt[i] - slid[i]) * dive; }
+      let far = false;
+      if (BIG && f && f.path.jumps) {         // Big: a portal can be 40 m away. The lens cuts there with the arrow, like the tail camera
+        let n = 0; for (const j of f.path.jumps) if (j.s <= f.s) { n++; far = Math.hypot(j.to.x - j.from.x, j.to.z - j.from.z) > 8; }
+        if (n <= leaps) far = false; leaps = n;
+      }
+      if (far && mode === 'flight') { cur.set(tgt); vel.fill(0); } else spring(mode === 'shatter' ? 0.34 : 0.14, real);
+      if (BIG && f && mode === 'flight' && dive === 1) { pathAt(f.path, f.s, a2); keepIn(cur, a2[0], a2[1], 0.9); }   // the lens trails a sharp turn a little
       if (dive === 1 && cur[1] < 3) cur[1] = Math.max(cur[1], floorAt(cur[0], cur[2]));
     } else if (mode === 'aim') {
       cur.set(base); vel.fill(0);

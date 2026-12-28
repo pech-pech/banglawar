@@ -1,10 +1,10 @@
 // Input, round flow, time. What an arrow does is decided whole by rules.planShot at release; this file only
 // plays that plan back in path order, so frame rate, slow motion and skipping can never change a result.
-import { BOW, AH, LEVEL, WORLDS, clamp } from './layout.js';
+import { BOW, AH, BIG, LEVEL, WORLDS, clamp } from './layout.js';
 import { twistOf } from './config.js';
 import { barrierCfg } from './barriers.js';
 import { save } from './save.js';
-import { makeStage, planShot, trace, at, standing, starsFor, dragAngle, tick, flyTo, applyEvent, pickFx } from './rules.js';
+import { makeStage, planShot, trace, at, standing, cleared, starsFor, dragAngle, tick, flyTo, applyEvent, pickFx } from './rules.js';
 
 const LAG_MS = 60;                    // the shot uses the finger this long before lift, so lift jitter is ignored
 const PULL_PX = 130;                  // finger travel past the cancel zone for a full draw (look only, not speed)
@@ -18,6 +18,7 @@ const SKIP_SCALE = 3, SKIP_SPEED = 2, SKIP_REGROW = 0.35;
 const CLEAR_WAIT = 1.1, END_DIP_S = 0.5, LAST_S = 5, CLEAR_SEEN = 0.6;   // CLEAR_SEEN: the clearing burst has had its moment
 const SHAPE = ['sizeBig', 'sizeMed', 'sizeSmall', 'movers', 'moveSpeed', 'moveSpan',   // score sliders that shape a stage
   'barriers', 'barMix', 'barSlide', 'barPaddle', 'barGate', 'barBumper', 'barPortal', 'barRing', 'slideSpeed', 'paddleSpeed', 'gateShut', 'gateOpen', 'bumpBoost', 'bumpTime'];
+if (BIG) SHAPE.push('glassBig', 'discBig');
 
 export function createPlay(ctx) {
   const V3 = ctx.focus.constructor;     // THREE.Vector3 without importing THREE, so node can load this file
@@ -52,8 +53,9 @@ export function createPlay(ctx) {
   const barTypes = () => (ctx.stage.barriers || []).map((b) => b.type);
   const disarm = () => { if (armed) { armed = false; run()?.ring(false); } };
 
+  const bounces = () => tw(BIG ? 'bounceBig' : 'bounces');
   const ruleOpts = () => {
-    const o = { bounces: tw('bounces'), flightLen: tw('flightLen'), bounceMult: tw('bounceMult'), hitMult: tw('hitMult'), speed: tw('speed') };
+    const o = { bounces: bounces(), flightLen: tw(BIG ? 'flightBig' : 'flightLen'), bounceMult: tw('bounceMult'), hitMult: tw('hitMult'), speed: tw('speed') };
     if (attack) o.bullZone = tw('bullZone');
     return o;
   };
@@ -109,6 +111,7 @@ export function createPlay(ctx) {
       for (let i = 0; i < SHAPE.length; i++) stageShape[i] = tw(SHAPE[i]);
       const [big, med, small, movers, speed, span] = stageShape;
       opts.score = { n: stageN, big, med, small, movers, speed, span };
+      if (BIG) Object.assign(opts.score, { glass: tw('glassBig'), disc: tw('discBig') });
       opts.barriers = barrierCfg(tw);
     }
     ctx.stage = makeStage(ctx.seed, opts);
@@ -162,8 +165,8 @@ export function createPlay(ctx) {
   }
   function toAim() {
     if (ctx.state === 'aim' || ctx.state === 'regrow' || ctx.state === 'flight') return;
-    if (attack && standing(ctx.stage) === 0) return;      // the shell brings the next stage
-    if (standing(ctx.stage) === 0 || arrows <= 0) { newStage(); return; }
+    if (attack && cleared(ctx.stage)) return;            // the shell brings the next stage
+    if (cleared(ctx.stage) || arrows <= 0) { newStage(); return; }
     setState(growing > 0 ? 'regrow' : 'aim');
   }
   function grown() {
@@ -235,7 +238,7 @@ export function createPlay(ctx) {
   };
   const angleOf = (x, y) => dragAngle(drag.sx, drag.sy, x, y, tw('pullMin'), toYard);
   const pullOf = () => clamp((Math.hypot(drag.sx - drag.x, drag.sy - drag.y) - tw('pullMin')) / PULL_PX, 0, 1);
-  const canAim = () => ctx.state === 'aim' && arrows > 0 && standing(ctx.stage) > 0;
+  const canAim = () => ctx.state === 'aim' && arrows > 0 && !cleared(ctx.stage);
 
   function sample(e) {
     const h = drag.hist, list = e.getCoalescedEvents?.();
@@ -260,7 +263,7 @@ export function createPlay(ctx) {
     ctx.aim.pull = pullOf();
     /* speed Infinity: the barriers are drawn as they stand now */
     const bars = ctx.stage.barriers;
-    ctx.aim.path = trace(BOW.x, BOW.z, angle, Math.min(1, tw('bounces')), tw('aimLen'), ctx.stage.blocks, bars?.length ? { list: bars, t0: ctx.stage.t, speed: Infinity } : undefined);
+    ctx.aim.path = trace(BOW.x, BOW.z, angle, Math.min(1, bounces()), tw('aimLen'), ctx.stage.blocks, bars?.length ? { list: bars, t0: ctx.stage.t, speed: Infinity } : undefined);
   }
   function dropDrag(tell = true) {
     holdOff();
@@ -450,6 +453,7 @@ export function createPlay(ctx) {
     const p = plan, won = attack ? arrowPts : p.pts;
     const log = { seed: ctx.seed, n: fired, angle: +p.angle.toFixed(5), pts: won, bounces: p.path.bounces.length, rings: p.hits.map((h) => h.ring), left: p.left, level: levelNow(), view: shotView, held: +heldS.toFixed(2), look: ctx.api.looks?.shot ?? 'classic' };
     if (p.covers) log.cover = p.covers.length;
+    if (BIG) log.hall = p.hits.map((h) => ctx.stage.discs[h.disc].hall);   // 1 near, 2 middle, 3 far
     if (ctx.stage.barriers?.length) { log.bars = barTypes(); log.use = Object.fromEntries(Object.entries(p.use || {}).filter((e) => e[1])); }
     session.shots.push(log);
     if (session.shots.length > 40) session.shots.shift();

@@ -9,30 +9,48 @@ export const LEVEL = pickLevel();               // a key of WORLDS
 export const WORLD = WORLDS[LEVEL], OUTDOOR = WORLD.outdoor;   // OUTDOOR: every level but the hall
 export const FIELDS = LEVEL === 'fields';      // only the green fields themselves (their own frames, grass)
 export const NEW_WORLD = OUTDOOR && !FIELDS;   // built by src/world/<id>.js
-export const YARD = { x0: -5, x1: 5, z0: -6.5, z1: 15.5, w: 10, h: 22 };
+// Stage size, fixed for the life of the page like LEVEL. Big = the Grand Arena (SLICE 8): the bow end stays, the yard grows away and sideways.
+export const SIZE = pickSize(), BIG = SIZE === 'big';
+export const YARD = BIG ? { x0: -17, x1: 17, z0: -46.5, z1: 15.5, w: 34, h: 62 } : { x0: -5, x1: 5, z0: -6.5, z1: 15.5, w: 10, h: 22 };
+export const VIEW = BIG ? { x0: -11.5, x1: 11.5, z0: -11.5, z1: 15.5 } : YARD;   // what the aim lens must frame
+export const HALLS = [{ z0: -9.5, z1: 15.5 }, { z0: -28.5, z1: -10.5 }, { z0: -46.5, z1: -29.5 }];   // near, middle, far (Big only)
+export const HALL_WALLS = BIG ? [                // {x,z,w,h} like stage.blocks, 1 m thick, BLOCK_H high
+  { x: -17, z: -10.5, w: 6, h: 1 }, { x: -3, z: -10.5, w: 6, h: 1 }, { x: 11, z: -10.5, w: 6, h: 1 },   // doorways x -11..-3 and 3..11
+  { x: -17, z: -29.5, w: 12, h: 1 }, { x: 5, z: -29.5, w: 12, h: 1 }] : [];                             // doorway x -5..5
 export const ZONE_Z = 15.5 - 22 * 0.18;         // no targets or blockers nearer than this line
 export const BOW = { x: 0, z: 14.33 };
 export const AH = 1.05;                          // height of the arrow, disc centres, runes, aim line
 export const WALL_H = WORLD.wallH;       // balustrade / drystone wall height: far, left, right. Near side = thin rail only
-export const DISC_COUNT = 4, DISC_R = 0.93;      // radius at tweak 1.0
+export const NEED = 4, DISC_COUNT = BIG ? 10 : 4, NLIT = 4;   // NEED hits clear a stage; NLIT = disc slots in the shaders
+export const DISC_R = 0.93;      // radius at tweak 1.0
 export const DISC_TILT = 8 * Math.PI / 180;      // disc leans toward the camera (+z)
 export const BLOCK_T = 0.5, BLOCK_H = 1.75;      // blocker thickness and height
 // Room (glasshouse). Near side is open: the aim camera hangs out there, above the eaves.
-export const ROOM = { x0: -10.5, x1: 10.5, z0: -10.5, z1: 20, eaves: 9, ridge: 13 };
-// Far wall windows, in far-wall plane coords (x, y). uWinTex covers x -10.5..10.5, y 0..13.
+const K = BIG ? 45 / 21 : 1;                     // far window wall, eaves and ridge scale as one, so the rose stays round
+export const ROOM = { x0: -10.5 * K, x1: 10.5 * K, z0: BIG ? -50.5 : -10.5, z1: 20, eaves: 9 * K, ridge: 13 * K };
+// Far wall windows, in far-wall plane coords (x, y). uWinTex covers x ROOM.x0..x1, y 0..ROOM.ridge.
 export const WIN = {
-  rose: { x: 0, y: 7.3, r: 3.1 },
-  lancets: [-7.6, -5.0, 5.0, 7.6].map((x) => ({ x, w: 1.9, y0: 1.9, y1: 8.6 })),   // pointed tops
-  low: [-2.2, 0, 2.2].map((x) => ({ x, w: 1.7, y0: 1.9, y1: 3.7 })),               // small arches under the rose
+  rose: { x: 0, y: 7.3 * K, r: 3.1 * K },
+  lancets: [-7.6, -5.0, 5.0, 7.6].map((x) => ({ x: x * K, w: 1.9 * K, y0: 1.9 * K, y1: 8.6 * K })),   // pointed tops
+  low: [-2.2, 0, 2.2].map((x) => ({ x: x * K, w: 1.7 * K, y0: 1.9 * K, y1: 3.7 * K })),               // small arches under the rose
 };
 // Fields: free-standing stone window frames on the plane z = ROOM.z0. Same uWinTex mapping as the hall wall.
-export const FRAMES = [{ x: -3.5, w: 4.3, y0: 1.25, ys: 4.7, two: true }, { x: 4.5, w: 1.9, y0: 1.25, ys: 3.5 }];
+export const FRAMES = [{ x: -3.5, w: 4.3, y0: 1.25, ys: 4.7, two: true }, { x: 4.5, w: 1.9, y0: 1.25, ys: 3.5 }]
+  .map((f) => ({ ...f, x: f.x * K, w: f.w * K, y0: f.y0 * K, ys: f.ys * K }));
 export const SUN = norm(WORLD.sun);   // unit vector TO the sun (low, behind the far wall, a bit left)
-export const RUNES_SIDE = 22, RUNES_FAR = 10;    // one rune plate per metre of balustrade
+export const RUNES_SIDE = BIG ? 62 : 22, RUNES_FAR = BIG ? 34 : 10;    // one rune plate per metre of balustrade
 export const RING_COLORS = [                     // outside in: ring 1-2, 3-4, 5-6, 7-8, 9-10 (sRGB hex)
   0x2f6f8f, 0x3b3fa8, 0x8a2fa0, 0xd2334a, 0xffc24a];
 export const ARCANE = 0x6ff2e0, EMBER = 0xffb45a; // school light colours: rune teal, candle gold
 
+function pickSize() {                            // ?size=big counts on realm.html only: the shell page itself is never Big
+  if (globalThis.GA_SIZE === 'big') return 'big';                                          // node tests
+  try {
+    const l = globalThis.location;
+    if (l && /realm(\.html)?$/.test(l.pathname) && new URLSearchParams(l.search).get('size') === 'big') return 'big';
+  } catch (_) { /* no page: small */ }
+  return 'small';
+}
 function pickLevel() {
   const ok = (v) => LEVEL_IDS.includes(v);
   try {
