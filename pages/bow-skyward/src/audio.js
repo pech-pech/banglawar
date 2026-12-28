@@ -356,18 +356,19 @@ export function createAudio(ctx, opts = {}) {
   }
   function miss(d) {
     const s = d.surface, g = 0.3 + 0.7 * at(d.pos, 40), p = pan;
-    if (s === 'water') return splash(d.pos, false);
-    const v = voice(2, 1, g, p, 0.2);
+    const soft = ctx.mode === 'hatch' ? 0.35 : 1; // hatch: the birth must be heard over the landing
+    if (s === 'water') return splash(d.pos, false, soft);
+    const v = voice(2, 1, g * soft, p, 0.2);
     if (!v) return;
     const t = v.t;
     if (s === 'cloud') puff(v, t, 'lowpass', 900, 200, 0.5, 0.12, 0.35, 0.6, pink);
     else if (s === 'rock') { tone(v, 'triangle', 900, 520, t, 0.002, 0.22, 0.09); puff(v, t, 'highpass', 2200, 3000, 0.8, 0.002, 0.3, 0.1); }
     else { tone(v, 'sine', 130, 55, t, 0.004, 0.45, 0.18); puff(v, t, 'lowpass', 1400, 300, 0.7, 0.004, 0.3, 0.2); }
   }
-  function splash(pos, big) {
+  function splash(pos, big, soft = 1) {
     const g = at(pos, big ? 55 : 30), p = pan;
     if (tooSoon('splash', 0.12)) return;
-    const v = voice(big ? 2 : 1, 1.2, (big ? 0.9 : 0.55) * (0.25 + g), p, 0.25);
+    const v = voice(big ? 2 : 1, 1.2, (big ? 0.9 : 0.55) * (0.25 + g) * soft, p, 0.25);
     if (!v) return;
     const t = v.t;
     puff(v, t, 'bandpass', big ? 900 : 1600, big ? 2600 : 3800, 0.7, 0.03, 0.45, big ? 0.7 : 0.35);
@@ -868,6 +869,97 @@ export function createAudio(ctx, opts = {}) {
   on('flybullet', (d) => bulletSound(!!d.on));
   on('flygrade', (d) => gradeChime(d.grade));
   on('flyfocus', (d) => { if (d.empty && !tooSoon('sigh', 1)) focusSigh(); });
+
+  // ---------------------------------------------------------------- hatch mode
+  // Egg, birth and growth. Not heard by ear yet. admin default: the egg is beside the archer, so it is not placed in space.
+  const WEIGHT = { runner: 0.15, raptor: 0.2, flyer: 0.3, horn: 0.6, plate: 0.7, spino: 0.85, rex: 0.9, longneck: 1 }; // 0 small .. 1 huge
+  function eggLand() {
+    const v = voice(3, 1.2, 0.8, 0, 0.2);
+    if (!v) return;
+    const t = v.t;
+    tone(v, 'sine', 150, 68, t, 0.006, 0.5, 0.2); tone(v, 'triangle', 430, 250, t, 0.003, 0.3, 0.11);
+    puff(v, t, 'lowpass', 1100, 240, 0.7, 0.008, 0.35, 0.16, pink);
+    bell(v, 81, t + 0.05, 0.11, 0.9); bell(v, 88, t + 0.11, 0.05, 0.7);
+  }
+  function eggCrack(d) {
+    const of = Math.max(1, Math.round(num(d.of, 3))), k = clamp(num(d.i, 1) / of, 0, 1);
+    const v = voice(3, 0.5, 0.75 + 0.2 * k, 0, 0.14);
+    if (!v) return;
+    const t = v.t, f = 440 * 2 ** (1.4 * k); // each tap clearly higher
+    puff(v, t, 'bandpass', f * 4, f * 3.4, 2, 0.001, 0.9, 0.028);
+    tone(v, 'triangle', f, f * 0.94, t, 0.001, 0.55, 0.1);
+    tone(v, 'sine', f * 2.01, f * 2.01, t + 0.008, 0.002, 0.09, 0.07);
+    for (let i = 0, n = 2 + Math.round(2 * k); i < n; i++) puff(v, t + 0.035 + i * 0.033, 'bandpass', f * rr(4.5, 6), f * 4, 4, 0.0008, 0.4 - i * 0.06, 0.012); // splinters
+  }
+  function eggOpen(d) {
+    const v = voice(3, 1.3, 0.8, 0, 0.25);
+    if (!v) return;
+    const t = v.t, k = d.kind ? 2 ** (-0.6 * (WEIGHT[kindOf(d)] ?? 0.3)) : 1; // a big baby chirps lower
+    puff(v, t, 'highpass', 2400, 4200, 0.7, 0.001, 0.55, 0.09);
+    puff(v, t, 'bandpass', 1300, 500, 0.9, 0.002, 0.6, 0.17);
+    tone(v, 'sine', 230, 100, t, 0.003, 0.3, 0.13);
+    for (let i = 0; i < 6; i++) puff(v, t + 0.06 + i * 0.045 + rr(0, 0.02), 'bandpass', rr(2600, 5200), 2400, 5, 0.0008, 0.3 - i * 0.035, 0.016); // shell lands
+    [[0.2, 1150], [0.33, 1420], [0.5, 1780]].forEach(([at0, f], i) => {
+      tone(v, 'sine', f * k, f * k * 1.45, t + at0, 0.012, 0.3, 0.08 + i * 0.02);
+      tone(v, 'triangle', f * k * 2, f * k * 2.7, t + at0, 0.012, 0.06, 0.06);
+    });
+  }
+  function eggDismiss() {
+    const v = voice(2, 0.8, 0.7, 0, 0.25);
+    if (!v) return;
+    const t = v.t;
+    puff(v, t, 'lowpass', 2200, 300, 0.7, 0.03, 0.55, 0.3, pink);
+    [86, 81, 78].forEach((m, i) => tone(v, 'sine', hz(m), hz(m - 1), t + 0.03 + i * 0.07, 0.005, 0.16 - i * 0.03, 0.14));
+  }
+  function eggGlow() { // the little one turns to light and goes into the weapon
+    const v = voice(3, 0.8, 0.7, 0.1, 0.35);
+    if (!v) return;
+    const t = v.t;
+    puff(v, t, 'bandpass', 900, 5200, 2, 0.3, 0.3, 0.12);
+    tone(v, 'sine', 440, 1320, t, 0.28, 0.16, 0.14);
+    [74, 78, 81, 86, 90, 93].forEach((m, i) => tone(v, 'sine', hz(m), hz(m), t + 0.02 + i * 0.05, 0.004, 0.08 + i * 0.012, 0.16));
+  }
+  function eggLocked() { // no egg open yet: a soft knock
+    const v = voice(2, 0.3, 0.55);
+    if (!v) return;
+    const t = v.t;
+    for (const [at0, l] of [[0, 1], [0.11, 0.6]]) { tone(v, 'sine', 240, 170, t + at0, 0.004, 0.3 * l, 0.08); tone(v, 'triangle', 620, 500, t + at0, 0.002, 0.16 * l, 0.04); }
+  }
+  function born(d) {
+    const air = !!d.air, w = WEIGHT[kindOf(d)] ?? 0.4, g = 0.6 + 0.4 * at(d.pos, 60), p = pan;
+    const v = voice(4, 2.4, 0.65 * g, p * 0.6, air ? 0.55 : 0.4);
+    if (!v) return;
+    const t = v.t, peak = 0.9, f = lerp(196, 65, w); // 1.2 s swell, deeper for a big one
+    if (air) { // wind under new wings
+      puff(v, t, 'bandpass', 500, 3400, 0.9, peak, 0.55, 0.3);
+      for (let i = 0; i < 3; i++) puff(v, t + 0.55 + i * 0.2, 'lowpass', 500, 1500, 0.8, 0.07, 0.3, 0.1, pink);
+      tone(v, 'sine', hz(69), hz(81), t, peak, 0.1, 0.3);
+    } else {
+      puff(v, t, 'lowpass', 150 + 200 * (1 - w), 1500 - 700 * w, 0.8, peak, 0.45, 0.3, pink);
+      tone(v, 'sine', f * 0.7, f * 1.4, t, peak, 0.22 + 0.14 * w, 0.3);
+      tone(v, 'triangle', f * 2, f * 4, t, peak, 0.2, 0.3); // heard on phone speakers
+      if (w > 0.5) tone(v, 'sine', 90, 42, t + peak, 0.006, 0.3 * w, 0.5);
+    }
+    const deg = air ? 5 : Math.round(lerp(3, -3, w));
+    [0, 2, 3, 5].forEach((s, i) => bell(v, pent(deg + s), t + peak - 0.06 + i * 0.07, 0.11, 0.9));
+  }
+  function grow(d) {
+    const w = WEIGHT[kindOf(d)] ?? 0.4, size = clamp(num(d.size, 1), 0, 2), g = 0.6 + 0.4 * at(d.pos, 60), p = pan;
+    const v = voice(4, 1.6, 0.7 * g, p * 0.6, 0.35);
+    if (!v) return;
+    const t = v.t, f = lerp(294, 147, w) / (1 + 0.12 * size);
+    tone(v, 'sine', f, f * 2.6, t, 0.55, 0.26, 0.2); tone(v, 'triangle', f * 2.005, f * 5.2, t, 0.55, 0.13, 0.2);
+    puff(v, t, 'bandpass', 350, 2600, 1.3, 0.55, 0.35, 0.2);
+    [0, 3, 5].forEach((s, i) => bell(v, pent(s + 2 * size), t + 0.58 + i * 0.07, 0.12, 0.7));
+  }
+  on('hatchegg', () => { if (!tooSoon('hegg', 0.15)) eggLand(); });
+  on('hatchcrack', (d) => { if (!tooSoon('hcrack', 0.04)) eggCrack(d); });
+  on('hatchopen', (d) => { if (!tooSoon('hopen', 0.3)) eggOpen(d); });
+  on('hatchdismiss', () => { if (!tooSoon('hdis', 0.2)) eggDismiss(); });
+  on('hatchglow', () => { if (!tooSoon('hglow', 0.3)) eggGlow(); });
+  on('hatchlocked', () => { if (!tooSoon('hlock', 0.25)) eggLocked(); });
+  on('hatchborn', (d) => { moveT = -1; if (!tooSoon('hborn', 0.1)) born(d); });
+  on('hatchgrow', (d) => { moveT = -1; if (!tooSoon('hgrow', 0.1)) grow(d); });
 
   // ---------------------------------------------------------------- life cycle
   // Creates the context on the first gesture; safe to call any time.

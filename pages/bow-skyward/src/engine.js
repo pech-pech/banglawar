@@ -108,7 +108,7 @@ const logged = new Set();
 function logOnce(key, e) { const k = key + '|' + (e && e.message); if (logged.has(k)) return; logged.add(k); console.error('[skyward] ' + key + ' failed', e); }
 
 /* ------------------------------------------------------------------ engine (browser) */
-const ORDER = ['play', 'cam', 'sky', 'clouds', 'terrain', 'flora', 'water', 'targets', 'archer', 'dinos', 'fx', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'sky', 'clouds', 'terrain', 'flora', 'water', 'targets', 'archer', 'dinos', 'hatch', 'fx', 'audio', 'ui'];
 const FLY_ORDER = ['fly', 'sky', 'clouds', 'fx', 'audio', 'ui']; // fly.update runs all parts of fly mode and the archer
 export const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'impact', 'aim-falls', 'night'];
 
@@ -152,6 +152,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
   let quality = 'auto', locked = null;
   if (query.has('tier')) locked = clamp(Math.round(num('tier', 2)), 0, 3);
   ctx.governor = gov;
+  Object.defineProperty(ctx, 'frozen', { get: () => manual, enumerable: true }); // tests step the frames by hand: no real frame times then
   let live = false, manual = false, lost = false, applied = -1;
   function applyQuality() {
     let t, p;
