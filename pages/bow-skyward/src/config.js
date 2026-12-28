@@ -33,6 +33,26 @@ export const TWEAKS = [
   T('arrowSfx', 'Arrow sound (0 to 4)', 'Sound', 0, 4, 1, 3), // M picked Whistle; names: ARROW_SFX in audio.js
   T('hitSfx', 'Hit sound (0 to 4)', 'Sound', 0, 4, 1, 3),     // M picked Crystal break; names: HIT_SFX in audio.js
   T('showFps', 'Show fps', 'Look', 0, 1, 1, 0), // admin default: used by the HUD fps chip
+  T('flySpeed', 'Cloud speed (m/s)', 'Fly', 6, 40, 1, 18),
+  T('flySlow', 'Bullet time speed', 'Fly', 0.02, 0.4, 0.01, 0.08),
+  T('flyArrowSlow', 'Arrow speed in bullet time', 'Fly', 0.1, 1, 0.05, 0.4),
+  T('flyZoomFov', 'Zoom view angle', 'Fly', 14, 45, 1, 24),
+  T('flyZoomSec', 'Zoom time (s)', 'Fly', 0.1, 1.5, 0.05, 0.45),
+  T('flyBackSec', 'Back to speed (s)', 'Fly', 0.1, 2, 0.1, 0.6),
+  T('ringSec', 'Ring breath (s)', 'Fly', 0.5, 3, 0.1, 1.1),
+  T('ringPerfect', 'Perfect window (ms)', 'Fly', 20, 250, 10, 90),
+  T('ringGood', 'Good window (ms)', 'Fly', 60, 500, 10, 200),
+  T('focusOn', 'Focus bar', 'Fly', 0, 1, 1, 1),
+  T('focusSec', 'Focus (s)', 'Fly', 2, 20, 0.5, 6),
+  T('focusHit', 'Focus back on hit (s)', 'Fly', 0, 6, 0.5, 1.5),
+  T('focusPerfect', 'Focus back on Perfect (s)', 'Fly', 0, 6, 0.5, 3),
+  T('focusCruise', 'Focus back while flying (per s)', 'Fly', 0, 2, 0.05, 0.25),
+  T('flyLane', 'Steer width (m)', 'Fly', 0, 40, 1, 25),
+  T('flyDinoSize', 'Small dinosaur size', 'Fly', 0.5, 2.5, 0.1, 1),
+  T('flyDinos', 'Dinosaurs per group', 'Fly', 1, 6, 1, 3),
+  T('flyTap', 'Tap size (px)', 'Fly', 16, 80, 2, 44),
+  T('flyTrail', 'Ghosts follow you', 'Fly', 0, 1, 1, 1),
+  T('flyDayMin', 'Fly day length (minutes)', 'Fly', 0.5, 20, 0.5, 4),
 ];
 const BY = new Map(TWEAKS.map((t) => [t.key, t]));
 const values = Object.create(null);

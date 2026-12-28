@@ -62,6 +62,9 @@ uniform sampler2D tBloom, tRays; uniform float uBloom, uRays; uniform vec3 uRayC
 #if DOFON
 uniform sampler2D tDof; uniform float uDofOn;
 #endif
+#ifdef FLY
+uniform float uStreak;
+#endif
 float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }
 vec3 aces(vec3 v){ // Hill fit: film shoulder and toe, bright colours roll to white and not to a flat patch
   const mat3 A = mat3(.59719,.07600,.02840, .35458,.90834,.13383, .04823,.01566,.83777), B = mat3(1.60475,-.10208,-.00327, -.53108,1.10813,-.07276, -.07367,-.00605,1.07602);
@@ -82,6 +85,10 @@ void main(){
   if (uWave.w > 0.) { // ripple of bent air running out from a hit
     vec2 d = (uv - uWave.xy) * vec2(uAspect, 1.); float l = length(d), x = (l - uWave.z) / .055, b = exp(-x * x) * uWave.w; uv -= d / max(l, 1e-3) * b * .022 * vec2(1. / uAspect, 1.); ca += b * .4; }
   vec3 c = scene(uv);
+#ifdef FLY
+  if (uStreak > 0.) { float e = smoothstep(.12, .42, r2) * uStreak; // fly mode: a slight smear toward the centre at the edges, for speed
+    if (e > .01) { vec2 q = cc * .022 * e; c = mix(c, (c + safe(texture(tScene, uv - q).rgb) + safe(texture(tScene, uv - q * 2.).rgb)) / 3., min(e * 1.5, 1.)); } }
+#endif
   if (ca > .02) { vec2 e = cc * ca * .02; c.r = safe(texture(tScene, uv + e).rgb).r; c.b = safe(texture(tScene, uv - e).rgb).b; }
 #if DOFON
   if (uDofOn > 0.) { vec4 f = texture(tDof, uv); c = mix(c, f.rgb, smoothstep(.04, .3, f.a)); }
@@ -121,9 +128,10 @@ export function createPost(ctx) {
   const mRays = mk(RAYS, { tSrc: { value: null }, uSun: S.uSun, uStep: { value: 0 }, uFirst: { value: 1 } });
   const mDof = mk(DOF, { tScene: { value: null }, tDepth: S.tDepth, uNF: S.uNF, uPx: { value: v2() }, uDof: { value: new THREE.Vector4() } });
   const C = { tScene: { value: null }, tBloom: { value: null }, tRays: { value: null }, tDof: { value: null }, uPx: { value: v2() }, uAspect: S.uAspect, uExpo: { value: 1 }, uDusk: U.uDusk, uNight: U.uNight, uSeed: { value: 0 }, uChroma: { value: 0 },
-    uWave: { value: new THREE.Vector4(0, 0, 0, 0) }, uBloom: { value: 0 }, uRays: S.uRays, uRayCol: { value: new THREE.Color() }, uDofOn: { value: 0 } };
+    uStreak: { value: 0 }, uWave: { value: new THREE.Vector4(0, 0, 0, 0) }, uBloom: { value: 0 }, uRays: S.uRays, uRayCol: { value: new THREE.Color() }, uDofOn: { value: 0 } };
   const comps = CFG.map((c) => mk(COMPOSITE, C, false, { LEVEL: c.mips ? 1 : 0, FXAA: c.fxaa ? 1 : 0, DOFON: c.dof ? 1 : 0 })); // compiled on first use only
 
+  let flyDof = false, flyComp = null; // fly mode's own composite (soft background + edge streaks), made on first use: hunt never compiles it
   let tier = clamp(ctx.tier ?? 2, 0, 3), W = 0, H = 0, main = null, mips = [], rayA = null, rayB = null, dofT = null, built = -1;
   const small = (w, h) => new THREE.WebGLRenderTarget(Math.max(1, w), Math.max(1, h), { type, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
   function free() {
@@ -143,17 +151,24 @@ export function createPost(ctx) {
       C.tBloom.value = mips[0].texture;
     }
     if (c.rays) { const w = Math.ceil(W / 4), h = Math.ceil(H / 4); rayA = small(w, h); rayB = small(w, h); C.tRays.value = rayB.texture; }
-    if (c.dof) { dofT = small(Math.ceil(W / 2), Math.ceil(H / 2)); C.tDof.value = dofT.texture; }
+    const fly = flyDof && tier >= 2;
+    if (fly) flyComp ||= mk(COMPOSITE, C, false, { LEVEL: 1, FXAA: 0, DOFON: 1, FLY: 1 });
+    if (c.dof || fly) { dofT = small(Math.ceil(W / 2), Math.ceil(H / 2)); C.tDof.value = dofT.texture; }
     C.tScene.value = mBright.uniforms.tScene.value = mDof.uniforms.tScene.value = main.texture;
     C.uPx.value.set(1 / W, 1 / H); S.uAspect.value = W / H; built = tier;
     // start compiling every pass now, so the first ray or focus blur does not hitch
     const old = R.getRenderTarget();
-    if (c.mips) { R.setRenderTarget(mips[0]); for (const m of c.dof ? [mBright, mDown, mUp, mRays, mDof] : [mBright, mDown, mUp, mRays]) { mesh.material = m; R.compile(fsScene, fsCam); } }
-    R.setRenderTarget(null); mesh.material = comps[tier]; R.compile(fsScene, fsCam); R.setRenderTarget(old);
+    if (c.mips) { R.setRenderTarget(mips[0]); for (const m of c.dof || fly ? [mBright, mDown, mUp, mRays, mDof] : [mBright, mDown, mUp, mRays]) { mesh.material = m; R.compile(fsScene, fsCam); } }
+    R.setRenderTarget(null); mesh.material = comps[tier]; R.compile(fsScene, fsCam);
+    if (fly) { mesh.material = flyComp; R.compile(fsScene, fsCam); }
+    R.setRenderTarget(old);
     mBright.uniforms.uPx.value.set(c.div / 4 / W, c.div / 4 / H); mDof.uniforms.uPx.value.set(1 / W, 1 / H);
   }
   function setSize(w, h, pr = 1) { const a = Math.max(2, Math.floor(w * pr)), b = Math.max(2, Math.floor(h * pr)); if (a !== W || b !== H) { W = a; H = b; built = -1; } }
   function setTier(t) { t = clamp(t | 0, 0, 3); if (t !== tier) { tier = t; built = -1; } }
+
+  /** Fly mode asks for its soft background. Tier 2 and up; builds the extra shaders now, so the first zoom has no hitch. */
+  function enableDof(b) { b = !!b; if (b === flyDof) return; flyDof = b; built = -1; if (b && W > 1 && H > 1) build(); }
 
   const stats = { passes: 0 };
   function pass(m, target, add) { mesh.material = m; R.autoClear = !add; R.setRenderTarget(target); R.render(fsScene, fsCam); stats.passes++; }
@@ -186,12 +201,14 @@ export function createPost(ctx) {
     }
     S.uRays.value = rays;
     // focus blur
-    const st = ctx.state, want = cfg.dof ? (st === 'impact' ? 1 : st === 'aim' && power > 0.1 ? 0.6 * power : 0) : 0;
+    const st = ctx.state, fly = flyDof && tier >= 2 && ctx.mode === 'fly' ? ctx.fly : null, bullet = fly && !ctx.reduced ? clamp(fly.bullet || 0, 0, 1) : 0;
+    const want = fly ? bullet : cfg.dof && ctx.mode !== 'fly' ? (st === 'impact' ? 1 : st === 'aim' && power > 0.1 ? 0.6 * power : 0) : 0;
+    C.uStreak.value = fly && !ctx.reduced ? clamp((fly.speed || 0) / 18, 0, 1.2) * (1 - bullet) * 0.8 : 0;
     dof += (want - dof) * Math.min(1, rdt * 6); if (dof < 0.02) dof = 0;
     main.resolveDepthBuffer = rays > 0 || dof > 0; // skip the depth copy when nothing reads it
     S.uNF.value.set(cam.near, cam.far);
     // slow motion fringe, hit ripple
-    const slow = ctx.reduced ? 0 : clamp(1 - (ctx.timeScaleNow ?? ctx.timeScale ?? 1), 0, 1), wantC = ctx.reduced ? 0 : Math.max(slow, st === 'ride' ? 0.55 : 0);
+    const slow = ctx.reduced ? 0 : clamp(1 - (ctx.timeScaleNow ?? ctx.timeScale ?? 1), 0, 1), wantC = ctx.reduced ? 0 : Math.max(fly ? slow * 0.5 : slow, st === 'ride' ? 0.55 : 0);
     chroma += (wantC - chroma) * Math.min(1, rdt * 8); C.uChroma.value = chroma < 0.02 ? 0 : chroma;
     waveT += rdt * 0.75; const w = C.uWave.value; w.w = 0;
     if (waveT < 0.8 && tier > 0) { v3.copy(hitP).applyMatrix4(cam.matrixWorldInverse); if (v3.z < -0.5) { const near = clamp(14 / -v3.z, 0.3, 1.4); v3.applyMatrix4(cam.projectionMatrix); const k = waveT / 0.8; w.set(v3.x * 0.5 + 0.5, v3.y * 0.5 + 0.5, (1 - (1 - k) * (1 - k)) * 0.75 * near, waveS * near * (1 - k) * (1 - k)); } }
@@ -219,12 +236,12 @@ export function createPost(ctx) {
     if (dof > 0) {
       const d = mDof.uniforms.uDof.value; let f = 30;
       if (ctx.focus) f = v3.copy(ctx.focus).applyMatrix4(cam.matrixWorldInverse).z * -1;
-      if (st === 'impact') d.set(Math.max(1.5, f), 0.3 * dof, 0.55 * dof, H * 0.0065); else d.set(2.2, 1.6 * dof, 0, H * 0.009); // while aiming only what is right at the lens goes soft, the target stays sharp
+      if (fly) d.set(Math.max(1.5, f), 0.2 * dof, 1.1 * dof, H * 0.006); else if (st === 'impact') d.set(Math.max(1.5, f), 0.3 * dof, 0.55 * dof, H * 0.0065); else d.set(2.2, 1.6 * dof, 0, H * 0.009); // while aiming only what is right at the lens goes soft, the target stays sharp
       pass(mDof, dofT);
     }
-    pass(comps[tier], null);
+    pass(fly ? flyComp : comps[tier], null);
     R.shadowMap.autoUpdate = sh; R.setClearColor(oldClear, oldA); R.autoClear = oldAuto; R.setRenderTarget(oldTarget); R.info.autoReset = oldInfo;
   }
-  function dispose() { free(); tri.dispose(); for (const m of [mBright, mDown, mUp, mRays, mDof, ...comps]) m.dispose(); for (const f of offs) f(); }
-  return { render, setSize, setTier, dispose, stats, get target() { return main; } };
+  function dispose() { free(); tri.dispose(); for (const m of [mBright, mDown, mUp, mRays, mDof, ...comps, ...(flyComp ? [flyComp] : [])]) m.dispose(); for (const f of offs) f(); }
+  return { render, setSize, setTier, enableDof, dispose, stats, get target() { return main; } };
 }

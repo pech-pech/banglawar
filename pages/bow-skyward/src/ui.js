@@ -197,7 +197,7 @@ export function createUI(ctx) {
     } else {
       if (history.state?.skPick && !backPending) { backPending = true; history.back(); }
       weaponBtn.hidden = ctx.state !== 'aim';
-      if (hadFocus && !weaponBtn.hidden) weaponBtn.focus({ preventScroll: true });
+      if (hadFocus) (flying() ? document.getElementById('fh-weapon') : weaponBtn.hidden ? null : weaponBtn)?.focus({ preventScroll: true });
     }
   }
 
@@ -225,7 +225,9 @@ export function createUI(ctx) {
     last.classList.remove('sk-bump'); void last.offsetWidth; last.classList.add('sk-bump');
   }
   const on = (n, fn) => ctx.bus?.on(n, fn);
-  on('release', (e) => {
+  const flying = () => ctx.mode === 'fly'; // fly mode sends the same events: the hunt session and HUD ignore them
+  const onHunt = (n, fn) => on(n, (e) => { if (!flying()) fn(e); });
+  onHunt('release', (e) => {
     session.shots++;
     shot = { n: session.shots, station: ctx.station | 0, power: +(+e?.power || 0).toFixed(2), result: 'flying' };
     shots.push(shot);
@@ -234,7 +236,7 @@ export function createUI(ctx) {
     hint.hidden = true;
     buzz(12);
   });
-  on('hit', (e) => {
+  onHunt('hit', (e) => {
     session.hits++;
     session.streak++;
     session.bestRing = Math.max(session.bestRing, e.score | 0);
@@ -243,9 +245,9 @@ export function createUI(ctx) {
     setLast(e.bull ? 'Bullseye ' + e.score : 'Ring ' + e.score, e.bull);
     buzz(e.bull ? [20, 40, 45] : 28);
   });
-  on('miss', (e) => { session.streak = 0; record({ result: 'miss ' + (e?.surface || '') }); setLast('Miss'); });
-  on('beacon', (e) => { record({ result: 'beacon', to: e?.to }); buzz([15, 30, 15, 30, 60]); });
-  on('ghost', (e) => {
+  onHunt('miss', (e) => { session.streak = 0; record({ result: 'miss ' + (e?.surface || '') }); setLast('Miss'); });
+  onHunt('beacon', (e) => { record({ result: 'beacon', to: e?.to }); buzz([15, 30, 15, 30, 60]); });
+  onHunt('ghost', (e) => {
     const m = Math.round(e.dist || 0);
     session.hits++; session.streak++; session.longestHit = Math.max(session.longestHit, m);
     record({ result: 'ghost', who: e.who, dist: m });
@@ -254,7 +256,7 @@ export function createUI(ctx) {
     huntChip.classList.remove('sk-bump'); void huntChip.offsetWidth; huntChip.classList.add('sk-bump');
     buzz(e.left === 0 ? [20, 40, 45] : 28);
   });
-  on('dinohurt', (e) => {
+  onHunt('dinohurt', (e) => {
     const m = Math.round(e.dist || 0);
     session.hits++; session.streak++; session.longestHit = Math.max(session.longestHit, m);
     record({ result: 'hurt', who: e.who, dist: m });
@@ -262,19 +264,20 @@ export function createUI(ctx) {
     setLast(`${labelOf(e.kind)} ${e.max - e.left}/${e.max}`);
     buzz(20);
   });
-  on('beaconopen', () => ui.pop('Beacon is open'));
-  on('cancel', () => { shot = null; });
+  onHunt('beaconopen', () => ui.pop('Beacon is open'));
+  onHunt('cancel', () => { shot = null; });
   on('picking', (e) => onPicking(!!e?.on));
   on('weapon', () => { drawWeapon(); if (!picker.hidden) renderPicker(); });
   on('state', (e) => {
     const s = e?.s ?? e?.state ?? ctx.state;
     if (s === 'menu' && !screen) show('menu');
-    else if (s !== 'menu' && (screen === 'menu' || screen === 'how')) hide();
+    else if (s !== 'menu' && (screen === 'menu' || screen === 'how' || (s === 'fly' && screen === 'load' && booted))) hide();
   });
 
   /* ---------- screens ---------- */
   let screen = 'load';
-  let from = 'hud'; // where Settings returns to
+  let from = 'hud'; // where Settings returns to: 'menu', 'hud' or 'fly'
+  let booted = false; // the first load bar ends on the menu; later ones (fly mode) do not
 
   function setState(s) {
     if (ctx.state === s) return;
@@ -283,6 +286,7 @@ export function createUI(ctx) {
   }
   function mount(name, panel) {
     closePicker();
+    root.classList.add('sk-screen');
     screen = name;
     loading.hidden = true;
     hud.hidden = true;
@@ -293,28 +297,35 @@ export function createUI(ctx) {
   }
   function hide() {
     closePicker();
+    root.classList.remove('sk-screen');
     screen = null;
     loading.hidden = true;
     overlay.hidden = true;
     overlay.replaceChildren();
-    hud.hidden = false;
+    const fly = flying();
+    hud.hidden = fly;
     hint.hidden = S.hintDone;
-    if (ctx.state === 'menu') setState('aim');
+    if (fly) ctx.pause?.(false);
+    if (ctx.state === 'menu') setState(fly ? 'fly' : 'aim');
     refreshBadges();
     frame();
   }
   function show(name) {
     if (audioSeen !== ctx.api?.audio) applyAudio();
+    if (name !== 'load') booted = true;
+    if ((name === 'menu' || name === 'how') && flying()) { ctx.pause?.(false); ctx.api?.fly?.leave?.(); }
     if (name === 'menu') { mount('menu', menuPanel()); setState('menu'); ctx.api?.cam?.set?.('menu'); }
     else if (name === 'how') { mount('how', howPanel()); setState('menu'); }
     else if (name === 'settings') {
-      if (screen !== 'settings') from = screen === 'menu' || screen === 'how' ? 'menu' : 'hud';
+      if (screen !== 'settings') from = screen === 'menu' || screen === 'how' ? 'menu' : flying() ? 'fly' : 'hud';
       renderSettings();
-    } else if (name === 'load') { screen = 'load'; loading.hidden = false; hud.hidden = true; overlay.hidden = true; }
+      if (from === 'fly') ctx.pause?.(true);
+    } else if (name === 'load') { screen = 'load'; root.classList.add('sk-screen'); loading.hidden = false; hud.hidden = true; overlay.hidden = true; }
     else hide();
     emit('ui', { name });
   }
   function play() {
+    booted = true;
     applyAudio();
     ctx.api?.audio?.resume?.();
     applyDay();
@@ -323,13 +334,26 @@ export function createUI(ctx) {
     else ctx.api?.cam?.set?.('aim');
     emit('ui', { name: 'play' });
   }
+  function fly() {
+    if (!ctx.startFly) return;
+    applyAudio();
+    ctx.api?.audio?.resume?.();
+    if (!ctx.api?.fly) { barFill.style.transform = 'scaleX(0.04)'; loadLabel.textContent = 'Calling your cloud'; show('load'); }
+    const fail = (e) => { console.error('[skyward] fly mode failed', e); show('menu'); ui.pop('Could not start flying'); };
+    try { Promise.resolve(ctx.startFly()).then(() => { if (screen) hide(); emit('ui', { name: 'fly' }); }, fail); } catch (e) { fail(e); }
+  }
+  function leaveFlight() {
+    ctx.pause?.(false);
+    ctx.api?.fly?.leave?.();
+    show('menu');
+  }
   const buildStamp = () => el('span', { 'data-pgs-build': '', class: 'sk-build', text: window.PGS_BUILD ? 'build ' + window.PGS_BUILD : '' });
 
   function menuPanel() {
     return el('div', { class: 'sk-menu' },
       el('header', null, el('h1', { class: 'sk-title', text: 'Skyward' }), el('p', { class: 'sk-sub', text: 'A bow above the clouds' })),
       el('nav', null,
-        btn('Play', 'sk-play', play, 'sk-primary'),
+        el('div', { class: 'sk-pair' }, btn('Hunt', 'sk-play', play, 'sk-primary'), btn('Fly', 'sk-fly', fly, 'sk-primary')),
         el('div', { class: 'sk-pair' }, btn('How to play', 'sk-howbtn', () => show('how')), btn('Settings', 'sk-setbtn', () => show('settings'))),
         buildStamp()));
   }
@@ -343,7 +367,12 @@ export function createUI(ctx) {
         el('li', { text: 'Swipe left or right to look around.' }),
         el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
         el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
-      btn('Play', 'sk-play', play, 'sk-primary'),
+      el('h3', { text: 'Fly' }),
+      el('ul', null,
+        el('li', { text: 'Ride the cloud. Drag sideways to steer.' }),
+        el('li', { text: 'Tap a dinosaur to slow time.' }),
+        el('li', { text: 'Drag to draw, then let go when the ring is tight.' })),
+      el('div', { class: 'sk-pair sk-go' }, btn('Hunt', 'sk-play', play, 'sk-primary'), btn('Fly', 'sk-fly', fly, 'sk-primary')),
       btn('Back', 'sk-back', () => show('menu')));
   }
 
@@ -459,6 +488,7 @@ export function createUI(ctx) {
     tweaks.open = tweaksOpen;
 
     const close = () => (from === 'menu' ? show('menu') : hide());
+    const quit = from === 'fly' ? btn('Leave flight', 'sk-leave', leaveFlight) : from === 'hud' ? btn('Main menu', 'sk-quit', () => show('menu')) : null;
     const panel = el('div', { class: 'sk-card sk-settings' },
       el('div', { class: 'sk-head' }, el('h2', { text: 'Settings' }), btn('Done', 'sk-close', close, 'sk-primary sk-small')),
       msg,
@@ -473,7 +503,7 @@ export function createUI(ctx) {
       tweaks,
       btn('Copy report', 'sk-report', () => copy(report())),
       out,
-      from === 'hud' ? btn('Main menu', 'sk-quit', () => show('menu')) : null,
+      quit,
       buildStamp());
     mount('settings', panel);
     panel.scrollTop = scroll;
@@ -484,7 +514,7 @@ export function createUI(ctx) {
     const p = ctx.api?.play;
     const played = typeof p?.stats === 'function' ? p.stats() : p?.stats;
     return JSON.stringify({
-      game: 'bow-skyward', build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
+      game: 'bow-skyward', mode: ctx.mode || 'hunt', fly: ctx.api?.fly?.report?.(), build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
       weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
@@ -544,11 +574,14 @@ export function createUI(ctx) {
   function frame() {
     if (audioSeen !== ctx.api?.audio) applyAudio();
     if (!picsAsked && screen !== 'load' && ctx.renderer && armory()) { drawWeapon(); loadPics(); }
-    if (!picker.hidden && ctx.state !== 'aim') closePicker();
+    if (!picker.hidden && ctx.state !== (flying() ? 'fly' : 'aim')) closePicker();
     if (screen === 'settings' && S.dayAuto && dayInput && ctx.day != null && document.activeElement !== dayInput) {
       dayInput.value = ctx.day; text(dayValue, dayName(ctx.day));
     }
+    if (screen === 'load' && booted && ctx.state === 'fly') hide();
     if (screen) return;
+    if (flying()) { hud.hidden = true; return; } // flyhud.js draws the flight
+    hud.hidden = false;
     const H = ctx.api?.hunt; if (H) { text(huntText, Math.min(H.hits, H.need) + '/' + H.need); huntChip.classList.toggle('sk-bull', H.open); }
     const want = !!tw('showFps');
     fps.hidden = !want;
@@ -573,7 +606,13 @@ export function createUI(ctx) {
     progress(p, label) {
       barFill.style.transform = `scaleX(${Math.min(1, Math.max(0, p || 0))})`;
       if (label) loadLabel.textContent = String(label);
-      if (p >= 1 && screen === 'load') show('menu');
+      if (booted) { if (p < 1 && screen !== 'load') show('load'); return; } // the caller hides it when the flight is ready
+      if (p >= 1 && screen === 'load') { booted = true; show('menu'); }
+    },
+    /** The load bar again, for things fetched later (fly mode). */
+    loading(on, label) {
+      if (on) { if (screen !== 'load') { barFill.style.transform = 'scaleX(0.04)'; show('load'); } if (label) loadLabel.textContent = String(label); }
+      else if (screen === 'load' && booted) hide();
     },
     pop(str, worldPos) {
       if (screen) return;
@@ -593,6 +632,7 @@ export function createUI(ctx) {
       if (onOff) fadeTimer = setTimeout(() => veil.classList.remove('sk-dark'), (sec + 4) * 1000); // never stay dark for good
     },
     show, hide, report,
+    weaponFace() { const a = armory(); return a ? face(a.def, a.j, a.def.name) : null; }, // picture (or name) for the fly HUD's weapon button
     reset() { closePicker(); clearLast(); pops.textContent = ''; }, // a fresh scene starts with a clean HUD
     get screen() { return screen; },
     error(msg) {

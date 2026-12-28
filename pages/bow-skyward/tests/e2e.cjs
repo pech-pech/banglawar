@@ -549,7 +549,7 @@ async function check(name, fn) {
 
   await check('source: no Math.random in src', async () => {
     const hits = [];
-    for (const f of fs.readdirSync(path.join(GAME, 'src'))) {
+    for (const f of fs.readdirSync(path.join(GAME, 'src'), { recursive: true }).filter((f) => f.endsWith('.js'))) {
       fs.readFileSync(path.join(GAME, 'src', f), 'utf8').split('\n').forEach((l, i) => { if (/Math\s*\.\s*random/.test(l)) hits.push(`src/${f}:${i + 1}`); });
     }
     assert.deepStrictEqual(hits, []);
