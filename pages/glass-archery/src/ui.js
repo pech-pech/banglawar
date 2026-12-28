@@ -199,6 +199,8 @@ export function createUI(ctx) {
     if (plants) (groups.get('Yard') || groups.get('Shot'))?.after(plants);
     const attack = groups.get('Score attack');
     if (attack) box.prepend(attack);
+    const bars = groups.get('Barriers');
+    if (bars && attack) attack.after(bars);
   }
   // World twists: this level's own numbers. Tweaks of that group in config.js are sliders like all others; the rest is a read-only list
   const TWISTS = 'World twists', twistRows = [];
@@ -501,6 +503,14 @@ export function createUI(ctx) {
   const say = $('.say', hud);
   let sayDue = true, sayTimer = 0;
   function sayOff() { clearTimeout(sayTimer); say.hidden = true; }
+  // score mode: the shell's barrier line comes first (run.hintUntil, a Date.now() time), then this one
+  const hintLeft = () => Math.max(0, (host?.run?.hintUntil || 0) - Date.now());
+  function sayShow() {
+    clearTimeout(sayTimer);
+    const left = hintLeft();
+    say.hidden = left > 0;
+    sayTimer = left > 0 ? setTimeout(sayShow, left) : setTimeout(sayOff, SAY_MS);
+  }
   function sayOn() {
     if (!sayDue) return;
     // score mode: what these lines tell of (drifting glass, lantern points, lids) is not so there
@@ -516,9 +526,7 @@ export function createUI(ctx) {
       save.set('said', { ...said, [level]: n + 1 });
     }
     say.textContent = plants ? PLANT_HINT : line;
-    say.hidden = false;
-    clearTimeout(sayTimer);
-    sayTimer = setTimeout(sayOff, SAY_MS);
+    sayShow();
   }
 
   // ---- world-space labels ----
@@ -542,7 +550,7 @@ export function createUI(ctx) {
     hintEl.classList.remove('wait');
   }
   const inX = (x, m) => Math.max(m, Math.min(innerWidth - m, x));
-  const inY = (y) => Math.max(92, Math.min(innerHeight - 30, y));
+  const inY = (y) => Math.max(host?.run?.hintUntil > Date.now() ? 150 : 92, Math.min(innerHeight - 30, y));
   let lastPop = '', lastPopAt = 0;
   function pop(text, worldPos, big, kind) {
     if (/^\s*[x×]\s*\d/.test(String(text))) return; // the multiplier chip already says it
@@ -554,9 +562,12 @@ export function createUI(ctx) {
     p.textContent = text;
     if (big) p.classList.add('big');
     if (kind) p.classList.add(kind);
-    p.style.left = inX(q.x, big || kind === 'bull' ? 120 : 50) + 'px';
+    if (/×[\d.]+ ring/.test(p.textContent)) p.classList.add('x2');
     p.style.top = inY(q.y) + 'px';
     pops.append(p);
+    let w = p.offsetWidth;   // a long one (the ring's bonus) shrinks to the screen and stays inside it
+    if (w > innerWidth - 16) { p.style.fontSize = parseFloat(getComputedStyle(p).fontSize) * (innerWidth - 16) / w + 'px'; w = innerWidth - 16; }
+    p.style.left = inX(q.x, Math.max(w / 2 + 8, big || kind === 'bull' ? 120 : 50)) + 'px';
     while (pops.childElementCount > 6) pops.firstChild.remove();
     setTimeout(() => p.remove(), 1100);
   }
@@ -775,6 +786,7 @@ export function createUI(ctx) {
       if (!lookSeen && api().looks) { lookSeen = api().looks; paintLook(); }
       if (lookNext && !waiting()) { lookNext = false; paintLook(); }
       if (current === 'hud') { paintHud(); placeHint(); }
+      if (!say.hidden && hintLeft()) sayShow();   // the barrier line came after ours
     },
     setTier() {},
   };

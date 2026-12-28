@@ -113,16 +113,19 @@ void main(){
 /* ---------- flames: aT = kind (0 tongue, 1 lick, 2 halo), u along, v across, id ---------- */
 const FV = /* glsl */`
 in vec4 aT;
-uniform vec3 uP[${N}]; uniform vec3 uDir;
+uniform vec4 uP[${N}]; uniform vec3 uDir;                    // w = portals behind that sample
 uniform float uT, uFly, uLevel, uLen, uCalm, uPx, uHold, uSc;
-out vec4 vA; out float vFade, vKind;
+out vec4 vA; out float vFade, vKind, vSide;
 float h1(float n){ return fract(sin(n*78.233 + 12.9898)*43758.5453); }
-vec3 path(float d){ float f = clamp(d/${STEP.toFixed(3)}, 0., ${N - 1}. - .001); int i = int(f); return mix(uP[i], uP[i + 1], f - float(i)) - uDir*max(d - ${((N - 1) * STEP).toFixed(3)}, 0.)*uSc; }   // d in arrow units: the samples are uSc apart
+vec3 path(float d){ float f = clamp(d/${STEP.toFixed(3)}, 0., ${N - 1}. - .001); int i = int(f); vec4 a = uP[i], b = uP[i + 1]; float t = f - float(i); if (a.w != b.w) t = step(.5, t); return mix(a.xyz, b.xyz, t) - uDir*max(d - ${((N - 1) * STEP).toFixed(3)}, 0.)*uSc; }   // d in arrow units: the samples are uSc apart
+float sideAt(float d){ float f = clamp(d/${STEP.toFixed(3)}, 0., ${N - 1}. - .001); int i = int(f); return f - float(i) < .5 ? uP[i].w : uP[i + 1].w; }
+// heading of the path at d, taken on d's own side of a portal
+vec3 head(float d, float back, float fore){ float s = sideAt(d), a = d - back, b = d + fore; if (sideAt(a) != s) a = d; if (sideAt(b) != s) b = d; return path(max(a, 0.)) - path(b); }
 // the lens fade; from the tail camera only the fire round the head stays solid
 float lens(float z){ return mix(smoothstep(.45, 1.25, z), smoothstep(.9, 2.1, z), uHold); }
 vec3 flow(float u, float d0, float len, float id, float thin){       // centre line of one tongue
   float d = d0 + u*len*mix(.12, 1., uFly);
-  vec3 c = path(d), fw = path(max(d - .12, 0.)) - path(d + .12);
+  vec3 c = path(d), fw = head(d, .12, .12);
   vec3 sd = normalize(vec3(-fw.z, 0., fw.x) + vec3(1e-5, 0., 0.));
   float ph = h1(id + 3.)*6.283 + uT*(1.3 + h1(id + 5.))*(mod(id, 2.)*2. - 1.);
   float rad = (.04 + .18*u*thin)*uLevel*uSc;
@@ -135,14 +138,17 @@ vec3 flow(float u, float d0, float len, float id, float thin){       // centre l
   return c;
 }
 void main(){
-  float kind = aT.x, id = aT.w; vKind = kind; vec3 p; vec4 mv;
+  float kind = aT.x, id = aT.w; vKind = kind; vSide = 0.; vec3 p; vec4 mv;
   if (kind < .5) {
     float r = h1(id*1.7), d0 = .1 + .3*fract(id*.618), inner = step(${(TONGUES - 4).toFixed(1)}, id);
     float len = mix(.85 + 1.35*r, .5 + .5*r, inner)*uLen*(.86 + .14*sin(uT*(7. + 6.*r) + id*5.));
     len *= mix(.55, 1., uFly) * (.45 + .55*uLevel);
     float u = aT.y;
     p = flow(u, d0, len, id, 1. - inner*.7);
-    vec3 tg = flow(min(u + .05, 1.05), d0, len, id, 1. - inner*.7) - flow(max(u - .05, 0.), d0, len, id, 1. - inner*.7);
+    float stretch = len*mix(.12, 1., uFly), u1 = min(u + .05, 1.05), u0 = max(u - .05, 0.);
+    vSide = sideAt(d0 + u*stretch);                                     // a strip that would reach through a portal is cut away
+    if (sideAt(d0 + u1*stretch) != vSide) u1 = u; if (sideAt(d0 + u0*stretch) != vSide) u0 = u;
+    vec3 tg = flow(u1, d0, len, id, 1. - inner*.7) - flow(u0, d0, len, id, 1. - inner*.7);
     vec3 sd = cross(tg, cameraPosition - p);
     float across = length(sd)/(length(tg)*length(cameraPosition - p) + 1e-6); sd /= length(sd) + 1e-6;
     float z = -(viewMatrix*vec4(p, 1.)).z;
@@ -156,7 +162,7 @@ void main(){
     float r = h1(id*3.1), n = uT*(2.4 + 2.2*r) + h1(id + 2.), k = fract(n), s = id + floor(n)*7.13;
     float d0 = .1 + .32*h1(s), an = h1(s + 1.)*6.283;
     float travel = k*(.3 + .55*h1(s + 2.))*uLen;
-    vec3 c = path(d0 + travel*uFly), fw = path(max(d0 - .1, 0.)) - path(d0 + .12);
+    vec3 c = path(d0 + travel*uFly), fw = head(d0, .1, .12);
     vec3 sd = normalize(vec3(-fw.z, 0., fw.x) + vec3(1e-5, 0., 0.)), fdir = normalize(fw + vec3(0., 0., 1e-5));
     c += (sd*cos(an) + vec3(0., sin(an)*.7, 0.))*(.025 + .085*k)*uLevel*uSc;
     c.y += k*((1. - uFly)*.36 + uFly*.13)*uLevel*uSc;
@@ -178,7 +184,7 @@ void main(){
 const FF = /* glsl */`
 out vec4 o;
 uniform float uT, uLevel;
-in vec4 vA; in float vFade, vKind;
+in vec4 vA; in float vFade, vKind, vSide;
 ${NOISE}
 vec3 ramp(float h){                                                   // smoky red, red, orange, yellow, near white
   vec3 c = mix(vec3(.3, .012, .004), vec3(1.05, .07, .004), smoothstep(.02, .26, h));
@@ -187,6 +193,7 @@ vec3 ramp(float h){                                                   // smoky r
   return mix(c, vec3(2.6, 1.9, .65), smoothstep(.76, 1., h));
 }
 void main(){
+  if (abs(vSide - floor(vSide + .5)) > .002) discard;
   float m, h;
   if (vKind < .5) {
     float u = vA.x, v = vA.y, s = u*vA.z;
@@ -235,7 +242,7 @@ export function createLook(ctx, kit) {
   fg.setAttribute('aT', new THREE.Float32BufferAttribute(aT, 4));
   fg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(aT.length / 4 * 3), 3));
   fg.setIndex(idx);
-  const uP = Array.from({ length: N }, () => new THREE.Vector3(0, -99, 0));
+  const uP = Array.from({ length: N }, () => new THREE.Vector4(0, -99, 0, 0));
   const fu = { uT: kit.U.uT, uHold: kit.U.uHold, uPx: kit.U.uPx, uP: { value: uP }, uDir: { value: new THREE.Vector3(0, 0, -1) },
     uSc: { value: 1 }, uFly: { value: 0 }, uLevel: { value: 0 }, uLen: { value: 1 }, uCalm: { value: 1 } };
   const flames = kit.mesh(fg, new THREE.ShaderMaterial({ ...kit.blend, side: THREE.DoubleSide, forceSinglePass: true, uniforms: fu, vertexShader: FV, fragmentShader: FF }), 10);
@@ -304,7 +311,7 @@ export function createLook(ctx, kit) {
     q.setFromAxisAngle(Z, roll); arrow.quaternion.multiply(q);
     arrow.position.copy(tip); arrow.scale.set(size * fat, size * fat, size);
     fu.uDir.value.copy(fwd); fu.uSc.value = size;
-    for (let i = 0; i < N; i++) { at(S, i * STEP * size, o); uP[i].set(o.x, o.y, o.z); }
+    for (let i = 0; i < N; i++) { at(S, i * STEP * size, o); uP[i].set(o.x, o.y, o.z, o.jump || 0); }
   }
 
   return {

@@ -5,6 +5,8 @@
 // Chain: voices -> mix (+ hall or open-air reverb) -> compressor -> trim -> soft ceiling (< .87) -> volume.
 import { mulberry32, clamp, OUTDOOR, NEW_WORLD, LEVEL, WORLD } from './layout.js';
 import { makeLookSound } from './look-audio.js';
+import { makeBarrierSound } from './barrier-audio.js';
+import { poseOf } from './barriers.js';
 
 const MAX_VOICES = 24;
 const SR = 44100;                         // rate of the synthesised samples (the context resamples)
@@ -827,6 +829,33 @@ export function createAudio(ctx, opts = {}) {
     if (live()) hum.gain.setTargetAtTime(0, ac.currentTime, tc);
   }
 
+  // ---- barriers (barrier-audio.js): samples made on first use
+  const barSet = new Map();
+  function barrier(name, { x, ...o } = {}) {
+    if (!live()) return;
+    if (!barSet.has(name)) barSet.set(name, makeBarrierSound(name, { buffer, partial, noise, glide }, mulberry32));
+    const [buf, gain] = barSet.get(name);
+    play(buf, { gain, pan: clamp(fin(x, 0) / 7, -0.7, 0.7), rev: 0.4, ...o });
+  }
+  function portal(e = {}) {
+    barrier('portalIn', { x: e.from?.x, prio: 6 });
+    barrier('portalOut', { x: e.to?.x, when: 0.09, prio: 6 });
+  }
+  // gates tick once as `warn` begins (.5 s before they move), only while aiming or flying
+  const warned = [], pose = {};
+  function gateTicks() {
+    const list = ctx?.stage?.barriers;
+    if (!list) return;
+    const on = ctx.state === 'aim' || ctx.state === 'flight';
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.type !== 'gate') continue;
+      const warn = poseOf(b, fin(ctx.stage.t, 0), pose).warn;
+      if (on && warn && warned[i] === false) barrier('tick', { x: b.x, prio: 3, rev: 0.3 });
+      warned[i] = warn;
+    }
+  }
+
   // ---- bounce: one bell per bounce, a lydian step (two of them past the first) up per multiplier
   const bellStep = (mult) => clamp(Math.round((clamp(fin(mult, 1), 1, 40) - 1) * 2), 0, 14);
   function surface(e) {
@@ -836,11 +865,13 @@ export function createAudio(ctx, opts = {}) {
   function bounce(e = {}) {
     const d = bellStep(e.mult), pan = clamp(fin(e.pos?.x, 0) / 7, -0.7, 0.7);
     sinceBounce = 0;
-    if (NEW_WORLD) play(surface(e), { gain: WS.hits.g * (e.kind === 'block' ? 1.15 : 1), rate: R(0.96, 1.04), pan, prio: 5, rev: 0.6 });
+    if (e.kind === 'bar') barrier(e.barType === 'bumper' ? 'boing' : 'clack', { x: e.pos?.x, rate: R(0.96, 1.04), prio: 5 });
+    else if (NEW_WORLD) play(surface(e), { gain: WS.hits.g * (e.kind === 'block' ? 1.15 : 1), rate: R(0.96, 1.04), pan, prio: 5, rev: 0.6 });
     else if (OUTDOOR) play(S.tick, { gain: e.kind === 'block' ? 0.24 : 0.19, rate: (e.kind === 'block' ? 1.15 : 1) * R(0.9, 1.1), pan, prio: 5, rev: 0.4 });
     else play(S.knock, { gain: e.kind === 'block' ? 0.2 : 0.14, rate: e.kind === 'near' ? 1.7 : e.kind === 'block' ? 1.35 : R(0.9, 1.1), pan, prio: 5, rev: 0.5 });
     if (held) doppler(pan);
     accent('bounce', pan, 6);
+    if (e.free) return;                        // admin default: a free bounce (bumper) does not climb the bells
     play(S.bell, { gain: 0.3, rate: semi(degree(d)), pan, prio: 7, rev: 1.1 });
     if (d >= 4) play(S.bell, { gain: 0.09, rate: semi(degree(d + 4)), pan: -pan, when: 0.07, prio: 4, rev: 1.3 });
   }
@@ -1069,6 +1100,7 @@ export function createAudio(ctx, opts = {}) {
     watchSwell();
     if (drawing && ctx?.state !== 'aim' && ctx?.state !== 'regrow') slack(0.05);
     sinceBounce += real;
+    gateTicks();
     if (flying) {
       if (ctx?.flight && WS && WORLD.twist.iceSpeed) rush();
       if (!ctx?.flight) land();
@@ -1098,6 +1130,8 @@ export function createAudio(ctx, opts = {}) {
   });
   on('hold', (e) => hold(e?.on));
   on('bounce', bounce);
+  on('portal', portal);
+  on('ring', (e) => barrier('chime', { x: e?.pos?.x, prio: 7, rev: 1 }));
   on('break', brk);
   on('cover', cover);
   if (WORLD.twist.lanterns) on('lantern', lantern);
@@ -1108,7 +1142,7 @@ export function createAudio(ctx, opts = {}) {
     play(S.flutter, { gain: 0.07, rate: 1.4, pan, prio: 3, rev: 1 });
     play(S.tinkleRev[0], { gain: 0.04, rate: semi(7), pan, prio: 3, rev: 1.4 });
   });
-  on('stage', () => { swellDone = false; lamps = 0; land(); regrow(); grow(); });
+  on('stage', () => { warned.length = 0; swellDone = false; lamps = 0; land(); regrow(); grow(); });
   on('end', end);
   on('ui', () => play(S.tinkle[0], { gain: 0.05, rate: semi(12), prio: 6, rev: 0.4 }));
 

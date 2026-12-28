@@ -151,11 +151,12 @@ void main(){ float e = 1.-vU.x*vU.x; e *= e; float st = texture2D(uNo, vec2(vU.x
       if (q) { u.uN0.value.set(q.u.uN.value.x, q.u.uN.value.y); u.uA0.value.set(q.u.uA.value.x, q.u.uA.value.y); }
       u.uW.value.set(WN[i] * p.wide, WH[i] * p.wide, k); }
   }
+  let cut = false; ctx.bus.on('portal', () => { cut = true; });      // no wake across a portal jump
   function update(dt = 0) {
     if (ctx.tw('grass') !== amount) amountOf();
     uWind.value = ctx.tw('wind') ?? 1; uBeam.value = ctx.tw('beams') ?? 1; beamM.visible = uBeam.value > 0;
-    const a = U.uArrow.value, l = uLag.value, far = Math.hypot(a.x - l.x, a.z - l.y), e = a.w < .02 || far > 9 ? 1 : 1 - Math.exp(-dt * 3.2);   // the wake closes behind the arrow
-    l.x += (a.x - l.x) * e; l.y += (a.z - l.y) * e;
+    const a = U.uArrow.value, l = uLag.value, far = Math.hypot(a.x - l.x, a.z - l.y), e = cut || a.w < .02 || far > 9 ? 1 : 1 - Math.exp(-dt * 3.2);   // the wake closes behind the arrow
+    l.x += (a.x - l.x) * e; l.y += (a.z - l.y) * e; cut = false;
     follow();
   }
   amountOf(); update();

@@ -167,3 +167,27 @@ test('an arrow that clears plants and then hits counts as a good arrow; default 
   r.begin(1); r.resume(); r.shot(); r.plants(); r.hit({ size: 'big' });
   assert.deepEqual([r.summary().accuracy, r.summary().plants, r.summary().misses, r.summary().length], [1, 1, 0, 90]);
 });
+
+// ---- slice 7: bonus ring, hints ----
+test('x2 doubles a hit on top of the rest, not the clear bonus, and counts rings', () => {
+  const r = playing();
+  r.shot();
+  assert.deepEqual(r.hit({ size: 'small', bull: true, moving: true, disc: 0, x2: true }), { pts: 240, clear: false });
+  for (let i = 0; i < 2; i++) r.hit(plain);
+  assert.deepEqual(r.hit({ ...plain, x2: true }), { pts: 20, clear: true });
+  assert.equal(r.score, 240 + 10 + 10 + 20 + 20);
+  assert.equal(r.summary().rings, 2);
+  const q = playing({ ringMult: 3 });
+  assert.equal(q.hit({ ...plain, x2: true }).pts, 30);
+});
+
+test('ring and hint events; barrier types are copied per stage', () => {
+  const r = playing(), got = [];
+  r.on('x2', (e) => got.push(e.on));
+  r.on('hint', (e) => got.push(e.type));
+  r.ring(true); r.ring(false); r.hint('gate');
+  assert.deepEqual(got, [true, false, 'gate']);
+  const types = ['slide', 'ring'];
+  r.bars(3, types); types.push('gate'); r.bars(4, []);
+  assert.deepEqual(r.barriers, { 3: ['slide', 'ring'] });
+});

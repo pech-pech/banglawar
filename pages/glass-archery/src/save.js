@@ -57,5 +57,12 @@ export function setBestRun(len, n) {
   if (Number(n) > bestRun(len)) set('bestRuns', { ...obj('bestRuns'), [len]: Number(n) });
   return bestRun(len);
 }
-export const save = { get, set, parseCode, best, setBest, stars, setStars, isOpen, unlock, bestRun, setBestRun, isBlocked };
+/** True the first time a barrier type is met; it is remembered from then on. */
+export function seeBar(type) {
+  const v = get('seenBars'), seen = Array.isArray(v) ? v : [];
+  if (seen.includes(type)) return false;
+  set('seenBars', [...seen, type]);
+  return true;
+}
+export const save = { get, set, seeBar, parseCode, best, setBest, stars, setStars, isOpen, unlock, bestRun, setBestRun, isBlocked };
 export default save;

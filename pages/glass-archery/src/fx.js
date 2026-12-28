@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { OUTDOOR, NEW_WORLD, WORLD, LEVEL, YARD, BOW, AH, ARCANE, EMBER, RING_COLORS, DISC_TILT, MARKS, mulberry32, noise2 } from './layout.js';
 import { LOOK } from './cover-looks.js';
+import { BAR_COLOR } from './barriers.js';
 
 const POOL = NEW_WORLD ? 4200 : 3000, MOTES = 300, RINGS = NEW_WORLD ? 44 : 28, TIER_N = NEW_WORLD ? [1200, 2400, 4200, 4200] : [800, 1700, 3000, 3000], TIER_AMT = [0.34, 0.62, 1, 1.15];
 const NS = 320, SLOTS = 2, FADE = 3.2;                       // trail samples per shot, shots kept, seconds
@@ -411,6 +412,7 @@ export function createFx(ctx) {
     const p = e.pos, n = e.n, mult = Math.max(1, e.mult || 1), pw = Math.min(1.7, 0.85 + 0.17 * mult), G = ctx.tw('gravity') * W_G, block = e.kind === 'block', near = e.kind === 'near'; let rx = n.x, rz = n.z;
     const segs = ctx.flight?.path?.segs; if (segs) for (let j = 1; j < segs.length; j++) if (Math.hypot(segs[j].x - p.x, segs[j].z - p.z) < 0.12) { rx = segs[j].dx; rz = segs[j].dz; }
     const x = p.x + n.x * 0.05, y = p.y, z = p.z + n.z * 0.05, tx = -n.z, tz = n.x, lk = looks();
+    if (e.kind === 'bar') { barSpark(x, y, z, n, rx, rz, pw, BAR_COLOR[e.barType] ?? 0xffffff, lk); return; }
     if (!lk) for (let i = count((OUTDOOR ? 16 : 78) * pw); i--;) {                  // hot sparks: a fan along the reflection, skewed up
       const s = (2 + 8.5 * rnd() * rnd() + 1.2) * pw, u = ball(), k = 0.38 + 0.4 * rnd();
       emit(SPARK, x, y, z, (rx * 0.8 + n.x * 0.35 + u[0] * k) * s, (0.28 + u[1] * 0.55) * s * 0.85, (rz * 0.8 + n.z * 0.35 + u[2] * k) * s, 0.35 + rnd() * 0.85, HOT[0], HOT[1], HOT[2], 0.004 + 0.005 * rnd(), 1.1, G, 1, rnd() * 0.02);
@@ -426,6 +428,15 @@ export function createFx(ctx) {
     ring(R_RUNES, x, y, z, n.x, 0, n.z, 1.15, TEAL, 2.6 * pw, 0.12, 0.62 + 0.08 * mult, 0.12); ring(R_SHOCK, x, y, z, n.x, 0, n.z, 0.38, GOLD, 4.5 * pw, 0.05, 0.95, 0.3); ring(R_STAR, x, y, z, 0, 1, 0, 0.16, HOT, ctx.reduced ? 2.5 : 8, 0.1, 0.55 * pw);
     ctx.glow?.(tmp.copy(p).addScaledVector(n, 0.25), EMBER, 2.4 * pw, 3, 0.4);
   });
+
+  // off a barrier: a spark in the colour of its type, under any look; no wall dust, the plate is not stone
+  function barSpark(x, y, z, n, rx, rz, pw, hex, lk) {
+    const c = lin(hex), G = ctx.tw('gravity') * W_G;
+    for (let i = count((lk ? 20 : 46) * pw); i--;) { const s = (1.6 + 6 * rnd() * rnd()) * pw, u = ball(); emit(SPARK, x, y, z, (rx * 0.6 + n.x * 0.5 + u[0] * 0.6) * s, (0.3 + u[1] * 0.55) * s * 0.8, (rz * 0.6 + n.z * 0.5 + u[2] * 0.6) * s, 0.3 + rnd() * 0.5, c[0], c[1], c[2], 0.006 + 0.006 * rnd(), 1.4, G, 1); }
+    for (let i = count(lk ? 10 : 24); i--;) { const s = 0.5 + rnd() * 1.8, u = ball(); emit(GRAIN, x, y, z, (n.x * 0.7 + u[0]) * s, (u[1] * 0.6 + 0.4) * s, (n.z * 0.7 + u[2]) * s, 0.5 + rnd() * 0.8, c[0], c[1], c[2], 0.01 + 0.008 * rnd(), 2.4, 0.4, 0); }
+    ring(R_SHOCK, x, y, z, n.x, 0, n.z, 0.42, c, 3.6 * pw, 0.05, 0.8, 0.3); ring(R_STAR, x, y, z, 0, 1, 0, 0.16, c, ctx.reduced ? 2 : 5, 0.1, 0.5 * pw);
+    ctx.glow?.(tmp.set(x + n.x * 0.2, y, z + n.z * 0.2), hex, 2.4 * pw, 3, 0.4);
+  }
 
   on('break', (e) => {
     const i = e.disc | 0, dd = ctx.stage?.discs?.[i], R = dd?.r ?? (ctx.stage?.R || 0.93), q = R / (ctx.stage?.R || R), p = e.pos, d = e.dir, last = !!e.last, cx = dd ? dd.x : p.x, cz = dd ? dd.z : p.z, tile = U.uDiscX.value[i]?.w ?? i, G = ctx.tw('gravity') * W_G;

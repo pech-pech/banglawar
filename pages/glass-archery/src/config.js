@@ -23,6 +23,18 @@ export const TWEAKS = [
   t('moveSpeed', 'Moving speed (x)', 'Score attack', 0.3, 2, 0.05, 1),
   t('moveSpan', 'Moving distance (m each way)', 'Score attack', 0.3, 2, 0.1, 1.2),
   t('endSlow', 'Last 5 s slow-mo on hits', 'Score attack', 0.3, 1, 0.05, 0.6),
+  // Slice 7: barriers. Read by play.js (through barriers.js barrierCfg) and run.js (ringMult).
+  t('barriers', 'Barriers per stage (x)', 'Barriers', 0, 2, 0.25, 1),
+  { ...t('barMix', 'Barrier order', 'Barriers', 0, 1, 1, 1), names: ['One new type per stage', 'All types at once'] },
+  ...[['barSlide', 'Sliding wall'], ['barPaddle', 'Spinning paddle'], ['barGate', 'Gate'], ['barBumper', 'Bumper'], ['barPortal', 'Portal pair'], ['barRing', 'Bonus ring']]
+    .map(([k, label]) => ({ ...t(k, label, 'Barriers', 0, 1, 1, 1), names: ['Off', 'On'] })),
+  t('slideSpeed', 'Sliding speed (x)', 'Barriers', 0, 2, 0.1, 1),
+  t('paddleSpeed', 'Paddle speed (x)', 'Barriers', 0, 3, 0.1, 1),
+  t('gateShut', 'Gate shut (s)', 'Barriers', 0.5, 5, 0.25, 2),
+  t('gateOpen', 'Gate open (s)', 'Barriers', 0.5, 5, 0.25, 2),
+  t('bumpBoost', 'Bumper speed (x)', 'Barriers', 1, 2, 0.05, 1.3),
+  t('bumpTime', 'Bumper speed lasts (s)', 'Barriers', 0.5, 5, 0.25, 2),
+  t('ringMult', 'Bonus ring (x)', 'Barriers', 1, 5, 0.5, 2),
   t('speed', 'Arrow speed (m/s)', 'Shot', 4, 45, 1, 9),
   t('holdSlow', 'Speed while held (x)', 'Shot', 0.2, 1, 0.05, 0.6),
   t('bounces', 'Bounces', 'Shot', 0, 5, 1, 4),

@@ -19,14 +19,25 @@ export async function createLooks(ctx) {
     const S = {
       mode: 'idle', k: 0, pull: 0, pos: new V3(BOW.x, AH, BOW.z), dir: new V3(0, 0, -1), yaw: 0, s: 0, t: 0, speed: 0,
       path: null, burn: false, hold: 0, third: ctx.view === 'third' ? 1 : 0, calm: !!ctx.reduced, seed: 0,
-      /** d metres behind the tip: along the flown path, straight back from the bow before its start. d < 0 looks ahead. */
-      at(d, o = {}) {
+      /** d metres behind the tip: along the flown path, straight back from the bow before its start. d < 0 looks ahead.
+          o.jump = portals passed up to that point: two points with different counts must not be joined. Give `side` (such a
+          count) to stay on that side of a portal: the line of its segment runs on straight into, or out of, the mouth. */
+      at(d, o = {}, side) {
         const segs = S.path?.segs;
         if (!segs?.length) {
-          o.x = S.pos.x - S.dir.x * d; o.y = S.pos.y; o.z = S.pos.z - S.dir.z * d; o.dx = S.dir.x; o.dz = S.dir.z; return o;
+          o.x = S.pos.x - S.dir.x * d; o.y = S.pos.y; o.z = S.pos.z - S.dir.z * d; o.dx = S.dir.x; o.dz = S.dir.z; o.jump = 0; return o;
         }
         const u = Math.min(S.s - d, S.path.len); let j = segs.length - 1;
         while (j > 0 && segs[j].s0 > u) j--;
+        let n = 0;
+        if (S.path.jumps) {
+          for (let i = 1; i <= j; i++) if (segs[i].jump) n++;
+          if (side !== undefined) {
+            while (n > side) if (segs[j--].jump) n--;
+            while (n < side && j + 1 < segs.length) if (segs[++j].jump) n++;
+          }
+        }
+        o.jump = n;
         const g = segs[j], q = u - g.s0;
         o.x = g.x + g.dx * q; o.y = AH; o.z = g.z + g.dz * q; o.dx = g.dx; o.dz = g.dz; return o;
       },

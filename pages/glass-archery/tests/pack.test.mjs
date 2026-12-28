@@ -16,7 +16,7 @@ test('main.js names every module and world file', () => {
   const m = read('src/main.js');
   for (const f of readdirSync(path.join(ROOT, 'src/world'))) assert.ok(m.includes(`'./world/${f}'`), f);
   const listed = [...m.matchAll(/\['(\w+)', '/g)].map((x) => x[1]).filter((n) => n !== 'world');
-  for (const n of ['ui', ...listed]) assert.ok(m.includes(`${n}: () => import('./${n}.js')`), n);
+  for (const n of ['ui', ...listed]) assert.ok(m.includes(`${n}: () => import('./${n === 'barriers' ? 'barrier-view' : n}.js')`), n);
 });
 test('looks: the module loads right after bow, and every look file is reached by a literal import', () => {
   const m = read('src/main.js');
@@ -41,4 +41,14 @@ test('the page loads the pack only, and every offline file exists', () => {
   const offline = read('sw.js');
   for (const f of ['realm.html', 'dist/shell.js', 'dist/main.js', 'css/score.css']) assert.ok(offline.includes(`'./${f}'`), f);
   for (const [, f] of read('sw.js').matchAll(/'\.\/([^']+)'/g)) assert.ok(existsSync(path.join(ROOT, f)), f);
+});
+test('barriers: loaded right after cover, updated every frame after play, and every part is reached', () => {
+  const m = read('src/main.js'), lists = m.slice(m.indexOf('const MODULES'), m.indexOf('const FILES'));
+  const names = [...lists.matchAll(/\['(\w+)', '/g)].map((x) => x[1]);
+  const after = names.flatMap((n, k) => (n === 'cover' ? [names[k + 1]] : []));
+  assert.deepEqual(after, ['barriers', 'barriers', 'barriers']);
+  const order = /const ORDER = \[([^\]]*)\]/.exec(read('src/engine.js'))[1].match(/\w+/g);
+  assert.ok(order.indexOf('barriers') > order.indexOf('play'), 'the engine updates the barriers once play.js has set the clock');
+  const all = readdirSync(path.join(ROOT, 'src')).filter((f) => f.endsWith('.js')).map((f) => read('src/' + f)).join('\n');
+  for (const f of readdirSync(path.join(ROOT, 'src')).filter((f) => /^barrier/.test(f))) assert.match(all, new RegExp(`(import\\(\\s*|from\\s+)['"]\\./${f.replace('.', '\\.')}['"]`), f + ' is imported');
 });
