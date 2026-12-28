@@ -292,13 +292,18 @@ export function createLook(ctx, kit) {
   }
 
   function layTrail(S) {
+    let was = 0;
     for (let i = 0; i <= SEG; i++) {
       S.at(BACK + (i / SEG) * TRAIL, o);
+      const jump = o.jump || 0;
+      if (i && jump !== was) { tDir[i * 6 - 6] = tDir[i * 6 - 4] = tDir[i * 6 - 3] = tDir[i * 6 - 1] = 0; }   // no heading = no width: the ribbon breaks
       for (let k = 0; k < 2; k++) {
         const a = (i * 2 + k) * 3;
         tPos[a] = o.x; tPos[a + 1] = o.y; tPos[a + 2] = o.z;
-        tDir[a] = o.dx; tDir[a + 1] = 0; tDir[a + 2] = o.dz;
+        const cut = i && jump !== was;
+        tDir[a] = cut ? 0 : o.dx; tDir[a + 1] = 0; tDir[a + 2] = cut ? 0 : o.dz;
       }
+      was = jump;
     }
     posA.needsUpdate = true; dirA.needsUpdate = true;
   }

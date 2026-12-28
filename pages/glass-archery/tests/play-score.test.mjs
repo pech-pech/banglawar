@@ -10,6 +10,7 @@ import { createPlay } from '../src/play.js';
 import { createRun } from '../src/run.js';
 import * as R from '../src/rules.js';
 import * as cfg from '../src/config.js';
+import { save } from '../src/save.js';
 
 class V3 {
   constructor(x = 0, y = 0, z = 0) { Object.assign(this, { x, y, z }); }
@@ -382,4 +383,100 @@ test('classic mode: the same event stream as HEAD', async () => {
   const a = round(before), b = round(createPlay);
   assert.ok(a.log.length > 10);
   assert.deepEqual(b, a);
+});
+
+// ---- slice 7: barriers ----
+/** Stage n with every glass open; the first seed whose stage passes `want`. */
+function barStage(n, want) {
+  for (let seed = 1; seed <= 80; seed++) {
+    const g = rig({ seed });
+    cfg.set('plantCover', 0);
+    g.play.startStage({ n, seed }); g.run.begin(n); g.until(() => g.ctx.state === 'aim');
+    const got = want(g);
+    if (got !== null && got !== false) return { g, got };
+  }
+  assert.fail('no such stage');
+}
+
+test('barriers come with score stages; each new kind gets one hint', () => {
+  save.set('seenBars', []);
+  const g = rig(), hints = [];
+  g.run.on('hint', (e) => hints.push(e.type));
+  g.start(1);
+  const types = g.ctx.stage.barriers.map((b) => b.type);
+  assert.ok(types.length >= 1);
+  assert.deepEqual(hints, [types[0]]);
+  assert.deepEqual(g.run.barriers[1], types);
+  g.play.startStage({ n: 1, seed: 7 });
+  assert.equal(hints.length, 1);
+  cfg.set('barriers', 0); g.play.startStage({ n: 1, seed: 7 });
+  assert.equal(g.ctx.stage.barriers, undefined);
+  cfg.reset();
+});
+
+test('a barrier slider rebuilds the stage', () => {
+  const g = rig(); g.start();
+  const n = g.names('stage').length;
+  cfg.set('barriers', 0); g.step(60, 60);
+  assert.equal(g.names('stage').length, n + 1);
+  assert.equal(g.ctx.stage.barriers, undefined);
+  cfg.reset();
+});
+
+test('the movers stand while the run clock is stopped', () => {
+  const g = rig();
+  g.play.startStage({ n: 1, seed: 7 }); g.run.begin(1);
+  const t0 = g.ctx.stage.t;
+  g.step(60, 30);
+  assert.equal(g.ctx.stage.t, t0);
+  g.until(() => g.ctx.state === 'aim');
+  const t1 = g.ctx.stage.t;
+  g.step(60, 30);
+  assert.ok(g.ctx.stage.t > t1);
+  g.s.overlay = true;
+  const t2 = g.ctx.stage.t;
+  g.step(60, 30);
+  assert.equal(g.ctx.stage.t, t2);
+});
+
+test('the aim line is traced anew each frame while barriers stand', () => {
+  const g = rig(); g.start();
+  const ev = (y) => ({ pointerId: 1, button: 0, clientX: 100, clientY: y, timeStamp: g.ctx.rt * 1000, preventDefault() {} });
+  g.handlers.pointerdown(ev(100)); g.handlers.pointermove(ev(220)); g.step();
+  const first = g.ctx.aim.path;
+  g.step();
+  assert.notEqual(g.ctx.aim.path, first);
+});
+
+test('a ring arms x2 and the next glass takes it, with its own pop and log', () => {
+  const { g, got } = barStage(4, (g) => (g.ctx.stage.barriers?.some((b) => b.type === 'ring') ? angleFor(g, (p) => p.hits.some((h) => h.x2)) : null));
+  const x2 = [];
+  g.run.on('x2', (e) => x2.push(e.on));
+  assert.ok(g.play.shoot(got));
+  g.until(() => !g.ctx.flight);
+  assert.deepEqual(x2, [true, false]);
+  assert.equal(g.names('ring').length, 1);
+  const b = g.names('break').filter((e) => e.x2);
+  assert.equal(b.length, 1);
+  const base = cfg.get({ big: 'ptsBig', medium: 'ptsMed', small: 'ptsSmall' }[b[0].size]);
+  assert.equal(b[0].pts, base * (b[0].bull ? 2 : 1) * (b[0].moving ? 2 : 1) * 2);
+  assert.ok(g.s.pops.some((t) => t.endsWith('\u00d72 ring')));
+  const log = g.run.logs.at(-1);
+  assert.ok(log.bars.includes('ring') && log.use.ring === 1);
+  assert.equal(g.run.summary().rings, 1);
+  cfg.reset();
+});
+
+test('portal and bar bounces reach the bus', () => {
+  const portal = barStage(6, (g) => angleFor(g, (p) => p.events.some((e) => e.type === 'portal')));
+  portal.g.play.shoot(portal.got);
+  portal.g.until(() => !portal.g.ctx.flight);
+  const e = portal.g.names('portal')[0];
+  for (const k of ['from', 'to', 'dirIn', 'dirOut']) assert.ok(Number.isFinite(e[k].x) && Number.isFinite(e[k].z), k);
+  const wall = barStage(1, (g) => angleFor(g, (p) => p.path.bounces.some((b) => b.kind === 'bar')));
+  wall.g.play.shoot(wall.got);
+  wall.g.until(() => !wall.g.ctx.flight);
+  const b = wall.g.names('bounce').find((b) => b.kind === 'bar');
+  assert.ok(b.bar >= 0 && b.barType === 'slide' && b.free === false);
+  cfg.reset();
 });

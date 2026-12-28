@@ -1,6 +1,7 @@
 // The rules, pure: no THREE, no DOM. Port of pages/bow-ricochet/js/game-b.js (trace, cast, passes, ring,
 // multipliers, layout) in metres on YARD. z is the old y. This is the only truth about a shot.
 import { YARD, ZONE_Z, BOW, DISC_COUNT, DISC_R, BLOCK_T, BLOCK_H, AH, RUNES_SIDE, RUNES_FAR, WORLD, mulberry32, clamp } from './layout.js';
+import { countFor, placeBarriers, castBarriers, ringCross, portalAt, portalOut } from './barriers.js';
 
 export const RULES = { bounces: 2, flightLen: 2.2, bounceMult: 1, hitMult: 1, discR: 1, blockers: 2, arrows: 4, spareBonus: 15, speed: 12 };
 export const MAX_FLIGHT_S = 14;      // only a guard for very long tweaked flights
@@ -132,8 +133,10 @@ function bounceInfo(x, z, dx, dz, hit, s, seg) {
   return { s, seg, x, z, nx, nz, kind: wall === 'N' ? 'near' : 'wall', block: -1, wall, idx };
 }
 
-/** Whole flight as straight segments {x,z,dx,dz,len,s0}; bounces[k] sits where segs[k+1] starts. */
-export function trace(x, z, angle, maxBounce, maxLen, blocks) {
+/** Whole flight as straight segments {x,z,dx,dz,len,s0}; bounces[k] sits where segs[k+1] starts.
+ *  live = {list, t0, speed}: barriers in the way too (traceLive); there a bounce sits where segs[bounce.seg] starts. */
+export function trace(x, z, angle, maxBounce, maxLen, blocks, live) {
+  if (live && live.list && live.list.length) return traceLive(x, z, angle, maxBounce, maxLen, blocks, live);
   let dx = Math.cos(angle), dz = Math.sin(angle), total = 0;
   const segs = [], bounces = [];
   for (let guard = 0; guard < 64 && total < maxLen - EPS; guard++) {
@@ -155,6 +158,70 @@ export function trace(x, z, angle, maxBounce, maxLen, blocks) {
     if (hit.fz) dz = -dz;
   }
   return { segs, len: total, bounces };
+}
+
+/* The same flight past barriers. They stand where the clock t0 + s / speed says; speed Infinity = frozen (aim line).
+   Free bounces and portals cost no bounce. path.jumps = [{seg, s, bar, from, to}], only there when a portal was used. */
+const MAX_SEGS = 400;
+const BUMPED = 1e-3;          // least part of its speed with which an arrow leaves a moving face
+function traceLive(x, z, angle, maxBounce, maxLen, blocks, { list, t0 = 0, speed = Infinity }) {
+  let dx = Math.cos(angle), dz = Math.sin(angle), total = 0, used = 0, skip = -1, jump = false;
+  const segs = [], bounces = [], jumps = [], moving = Number.isFinite(speed);
+  while (segs.length < MAX_SEGS && total < maxLen - EPS) {
+    const hit = cast(x, z, dx, dz, blocks), far = Math.min(hit.t, maxLen - total);
+    const bar = castBarriers(x, z, dx, dz, far, list, t0, total, speed, skip), end = bar ? bar.t : hit.t, len = Math.min(end, maxLen - total);
+    const seg = { x, z, dx, dz, len, s0: total };
+    if (jump) seg.jump = true;
+    segs.push(seg);
+    jump = false; skip = -1;
+    total += len;
+    x += dx * len; z += dz * len;
+    if (len < end || total >= maxLen) break;
+    if (bar) {
+      const { nx, nz } = bar, free = !!bar.free;
+      if (!free && used >= maxBounce) break;
+      if (!free) used++;
+      bounces.push({ s: total, seg: segs.length, x, z, nx, nz, kind: 'bar', block: -1, wall: '', idx: -1, bar: bar.bar, barType: list[bar.bar].type, free });
+      /* mirrored in the frame of the face (u = its own speed), then back to the arrow's speed */
+      const un = moving ? (bar.ux * nx + bar.uz * nz) / speed : 0, k = 2 * (dx * nx + dz * nz - un);
+      dx -= k * nx; dz -= k * nz;
+      let l = Math.hypot(dx, dz);
+      dx /= l; dz /= l;
+      const out = dx * nx + dz * nz, least = Math.min(1, un + BUMPED);
+      if (out < least) {        // a face faster than the arrow may not swallow it
+        const side = (dx * -nz + dz * nx) < 0 ? -1 : 1, q = side * Math.sqrt(1 - least * least);
+        dx = nx * least - nz * q; dz = nz * least + nx * q;
+        l = Math.hypot(dx, dz); dx /= l; dz /= l;
+      }
+      skip = bar.bar;
+      continue;
+    }
+    if (hit.block < 0 && hit.nx === undefined) {
+      const p = portalAt(list, hit.fx ? (dx < 0 ? 'L' : 'R') : (dz < 0 ? 'F' : 'N'), x, z);
+      if (p) {
+        const o = portalOut(list[p.bar], p.from, x, z, dx, dz);
+        jumps.push({ seg: segs.length, s: total, bar: p.bar, from: { x, z, dx, dz }, to: { x: o.x, z: o.z, dx: o.dx, dz: o.dz } });
+        ({ x, z, dx, dz } = o);
+        jump = true;
+        continue;
+      }
+    }
+    if (used >= maxBounce) break;
+    used++;
+    bounces.push(bounceInfo(x, z, dx, dz, hit, total, segs.length));
+    if (hit.nx !== undefined) {
+      const k = 2 * (dx * hit.nx + dz * hit.nz);
+      dx -= k * hit.nx; dz -= k * hit.nz;
+      const l = Math.hypot(dx, dz);
+      dx /= l; dz /= l;
+      continue;
+    }
+    if (hit.fx) dx = -dx;
+    if (hit.fz) dz = -dz;
+  }
+  const path = { segs, len: total, bounces };
+  if (jumps.length) path.jumps = jumps;
+  return path;
 }
 
 /** Point and direction at path length s, written into `out`. */
@@ -263,7 +330,7 @@ export function touch(path, c, r = c.r) {
 
 export function multAt(bounces, knocks, o = RULES) { return 1 + o.bounceMult * bounces + o.hitMult * knocks; }
 
-const RANK = { bounce: 0, fire: 1, lantern: 2, lid: 3, break: 4, cover: 5 };   // same place: this order
+const RANK = { pace: -1, bounce: 0, portal: 0, fire: 1, ring: 1, lantern: 2, lid: 3, break: 4, cover: 5 };   // same place: this order
 
 /** Which of the four break effects plays: 1..4, seeded by (seed, n = plant breaks so far), never `last` again. */
 export function pickFx(seed, n, last) {
@@ -272,15 +339,25 @@ export function pickFx(seed, n, last) {
   const fx = 1 + Math.floor(r * 3);
   return fx >= last ? fx + 1 : fx;
 }
+/* The path and the speed that carries the clock. Barriers move by that speed, so with them it is settled before the last trace. */
+function fly(stage, angle, o, bars, t0 = stage.t || 0) {
+  const tw = stage.twist || {}, max = o.flightLen * (tw.flightLen || 1) * YARD.h;
+  const go = (speed) => trace(BOW.x, BOW.z, angle, o.bounces + (tw.bounces || 0), max, stage.blocks, bars && { list: bars, t0, speed });
+  let path = go(o.speed), speed = Math.max(o.speed, path.len / MAX_FLIGHT_S);
+  if (bars && speed > o.speed) { speed = max / MAX_FLIGHT_S; path = go(speed); }
+  return { path, speed, t0 };
+}
 /** Everything one arrow will do, without changing the stage. The stage's own clock is the time of release.
  *  hits = only passes that break a standing disc; events = bounces, breaks, lids, fire and lanterns in path order.
  *  speed = release speed (no ice): it carries the clock. A bounce event has boost = ice speed after it.
  *  Plants (disc.cover) only come off: {type:'cover'} where the arrow enters the disc, and it flies on. That pass leaves
- *  the glass whole; a later one (after a bounce) breaks it. plan.covers = [{disc, at}], only there when plants broke. */
+ *  the glass whole; a later one (after a bounce) breaks it. plan.covers = [{disc, at}], only there when plants broke.
+ *  With stage.barriers also {type:'portal', bar, from, to}, {type:'ring', bar} (first ring only; the next break has x2: true),
+ *  {type:'pace', boost} where a bumper's extra speed ends, and plan.use = how often each type took part. */
 export function planShot(stage, angle, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = stage.twist || {};
-  const path = trace(BOW.x, BOW.z, angle, o.bounces + (tw.bounces || 0), o.flightLen * (tw.flightLen || 1) * YARD.h, stage.blocks);
-  const speed = Math.max(o.speed, path.len / MAX_FLIGHT_S), t0 = stage.t || 0;
+  const bars = stage.barriers && stage.barriers.length ? stage.barriers : null;
+  const { path, speed, t0 } = fly(stage, angle, o, bars);
   const up = stage.discs.map((d) => d.up), lid = stage.discs.map((d) => !!d.lid), hidden = stage.discs.map((d) => !!d.cover);
   let left = up.filter(Boolean).length, knocks = 0, pts = 0, lastAt = -1;
   const hits = [], extra = [], covers = [];
@@ -331,19 +408,57 @@ export function planShot(stage, angle, opts) {
     if (left === 0) lastAt = h.at;
     hits.push({ type: 'break', disc: h.disc, ring: h.ring, at: h.at, seg: h.seg, mult, pts: p, knocks, last: left === 0 });
   }
+  if (bars) {
+    const ring = firstRing(path, bars);
+    if (ring) {
+      extra.push(ring);
+      let next = null;
+      for (const h of hits) if (h.at >= ring.at && h.seg >= ring.seg && (!next || h.at < next.at)) next = h;
+      if (next) next.x2 = true;
+    }
+    for (const j of path.jumps || []) extra.push({ type: 'portal', at: j.s, seg: j.seg, bar: j.bar, from: j.from, to: j.to });
+  }
   const events = hits.concat(extra);
-  let ice = 1;
+  let ice = 1, bump = 1, rest = 0, since = 0;          // rest = seconds of bumper speed still to come at path length since
+  const pace = (to) => {
+    if (bump === 1) return;
+    const v = speed * ice * bump, end = since + rest * v;
+    if (end < to) { bump = 1; events.push({ type: 'pace', at: end, seg: path.segs.findIndex((g) => end <= g.s0 + g.len), boost: ice }); }
+    else { rest -= (to - since) / v; since = to; }
+  };
   for (const b of path.bounces) {
+    if (bars) pace(b.s);
     const k = hits.filter((h) => h.seg < b.seg).length;
     const e = { type: 'bounce', at: b.s, seg: b.seg, mult: multAt(b.seg, k, o), bounce: b };
-    if (tw.iceSpeed) { if (b.kind === 'wall') ice = Math.min(ICE_CAP, ice * tw.iceSpeed); e.boost = ice; }
+    if (tw.iceSpeed) { if (b.kind === 'wall') ice = Math.min(ICE_CAP, ice * tw.iceSpeed); e.boost = ice * bump; }
+    if (b.barType === 'bumper') { bump = stage.barCfg?.bumpBoost ?? 1.3; rest = stage.barCfg?.bumpTime ?? 2; since = b.s; e.boost = ice * bump; }
     events.push(e);
   }
+  if (bars) pace(path.len);
   /* a break belongs to its segment, so a break right at a wall still comes before (or after) that bounce */
   events.sort((a, b) => a.at - b.at || a.seg - b.seg || RANK[a.type] - RANK[b.type]);
   const plan = { angle, path, hits, events, pts, lastAt, left, mult: multAt(path.bounces.length, knocks, o), speed, t0, still: stage.still || 0 };
   if (covers.length) plan.covers = covers;
+  if (bars) {
+    plan.use = { slide: 0, paddle: 0, gate: 0, bumper: 0, portal: 0, ring: 0 };
+    for (const e of events) if (e.type === 'portal' || e.type === 'ring') plan.use[e.type]++; else if (e.type === 'bounce' && e.bounce.kind === 'bar') plan.use[e.bounce.barType]++;
+  }
   return plan;
+}
+
+/* Where the arrow first flies through a bonus ring, as an event, or null. */
+function firstRing(path, bars) {
+  let ring = null;
+  bars.forEach((b, bar) => {
+    if (b.type !== 'ring') return;
+    for (let seg = 0; seg < path.segs.length; seg++) {
+      const g = path.segs[seg], k = ringCross(b, g.x, g.z, g.dx, g.dz, g.len);
+      if (!(k >= 0)) continue;
+      if (!ring || g.s0 + k < ring.at) ring = { type: 'ring', at: g.s0 + k, seg, bar };
+      return;
+    }
+  });
+  return ring;
 }
 
 export const standing = (stage) => stage.discs.reduce((n, d) => n + (d.up ? 1 : 0), 0);
@@ -545,6 +660,30 @@ function tryScore(rng, want, maxBlocks, tw) {
   }
   return { discs, blocks, worst };
 }
+/* Barriers go in last and change nothing else. Every glass must still be within reach: 90 ways to aim at three moments. */
+const RAYS = 90, WAITS = [0, 1.7, 3.9];
+function reachable(st, o, bars) {
+  const todo = new Set(st.discs.keys());
+  for (const t of WAITS) for (let i = 0; i < RAYS; i++) {
+    const { path, speed } = fly(st, -Math.PI * ((i * 37) % RAYS + 0.5) / RAYS, o, bars, t);
+    for (const h of movingPasses(path, st, t, speed)) todo.delete(h.disc);
+    if (!todo.size) return true;
+  }
+  return false;
+}
+function addBarriers(st, o, cfg) {
+  const want = countFor(st.score, cfg);
+  if (!(want > 0)) return;
+  let good = [], last = [];
+  for (let k = 0; k < 7; k++) {                        // the stage's own seed, then up to 6 others
+    const list = placeBarriers((st.seed + k * 15485863) >>> 0, st.score, st, cfg);
+    if (list.length > last.length) last = list;
+    if (list.length > good.length && reachable(st, o, list)) good = list;
+    if (good.length >= want) break;
+  }
+  for (last = last.slice(); last.length > good.length; last.pop()) if (reachable(st, o, last)) { good = last; break; }
+  if (good.length) { st.barriers = good; st.barCfg = cfg; }
+}
 /* cfg = {n stage from 1, big, med, small size factors, movers, speed factors, span m each way} */
 function makeScoreStage(seed, o, tw, cfg) {
   const R = DISC_R * o.discR, n = Math.max(1, Math.round(cfg.n || 1));
@@ -605,11 +744,13 @@ function makeScoreStage(seed, o, tw, cfg) {
   if (tw.lanterns) st.lanterns = best.lanterns || [];
   if (tw.fires) st.fires = best.fires || [];
   Object.assign(st, { twist, score: n, t: 0, still: 0 });
+  if (o.barriers) addBarriers(st, o, o.barriers);
   return st;
 }
 
 /** Same seed and options, same yard. opts: discR (scale), blockers (most), twist (default: this page's level),
- *  cover (plant growth, default 0 = none; the layout is the same with and without), score (a score attack stage). */
+ *  cover (plant growth, default 0 = none; the layout is the same with and without), score (a score attack stage),
+ *  barriers (barrierCfg(tw) of barriers.js: score stages only; none or amount 0 = no such field, the stage of old). */
 export function makeStage(seed, opts) {
   const o = opts ? { ...RULES, ...opts } : RULES, tw = o.twist || WORLD.twist || {}, plain = !Object.keys(tw).length;
   if (o.score) return makeScoreStage(seed, o, tw, o.score);

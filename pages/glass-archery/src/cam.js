@@ -121,7 +121,7 @@ export function createCam(ctx) {
   let sway = 0, dragging = false, trauma = 0, shakeT = 0, shown = 0, clock = 0, bow = [0, 0, 0, 0];
   let plan = null, won = false, reach = 8, dive = 1, probe = null;
   const base = new Float64Array(N), tail = new Float64Array(N);             // base = where the lens rests in this view
-  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0;
+  let aimYaw = 0, w = 0, wRaw = 0, wUp = false, wDur = 0.3, beat = 0, chased = null, chaseYaw = 0, chaseD = 0, viewYaw = 0, twist = 0, passed = 0, jumped = false;
   const near0 = cam.near || 0.1;
   const shot = { disc: -1, x: 0, z: 0, az: 0, side: 1, r: 5, y: 2, t: 0 };
   const api = { update, setTier() {}, set, screenToYard, shake, isHome: () => mode === 'aim' && w === 0, restMatrix: null,
@@ -195,6 +195,7 @@ export function createCam(ctx) {
     const g = f.path.segs; let yaw = Math.atan2(g[0].dx, -g[0].dz);
     for (let i = 1; i < g.length; i++) {
       let d = wrap(Math.atan2(g[i].dx, -g[i].dz) - Math.atan2(g[i - 1].dx, -g[i - 1].dz));
+      if (g[i].jump) { if (s >= g[i].s0) yaw += d; continue; }              // through a portal: no swing before it, the lens cuts
       if (Math.abs(d) > 2.88) {               // straight back: swing through the open side of the yard
         const m = Math.atan2(g[i - 1].dx, -g[i - 1].dz) + d / 2;
         if (Math.sin(m) * g[i].x < 0) d -= Math.sign(d) * 2 * Math.PI;
@@ -212,10 +213,13 @@ export function createCam(ctx) {
   }
   function tailPose(f, dt) {
     const v = f.speed * (ctx.hold ? clamp(tw('holdSlow', 0.5), 0.1, 1) : 1), want = headingAt(f, f.s, v), back = tw('tailBack', 2.05);
-    if (w === 0) chaseYaw = want; else chaseYaw += clamp(wrap(want - chaseYaw), -TURN * 1.03 * dt, TURN * 1.03 * dt);
+    // the arrow came out of a portal since the last frame: the lens starts afresh behind it at the exit
+    let n = 0; const J = f.path.jumps; if (J) for (let i = 0; i < J.length; i++) if (J[i].s <= f.s) n++;
+    jumped = w > 0 && n !== passed; passed = n; const fresh = w === 0 || jumped;
+    if (fresh) chaseYaw = want; else chaseYaw += clamp(wrap(want - chaseYaw), -TURN * 1.03 * dt, TURN * 1.03 * dt);
     const dx = Math.sin(chaseYaw), dz = -Math.cos(chaseYaw);
     pathAt(f.path, f.s, a2); const x = a2[0], z = a2[1], room = roomBehind(x, z, -dx, -dz, back);
-    if (w === 0) chaseD = room; else chaseD += clamp((room - chaseD) * (1 - Math.exp(-dt * (room < chaseD ? 25 : 7))), -22 * dt, 22 * dt);
+    if (fresh) chaseD = room; else chaseD += clamp((room - chaseD) * (1 - Math.exp(-dt * (room < chaseD ? 25 : 7))), -22 * dt, 22 * dt);
     const ex = clamp(x - dx * chaseD, -BOX.x, BOX.x), ez = clamp(z - dz * chaseD, BOX.z0, BOX.z1);
     // pressed against a wall: a bit higher and looking down, so the arrow stays in the picture
     const k = smooth(0.1, 0.8, ((x - ex) * dx + (z - ez) * dz) / back), ahead = 2.4 + 2.6 * k;
@@ -223,7 +227,7 @@ export function createCam(ctx) {
     // aim at the point ahead of the arrow; never closer than 4 m to the lens, or a corner would whip the view round
     const lx = x + dx * ahead - ex, lz = z + dz * ahead - ez, fore = Math.max(lx * dx + lz * dz, 4), side = lz * dx - lx * dz;
     const see = chaseYaw + Math.atan2(side, fore), cap = 380 * RAD * dt, far = Math.hypot(fore, side);
-    if (w === 0) viewYaw = see; else viewYaw += clamp(wrap(see - viewYaw), -cap, cap);
+    if (fresh) viewYaw = see; else viewYaw += clamp(wrap(see - viewYaw), -cap, cap);
     tail[3] = ex + Math.sin(viewYaw) * far; tail[5] = ez - Math.cos(viewYaw) * far;
     tail[4] = tail[1] - (tail[1] - AH - 0.12) * fore / Math.max(ahead + 2 * k, 2.4); tail[FOV] = tw('tailFov', 68); tail[ROLL] = 0;
   }
@@ -232,7 +236,7 @@ export function createCam(ctx) {
   /** Lays the tail camera over the running mode. Reads cur, writes out. */
   function overlay(dt) {
     const f = ctx.flight, want = !!(f && ctx.hold);
-    out.set(cur);
+    out.set(cur); jumped = false;
     if (f && f !== chased) {                  // new arrow while the last swing home still runs: go on from what is seen
       if (w > 0) { cur.set(old); vel.fill(0); out.set(cur); w = wRaw = 0; wUp = false; }
       chased = f;
@@ -256,7 +260,7 @@ export function createCam(ctx) {
     for (let i = 0; i < 16; i++, step *= 0.82) {
       wRaw = clamp(r0 + step, 0, 1); w = wRaw >= 1 ? 1 : wRaw <= 0 ? 0 : cruise(wRaw);
       mix(yb, w);
-      if (was === 0 || was === 1 && w === 1) break;
+      if (was === 0 || jumped || was === 1 && w === 1) break;   // after a portal the cut is meant
       const yo = yawOf(old), po = pitchOf(old), ya = yawOf(out), pa = pitchOf(out);
       const turn = Math.acos(clamp(Math.sin(po) * Math.sin(pa) + Math.cos(po) * Math.cos(pa) * Math.cos(ya - yo), -1, 1));
       if (Math.hypot(out[0] - old[0], out[1] - old[1], out[2] - old[2]) < 33 * dt && turn < 380 * RAD * dt) break;
@@ -319,7 +323,8 @@ export function createCam(ctx) {
     // where the arrow will be on average: turns smoothly through a bounce because the look-ahead already saw it
     pathAt(f.path, f.s, a2); const x0 = a2[0], z0 = a2[1];
     pathAt(f.path, Math.min(len, f.s + 7), a2);
-    const dx = (a2[0] - x0) / 7, dz = (a2[1] - z0) / 7;
+    let dx = (a2[0] - x0) / 7, dz = (a2[1] - z0) / 7;
+    if (f.path.jumps) for (const j of f.path.jumps) if (j.s > f.s && j.s <= Math.min(len, f.s + 7)) { dx -= (j.to.x - j.from.x) / 7; dz -= (j.to.z - j.from.z) / 7; }   // a portal is not a turn
     const yaw = 0.7 * dx, pitch = (27 + 7 * Math.max(0, dz)) * RAD;
     let n = 0;
     for (let i = 0; i <= 12; i++) {

@@ -199,6 +199,7 @@ export function createLook(ctx, kit) {
 
   // ---------- ring placement ----------
   const o = { x: 0, y: 0, z: 0, dx: 0, dz: 0 }, px = new Float32Array(N), pz = new Float32Array(N), ds = new Float32Array(N), rs = new Float32Array(N);
+  const jc = new Uint8Array(N), jx = new Float32Array(N), jz = new Float32Array(N);       // portals behind each ring, and its heading
   let len = 1, imp = 0, shed = 0, drip = 0, lastLen = LEN, flow = 0, owed = false, tailLead = 0;
   const last = new THREE.Vector3();
   function finale() {                                   // the tail has run into the point: it all goes up
@@ -219,7 +220,8 @@ export function createLook(ctx, kit) {
     for (let i = 0; i < N; i++) {
       const d = ds[i] = L * Math.pow(i / (N - 1), 1.45), w = Math.min(0.34, d);      // rounding grows away from the tip
       let x = 0, z = 0;
-      for (let k = 0; k < 5; k++) { S.at(d + TAPS[k] * w - lead, o); x += o.x * WT[k]; z += o.z * WT[k]; }
+      const side = S.at(d - lead, o).jump || 0; jc[i] = side; jx[i] = o.dx; jz[i] = o.dz;
+      for (let k = 0; k < 5; k++) { S.at(d + TAPS[k] * w - lead, o, side); x += o.x * WT[k]; z += o.z * WT[k]; }
       px[i] = x / 8; pz[i] = z / 8;
       // radius: ball on the string <-> jet in the air
       const u = d / L;
@@ -233,10 +235,14 @@ export function createLook(ctx, kit) {
       r *= 1 + 0.07 * Math.sin(t * 21) * (1 - behind) * calm;
       rs[i] = Math.max(0, ball + (r * girth - ball) * jetW) * headK;
     }
+    for (let i = 1; i < N; i++) if (jc[i] !== jc[i - 1]) rs[i] = rs[i - 1] = 0;           // the jet ends in one mouth and starts at the other
     let fx = S.dir.x, fz = S.dir.z, sx = -fz, sz = fx, flip = 1;
     const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
     for (let i = 0; i < N; i++) {
-      const a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1), tx = px[a] - px[b], tz = pz[a] - pz[b], l = Math.hypot(tx, tz);
+      let a = Math.max(0, i - 1), b = Math.min(N - 1, i + 1);
+      if (i && jc[i] !== jc[i - 1]) { fx = jx[i]; fz = jz[i]; sx = -fz; sz = fx; flip = 1; }
+      if (jc[a] !== jc[i]) a = i; if (jc[b] !== jc[i]) b = i;
+      const tx = px[a] - px[b], tz = pz[a] - pz[b], l = Math.hypot(tx, tz);
       if (l > 0.004) { fx = tx / l; fz = tz / l; }
       if ((-fz * sx + fx * sz) * flip < 0) flip = -flip;                              // the skin never twists through a corner
       sx = -fz * flip; sz = fx * flip;

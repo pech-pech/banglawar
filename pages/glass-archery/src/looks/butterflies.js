@@ -199,14 +199,9 @@ export function createLook(ctx, kit) {
   }
 
   // the point d metres behind the tip; d < 0 is ahead of it, read off the flight's own segments so it turns at the walls too
-  function along(S, d, o) {
-    const segs = S.path?.segs;
-    if (d >= 0) return S.at(d, o);
-    if (S.mode !== 'fly' || !segs) { S.at(0, o); o.x -= o.dx * d; o.z -= o.dz * d; return o; }   // on the string: straight on
-    const s = Math.min(S.s - d, S.path.len); let k = segs.length - 1;
-    while (k > 0 && segs[k].s0 > s) k--;
-    const g = segs[k]; o.x = g.x + g.dx * (s - g.s0); o.z = g.z + g.dz * (s - g.s0); o.dx = g.dx; o.dz = g.dz; o.y = S.pos.y;
-    return o;
+  function along(S, d, o, side) {
+    if (d >= 0 || (S.mode === 'fly' && S.path?.segs)) return S.at(d, o, side);
+    S.at(0, o); o.x -= o.dx * d; o.z -= o.dz * d; return o;          // on the string: straight on
   }
 
   function string(dt, S) {
@@ -219,7 +214,7 @@ export function createLook(ctx, kit) {
       const b = live[i], u = i / (N - 1), side = i % 2 ? 1 : -1;
       const d = (0.1 + i * gap - 0.85 * hold) * (1 - big) + (-1.05 + i * 0.27 + (b.r3 - 0.5) * 0.16) * big;   // the tail lens sits close: the leaders run on ahead so the string is in frame
       // position rounded over a short stretch, heading from the two ends of it: corners are flown as a curve
-      along(S, d, P); along(S, d - 0.16, A); along(S, d + 0.16, B);
+      along(S, d, P); along(S, d - 0.16, A, P.jump); along(S, d + 0.16, B, P.jump);   // never averaged across a portal
       let x = P.x * 0.4 + (A.x + B.x) * 0.3, z = P.z * 0.4 + (A.z + B.z) * 0.3;
       let hx = A.x - B.x, hz = A.z - B.z; const hl = Math.hypot(hx, hz);
       if (hl > 1e-4) { hx /= hl; hz /= hl; } else { hx = P.dx; hz = P.dz; }

@@ -224,7 +224,7 @@ function shell() {
     report() {
       const c = live?.realm?.ctx, s = c?.stats || {};
       return JSON.stringify({
-        game: 'glass-archery', mode: 'score', build: window.PGS_BUILD || 'dev', run: run?.summary() || null, best: save.bestRun(run?.summary().length ?? get('runLen')), phase, stage: run?.stage, hits: run?.hits,
+        game: 'glass-archery', mode: 'score', build: window.PGS_BUILD || 'dev', run: run ? { ...run.summary(), size: 'small', barriers: run.barriers } : null, best: save.bestRun(run?.summary().length ?? get('runLen')), phase, stage: run?.stage, hits: run?.hits,
         level: live?.level, seed: live?.realm?.ctx.seed, view: c?.view, look: c?.api?.looks?.id, swaps: stats.swaps.slice(-12), built: stats.built.slice(-12), slowestStep: Math.max(0, ...stats.steps.map((s) => s.ms)), slowSteps: stats.steps.slice().sort((a, b) => b.ms - a.ms).slice(0, 6), fails: stats.fails,
         stats: { fps: s.fps, p50: s.p50, p95: s.p95, tier: s.tier, pr: s.pr, gpu: s.gpu, calls: s.calls, tris: s.tris, screen: innerWidth + 'x' + innerHeight, dpr: devicePixelRatio || 1 },
         shots: run?.logs || [], tweaksChanged: diff(),

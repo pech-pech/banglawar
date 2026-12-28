@@ -97,6 +97,23 @@
 #score .sc-hud .glow i{opacity:.75}
 #score .sc-hud .devbadge{position:absolute;left:calc(10px + var(--sl));top:calc(68px + var(--st))}
 
+/* barriers: the line of the first meeting, under the bar; the gold badge while the ring's bonus is armed */
+#score .baricon{flex:none;width:20px;height:20px;filter:drop-shadow(0 0 1px #0c0620) drop-shadow(0 0 2px #0c0620)}
+#score .barhint{position:absolute;top:calc(66px + var(--st));left:calc(8px + var(--sl));right:calc(8px + var(--sr));width:fit-content;margin:0 auto;display:flex;align-items:center;gap:7px;
+  padding:4px 12px 4px 9px;border-radius:16px;font-size:14px;line-height:1.3;color:var(--ink);background:rgba(17,10,38,.9);border:1px solid var(--bc);animation:sc-hint 3s ease both}
+#score .barhint b{color:var(--bc)}
+@keyframes sc-hint{0%{opacity:0}8%,88%{opacity:1}100%{opacity:0}}
+@media (max-width:420px){#score .barhint{left:calc(4px + var(--sl));right:calc(68px + var(--sr));font-size:13px;letter-spacing:0;gap:4px;padding:4px 6px 4px 5px;text-wrap:balance}}   /* left of the two round buttons */
+#score .hinting .cost{top:96px}
+#score .hinting .devbadge{top:calc(100px + var(--st))}
+#score .hinting .urgent .cost{top:142px}
+#score .hinting:has(.urgent) .barhint{top:calc(232px + var(--st))}   /* the big timer and what hangs under it come first */
+#score .total span{display:flex;align-items:center;gap:6px}
+#score .x2{font-style:normal;font-size:15px;font-weight:700;line-height:1.2;letter-spacing:0;color:#2b1808;text-shadow:none;background:#ffd23e;border:1px solid #fff0c4;border-radius:9px;padding:0 7px;box-shadow:0 0 10px rgba(255,210,62,.8);animation:sc-x2 .42s ease-out}
+@keyframes sc-x2{35%{transform:scale(1.35)}}
+#score .sc-how .bars{display:flex;flex-wrap:wrap;gap:4px 12px}
+#score .sc-how .bars>span{display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:14px}
+
 /* TIME UP */
 #score .sc-up.on{display:block;pointer-events:auto;animation:none;background:radial-gradient(closest-side,rgba(10,6,24,.62),rgba(10,6,24,.3))}
 #score .sc-up canvas{position:absolute;inset:0;width:100%;height:100%}
@@ -169,6 +186,8 @@
 #score.still .timer{transition:none}
 #score.still .urgent .timer{transform:translateY(58px) scale(1.8)}
 #score.still .digits,#score.still .glow i,#score.still .total b,#score.still .pips svg,#score.still .pips .bit,#score.still .sc-up canvas,#score.still .flash,#score.still .sc-end .panel{animation:none!important}
+#score.still .x2{animation:none!important}
+#score.still .barhint{animation:sc-show 3s both!important}
 #score.still .cost.go{animation:sc-show 1.1s both!important}
 #score.still .bonus.go{animation:sc-show 1.8s both!important}
 @keyframes sc-show{0%{opacity:0}10%,75%{opacity:1}100%{opacity:0}}

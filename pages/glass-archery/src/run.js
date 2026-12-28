@@ -6,14 +6,14 @@ const NEED = 4;                // target hits that clear a stage
 const LOG = 60;                // shots kept for Copy report
 const WARN = 5;                // seconds left that get a 'sec'
 const SIZE_KEY = { big: 'ptsBig', medium: 'ptsMed', small: 'ptsSmall' };
-const DEF = { runLen: 90, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20 };
+const DEF = { runLen: 90, missCost: 2, ptsBig: 10, ptsMed: 20, ptsSmall: 30, bullMult: 2, moveMult: 2, lateMult: 2, clearBonus: 20, ringMult: 2 };
 
 export function createRun({ seed = 0, cfg } = {}) {
   seed = seed >>> 0;
   const c = (k) => { const v = cfg?.(k); return Number.isFinite(v) ? v : DEF[k]; };
   const length = c('runLen');
   const subs = new Map(), now = { t: length };          // `now` is reused: tick allocates nothing
-  const tally = { hits: { big: 0, medium: 0, small: 0 }, bulls: 0, movers: 0, plants: 0, shots: 0, good: 0, misses: 0, late: 0, stages: 0 };
+  const tally = { hits: { big: 0, medium: 0, small: 0 }, bulls: 0, movers: 0, plants: 0, shots: 0, good: 0, misses: 0, late: 0, stages: 0, rings: 0 };
   let fresh = false;                                    // the arrow in the air has not broken glass yet
 
   const emit = (name, data) => { const l = subs.get(name); if (l) for (let i = 0; i < l.length; i++) l[i](data); };
@@ -55,6 +55,10 @@ export function createRun({ seed = 0, cfg } = {}) {
   const run = {
     seed, score: 0, time: length, stage: 0, hits: 0, phase: 'load', running: false, logs: [],
     world, stageSeed, on,
+    barriers: {},                                       // stage -> barrier types, for Copy report
+    bars(n, types) { if (types.length) run.barriers[n] = Array.from(types, String); },   // a copy, as in log()
+    ring(on) { if (run.phase !== 'over' || !on) emit('x2', { on: !!on }); },
+    hint(type) { emit('hint', { type: String(type) }); },
     begin(n) {
       if (run.phase === 'late' || run.phase === 'over') return;
       run.stage = n; run.hits = 0; run.phase = 'play'; run.running = false;
@@ -73,16 +77,17 @@ export function createRun({ seed = 0, cfg } = {}) {
       tally.shots++; fresh = true;
     },
     /** One broken target. pts leaves out the clear bonus. */
-    hit({ size, bull, moving, disc }) {
+    hit({ size, bull, moving, disc, x2 }) {
       if (run.phase === 'over') return { pts: 0, clear: false };
       const late = run.phase === 'late';
-      const pts = Math.round(c(SIZE_KEY[size] || 'ptsMed') * (bull ? c('bullMult') : 1) * (moving ? c('moveMult') : 1) * (late ? c('lateMult') : 1));
+      const pts = Math.round(c(SIZE_KEY[size] || 'ptsMed') * (bull ? c('bullMult') : 1) * (moving ? c('moveMult') : 1) * (late ? c('lateMult') : 1) * (x2 ? c('ringMult') : 1));
       const clear = ++run.hits === NEED, bonus = clear ? c('clearBonus') : 0;
       run.score += pts + bonus;
       tally.hits[SIZE_KEY[size] ? size : 'medium']++;
       if (bull) tally.bulls++;
       if (moving) tally.movers++;
       if (late) tally.late++;
+      if (x2) tally.rings++;
       if (fresh) { tally.good++; fresh = false; }
       if (clear) { tally.stages++; run.running = false; }
       emit('hit', { pts, total: run.score, size, bull: !!bull, moving: !!moving, disc, late, clear, bonus });
@@ -101,8 +106,8 @@ export function createRun({ seed = 0, cfg } = {}) {
       if (run.logs.length > LOG) run.logs.shift();
     },
     summary() {
-      const { good, hits, ...t } = tally;
-      return { score: run.score, hits: { ...hits }, ...t, accuracy: t.shots ? Math.min(1, good / t.shots) : 0, seed, length };
+      const { good, hits, rings, ...t } = tally;
+      return { score: run.score, hits: { ...hits }, ...t, ...(rings && { rings }), accuracy: t.shots ? Math.min(1, good / t.shots) : 0, seed, length };
     },
     finish() {
       if (run.phase === 'over') return;

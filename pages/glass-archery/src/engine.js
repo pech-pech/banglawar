@@ -120,7 +120,7 @@ export function logOnce(what, e) {
 
 /* ------------------------------------------------------------------ engine */
 
-const ORDER = ['play', 'cam', 'glass', 'cover', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'looks', 'fx', 'vol', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'glass', 'cover', 'barriers', 'light', 'sky', 'field', 'fieldset', 'world', 'room', 'floor', 'plants', 'props', 'bow', 'looks', 'fx', 'vol', 'audio', 'ui'];
 const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'shatter', 'end', 'regrow'];
 
 const VIEWS = ['top', 'third'];

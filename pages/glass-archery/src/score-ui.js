@@ -1,9 +1,24 @@
 // Score-attack UI (owner E): load bar, menu, how, HUD, TIME UP, curtain, end card, error. DOM only, in the top page's #score layer.
 import { get } from './config.js';
 import { save } from './save.js';
+import { BAR_COLOR, BAR_NAME } from './barriers.js';
 
 const GLASS = ['#e0457b', '#f2a93b', '#35c4b5', '#4a6ee0', '#8a4fd0', '#f4d35e', '#2e9e6a', '#d9563a'];
 const cv = (key, d) => get(key) ?? d;
+// barriers: a drawn icon each and the words of the first meeting
+const BAR_ICON = {
+  slide: '<rect x="5" y="5" width="14" height="8" rx="1" fill="currentColor"/><path d="M3 19h18M6 16l-3 3 3 3M18 16l3 3-3 3"/>',
+  paddle: '<path d="M6 17L18 7" stroke-width="4"/><circle cx="12" cy="12" r="2.200" fill="#140b28"/><path d="M4 10a8 8 0 0 1 7-6M8.500 2l2.800 2-2 2.800M20 14a8 8 0 0 1-7 6M15.500 22l-2.800-2 2-2.800"/>',
+  gate: '<path d="M3 3v18M21 3v18" stroke-width="3"/><path d="M8 9v12M12 9v12M16 9v12M6 9h12M6 15h12"/>',
+  bumper: '<path d="M3.500 12a8.500 8 0 0 1 17 0z" fill="currentColor"/><path d="M9 12v8M15 12v8M6 21h12"/>',
+  portal: '<ellipse cx="5.500" cy="12" rx="3.500" ry="8.500"/><ellipse cx="18.500" cy="12" rx="3.500" ry="8.500"/><path d="M8.500 12h7M13 9.500l2.500 2.500-2.500 2.500"/>',
+  ring: '<circle cx="12" cy="12" r="6.500" stroke-width="2.800"/><path d="M5 10L1.500 7.500l.5 6M19 10l3.500-2.500-.5 6"/>',
+};
+const BAR_SAY = { slide: 'Time the gap.', paddle: 'The bounce turns with it.', gate: 'It opens and shuts on a beat.', bumper: 'Free bounce, faster arrow.', portal: 'In one, out the other.', ring: 'Next glass pays' };
+const barName = (t) => (t === 'portal' ? 'Portals' : BAR_NAME[t]);   // the hint speaks of the two mouths
+const barColor = (t) => '#' + BAR_COLOR[t].toString(16).padStart(6, '0');
+const barIcon = (t) => `<svg class="baricon" viewBox="0 0 24 24" aria-hidden="true" style="color:${barColor(t)}"><g fill="none" stroke="currentColor" stroke-width="1.800" stroke-linecap="round" stroke-linejoin="round">${BAR_ICON[t]}</g></svg>`;
+const HINT_MS = 3000;
 // seeded, so the glass and the burst look the same every time
 const rng = (s) => () => { s = (s + 0x6d2b79f5) | 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
@@ -63,11 +78,11 @@ export function createScoreUI(host) {
   const hud = el(`<section class="sc sc-hud" aria-label="Score">
     <div class="glow" aria-hidden="true"><i></i></div>
     <div class="bar64">
-      <div class="total"><b>0</b><span>score</span></div>
+      <div class="total"><b>0</b><span>score<em class="x2" role="status" hidden></em></span></div>
       <div class="clock"><div class="timer"><div class="digits">${'<i></i>'.repeat(6)}</div></div>
         <p class="lastx" hidden></p><p class="cost" aria-hidden="true"></p><p class="bonus" role="status"></p></div>
       <div class="stage"><span>Stage 1</span><div class="pips" role="img" aria-label="0 of 4 glass">${PIP.repeat(4)}</div></div>
-    </div><span class="devbadge" hidden>DEV</span></section>`);
+    </div><p class="barhint" role="status" hidden></p><span class="devbadge" hidden>DEV</span></section>`);
   const up = el('<section class="sc sc-up" aria-label="Time up" role="alert"><canvas></canvas><i class="flash"></i></section>');
   const end = el(`<section class="sc sc-end" role="dialog" aria-label="Result"><div class="panel">
     <h2>Time up</h2>
@@ -123,7 +138,8 @@ export function createScoreUI(host) {
       `An arrow that hits nothing costs <b>${cv('missCost', 2)} s</b>.`,
       `An arrow still flying at zero scores <b>×${cv('lateMult', 2)}</b>.`,
       'Hold to ride the arrow. Tap to skip.',
-    ].map((t) => `<li><span>${t}</span></li>`).join('');
+      cv('barriers', 1) > 0 && `<span class="bars">${Object.keys(BAR_ICON).map((t) => `<span>${barIcon(t)}${BAR_NAME[t]}</span>`).join('')}</span>`,
+    ].filter(Boolean).map((t) => `<li><span>${t}</span></li>`).join('');
     show('how');
     $('[data-act=back]', how).focus({ preventScroll: true });
     $('.panel', how).scrollTop = 0; how.scrollTop = 0;
@@ -163,6 +179,27 @@ export function createScoreUI(host) {
   function calmHud() {
     clock.classList.remove('urgent', 'beat', 'shake'); glow.style.opacity = '0'; glow.classList.remove('beat');
     $('.lastx', hud).hidden = true; $('.cost', hud).classList.remove('go'); $('.bonus', hud).classList.remove('go');
+    hintOff(); x2({ on: false });
+  }
+  // the first meeting with a barrier: one line for 3 s. It waits for the curtain; run.hintUntil holds the world's own line back (ui.js)
+  const hintEl = $('.barhint', hud);
+  let hintTimer = 0, waiting = null;
+  function hintOff() { clearTimeout(hintTimer); waiting = null; hintEl.hidden = true; hud.classList.remove('hinting'); }
+  function hint(e) {
+    const t = e?.type;
+    if (!BAR_SAY[t]) return;
+    hintOff(); void hintEl.offsetWidth;   // the fade starts again
+    if (run) run.hintUntil = Date.now() + HINT_MS + 500;
+    if (curtain.classList.contains('shut')) { waiting = e; return; }
+    hintEl.innerHTML = `${barIcon(t)}<span><b>${barName(t)}.</b> ${BAR_SAY[t]}${t === 'ring' ? ` ×${cv('ringMult', 2)}.` : ''}</span>`;
+    hintEl.style.setProperty('--bc', barColor(t));
+    hintEl.hidden = false; hud.classList.add('hinting');
+    if (run) run.hintUntil = Date.now() + HINT_MS;
+    hintTimer = setTimeout(hintOff, HINT_MS);
+  }
+  function x2(e) {
+    const b = $('.x2', hud);
+    b.textContent = `×${cv('ringMult', 2)}`; b.hidden = !e?.on;
   }
   function count() {
     const k = Math.min(1, (performance.now() - countAt) / (calm ? 1 : 420));
@@ -205,7 +242,7 @@ export function createScoreUI(host) {
   function showHud(r, { dev } = {}) {
     unbind(); run = r; shownKey = -1; calmHud();
     offs = [r.on('time', paintClock), r.on('sec', sec), r.on('zero', late), r.on('hit', hit),
-      r.on('miss', (e) => miss(e?.cost)), r.on('begin', (e) => stage(e?.n ?? r.stage))];
+      r.on('miss', (e) => miss(e?.cost)), r.on('begin', (e) => stage(e?.n ?? r.stage)), r.on('hint', hint), r.on('x2', x2)];
     $('.devbadge', hud).hidden = !dev;
     score(r.score, true); stage(r.stage || 1); setPips(r.hits); paintClock();
     show('hud');
@@ -284,6 +321,7 @@ export function createScoreUI(host) {
     if (info) { $('h2', curtain).textContent = info.name || ''; $('p', curtain).textContent = `Stage ${info.n}`; }
     if (on) { curtain.classList.add('live'); void curtain.offsetWidth; }
     curtain.classList.toggle('shut', on);
+    if (!on && waiting) hint(waiting);
     return new Promise((done) => {
       settle = done;
       shutTimer = setTimeout(() => { settle = null; if (!on) curtain.classList.remove('live'); done(); }, on ? 370 : 470);

@@ -384,7 +384,10 @@ export function createBow(ctx) {
     const dot = (x, z, size, type, al, gl) => { if (n >= MAX_DOTS) return; A[n * 4] = x; A[n * 4 + 1] = z; A[n * 4 + 2] = size; A[n * 4 + 3] = type; B[n * 2] = al; B[n * 2 + 1] = gl; n++; };
     if (aim) {
       const pa = aim.path?.segs?.length ? aim.path : straight(aim.angle), segs = pa.segs, start = 0.95 - 0.35 * aim.pull;
-      const end = Math.min(ctx.tw('aimLen') || 8, segs.length > 1 ? segs[1].s0 + segs[1].len : segs[0].len), gap = Math.max(0.30 * (1 + 0.5 * S.third), (end - start) / (MAX_DOTS - 6));   // spread out for the low eye
+      // with barriers, portals and bumpers add segments: the line runs to the path's end (trace stops it at one real bounce)
+      const extra = pa.jumps || pa.bounces?.some((b) => b.kind === 'bar');
+      let hit = 1; while (hit < segs.length - 1 && segs[hit].jump) hit++;                      // where the first bounce starts its segment
+      const end = Math.min(ctx.tw('aimLen') || 8, extra ? pa.len : segs.length > 1 ? segs[1].s0 + segs[1].len : segs[0].len), gap = Math.max(0.30 * (1 + 0.5 * S.third), (end - start) / (MAX_DOTS - 6));   // spread out for the low eye
       const flow = ctx.reduced ? 0 : (t * 0.55) % (gap * 4);
       for (let k = 0, s = start + flow - gap * 4; s < end; s += gap, k++) {
         if (s < start) continue; at(pa, s, tp);
@@ -392,7 +395,7 @@ export function createBow(ctx) {
         const fade = smooth(start, start + 0.35, s) * (1 - 0.75 * smooth(end * 0.55, end, s)) * (1 - smooth(end - 0.3, end, s));
         dot(tp.x, tp.z, rune ? 0.19 : 0.085, rune ? 1 : 0, fade * 0.95, (((id >> 2) % GLYPHS) + GLYPHS) % GLYPHS);
       }
-      if (segs.length > 1 && segs[1].s0 < end - 0.02) dot(segs[1].x, segs[1].z, 0.30 + 0.02 * Math.sin(t * 5), 2, 1, 0);
+      if (hit < segs.length && !segs[hit].jump && segs[hit].s0 < end - 0.02) dot(segs[hit].x, segs[hit].z, 0.30 + 0.02 * Math.sin(t * 5), 2, 1, 0);
       last.n = n; last.alpha ||= new Float32Array(MAX_DOTS); for (let i = 0; i < n; i++) last.alpha[i] = B[i * 2];
     } else n = last.n;
     for (let i = 0; i < n; i++) B[i * 2] = last.alpha[i] * S.lineK * (aim ? 1 : S.lineK);
@@ -438,7 +441,7 @@ export function createBow(ctx) {
         live = true; S.spin += dt * (ctx.hold ? 4.5 : 16);   // slow enough to watch the vanes turn from the tail
         const s = tipS(f); at(f.path, s, tp); p.set(tp.x, AH, tp.z);
         let yaw = yawOf(tp.dx, tp.dz); const g = f.path.segs[tp.seg];
-        if (tp.seg > 0) { const o = f.path.segs[tp.seg - 1], k = smooth(0, 1.05, s - g.s0), y0 = yawOf(o.dx, o.dz); yaw = y0 + wrap(yaw - y0) * k; }   // tail swings round, stays out of the wall
+        if (tp.seg > 0 && !g.jump) { const o = f.path.segs[tp.seg - 1], k = smooth(0, 1.05, s - g.s0), y0 = yawOf(o.dx, o.dz); yaw = y0 + wrap(yaw - y0) * k; }   // tail swings round, stays out of the wall (out of a portal it is straight at once)
         q.setFromEuler(eu.set(0, yaw, S.spin)); put(0, p, q, look ? 0 : 1, 1.7, 0, S.flex, f.s * 3.2);
         out.pos.copy(p); out.dir.set(tp.dx, 0, tp.dz); out.yaw = yaw;
         const hot = FIRES && (f.burn || burning); if (FIRES) fire(dt, hot); lit = true; ctx.glowHold?.(0, p, hot ? HOTLIGHT : tint, hot ? 4.2 + 0.6 * Math.sin(t * 31) * calm : 3.2, hot ? 3.8 : 3.2);
