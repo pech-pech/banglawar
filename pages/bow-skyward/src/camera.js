@@ -180,7 +180,7 @@ export function createCamera(ctx) {
     const P = data.pos, n = data.normal, asp = aspect(), F = framing(asp);
     const half = Math.tan(F.fov * D2R / 2) * Math.min(1, asp);
     const small = data.kind !== 'target' && data.kind !== 'beacon';
-    const R = clamp((data.r || 1.2) / (0.40 * half), 4.5, 13) * (small ? 1.1 : 1);
+    const R = clamp((data.r || 1.2) / (0.40 * half), 4.5, data.big ? 19 : 13) * (small ? 1.1 : 1); // a 10 m animal needs more room on a tall screen
     const e = 1 - Math.exp(-tt * 1.5);
     const ang = Math.atan2(n.x, n.z) + s * lerp(0.42, 0.95, e);
     const el = small ? 0.42 : lerp(0.12, 0.27, e), RR = R * lerp(1, 1.12, e);
@@ -388,7 +388,7 @@ export function createCamera(ctx) {
     // modes: menu | aim | pick | flight {baseVel} | impact {pos, normal, r, kind} | ride. data.cut = hard cut
     set(m, d = {}) {
       if (!MODES[m]) m = 'aim';
-      const from = mode; mode = m; data = d; fresh = true; t = 0; w = d.omega || OMEGA[m];
+      const from = mode; mode = m; data = d; fresh = true; t = 0; w = d.omega || (m === 'impact' && d.big ? 11 : OMEGA[m]); // a big one is back in the picture while it still flashes
       move = null;
       if ((m === 'pick' && from === 'aim') || (m === 'aim' && from === 'pick')) {
         const st = ISLANDS[ctx.station || 0].station;

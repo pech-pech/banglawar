@@ -5,6 +5,7 @@ import * as THREE from '../vendor/three.module.js';
 import { ISLANDS, ISLETS, CLOUD_Y, TAU } from '../src/layout.js';
 import * as P from '../src/play.js';
 import { createHunt } from '../src/hunt.js';
+import { createDinos } from '../src/dinos.js';
 import { createCamera, buildRide, aimPose, floorY, clearY, framing, wrap, dirOf } from '../src/camera.js';
 
 const R2D = 180 / Math.PI;
@@ -181,4 +182,57 @@ test('hunt: nearest first, three ghosts open the beacon, ghosts do not count twi
 test('aim help: a near miss bends in, a clear miss does not, off means off; the sway of the grass never moves the arrow', () => {
   const run = (off, help) => { const { W, D, shoot } = hunting(); W.ctx.tw = k => (k === 'aimHelp' ? help : undefined); shoot('runner1', off); return D.L.find(d => d.who === 'runner1').ghost; };
   assert.equal(run(2.6, 1), true); assert.equal(run(2.6, 0), false); assert.equal(run(9, 1), false);
+});
+
+// ---------- big dinosaurs take more than one hit
+function bigGame() { // the still herd and a big hunter farther out than the runners; hurt() counts hits as dinos.js does
+  const D = herd(), rex = { who: 'rex', kind: 'rex', pos: new THREE.Vector3(2, 3.5, -26), r: 1.6, ghost: false, big: true, hp: 3, max: 3 };
+  D.L.push(rex);
+  D.hurt = who => { const d = D.L.find(q => q.who === who); return d.big ? --d.hp : 0; };
+  const W = world({ api: { dinos: D } }), B = [0, 1].map(i => ({ ...P.beaconDisc(i) }));
+  W.ctx.api.targets = { list: () => [], beacon: i => B[i], activate() {} }; W.ctx.api.hunt = createHunt(W.ctx); W.ctx.api.play.start(0); W.step(120);
+  return { W, D, rex, H: W.ctx.api.hunt, play: W.ctx.api.play };
+}
+test('a big dinosaur needs 3 arrows: two hurts that do not count for the beacon, then a ghost', () => {
+  const { W, rex, H, play } = bigGame(), of = n => W.log.filter(e => e[0] === n).map(e => e[1]);
+  for (let i = 1; i <= 3; i++) {
+    const s = play.solve('rex'); play.fire(s.yaw * R2D, s.pitch * R2D, 1);
+    for (let k = 0; k < 2000 && W.ctx.state === 'flight'; k++) W.step(); assert.equal(W.ctx.state, 'impact', `arrow ${i}: ${JSON.stringify(play.shots.at(-1))}`);
+    for (let k = 0; k < 400 && W.ctx.state === 'impact'; k++) W.step(); assert.equal(W.ctx.state, 'aim', 'stuck after arrow ' + i);
+    assert.equal(of('dinohurt').length, Math.min(i, 2)); assert.equal(of('ghost').length, i === 3 ? 1 : 0);
+    assert.equal(rex.ghost, i === 3); assert.equal(H.hits, i === 3 ? 1 : 0, 'a hurt must not count for the beacon'); assert.equal(H.open, false);
+  }
+  const [a, b] = of('dinohurt');
+  for (const [e, left] of [[a, 2], [b, 1]]) { assert.equal(e.who, 'rex'); assert.equal(e.kind, 'rex'); assert.equal(e.left, left); assert.equal(e.max, 3); assert.equal(e.r, 1.6); assert.ok(Number.isFinite(e.pos.x + e.pos.y + e.pos.z), 'hurt without a place'); }
+  assert.equal(play.stats.hurts, 2); assert.equal(play.stats.ghosts, 1); assert.equal(play.stats.shots, 3);
+});
+test('the goal sticks to a wounded big one until it is a ghost', () => {
+  const { W, rex, H } = bigGame();
+  assert.equal(H.goal().id, 'runner0', 'the nearest comes first');
+  assert.equal(H.hit('rex', rex.pos), false); assert.equal(H.hits, 0);
+  for (let i = 0; i < 3; i++) { W.step(30); assert.equal(H.goal().id, 'rex', 'goal left the wounded one'); }
+  H.hit('runner0', rex.pos); assert.equal(H.goal().id, 'rex', 'another ghost must not take the goal away');
+  assert.equal(H.hit('rex', rex.pos), false); assert.equal(H.hit('rex', rex.pos), true);
+  assert.notEqual(H.goal().id, 'rex'); assert.equal(H.hits, 2);
+});
+
+// the real herd (no drawing) with every kind on: the hit count follows the Tweak
+for (const hits of [1, 3, 5]) test(`bigHits ${hits}: the big ones take ${hits}, the small ones 1, a new visit starts over`, async () => {
+  const log = [], tweaks = { bigHits: hits, kindsPerVisit: 8 };
+  const ctx = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), seed: 1, station: 0, tier: 0, time: 0, rt: 0, state: 'aim', U: {}, api: {}, tw: k => tweaks[k], bus: { on() {}, emit: (n, d) => log.push([n, { ...d }]) } };
+  const D = ctx.api.dinos = await createDinos(ctx), H = createHunt(ctx);
+  for (let visit = 0; visit < 2; visit++) {
+    H.visit(0); log.length = 0;
+    const list = D.prey().map(d => ({ who: d.who, kind: d.kind, big: d.big, max: d.max, hp: d.hp, pos: d.pos.clone(), ghost: d.ghost }));
+    assert.ok(list.every(d => !d.ghost), 'still a ghost after a visit');
+    for (const d of list) { const big = d.kind === 'rex' || d.kind === 'spino'; assert.equal(d.big, big, d.who); assert.equal(d.max, big ? hits : 1, d.who + ' max'); assert.equal(d.hp, d.max, d.who + ' hp'); }
+    for (const who of ['rex', 'spino', 'horn']) {
+      const d = list.find(q => q.who === who); assert.ok(d, 'not on: ' + who);
+      const n = d.big ? hits : 1, before = H.hits; log.length = 0;
+      for (let i = 1; i <= n; i++) assert.equal(H.hit(who, d.pos.clone()), i === n, `${who} arrow ${i} of ${n}`);
+      assert.deepEqual(log.filter(e => e[0] === 'dinohurt').map(e => e[1].left), Array.from({ length: n - 1 }, (_, i) => n - 1 - i), who);
+      assert.equal(log.filter(e => e[0] === 'ghost').length, 1, who); assert.equal(H.hits, before + 1); assert.equal(H.hit(who, d.pos.clone()), false, 'a ghost counted twice');
+    }
+  }
+  D.dispose();
 });

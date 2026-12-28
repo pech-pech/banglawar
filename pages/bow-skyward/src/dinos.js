@@ -2,215 +2,39 @@
 // Order inside one creature step: brain -> locomotion -> foot planner -> body and neck pose -> leg IK.
 // Behaviour is a small state machine per animal; `force(name, seconds)` on each one starts any state by hand (tests).
 // A shot dinosaur becomes a ghost: `gh.on` switches its step to a floating pose (legs dangle by plain rotation, no IK, no steps).
+// The eight kinds: long-neck, flyer and runners live here, the new ones in beast-*.js on the `kit` built below. Each visit shows a mix (kinds.js);
+// `live(l)` = belongs to this landing. Everybody else is switched off: no step, no matrices, not drawn, not in any list.
 // Model space: facing +Z, up +Y, left = +X. Rotation signs: +x nose down, +y turn left, +z left side up.
 import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, LONGNECK_HOME, FLYER_PATH, ISLETS, TARGET_SPOTS } from './layout.js';
 import { makeCreature, prepareCreatures } from './sculpt.js';
 import { LONGNECK, FLYER, RUNNER } from './dinoshapes.js';
+import { HORN } from './shape-horn.js';
+import { PLATE } from './shape-plate.js';
+import { REX } from './shape-rex.js';
+import { SPINO } from './shape-spino.js';
+import { RAPTOR } from './shape-raptor.js';
+import { KINDS, MIN_PREY, SPOTS, kindOf, pickKinds } from './kinds.js';
 
-const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-const damp = (x, to, rate, dt) => to + (x - to) * Math.exp(-rate * dt);
-const wrap = (a) => a - TAU * Math.round(a / TAU);
-const hump = (a, b, c, d, t) => smooth(a, b, t) * (1 - smooth(c, d, t)); // 0, rise a..b, hold, fall c..d
-const UP = V(0, 1, 0), XA = V(1, 0, 0);
+import { V, damp, wrap, hump, UP, XA, sp, spring, Rig, Legs, headPos, lookAngles, LA, dangle, makeGhost, HIT, t1, t2, t3, t4, t5, t6, q1, q2, q3 } from './dinorig.js';
 
-// Damped spring on a tiny {x,v} object. zeta < 1 overshoots: that is the follow-through.
-const sp = (x = 0) => ({ x, v: 0 });
-function spring(s, to, w, z, dt) {
-  const n = Math.ceil(dt * w / 0.5) || 1, h = dt / n;
-  for (let i = 0; i < n; i++) { s.v += (w * w * (to - s.x) - 2 * z * w * s.v) * h; s.x += s.v * h; }
-  return s.x;
-}
-
-// ---------------------------------------------------------------- rig
-const t1 = V(), t2 = V(), t3 = V(), t4 = V(), t5 = V(), t6 = V(), tm = new THREE.Matrix4(), tm2 = new THREE.Matrix4();
-const q1 = new THREE.Quaternion(), q2 = new THREE.Quaternion(), q3 = new THREE.Quaternion(), qp = new THREE.Quaternion();
-
-class Rig {
-  constructor(creature, scale) {
-    this.c = creature; this.B = creature.bones; this.s = scale;
-    const root = creature.root; root.scale.setScalar(1); root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.updateMatrixWorld(true);
-    this.rest = {}; this.rp = {};
-    for (const n in this.B) { this.rest[n] = V().setFromMatrixPosition(this.B[n].matrixWorld); this.rp[n] = this.B[n].position.clone(); }
-    this.extent = this.probe();
-    root.scale.setScalar(scale);
-    const u = creature.mat && creature.mat.userData ? creature.mat.userData : {};
-    this.glow = u.glow || { value: 1 }; this.pulse = u.pulse || { value: 0 };
-    this.glow0 = this.glow.value; this.pulse0 = this.pulse.value;
-    this.breathKids = [];
-    if (this.B.chest) for (const k of this.B.chest.children) if (k.isBone) this.breathKids.push(k);
-    this.lid = 0; this.blinkT = 1; this.glowBoost = 0; this.pulseT = -1; this.pulseDur = 1; this.pulseN = 0;
-  }
-  // Reads the real mesh so feet and snout touch things whatever the sculptor changes.
-  probe() {
-    const e = {}, mesh = this.c.mesh, g = mesh && mesh.geometry, sk = mesh && mesh.skeleton;
-    if (!g || !sk || !g.attributes.skinIndex) return e;
-    const P = g.attributes.position, I = g.attributes.skinIndex, W = g.attributes.skinWeight;
-    for (let i = 0; i < P.count; i++) {
-      let b = 0, w = -1; for (let k = 0; k < 4; k++) { const ww = W.getComponent(i, k); if (ww > w) { w = ww; b = I.getComponent(i, k); } }
-      if (w < 0.5 || !sk.bones[b]) continue;
-      const n = sk.bones[b].name, x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-      const q = e[n] || (e[n] = { minY: 1e9, maxZ: -1e9, minZ: 1e9, tipY: 0, maxX: -1e9, minX: 1e9 });
-      if (y < q.minY) q.minY = y; if (z > q.maxZ) { q.maxZ = z; q.tipY = y; } if (z < q.minZ) q.minZ = z; if (x > q.maxX) q.maxX = x; if (x < q.minX) q.minX = x;
-    }
-    return e;
-  }
-  rot(n, x, y = 0, z = 0) { const b = this.B[n]; if (b) b.rotation.set(x, y, z, 'YXZ'); }
-  soft(n, x, y, z, k) { const b = this.B[n]; if (b) { const r = b.rotation; b.rotation.set(r.x + (x - r.x) * k, r.y + (y - r.y) * k, r.z + (z - r.z) * k, 'YXZ'); } } // eases from whatever pose it had
-  // Head pitch chain in the sagittal plane: height of the snout above the root plane for summed pitches.
-  chain(names, tip) {
-    this.cy = []; this.cz = []; this.cn = names;
-    for (let i = 0; i < names.length; i++) {
-      const a = this.rest[names[i]], b = i + 1 < names.length ? this.rest[names[i + 1]] : null;
-      if (b) { this.cy.push(b.y - a.y); this.cz.push(b.z - a.z); } else { this.cy.push(tip[0]); this.cz.push(tip[1]); }
-    }
-    this.c0 = this.rest[names[0]].y;
-  }
-  snout(base, add, k) { let th = 0, y = this.c0; for (let i = 0; i < this.cy.length; i++) { th += base[i] + add[i] * k; if (i === this.cy.length - 1) th = this.headAbs * Math.min(1, k * 1.5); y += this.cy[i] * Math.cos(th) - this.cz[i] * Math.sin(th); } return y; }
-  // Scale k of pose `add` (on top of `base`) that puts the snout at model height h.
-  reach(base, add, h) { let a = 0, b = 1.7; if (this.snout(base, add, b) > h) return b; for (let i = 0; i < 12; i++) { const m = (a + b) / 2; if (this.snout(base, add, m) > h) a = m; else b = m; } return (a + b) / 2; }
-  breathe(k) { const b = this.B.chest; if (!b) return; const s = 1 + k; b.scale.setScalar(s); for (const c of this.breathKids) c.scale.setScalar(1 / s); }
-  startPulse(dur, n = 1, boost = 2) { this.pulseT = 0; this.pulseDur = dur; this.pulseN = n; this.glowBoost = Math.max(this.glowBoost, boost); }
-  skin(dt, rnd, hold = 0) { // blink + glow
-    this.blinkT -= dt;
-    if (this.blinkT < 0) this.blinkT = rnd() < 0.18 ? 0.3 : 1.6 + rnd() * 4.2;
-    const t = this.blinkT, b = t < 0.16 ? 1 - Math.abs(t - 0.08) / 0.08 : 0; // fast shut, fast open
-    this.lid = Math.max(b, damp(this.lid, hold, 7, dt), 0);
-    if (this.c.blink) this.c.blink(clamp(this.lid, 0, 1));
-    if (this.pulseT >= 0) { this.pulseT += dt / this.pulseDur; if (this.pulseT >= 1) { this.pulseN--; this.pulseT = this.pulseN > 0 ? 0 : -1; } }
-    this.pulse.value = this.pulseT >= 0 ? smooth(0, 1, this.pulseT) * 0.35 + this.pulseT * 0.65 : this.pulse0;
-    if (this.pulseT < 0) this.glowBoost = damp(this.glowBoost, 0, 1.6, dt);
-    this.glow.value = this.glow0 + this.glowBoost;
-  }
-}
-
-// ---------------------------------------------------------------- legs
-// Foot planner + analytic two-bone IK. A planted foot is a fixed world point, so it cannot slide.
-class Legs {
-  constructor(rig, names, offs, cfg) {
-    this.rig = rig; this.cfg = cfg; this.phase = 0; this.duty = 0.6; this.freq = 0; this.moving = false; this.air = false; this.drop = 0; this.onStep = null;
-    this.L = names.map((n, i) => {
-      const r = rig.rest, h = r[n + 'Up'], k = r[n + 'Lo'], a = r[n + 'Ft'], ex = rig.extent[n + 'Ft'];
-      const up = k.clone().sub(h), lo = a.clone().sub(k), ha = a.clone().sub(h).normalize();
-      const pole = up.clone().addScaledVector(ha, -up.dot(ha)); pole.x *= 0.3;
-      const fwd = cfg.pole ? cfg.pole[i] : 1;
-      if (pole.length() < 0.06 * up.length() || pole.z * fwd < 0) pole.set(0, 0, fwd); // admin default: near-straight rest leg bends the anatomical way
-      pole.normalize();
-      const hinge = V().crossVectors(ha, pole).normalize();
-      const basis = (d) => { const u = d.clone().normalize(), hn = hinge.clone().addScaledVector(u, -hinge.dot(u)).normalize(), w = V().crossVectors(u, hn); return new THREE.Matrix4().makeBasis(u, hn, w).transpose(); };
-      return { n, up: rig.B[n + 'Up'], lo: rig.B[n + 'Lo'], ft: rig.B[n + 'Ft'], a: up.length(), b: lo.length(), pole, mu: basis(up), ml: basis(lo),
-        hx: a.x * (cfg.narrow || 1), hz: a.z + (cfg.hz || 0), sole: a.y - (ex ? Math.min(ex.minY, a.y) : 0), toe: ex ? Math.max(0.02, ex.maxZ - a.z) : a.y * 0.8, off: offs[i],
-        swing: false, u: 0, dur: 0.3, pos: V(), from: V(), to: V(), yaw: 0, yaw0: 0, lift: 0, pitch: 0, nrm: V(0, 1, 0), hold: false, hy: 0, hzo: 0, hp: 0, hop: 0, ankle: V(), reach: 0 };
-    });
-  }
-  home(l, x, z, yaw, out) { const s = this.rig.s, c = Math.cos(yaw), n = Math.sin(yaw); out.x = x + s * (l.hx * c + l.hz * n); out.z = z + s * (l.hz * c - l.hx * n); return out; }
-  ground(o, fallback) { const y = groundY(o.x, o.z); o.y = y === null ? fallback : y; return o; }
-  normal(p, out) { const e = 0.3 * this.rig.s + 0.1, a = groundY(p.x + e, p.z) ?? p.y, b = groundY(p.x - e, p.z) ?? p.y, c = groundY(p.x, p.z + e) ?? p.y, d = groundY(p.x, p.z - e) ?? p.y; return out.set(b - a, 2 * e, d - c).normalize().lerp(UP, 0.25).normalize(); }
-  reset(a) { for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, l.pos); this.ground(l.pos, a.y); this.normal(l.pos, l.nrm); l.yaw = a.yaw; l.swing = l.hold = false; l.lift = l.pitch = 0; } }
-  begin(l, dur) { l.swing = true; l.u = 0; l.dur = dur; l.from.copy(l.pos); l.yaw0 = l.yaw; }
-  // a = {x,y,z,yaw,yawRate,speed}
-  update(dt, a) {
-    const c = this.cfg, s = this.rig.s, v = a.speed / Math.sqrt(s), vabs = a.speed;
-    const stride = (c.stride0 + c.stride1 * v) * s; this.duty = lerp(c.dutyWalk, c.dutyRun, smooth(c.vWalk, c.vRun, v));
-    this.freq = vabs / stride;
-    const was = this.moving; this.moving = vabs > c.vMin;
-    if (this.moving && !was) { // first step: the foot left furthest behind goes first
-      let best = 0, bz = 1e9; const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
-      this.L.forEach((l, i) => { this.home(l, a.x, a.z, a.yaw, t1); const d = (l.pos.x - t1.x) * fx + (l.pos.z - t1.z) * fz; if (d < bz && !l.swing) { bz = d; best = i; } });
-      this.phase = this.duty - this.L[best].off + 0.001; this.phase -= Math.floor(this.phase);
-    }
-    if (this.moving) { this.phase += this.freq * dt; this.phase -= Math.floor(this.phase); }
-    let swinging = 0; for (const l of this.L) if (l.swing) swinging++;
-    const stance = this.moving ? this.duty / this.freq : 0, fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
-    if (this.air) { // both feet leave the ground and tuck under the body
-      for (const l of this.L) { const lead = (l.off ? -0.34 : 0.3) * s * Math.min(1, a.speed / 3); this.home(l, a.x + fx * lead, a.z + fz * lead, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 16, dt); l.pos.z = damp(l.pos.z, t1.z, 16, dt); this.ground(l.pos, a.y); l.hop = a.hop; l.lift = damp(l.lift, a.hop + (l.off ? 0.3 : 0.24) * s * smooth(0.02, 0.2, a.hop), 24, dt); l.pitch = damp(l.pitch, l.off ? 1.0 : 0.35, 12, dt); l.yaw = a.yaw; l.swing = false; }
-      return;
-    }
-    if (!this.moving && !swinging) { // standing: one tidy step at a time when a foot is off its mark
-      let w = null, wd = c.settle * s; for (const l of this.L) { if (l.hold) continue; this.home(l, a.x, a.z, a.yaw, t1); const d = Math.hypot(l.pos.x - t1.x, l.pos.z - t1.z) + Math.abs(wrap(a.yaw - l.yaw)) * c.settle * s * 0.9; if (d > wd) { wd = d; w = l; } }
-      if (w) this.begin(w, c.settleDur * Math.sqrt(s));
-    }
-    for (const l of this.L) {
-      if (l.hold) { // a lifted foot under direct control: hy up, hzo forward, hp roll
-        this.home(l, a.x + fx * l.hzo, a.z + fz * l.hzo, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 14, dt); l.pos.z = damp(l.pos.z, t1.z, 14, dt); this.ground(l.pos, a.y); l.lift = damp(l.lift, l.hy, 18, dt); l.pitch = damp(l.pitch, l.hp, 14, dt); l.yaw = a.yaw; l.swing = false; continue;
-      }
-      if (!l.swing) {
-        l.lift = Math.max(0, l.lift - 6 * dt * s); if (l.lift > 0.001) l.pitch = damp(l.pitch, 0, 20, dt);
-        const f = (this.phase + l.off) % 1;
-        if (this.moving) {
-          this.home(l, a.x, a.z, a.yaw, t1); const back = (t1.x - l.pos.x) * fx + (t1.z - l.pos.z) * fz, off = Math.hypot(t1.x - l.pos.x, t1.z - l.pos.z);
-          l.pitch = damp(l.pitch, c.toeOff * smooth(0.5, 1, f / this.duty) * clamp(back / (0.3 * stride), 0, 1), 18, dt); // heel peels off while the toe stays
-          const late = off > stride * this.duty * 0.5 + c.over * s && swinging < c.maxSwing;
-          if (f >= this.duty && f < 0.97 || late || l.reach > 1.05 && back > 0) { this.begin(l, Math.min(c.maxDur, (1 - this.duty) / this.freq)); swinging++; }
-        } else l.pitch = damp(l.pitch, 0, 8, dt);
-      }
-      if (l.swing) {
-        if (this.moving) l.dur = Math.min(l.dur, Math.max(0.12, (1 - this.duty) / this.freq * 1.15));
-        l.u = Math.min(1, l.u + dt / l.dur);
-        const rem = (1 - l.u) * l.dur + stance * (c.ahead || 0.5), y2 = a.yaw + a.yawRate * rem * 0.7;
-        if (l.u < 0.9 || !l.to.y) { this.home(l, a.x + Math.sin(y2) * vabs * rem, a.z + Math.cos(y2) * vabs * rem, y2, l.to); this.ground(l.to, l.from.y); }
-        const e = l.u * l.u * (3 - 2 * l.u), hi = (c.lift0 + c.lift1 * v) * s * Math.sin(Math.PI * Math.pow(l.u, 0.8));
-        l.pos.lerpVectors(l.from, l.to, e); l.yaw = l.yaw0 + wrap(y2 - l.yaw0) * e; l.lift = hi; l.nrm.lerp(UP, Math.min(1, dt * 12)).normalize();
-        l.pitch = damp(l.pitch, l.u < 0.45 ? c.curl * (0.35 + 0.65 * Math.min(1, v / c.vRun)) : l.u < 0.9 ? -c.reachUp : 0, 16, dt);
-        if (l.u >= 1) { l.swing = false; l.lift = 0; l.pitch = Math.min(0, l.pitch); l.pos.copy(l.to); this.normal(l.pos, l.nrm); if (this.onStep) this.onStep(l, a); }
-      }
-    }
-  }
-  settled() { for (const l of this.L) if (l.swing) return false; return true; }
-  meanY() { let y = 0; for (const l of this.L) y += l.pos.y; return y / this.L.length; }
-  // Ankle target for a foot rolled by `p` about its toe tip.
-  ankle(l, p, out) {
-    const s = this.rig.s, cy = Math.cos(p), sy = Math.sin(p), y = l.sole * cy + l.toe * Math.max(0, sy), z = l.toe + l.sole * sy - l.toe * (p > 0 ? cy : 1);
-    q1.setFromUnitVectors(UP, l.nrm); out.set(Math.sin(l.yaw) * z * s, y * s, Math.cos(l.yaw) * z * s).applyQuaternion(q1); out.add(l.pos); out.y += l.lift; return out;
-  }
-  solve(dt, yaw) { // call after the body pose is set and matrices are updated
-    const s = this.rig.s; let need = 0;
-    for (const l of this.L) {
-      const p = t1.setFromMatrixPosition(l.up.matrixWorld), a = l.a * s, b = l.b * s, max = (a + b) * 0.995; let pit = l.pitch, T = this.ankle(l, pit, t2);
-      let d = T.distanceTo(p); for (let i = 0; i < 6 && d > max && pit < this.cfg.maxRoll; i++) { pit += 0.13; T = this.ankle(l, pit, t2); d = T.distanceTo(p); }
-      if ((l.swing || l.hold || this.air) && d < this.cfg.minLen * (a + b)) { T.sub(p).multiplyScalar(this.cfg.minLen * (a + b) / Math.max(d, 1e-4)).add(p); d = this.cfg.minLen * (a + b); } // a lifted leg folds only so far, else the knee climbs over the back
-      l.reach = d / max; need = Math.max(need, d - max); l.ankle.copy(T);
-      const n = t3.copy(T).sub(p).multiplyScalar(1 / Math.max(d, 1e-5)); d = clamp(d, Math.abs(a - b) * 1.05 + 0.01, max);
-      q2.setFromAxisAngle(UP, yaw); const w = t4.copy(l.pole).applyQuaternion(q2); w.addScaledVector(n, -w.dot(n)).normalize();
-      const ca = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1), sa = Math.sqrt(1 - ca * ca), h = t5.crossVectors(n, w).normalize();
-      const U = t6.copy(n).multiplyScalar(ca).addScaledVector(w, sa).normalize();
-      l.up.parent.getWorldQuaternion(qp);
-      tm.makeBasis(U, h, t4.crossVectors(U, h)).multiply(l.mu); q2.setFromRotationMatrix(tm); l.up.quaternion.copy(qp.invert()).multiply(q2); // world -> local
-      t1.addScaledVector(U, a); const Lw = t6.copy(n).multiplyScalar(d).addScaledVector(U, 0); // knee -> ankle
-      Lw.copy(n).multiplyScalar(d).sub(t2.copy(t1).sub(t3.setFromMatrixPosition(l.up.matrixWorld))).normalize();
-      tm.makeBasis(Lw, h, t4.crossVectors(Lw, h)).multiply(l.ml); q3.setFromRotationMatrix(tm); l.lo.quaternion.copy(q2).invert().multiply(q3);
-      q1.setFromUnitVectors(UP, l.nrm); q2.setFromAxisAngle(UP, l.yaw); q1.multiply(q2); q2.setFromAxisAngle(XA, pit); q1.multiply(q2);
-      l.ft.quaternion.copy(q3).invert().multiply(q1);
-    }
-    this.drop = damp(this.drop, this.drop + need * 1.0 - (need > 0 ? 0 : this.drop), need > 0 ? 14 : 1.5, dt);
-    this.drop = clamp(this.drop, 0, 0.35 * (this.L[0].a + this.L[0].b) * s);
-  }
-}
-
-// ---------------------------------------------------------------- shared little helpers for creatures
-const headPos = (rig, out) => out.setFromMatrixPosition(rig.B.head.matrixWorld);
-// Direction from the head to a point, as yaw/pitch relative to body yaw.
-function lookAngles(rig, yaw, target, out) { headPos(rig, t1); const dx = target.x - t1.x, dy = target.y - t1.y, dz = target.z - t1.z; out.y = wrap(Math.atan2(dx, dz) - yaw); out.p = -Math.atan2(dy, Math.hypot(dx, dz)); return out; }
-const LA = { y: 0, p: 0 };
-const eRot = new THREE.Euler(0, 0, 0, 'YXZ'), qT = new THREE.Quaternion();
-// Ghost legs: hang down and trail behind, each a little out of time. Plain rotations, so a somersault is safe.
-function dangle(rig, legs, t, dt, up, lo, ft, amp) {
-  const k = 1 - Math.exp(-5 * dt);
-  for (let i = 0; i < legs.L.length; i++) { const l = legs.L[i], w = Math.sin(t * 1.35 + i * 1.9) * amp, w2 = Math.sin(t * 1.35 + i * 1.9 - 0.8) * amp;
-    l.up.quaternion.slerp(qT.setFromAxisAngle(XA, up + w), k); l.lo.quaternion.slerp(qT.setFromAxisAngle(XA, lo + w2 * 1.3), k); l.ft.quaternion.slerp(qT.setFromAxisAngle(XA, ft + w2), k); }
-}
-const makeGhost = () => ({ on: false, back: false, k: 0, t: 0, x: 0, z: 0, y: 0, lift: sp(), sq: sp(), lean: sp(), ph: 0, dir: 1, flip: -1, nextFlip: 9, nextCall: 9, cry: 0, gig: 0 });
-const HIT = 0.7; // seconds of the hit reaction, skin fades to ghost meanwhile
+// Fetched at once, awaited later. A file that does not load costs its own kinds, never the old three.
+const later = (p) => { p.catch(() => {}); return p; };
+const BEASTS = [
+  [later(import('./beast-hunters.js')), [['rex', REX, 'createRex'], ['spino', SPINO, 'createSpino']]], // big ones first: they get the first choice of a place
+  [later(import('./beast-quads.js')), [['plate', PLATE, 'createPlate'], ['horn', HORN, 'createHorn']]],
+  [later(import('./beast-raptors.js')), [['raptor', RAPTOR, 'createRaptors']]],
+];
 
 export async function createDinos(ctx) {
-  await prepareCreatures([LONGNECK, RUNNER, FLYER]);
+  const OLD = [LONGNECK, RUNNER, FLYER]; let ready = true; // all in one go; when a new shape fails, the old three alone and the new ones one by one
+  try { await prepareCreatures([...OLD, ...BEASTS.flatMap((b) => b[1].map((k) => k[1]))]); } catch (e) { ready = false; await prepareCreatures(OLD); }
   const streams = [], stream = (f) => { let r; const go = () => { r = mulberry32(f(ctx.seed | 0)); }; go(); streams.push(go); return () => r(); }; // every random stream can start over: see reseed
   const tw = (k, d) => { const v = ctx.tw ? ctx.tw(k) : undefined; return v === undefined ? d : v; };
   const group = new THREE.Group(); group.name = 'dinos'; ctx.scene.add(group);
   // Emitted payloads come from a ring so nothing is allocated per step.
   const pay = Array.from({ length: 24 }, () => ({ who: '', pos: V(), big: false, water: false, kind: '', call: '' })); let payI = 0;
   const emit = (name, who, pos, big = false, water = false) => { const p = pay[payI = (payI + 1) % 24]; p.who = who; p.pos.copy(pos); p.big = big; p.water = water; ctx.bus.emit(name, p); };
-  const kindOf = (who) => (who === 'longneck' || who === 'flyer' ? who : 'runner');
   // Every voice goes through here, so the herd knows how long it has been quiet.
   const say = (who, call, pos, big = false) => { const p = pay[payI = (payI + 1) % 24]; p.who = who; p.kind = kindOf(who); p.call = call; p.pos.copy(pos); p.big = big; p.water = false; world.quiet = 0; ctx.bus.emit('dinocall', p); };
   const chat = (who, call, pos) => { if (world.quiet > 2.4) say(who, call, pos); }; // small talk waits for a quiet moment
@@ -224,7 +48,7 @@ export async function createDinos(ctx) {
   ].map((h, id) => { // marks: [x, z, r] per runner, near ones first in view, far ones to the sides of the lake
     const I = ISLANDS[id], st = I.station, hard = trees.filter((q) => (q.islet === undefined || q.islet < 0) && (q.isl === id || (q.isl === undefined && id === 0))).map((q) => ({ x: q.x, z: q.z, r: 1.3, hard: 0.95 }));
     const posts = [...hard, ...TARGET_SPOTS[id].filter((s) => s.islet < 0).map((s) => ({ x: s.x, z: s.z, r: 1.7, hard: 0.7 })), { x: I.beacon.x, z: I.beacon.z, r: 5, hard: 3 }, { x: st.x, z: st.z, r: 8, hard: 5 }, ...h.ruins.map((q) => ({ x: q[0], z: q[1], r: q[2], hard: q[2] * 0.7 }))];
-    if (id) posts.push({ x: LAKE.x, z: LAKE.z, r: LAKE.r + 0.6, hard: 0 });
+    if (id) posts.push({ x: LAKE.x, z: LAKE.z, r: LAKE.r + 0.6, hard: 0, lake: true });
     return { ...h, id, I, st, f: id ? 1 : -1, cx: I.c[0], cz: I.c[2], posts, marks: h.marks.map((m) => ({ x: m[0], z: m[1], r: m[2] })) };
   });
   let home = HOMES[ctx.station ? 1 : 0];
@@ -233,9 +57,9 @@ export async function createDinos(ctx) {
   const fair = (h, x, z, pad = 0.6) => { if (front(h, z) < 11 || !dry(h, x, z)) return false; for (const p of h.posts) if (Math.hypot(x - p.x, z - p.z) < p.r + pad) return false; return true; }; // a good place to stand
   const archerPos = () => { const st = ISLANDS[ctx.station ? 1 : 0].station; return world.archer.set(st.x, st.y + 1.6, st.z); };
 
-  const list = []; // {who, rig, spheres:[{b,o,r}]}
-  const make = (shape, scale, who, bound, tint) => {
-    const c = makeCreature(shape, ctx, tint ? { tint } : undefined), rig = new Rig(c, scale); group.add(c.root);
+  const list = []; // everybody: {who, kind, i (number in its kind), o (the animal), rig, gh, body, taken (hits so far), node (what is shown or hidden), sp (hit balls), chest}
+  const make = (shape, scale, who, bound, opts) => {
+    const c = makeCreature(shape, ctx, opts), rig = new Rig(c, scale); group.add(c.root);
     if (c.mesh) { c.mesh.boundingSphere = new THREE.Sphere(V(bound[0], bound[1], bound[2]), bound[3]); c.mesh.frustumCulled = true; c.mesh.castShadow = true; c.mesh.receiveShadow = true; }
     rig.who = who; rig.on = true; return rig;
   };
@@ -385,7 +209,7 @@ export async function createDinos(ctx) {
     const holder = new THREE.Group(); group.add(holder); holder.add(rig.c.root); rig.c.root.position.copy(rig.rest.chest || V()).multiplyScalar(-1); // turns about the chest
     if (rig.c.mesh) rig.c.mesh.boundingSphere.center.copy(rig.rest.chest || V());
     const pos = V(P.cx + P.rx, P.cy, P.cz), vel = V(), prev = V(), off = V(), goal = V(), W = V(), sv = V(), camF = V(), cp = V(); let yaw = Math.PI, pitch = 0, bank = 0, v = 14, mode = 'orbit', mt = 0;
-    const roll = sp(), headY = sp(), headP = sp(), legP = sp(), jaw = sp(), wing = [sp(), sp(), sp()]; let amp = 0, ampT = 0, beats = 0, ph = 0, rest = 2, tuck = 0, call = -1, spin = -1, side = 1, delay = 0, fold = 0, trick = 8, vlo = 9, near = 0, whoosh = false, flutter = 0, click = -1;
+    const roll = sp(), headY = sp(), headP = sp(), legP = sp(), jaw = sp(), wing = [sp(), sp(), sp()]; let amp = 0, ampT = 0, beats = 0, ph = 0, rest = 2, tuck = 0, call = -1, spin = -1, side = 1, delay = 0, fold = 0, trick = 8, vlo = 9, near = 0, whoosh = false, flutter = 0, click = -1, leaving = false;
     const gh = makeGhost();
     const sideOf = (n) => ((rig.rest[n] ? rig.rest[n].x : 1) >= 0 ? 1 : -1), sL = sideOf('wingL2'), sR = -sL;
     const orbit = (th, out) => out.set(P.cx + Math.cos(th) * P.rx, P.cy + 4.5 * Math.sin(th * 2 + 0.6) + 2 * Math.sin(world.t * 0.13), P.cz + Math.sin(th) * P.rz);
@@ -394,7 +218,7 @@ export async function createDinos(ctx) {
     const LAPS = [{ cx: 4, cy: 18, cz: -44, rx: 36, rz: 34 }, { cx: 6, cy: 29, cz: -186, rx: 36, rz: 34 }];
     const DREAM = [{ cx: 1, cy: 13, cz: -13, rx: 15, rz: 10 }, { cx: 5, cy: 27, cz: -213, rx: 16, rz: 10 }]; // a ghost circles where the archer can see it
     const lap = (k) => { const q = gh.on ? DREAM[ctx.station ? 1 : 0] : ctx.state === 'menu' ? FLYER_PATH : LAPS[ctx.station ? 1 : 0]; for (const n in LAPS[0]) P[n] += (q[n] - P[n]) * k; };
-    const circle = () => { gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.root.scale.setScalar(1); trick = 7 + R() * 4; vlo = 9; near = flutter = 0; click = -1; for (const q of [...wing, headY, headP, legP, jaw]) q.x = q.v = 0; amp = ampT = beats = ph = tuck = fold = delay = 0; rest = 2; side = 1; whoosh = false; lap(1); const st1 = ctx.station ? 1 : 0, th = st1 ? 3.75 : 0.62; pos.set(P.cx + Math.cos(th) * P.rx, P.cy + 2, P.cz + Math.sin(th) * P.rz); yaw = Math.atan2(-Math.sin(th) * P.rx, Math.cos(th) * P.rz); pitch = bank = 0; v = 14; mode = 'orbit'; mt = 0; spin = -1; call = -1; sv.set(Math.sin(yaw) * v, 0, Math.cos(yaw) * v); prev.copy(pos); roll.x = roll.v = 0; rig.pulseT = -1; rig.glowBoost = 0; };
+    const circle = () => { leaving = false; gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.root.scale.setScalar(1); trick = 7 + R() * 4; vlo = 9; near = flutter = 0; click = -1; for (const q of [...wing, headY, headP, legP, jaw]) q.x = q.v = 0; amp = ampT = beats = ph = tuck = fold = delay = 0; rest = 2; side = 1; whoosh = false; lap(1); const st1 = ctx.station ? 1 : 0, th = st1 ? 3.75 : 0.62; pos.set(P.cx + Math.cos(th) * P.rx, P.cy + 2, P.cz + Math.sin(th) * P.rz); yaw = Math.atan2(-Math.sin(th) * P.rx, Math.cos(th) * P.rz); pitch = bank = 0; v = 14; mode = 'orbit'; mt = 0; spin = -1; call = -1; sv.set(Math.sin(yaw) * v, 0, Math.cos(yaw) * v); prev.copy(pos); roll.x = roll.v = 0; rig.pulseT = -1; rig.glowBoost = 0; };
     const cut = () => { if (mode === 'hover') { v = Math.max(3, sv.length()); vlo = 3; pitch = 0; } if (mode === 'loop') pitch = wrap(pitch); mode = 'orbit'; mt = 0; whoosh = false; };
     const start = (n) => { if (gh.on || mode === 'ride') return false; cut(); mode = n; near = 0; const h = HOMES[ctx.station ? 1 : 0], s = h.st;
       if (n === 'loop') { flap(3); pitch = 0; }
@@ -402,7 +226,7 @@ export async function createDinos(ctx) {
       if (n === 'skim') { side = pos.x > s.x ? -1 : 1; W.set(s.x - side * 24, 0, s.z + h.f * (h.id ? 33 : 24)); } // comes in from its own side, crosses in front of the archer
       return true; };
     return {
-      who: 'flyer', rig, pos, W, gh, start, get mode() { return mode; }, get v() { return v; }, get bank() { return roll.x; },
+      who: 'flyer', rig, node: holder, pos, W, gh, start, get leaving() { return leaving; }, get mode() { return mode; }, get v() { return v; }, get bank() { return roll.x; },
       reset: circle,
       force(n) { if (n === 'orbit') cut(); else if (n === 'dive') this.dive(); else start(n); },
       ghost() { if (gh.on) return false; if (mode !== 'ride') cut(); Object.assign(gh, { on: true, back: false, t: 0, ph: R() * TAU, flip: 0, nextFlip: 7 + R() * 5, nextCall: 9 + R() * 8, cry: 0, gig: 0, dir: R() < 0.5 ? -1 : 1 }); gh.sq.x = 0; gh.sq.v = 3; gh.lift.x = 0; gh.lift.v = 4; vlo = 5.5; spin = -1; beats = 0; call = -10; side = gh.dir; rig.startPulse(0.8, 3, 1.2); return true; },
@@ -410,7 +234,9 @@ export async function createDinos(ctx) {
       voice(n) { if (gh.on) return false; if (n === 'click') { click = 0; say('flyer', 'click', headPos(rig, t2)); } else { call = -0.02 - 1.15; say('flyer', 'caw', headPos(rig, t2)); } return true; },
       dive() { if (mode === 'ride' || gh.on || gh.back) return; cut(); mode = 'dive'; mt = -0.5; flap(2); const s = ISLANDS[ctx.station ? 1 : 0].station, f = ctx.station ? 1 : -1; side = R() < 0.5 ? -1 : 1; W.set(s.x + side * 3, s.y + 9, s.z + f * 27); rig.startPulse(0.9, 2, 0.8); },
       touch() { if (gh.on || gh.back) return; spin = 0; rig.startPulse(0.8, 3, 1); call = 0.35; if (mode === 'orbit') { this.dive(); mt = -1.2; } },
-      ride() { cut(); mode = 'ride'; mt = 0; off.copy(pos).sub(ctx.camera.position); if (off.length() > 170) off.setLength(170); camF.set(0, 0, 0); cp.copy(ctx.camera.position); side = 1; flap(6); call = 1.6; },
+      join() { circle(); const cam = ctx.camera; cam.getWorldDirection(t1); const fl = Math.hypot(t1.x, t1.z) || 1; pos.copy(cam.position).addScaledVector(t1, -30); pos.x -= t1.z / fl * 14; pos.z += t1.x / fl * 14; pos.y += 8; prev.copy(pos); yaw = Math.atan2(t1.x, t1.z); sv.copy(t1).multiplyScalar(20); }, // was off: comes from behind the camera
+      leave() { if (leaving || mode === 'ride') return; cut(); leaving = true; const l = Math.hypot(sv.x, sv.z) || 1; W.set(pos.x + sv.x / l * 260, pos.y + 40, pos.z + sv.z / l * 260); flap(6); }, // straight on and gone
+      ride() { leaving = false; cut(); mode = 'ride'; mt = 0; off.copy(pos).sub(ctx.camera.position); if (off.length() > 170) off.setLength(170); camF.set(0, 0, 0); cp.copy(ctx.camera.position); side = 1; flap(6); call = 1.6; },
       endRide() { if (mode !== 'ride') return; mode = 'orbit'; mt = 0; v = clamp(sv.length(), 12, 30); if (sv.lengthSq() > 4) { yaw = Math.atan2(sv.x, sv.z); pitch = clamp(Math.asin(clamp(sv.y / sv.length(), -1, 1)), -0.6, 0.5); } },
       step(dt, t) {
         if (gh.on || gh.back) { gh.t += dt; gh.k = gh.back ? 1 - smooth(0, 1.2, gh.t) : smooth(0.05, HIT + 0.1, gh.t); rig.c.setGhost?.(gh.k); if (gh.back && gh.t > 1.2) gh.back = false;
@@ -418,7 +244,7 @@ export async function createDinos(ctx) {
           if (gh.on) { if (gh.t >= 0.4 && gh.t - dt < 0.4) { gh.cry = 1; say('flyer', 'wail', pos, true); } gh.nextCall -= dt; if (gh.nextCall < 0) { gh.nextCall = 13 + R() * 13; gh.cry = 1; say('flyer', R() < 0.6 ? 'wail' : 'giggle', pos); }
             if (gh.flip >= 0) { gh.flip += dt / (gh.t < 2 ? 1 : 3.4); if (gh.flip >= 1) gh.flip = -1; } else if ((gh.nextFlip -= dt) < 0) { gh.nextFlip = 8 + R() * 7; gh.flip = 0; gh.dir = R() < 0.5 ? -1 : 1; } } }
         vlo = Math.min(gh.on ? 5.5 : 9, vlo + 4 * dt);
-        if (mode === 'orbit' && !gh.on) { trick -= dt * fun(); if (trick < 0) { trick = 9 + R() * 8; const q = R(); start(ctx.state === 'menu' || q < 0.3 ? 'loop' : q < 0.68 ? 'hover' : 'skim'); } }
+        if (mode === 'orbit' && !gh.on && !leaving) { trick -= dt * fun(); if (trick < 0) { trick = 9 + R() * 8; const q = R(); start(ctx.state === 'menu' || q < 0.3 ? 'loop' : q < 0.68 ? 'hover' : 'skim'); } }
         mt += dt; prev.copy(pos); lap(1 - Math.exp(-0.5 * dt));
         if (mode === 'ride') { // offset to the camera eases to "just ahead, beside you"
           const cam = ctx.camera; cam.getWorldDirection(t1); if (camF.lengthSq() < 0.1) camF.copy(t1); camF.lerp(t1, 1 - Math.exp(-4 * dt)).normalize();
@@ -442,7 +268,7 @@ export async function createDinos(ctx) {
           if (run && along > 20 || mt > 14) { cut(); flap(3); }
         } else {
           if (mode === 'dive') { if (mt > 0) { if (!whoosh) { whoosh = true; say('flyer', 'whoosh', pos, true); } const d = pos.distanceTo(W); if (d < 11 || mt > 7 || (d < 60 && mt > 1 && t1.copy(W).sub(pos).dot(sv) < 0)) { mode = 'orbit'; mt = 0; flap(5); if (call < 0) call = 0.1; } } }
-          const th = Math.atan2((pos.z - P.cz) / P.rz, (pos.x - P.cx) / P.rx); if (mode === 'dive' && mt > 0) goal.copy(W); else orbit(th + 0.42, goal);
+          const th = Math.atan2((pos.z - P.cz) / P.rz, (pos.x - P.cx) / P.rx); if (leaving || (mode === 'dive' && mt > 0)) goal.copy(W); else orbit(th + 0.42, goal);
           const dx = goal.x - pos.x, dy = goal.y - pos.y, dz = goal.z - pos.z, hd = Math.hypot(dx, dz), dv = mode === 'dive' && mt > 0;
           const rate = clamp(wrap(Math.atan2(dx, dz) - yaw) * (dv ? 1.8 : 0.9), dv ? -1.5 : -0.9, dv ? 1.5 : 0.9); bank = clamp(Math.atan(v * rate / (dv ? 32 : 13)), -1.12, 1.12);
           let pw = clamp(Math.atan2(dy, hd), -0.95, 0.42) + (mode === 'dive' && mt < 0 ? 0.28 : 0); const g = groundY(pos.x + sv.x * 0.7, pos.z + sv.z * 0.7); if (g !== null && pos.y + sv.y * 0.7 < g + 6) pw = 0.5; if (gh.on) pw *= 0.7;
@@ -482,12 +308,13 @@ export async function createDinos(ctx) {
   // ================================================================ RUNNERS
   const N = 7, SIZE = [1.24, 1.12, 0.72, 1.3, 1.16, 1.08, 1.22]; // index 2 is the young one and stays in at tier 0
   const TINT = [null, '#fff0cc', '#fffbe0', '#f3dcff', '#ffd9cc', '#e6ffe6', '#ffe9dc'];
+  const beasts = []; // the rows of `list` that hold new kinds
   const HR = stream((s) => s + 37), herd = { get home() { return home; } };
   const runners = [];
   // A spot to stand on near mark m that is dry, in front of the archer and clear of trees and posts.
   const spot = (m, R, out, near = 0.4, far = 1) => { for (let k = 0; k < 14; k++) { const an = R() * TAU, d = m.r * (near + R() * (far - near)), x = m.x + Math.cos(an) * d, z = m.z + Math.sin(an) * d * 0.85; if (fair(home, x, z)) { out.x = x; out.z = z; return out; } } out.x = m.x; out.z = m.z; return out; };
   const makeRunner = (id) => {
-    const s = SIZE[id], rig = make(RUNNER, s, 'runner' + id, [0, 1, 0, 2.6], TINT[id]), B = rig.B, R = stream((sd) => sd * 13 + 101 * id + 5), hipH = rig.rest.BLUp.y, baby = s < 0.7;
+    const s = SIZE[id], rig = make(RUNNER, s, 'runner' + id, [0, 1, 0, 2.6], TINT[id] ? { tint: TINT[id] } : undefined), B = rig.B, R = stream((sd) => sd * 13 + 101 * id + 5), hipH = rig.rest.BLUp.y, baby = s < 0.7;
     const headS = baby ? 1.22 : 1; B.head.scale.setScalar(headS);
     const legs = new Legs(rig, ['BL', 'BR'], [0, 0.5], { narrow: 0.72, stride0: 0.62 * hipH, stride1: 0.34 * hipH, dutyWalk: 0.62, dutyRun: 0.33, vWalk: 1.2, vRun: 5, ahead: 0.38, vMin: 0.16, settle: 0.13 * hipH / 0.95, settleDur: 0.26, maxDur: 0.42, maxSwing: 1, over: 0.35, lift0: 0.13 * hipH, lift1: 0.012 * hipH, toeOff: 0.75, curl: 1.0, reachUp: 0.32, maxRoll: 1.0, minLen: 0.76 });
     const a = { x: 0, z: 0, y: 0, yaw: 0, yawRate: 0, speed: 0, hop: 0 };
@@ -578,6 +405,7 @@ export async function createDinos(ctx) {
           { const lx = home.px - a.x, lz = home.pz - a.z, ld = Math.hypot(lx, lz) || 1, w = smooth(home.reach * 0.6, home.reach, ld) * 2.2; dirX += lx / ld * w; dirZ += lz / ld * w + smooth(10, 5, front(home, a.z)) * 3 * home.f; } // stays in view, in front of the archer
           for (const p of home.posts) { const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz) || 1, w = smooth(p.r + 3.2, p.r, d) * 2.4; dirX += dx / d * w; dirZ += dz / d * w; }
           for (const q of runners) if (q !== this && q.rig.on && !q.gh.on && !(state === 'chase' && q === ch.mate)) { const dx = a.x - q.a.x, dz = a.z - q.a.z, d = Math.hypot(dx, dz) || 1, w = smooth(2.6, 0.8, d) * 1.5; dirX += dx / d * w; dirZ += dz / d * w; if (state === 'flee' && d < 9) { dirX += Math.sin(q.a.yaw) * 0.12; dirZ += Math.cos(q.a.yaw) * 0.12; } }
+          for (const q of beasts) if (q.rig.on && !q.gh.on) { const dx = a.x - q.o.a.x, dz = a.z - q.o.a.z, d = Math.hypot(dx, dz) || 1, r = q.body + 0.75 * s, w = smooth(r + 2.4, r, d) * 2; dirX += dx / d * w; dirZ += dz / d * w; }
           const w = wrap(Math.atan2(dirX, dirZ) - a.yaw); turn = clamp(w * 5, -maxTurn, maxTurn); vT *= Math.max(state === 'flee' || state === 'startle' ? 0.35 : 0.12, smooth(2.1, 0.4, Math.abs(w)));
         }
         if (T < 0) { if (state === 'startle') set('flee', 1.15 + R() * 0.8); else if (state === 'flee') set('lookback', 2.6 + R() * 2); else if (state === 'lookback') { if (R() < 0.6) shake = 0; look = 1; set('idle', 1 + R() * 1.5); } else if (state === 'chase' || state === 'pounce') { look = 1; if (R() < 0.5) shake = 0; set('idle', 2 + R() * 2.5); } else next(this); }
@@ -630,91 +458,232 @@ export async function createDinos(ctx) {
   };
   for (let i = 0; i < N; i++) runners.push(makeRunner(i));
 
+  // ================================================================ THE NEW KINDS (beast-*.js)
+  // World balls from live bones: hits, aim help, pictures.
+  const SPH = { longneck: [['hips', 2.1], ['chest', 2.0], ['neck2', 1.2], ['neck4', 0.95], ['head', 0.95], ['tail2', 1.0]], flyer: [['chest', 1.5], ['head', 0.8], ['wingL2', 0.9], ['wingR2', 0.9]], runner: [['spine2', 0.55], ['head', 0.36], ['tail1', 0.36]] };
+  const enlist = (o, kind, i, sph, k, chest, r, body) => {
+    const sp = sph.filter((q) => o.rig.B[q[0]]).map((q) => ({ b: o.rig.B[q[0]], r: q[1] * k })), heart = o.rig.B[sph[chest]?.[0]] || sp[0].b;
+    const l = { who: o.who, kind, i, o, rig: o.rig, gh: o.gh, body, big: !!KINDS[kind].big, taken: 0, far: false, node: o.node || o.rig.c.root, sp, chest: heart };
+    l.seen = { who: o.who, kind, a: o.a, r: body, body, rig: o.rig, gh: o.gh, o }; // what others(me) hands out: r = room it takes on the ground
+    l.out = { who: o.who, kind, ghost: false, pos: V(), r, big: l.big, hp: 1, max: 1 }; list.push(l); if (KINDS[kind].fresh) beasts.push(l); return l;
+  };
+  enlist(longneck, 'longneck', 0, SPH.longneck, 1, 1, 5, 4.5); enlist(flyer, 'flyer', 0, SPH.flyer, 1, 0, 2.2, 0);
+  runners.forEach((r, i) => enlist(r, 'runner', i, SPH.runner, r.rig.s, 0, 0.9 * r.rig.s, 0.75 * r.rig.s));
+
+  let placing = null, onSet = 0; const placed = [], seenBy = new Map(); // placing = the animal that is getting its spot right now, placed = those that have one
+  const others = (me) => { // living or ghost, everybody on the ground but me. The array is reused until somebody comes or goes
+    if (placing) return placed.filter((l) => l.o !== me && l.o.a).map((l) => l.seen);
+    let e = seenBy.get(me); if (!e) seenBy.set(me, e = { v: -1, a: [] }); if (e.v !== onSet) { e.v = onSet; e.a.length = 0; for (const l of list) if (l.rig.on && l.o !== me && l.o.a) e.a.push(l.seen); } return e.a;
+  };
+  const wades = (kind) => kind === 'spino' && home.id === 1; // lives in the lake, near the shore
+  const inLake = (x, z) => { const d = Math.hypot(x - LAKE.x, z - LAKE.z); return d < LAKE.r - 1.5 && d > 12.5; }; // knee to hip deep, never the middle
+  const good = (kind, x, z, pad) => (wades(kind) ? inLake(x, z) : fair(home, x, z, pad));
+  const crowd = (l, x, z) => { let m = 9; for (const q of placed) if (q !== l && q.o.a) m = Math.min(m, Math.hypot(q.o.a.x - x, q.o.a.z - z) - q.body - l.body); return m; }; // metres of air to the nearest neighbour
+  const kitSpot = (kind, R, out, pad = 0.6) => {
+    const S = SPOTS[kind]?.[home.id] || [home.px, home.pz, 8], me = placing;
+    for (let k = 0; k < 40; k++) { const an = R() * TAU, d = S[2] * Math.sqrt(R()) * (k < 16 ? 1 : 1 + (k - 16) * 0.05), x = S[0] + Math.cos(an) * d, z = S[1] + Math.sin(an) * d; if (good(kind, x, z, pad) && (!me || crowd(me, x, z) > 0.4)) { out.x = x; out.z = z; return out; } }
+    out.x = S[0]; out.z = S[1]; return out;
+  };
+  const steer = (me, dir, pad = 0) => {
+    const a = me.a, l0 = Math.hypot(dir.x, dir.z) || 1, body = me.body || 1; let x = dir.x / l0, z = dir.z / l0;
+    if (wades(me.kind)) { const ox = a.x - LAKE.x, oz = a.z - LAKE.z, d = Math.hypot(ox, oz) || 1, w = smooth(LAKE.r - 5, LAKE.r - 2, d) * 2.5 - smooth(16, 13, d) * 2.5; x -= ox / d * w; z -= oz / d * w; } // between shore and deep water
+    else {
+      const e = edgeT(home.I, a.x + x * (2.5 + body), a.z + z * (2.5 + body)), k = smooth(0.62, home.rim, e) * 3, ox = a.x - home.cx, oz = a.z - home.cz, cl = Math.hypot(ox, oz) || 1, tx = -oz / cl, tz = ox / cl, sg = tx * Math.sin(a.yaw) + tz * Math.cos(a.yaw) >= 0 ? 1 : -1; x += (-ox / cl + tx * sg * 0.9) * k; z += (-oz / cl + tz * sg * 0.9) * k; // along the rim, not into it
+      for (const p of home.posts) { const dx = a.x - p.x, dz = a.z - p.z, d = Math.hypot(dx, dz) || 1, r = p.r + pad, w = smooth(r + 3.2, r, d) * 2.4; x += dx / d * w; z += dz / d * w; }
+    }
+    const S = SPOTS[me.kind]?.[home.id]; if (S) { const dx = S[0] - a.x, dz = S[1] - a.z, d = Math.hypot(dx, dz) || 1, w = smooth(S[2] + 3, S[2] + 11, d) * 2.2; x += dx / d * w; z += dz / d * w; } // stays in its part of the picture
+    z += smooth(15.5, 11.5, front(home, a.z)) * 3 * home.f;
+    const O = others(me); for (let i = 0; i < O.length; i++) { const q = O[i]; if (q.gh.on) continue; const dx = a.x - q.a.x, dz = a.z - q.a.z, d = Math.hypot(dx, dz) || 1, r = body + q.r, w = smooth(r + 2.6, r, d) * 2; x += dx / d * w; z += dz / d * w; }
+    dir.x = x; dir.z = z; return dir;
+  };
+  const kit = { ctx, world, make, stream, tw, fun, emit, say, chat, home: () => home, front, dry, fair, spot: kitSpot, archerPos, others, steer };
+  const broken = new Set(); // kinds that failed: never picked again
+  const fail = (kind, e) => { console.error(`[skyward] dinosaur "${kind}" is left out`, e); broken.add(kind); for (const l of list) if (l.kind === kind) setOn(l, false); };
+  for (const [file, kinds] of BEASTS) for (const [kind, shape, fn] of kinds) {
+    const kids = group.children.length, n0 = streams.length;
+    try {
+      if (!ready) await prepareCreatures([shape]); const made = [(await file)[fn](kit)].flat();
+      if (!made.length) throw new Error(fn + ' made nothing');
+      for (const o of made) for (const k of ['who', 'rig', 'a', 'gh', 'SPH', 'reset', 'step', 'ghost']) if (!o[k]) throw new Error(`${fn}: ${k} is missing`);
+      made.forEach((o, i) => enlist(o, kind, i, o.SPH, 1, o.CHEST | 0, o.r || 2, o.body || (o.r || 2) * 0.6));
+    } catch (e) { for (const c of group.children.slice(kids)) group.remove(c); streams.length = n0; fail(kind, e); }
+  }
+
   // ================================================================ events
   const near = (r, p) => Math.hypot(r.a.x - p.x, (r.a.y - p.y) * 0.6, r.a.z - p.z);
   const order = runners.slice();
+  // A noise at p: raptors within `small` metres and the others within `large` startle, up to `far` they look.
+  function alarm(p, small, large, far, not) { for (const l of beasts) if (l.rig.on && !l.gh.on && l.who !== not) { const d = near(l.o, p); if (d < (l.kind === 'raptor' ? small : large)) l.o.startle?.(p, 0.05 + d * 0.014 + HR() * 0.12); else if (d < far) l.o.glance?.(0.2 + HR() * 0.4); } }
   const on = (n, f) => ctx.bus && ctx.bus.on(n, f), offA = () => { world.arrowOn = false; };
   on('release', () => { const p = archerPos(); world.arrowOn = true; world.arrowT = 0; world.arrow.copy(p); longneck.notice(0.35);
-    if (home.id === (ctx.station ? 1 : 0)) { order.sort((a, b) => near(a, p) - near(b, p)); order.forEach((r, i) => { if (i < 5) r.glance(0.08 + i * 0.13); }); } });
+    if (home.id === (ctx.station ? 1 : 0)) { for (const l of beasts) if (l.rig.on) l.o.glance?.(0.1 + near(l.o, p) * 0.006 + HR() * 0.15); order.sort((a, b) => near(a, p) - near(b, p)); order.forEach((r, i) => { if (i < 5) r.glance(0.08 + i * 0.13); }); } });
   on('arrowmove', (e) => { if (e && e.pos) { world.arrow.copy(e.pos); world.arrowT = 0; } });
-  on('hit', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0; for (const r of runners) { const d = near(r, e.pos); if (d < 45) r.startle(e.pos, 0.04 + d * 0.012 + HR() * 0.12); else if (d < 90) r.glance(0.2 + HR() * 0.4); }
-    if (e.bull || e.score >= 10) { longneck.roar(); flyer.dive(); } });
-  on('miss', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0.8; if (e.surface === 'ground') for (const r of runners) { const d = near(r, e.pos); if (d < 4) r.startle(e.pos, 0.03 + HR() * 0.1); else if (d < 12) r.growl(e.pos, 0.1 + HR() * 0.3); } }); // admin default: a close miss makes them skip aside
-  on('dinotouch', (e) => { offA(); if (!e) return; const w = String(e.who || ''); if (w === 'longneck') longneck.touch(); else if (w === 'flyer') flyer.touch(); else for (const r of runners) if (r.who === w) r.touch(); else if (e.pos && r.state !== 'startle' && near(r, e.pos) < 8) r.glance(0.2 + HR() * 0.3); });
-  on('beacon', () => { offA(); }); on('ridestart', () => { world.riding = true; flyer.ride(); for (const r of runners) r.glance(HR() * 0.6); }); on('rideend', () => { world.riding = false; flyer.endRide(); });
-  on('roar', (e) => { if (e && e.who === 'longneck') for (const r of runners) if (r.state === 'graze' || r.state === 'idle' || r.state === 'preen') r.glance(0.7 + HR() * 0.6); });
+  on('hit', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0; for (const r of runners) { const d = near(r, e.pos); if (d < 45) r.startle(e.pos, 0.04 + d * 0.012 + HR() * 0.12); else if (d < 90) r.glance(0.2 + HR() * 0.4); } alarm(e.pos, 45, 30, 90);
+    if (e.bull || e.score >= 10) { if (longneck.rig.on) longneck.roar(); if (isOn('flyer')) flyer.dive(); } });
+  on('miss', (e) => { offA(); if (!e || !e.pos) return; world.spot.copy(e.pos); world.spotT = 0.8; if (e.surface === 'ground') for (const r of runners) { const d = near(r, e.pos); if (d < 4) r.startle(e.pos, 0.03 + HR() * 0.1); else if (d < 12) r.growl(e.pos, 0.1 + HR() * 0.3); } if (e.surface === 'ground') alarm(e.pos, 5, 5, 16); }); // admin default: a close miss makes them skip aside
+  on('dinotouch', (e) => { offA(); if (!e) return; const w = String(e.who || ''); if (w === 'longneck') longneck.touch(); else if (w === 'flyer') flyer.touch(); else for (const r of runners) if (r.who === w) r.touch(); else if (e.pos && r.state !== 'startle' && near(r, e.pos) < 8) r.glance(0.2 + HR() * 0.3); for (const l of beasts) if (l.rig.on) { if (l.who === w) l.o.touch?.(); else if (e.pos && near(l.o, e.pos) < 10 + l.body) l.o.glance?.(0.2 + HR() * 0.3); } });
+  on('beacon', () => { offA(); }); on('ridestart', () => { world.riding = true; if (!flyer.rig.on) { flyer.join(); setOn(rowOf.flyer, true); } flyer.ride(); for (const r of runners) r.glance(HR() * 0.6); for (const l of beasts) if (l.rig.on) l.o.glance?.(HR() * 0.6); });
+  on('rideend', () => { world.riding = false; flyer.endRide(); if (flyer.rig.on && !isOn('flyer')) flyer.leave(); if (!sinceVisit) stage(true); }); // no frame since the visit = the ride was skipped, nobody saw a thing
+  on('roar', (e) => { if (e && e.who === 'longneck') for (const r of runners) if (r.state === 'graze' || r.state === 'idle' || r.state === 'preen') r.glance(0.7 + HR() * 0.6); if (e && e.who === 'longneck') for (const l of beasts) if (l.rig.on && l.o.calm?.()) l.o.glance?.(0.7 + HR() * 0.6); });
 
-  on('dinocall', (e) => { if (e && e.call === 'stomp') for (const r of runners) if (r.calm() && near(r, e.pos) < 70) { r.glance(0.15 + HR() * 0.4); } }); // the ground shook
+  on('dinocall', (e) => { if (e && e.call === 'stomp') for (const r of runners) if (r.calm() && near(r, e.pos) < 70) { r.glance(0.15 + HR() * 0.4); } // the ground shook
+    if (e && e.who === 'rex' && e.call === 'roar') { for (const r of runners) if (r.rig.on) { const d = near(r, e.pos); if (d < 16) r.startle(e.pos, 0.1 + d * 0.015 + HR() * 0.15); else if (d < 70) r.glance(0.2 + HR() * 0.5); } alarm(e.pos, 16, 0, 70, 'rex'); } }); // small ones jump, big ones look up
 
   // ================================================================ ghosts, prey, moving house
-  const who = { longneck, flyer }; for (const r of runners) who[r.who] = r;
+  const rowOf = {}; for (const l of list) rowOf[l.who] = l;
+  let mix = [], prev = [], visits = 0, count = 0, unseen = false, sinceVisit = 0, cutNow = false; const mixes = [], camWas = V(), fr = new THREE.Frustum(), frM = new THREE.Matrix4(), ball = new THREE.Sphere();
+  const isOn = (kind) => mix.includes(kind);
+  const live = (l) => l.rig.on && (isOn(l.kind) || (l.kind === 'longneck' && !home.id)); // from station 0 the long-neck is scenery on the other isle; a flyer that only keeps a ride company is not
+  const maxOf = (l) => (l.big ? Math.max(1, Math.round(tw('bigHits', 3))) : 1);
+  const scare = (d, p) => { for (const r of runners) if (r !== d && r.rig.on) { const q = near(r, p); if (q < 16) r.startle(p, 0.05 + q * 0.02 + HR() * 0.12); else if (q < 60) r.glance(0.2 + HR() * 0.4); } alarm(p, 16, 9, 60, d.who); if (d !== longneck) longneck.notice(0.4); };
   function ghost(name, pos) {
-    const d = who[name]; if (!d || !d.rig.on || !d.ghost()) return false; offA();
-    d.rig.c.mesh.castShadow = false; if (d === longneck) headPos(d.rig, t4); else if (d === flyer) t4.copy(flyer.pos); else t4.set(d.a.x, d.a.y + 1, d.a.z);
-    const p = pos || t4; for (const r of runners) if (r !== d && r.rig.on) { const q = near(r, p); if (q < 16) r.startle(p, 0.05 + q * 0.02 + HR() * 0.12); else if (q < 60) r.glance(0.2 + HR() * 0.4); }
-    if (d !== longneck) longneck.notice(0.4); return true;
+    const l = rowOf[name], d = l?.o; if (!l || !live(l) || !d.ghost()) return false; offA();
+    l.rig.c.mesh.castShadow = false; l.taken = maxOf(l); if (d === longneck) headPos(d.rig, t4); else if (l.kind === 'runner') t4.set(d.a.x, d.a.y + 1, d.a.z); else if (d === flyer) t4.copy(flyer.pos); else t4.setFromMatrixPosition(l.chest.matrixWorld);
+    scare(d, pos || t4.clone()); return true;
   }
-  const settle = () => { for (let i = 0; i < 24; i++) tick(1 / 30); group.updateMatrixWorld(true); detail(); };
-  // Everybody alive again, herd on island st. Same seed, same island: same scene. During a ride the two big ones fade back to life where they are.
-  function visit(st) {
-    const soft = world.riding; home = HOMES[st ? 1 : 0]; for (const go of streams) go();
-    world.quiet = 0; world.nextCall = 3; if (soft) { longneck.revive(); flyer.revive(); } else { Object.assign(world, { t: 0, arrowOn: false, arrowT: 99, spotT: 99 }); odd = 0; for (const l of list) Object.assign(l.rig, { lid: 0, blinkT: 1 }); longneck.reset(); flyer.reset(); }
-    for (const r of runners) r.reset(); if (soft) { group.updateMatrixWorld(true); detail(); } else settle();
+  // One arrow in a living one: how many it still needs after this. 0 = the caller makes it a ghost.
+  function hurt(name, pos) {
+    const l = rowOf[name]; if (!l || !live(l) || l.gh.on) return 0; const left = maxOf(l) - l.taken - 1; if (left <= 0) return 0;
+    l.taken++; offA(); const p = V().copy(pos || t4.setFromMatrixPosition(l.chest.matrixWorld)); l.o.hurt?.(p, left); scare(l.o, p); return left;
   }
 
+  // ---- who is on
+  const still = () => {}, room = (l) => l.i < (tierNow <= 0 ? KINDS[l.kind].n0 : KINDS[l.kind].n);
+  function setOn(l, on) { if (l.rig.on === on && l.node.visible === on) return; l.rig.on = l.node.visible = on; if (on) delete l.node.updateMatrixWorld; else l.node.updateMatrixWorld = still; onSet++; } // three walks hidden trees too: off means not even that
+  const away = (p, r, far) => { // out of the picture, or too far to notice
+    const c = ctx.camera; if (c.position.distanceTo(p) > far) return true;
+    c.updateMatrixWorld(); fr.setFromProjectionMatrix(frM.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse)); ball.center.copy(p); ball.radius = r; return !fr.intersectsSphere(ball);
+  };
+  // The two that are seen across the gap come and go only unseen. now = nobody is looking (skipped ride, camera cut, new seed)
+  function stage(now) {
+    const ln = rowOf.longneck, fl = rowOf.flyer, want = !home.id || isOn('longneck');
+    if (ln.rig.on !== want && (now || away(t4.set(longneck.a.x, longneck.a.y + 5, longneck.a.z), 13, 120))) { if (want) { longneck.reset(); ln.taken = 0; } setOn(ln, want); group.updateMatrixWorld(true); }
+    if (!world.riding && fl.rig.on && !isOn('flyer')) { if (now || away(flyer.pos, 7, 90)) setOn(fl, false); else flyer.leave(); }
+  }
+  function choose(st, visit) {
+    const ok = (k) => !broken.has(k), ks = pickKinds({ seed: ctx.seed, play: ctx.mixPlay | 0, visit, station: st, count, last: prev }); if (ks.every(ok)) return ks;
+    const out = ks.filter(ok), pool = Object.keys(KINDS).filter((k) => ok(k) && !out.includes(k) && (KINDS[k].only === undefined || KINDS[k].only === st)); // a broken kind's place goes to the next one
+    while (out.length < ks.length && pool.length) out.push(pool.splice((visit * 3 + out.length) % pool.length, 1)[0]);
+    for (const k of ['raptor', 'runner']) if (out.reduce((s, q) => s + KINDS[q].n0, 0) < MIN_PREY && pool.includes(k)) out.push(k);
+    return out;
+  }
+  const moveTo = (l, x, z) => { const a = l.o.a; a.x = x; a.z = z; a.y = groundY(x, z) ?? a.y; l.o.legs?.reset(a); l.node.position.set(a.x, a.y, a.z); };
+  // Back to the pose it was built in, so nothing of the visit before (a gaze reads the head bone, a cry the jaw) leaks into this one.
+  const rest = (l) => { const g = l.rig; for (const n in g.B) { g.B[n].position.copy(g.rp[n]); g.B[n].quaternion.identity(); } g.breathe(0); l.gh.cry = l.gh.gig = l.gh.t = 0; Object.getPrototypeOf(l.node).updateMatrixWorld.call(l.node, true); };
+  // Gives one animal its spot: clear of everybody who already has one.
+  function seat(l) {
+    placing = l; const rough = () => l.o.a && crowd(l, l.o.a.x, l.o.a.z) < (l.kind === 'runner' ? 0.15 : 0) && (l.kind !== 'runner' || placed.some((q) => q.kind !== 'runner' && q.o.a && Math.hypot(q.o.a.x - l.o.a.x, q.o.a.z - l.o.a.z) < q.body + l.body + 0.15)); // runners sort it out among themselves, as always
+    try {
+      l.taken = 0; rest(l); l.o.reset(); for (let k = 0; k < 5 && rough(); k++) l.o.reset();
+      if (rough()) { const x0 = l.o.a.x, z0 = l.o.a.z; find: for (let r = 1; r < 26; r += 0.8) for (let k = 0; k < 16; k++) { const x = x0 + Math.cos(k * 0.3927 + r) * r, z = z0 + Math.sin(k * 0.3927 + r) * r; if (good(l.kind, x, z, Math.min(1, l.body * 0.5)) && crowd(l, x, z) > 0.3) { moveTo(l, x, z); break find; } } }
+      placed.push(l);
+    } finally { placing = null; }
+  }
+  // Makes the picture fit `mix`. fresh(kind) = this kind starts anew. False when somebody broke on the way.
+  const SEATS = ['rex', 'spino', 'plate', 'horn', 'raptor', 'runner'];
+  function cast(fresh) {
+    placed.length = 0; if (rowOf.longneck.rig.on || !home.id || isOn('longneck')) placed.push(rowOf.longneck);
+    for (const l of list) if (isOn(l.kind) && !fresh(l.kind) && l.kind !== 'longneck' && l.o.a) placed.push(l);
+    for (const kind of SEATS) for (const l of list) if (l.kind === kind) {
+      if (!isOn(kind)) { setOn(l, false); continue; } setOn(l, room(l));
+      if (fresh(kind)) try { seat(l); } catch (e) { fail(kind, e); return false; }
+    }
+    return true;
+  }
+  const note = () => { const e = { visit: visits - 1, station: home.id, kinds: mix.slice() }; if (mixes.length && mixes[mixes.length - 1].visit === e.visit) mixes.pop(); mixes.push(e); if (mixes.length > 8) mixes.shift(); };
+  const settle = () => { for (let i = 0; i < 24; i++) tick(1 / 30); group.updateMatrixWorld(true); detail(); };
+  // Everybody alive again, the mix of this landing on island st. Same seed, same visit: same scene. During a ride the two big ones fade back to life where they are.
+  function visit(st) {
+    const soft = world.riding; home = HOMES[st ? 1 : 0]; if (unseen && visits) visits--; else prev = mix; // reseed() and then a landing before any frame: that landing is the first one
+    unseen = false; sinceVisit = 0; count = Math.round(tw('kindsPerVisit', 4)); visits++;
+    world.quiet = 0; world.nextCall = 3; if (!soft) { Object.assign(world, { t: 0, arrowOn: false, arrowT: 99, spotT: 99 }); odd = 0; for (const l of list) { l.rig.lid = 0; l.rig.blinkT = 1; } }
+    do { mix = choose(home.id, visits - 1); for (const go of streams) go(); if (soft) { longneck.revive(); if (flyer.rig.on) flyer.revive(); } else { longneck.reset(); longneck.rig.c.root.position.set(longneck.a.x, longneck.a.y, longneck.a.z); longneck.rig.c.root.rotation.set(0, longneck.a.yaw, 0); rest(rowOf.longneck); rest(rowOf.flyer); flyer.reset(); } } while (!cast(() => true)); // fail() takes a kind out, so this ends
+    rowOf.longneck.taken = rowOf.flyer.taken = 0; const fl = rowOf.flyer; if (!soft) setOn(fl, isOn('flyer')); else if (isOn('flyer') && !fl.rig.on) { flyer.reset(); setOn(fl, true); }
+    note(); stage(!soft); if (!soft) settle(); else if (!pose(() => true)) repick(); else { group.updateMatrixWorld(true); detail(); }
+  }
+  // A few steps for those that just got their spot: bones, prey() and the next goal are right at once, also when the ride is skipped in this very frame.
+  function pose(fresh) {
+    for (const l of list) if (l.rig.on && l.o.a && l.kind !== 'longneck' && fresh(l.kind)) try { for (let i = 0; i < 8; i++) l.o.step(1 / 30, world.t + i / 30); } catch (e) { fail(l.kind, e); return false; }
+    return true;
+  }
+  // The Tweak changed or a kind broke: a new pick for this landing. Who stays is left alone, ghosts too.
+  function repick() {
+    const was = mix; count = Math.round(tw('kindsPerVisit', 4)); do { mix = choose(home.id, visits - 1); } while (!cast((k) => !was.includes(k)));
+    const fl = rowOf.flyer; if (isOn('flyer') && !was.includes('flyer') && !world.riding) { flyer.reset(); fl.taken = 0; setOn(fl, true); }
+    note(); stage(!world.riding); if (!pose((k) => !was.includes(k))) return repick(); group.updateMatrixWorld(true); detail();
+  }
+  // Last word on room: two bodies that still meet are eased apart, never faster than a slow step.
+  function part(dt) {
+    for (let i = 0; i < beasts.length; i++) { const p = beasts[i]; if (!p.rig.on || p.gh.on) continue;
+      for (let j = 0; j < list.length; j++) { const q = list[j]; if (q === p || !q.rig.on || q.gh.on || !q.o.a || (KINDS[q.kind].fresh && beasts.indexOf(q) < i)) continue;
+        const A = p.o.a, C = q.o.a, dx = A.x - C.x, dz = A.z - C.z, d = Math.hypot(dx, dz) || 0.01, over = p.body + q.body - d; if (over <= 0) continue;
+        const go = Math.min(over, 0.9 * dt), f = q.kind === 'longneck' ? 1 : q.body / (p.body + q.body); nudge(p, dx / d * go * f, dz / d * go * f); if (f < 1) nudge(q, -dx / d * go * (1 - f), -dz / d * go * (1 - f)); } }
+  }
+  const nudge = (l, x, z) => { const a = l.o.a; if (wades(l.kind) ? inLake(a.x + x, a.z + z) : dry(home, a.x + x, a.z + z)) { a.x += x; a.z += z; } };
+
   // ================================================================ hit test: world spheres from live bones
-  const SPH = { longneck: [['hips', 2.1], ['chest', 2.0], ['neck2', 1.2], ['neck4', 0.95], ['head', 0.95], ['tail2', 1.0]], flyer: [['chest', 1.5], ['head', 0.8], ['wingL2', 0.9], ['wingR2', 0.9]], runner: [['spine2', 0.55], ['head', 0.36], ['tail1', 0.36]] };
-  for (const d of [longneck, flyer, ...runners]) { const k = d.who.startsWith('runner') ? 'runner' : d.who; list.push({ who: d.who, kind: k, far: false, rig: d.rig, gh: d.gh, sp: SPH[k].filter((q) => d.rig.B[q[0]]).map((q) => ({ b: d.rig.B[q[0]], r: q[1] * d.rig.s })) }); }
-  const out = list.map((l) => ({ who: l.who, kind: l.kind, ghost: false, pos: V(), r: { longneck: 5, flyer: 2.2 }[l.who] || 0.9 * l.rig.s })), outOn = [], hitR = { who: '', pos: V() }, A = V(), D = V();
+  const outOn = [], preyOn = [], hitR = { who: '', pos: V() }, A = V(), D = V();
   function hitTest(p0, p1) {
     D.subVectors(p1, p0); const L2 = D.lengthSq() || 1e-9; let best = 2; const big = tw('dinoHit', 1.3) ** 2;
-    for (const l of list) { if (!l.rig.on || l.gh.on) continue; for (const q of l.sp) { A.setFromMatrixPosition(q.b.matrixWorld); const k = clamp(t1.subVectors(A, p0).dot(D) / L2, 0, 1); if (k < best && t1.copy(p0).addScaledVector(D, k).distanceToSquared(A) < q.r * q.r * big) { best = k; hitR.who = l.who; hitR.pos.copy(t1); } } }
+    for (const l of list) { if (!live(l) || l.gh.on) continue; for (const q of l.sp) { A.setFromMatrixPosition(q.b.matrixWorld); const k = clamp(t1.subVectors(A, p0).dot(D) / L2, 0, 1); if (k < best && t1.copy(p0).addScaledVector(D, k).distanceToSquared(A) < q.r * q.r * big) { best = k; hitR.who = l.who; hitR.pos.copy(t1); } } }
     return best <= 1 ? hitR : null;
   }
-  const chestOf = { longneck: 1, flyer: 0, runner: 0 }, preyOn = [];
+  // The point of the skin closest to p, from every 4th vertex. Only for the moment of a hit.
+  function skinPoint(name, p) {
+    const m = rowOf[name]?.rig.c.mesh; if (!m) return null; const n = m.geometry.attributes.position.count, q = V(), c = m.worldToLocal(t4.copy(p)), out = V(); let best = 1e9;
+    for (let i = 0; i < n; i += 4) { const d = m.getVertexPosition(i, q).distanceToSquared(c); if (d < best) { best = d; out.copy(q); } }
+    return m.localToWorld(out);
+  }
   function prey() { // what can be shot from here. The array and its objects are reused
-    preyOn.length = 0; for (let i = 0; i < list.length; i++) { const l = list[i], o = out[i]; if (!l.rig.on || (l.kind === 'longneck' && !ctx.station)) continue; o.pos.setFromMatrixPosition(l.sp[chestOf[l.kind]].b.matrixWorld); o.ghost = l.gh.on; preyOn.push(o); }
+    preyOn.length = 0; for (const l of list) { if (!live(l) || (l.kind === 'longneck' && !ctx.station)) continue; const o = l.out; o.pos.setFromMatrixPosition(l.chest.matrixWorld); o.ghost = l.gh.on; o.max = maxOf(l); o.hp = o.ghost ? 0 : Math.max(1, o.max - l.taken); preyOn.push(o); }
     return preyOn;
   }
-  function positions() { outOn.length = 0; list.forEach((l, i) => { if (!l.rig.on) return; out[i].pos.setFromMatrixPosition(l.sp[0].b.matrixWorld); outOn.push(out[i]); }); return outOn; }
+  function positions() { outOn.length = 0; for (const l of list) if (live(l)) { l.out.pos.setFromMatrixPosition(l.sp[0].b.matrixWorld); outOn.push(l.out); } return outOn; }
 
   let odd = 0, tierNow = 2;
   // Detail by distance: full mesh and eyes close up, light mesh further out, shadows only where the shadow map looks.
-  const LODM = { longneck: [45, 60, 80, 400], flyer: [22, 32, 48, 200], runner: [9, 11, 17, 40] };
+  const LODM = { longneck: [45, 60, 80, 400], flyer: [22, 32, 48, 200], runner: [9, 11, 17, 40], horn: [14, 16, 18, 120], plate: [14, 16, 18, 120], rex: [18, 21, 23, 200], spino: [18, 21, 23, 200], raptor: [8, 10, 13, 60] }; // full mesh for the hit picture, light one from the archer's place: 420K triangles is the limit at tier 2
   function detail() {
     const c = ctx.camera.position, f = ctx.focus || c;
-    for (const l of list) { if (!l.rig.on) continue; const p = t1.setFromMatrixPosition(l.sp[0].b.matrixWorld), d = p.distanceTo(c), m = LODM[l.kind][tierNow] * (l.far ? 0.92 : 1.05); l.far = d > m; l.rig.c.setLight?.(l.far, d < m * (l.kind === 'runner' ? 1.5 : 1)); l.rig.c.mesh.castShadow = tierNow >= 1 && !l.gh.on && l.gh.k < 0.05 && Math.hypot(p.x - f.x, p.z - f.z) < 62; }
+    for (const l of list) { if (!l.rig.on) continue; const p = t1.setFromMatrixPosition(l.sp[0].b.matrixWorld), d = p.distanceTo(c), m = LODM[l.kind][tierNow] * (l.far ? 0.92 : 1.05); l.far = d > m; l.rig.c.setLight?.(l.far, d < m * (l.kind === 'runner' || l.kind === 'raptor' ? 1.5 : 1)); l.rig.c.mesh.castShadow = tierNow >= 1 && !l.gh.on && l.gh.k < 0.05 && Math.hypot(p.x - f.x, p.z - f.z) < 62; }
   }
   function setTier(t) {
-    const n = t <= 0 ? 4 : N; runners.forEach((r, i) => { r.rig.on = i < n; r.rig.c.root.visible = i < n; });
-    tierNow = clamp(t | 0, 0, 3); for (const l of list) { const u = l.rig.c.mat?.userData; if (u?.low) u.low.value = t <= 1 ? 1 : 0; }
+    tierNow = clamp(t | 0, 0, 3); for (const l of list) if (l.kind !== 'longneck' && l.kind !== 'flyer') setOn(l, isOn(l.kind) && room(l));
+    for (const l of list) { const u = l.rig.c.mat?.userData; if (u?.low) u.low.value = t <= 1 ? 1 : 0; }
     detail();
   }
   // Somebody says something every 3 to 6 seconds, whoever is near the archer and has the time.
   const RCALL = ['trill', 'bark', 'chatter', 'trill', 'sniff'];
+  const WORDS = { horn: ['snort', 'bellow', 'snort', 'stamp'], plate: ['rumble', 'swish', 'rumble', 'thump'], rex: ['growl', 'sniff', 'roar', 'yawn'], raptor: ['click', 'screech', 'chatter', 'click', 'hiss'], spino: ['hiss', 'bellow', 'snap', 'splash'] };
   function voices() {
-    world.nextCall = 3.6 + HR() * 2.6; world.quiet = 0; const r = HR(), live = home.id === (ctx.station ? 1 : 0);
-    if (live && ctx.station && r < 0.26 && longneck.voice(HR() < 0.55 ? 'song' : HR() < 0.6 ? 'snort' : 'swish')) return;
-    if (r > 0.8 && flyer.voice(HR() < 0.6 ? 'caw' : 'click')) return;
+    world.nextCall = 3.6 + HR() * 2.6; world.quiet = 0; const r = HR(), here = home.id === (ctx.station ? 1 : 0), fresh = mix.filter((k) => KINDS[k].fresh);
+    if (fresh.length && HR() * mix.length < fresh.length) { // a kind first, then one of it: five raptors do not drown the rest
+      const k0 = HR() * fresh.length | 0; for (let i = 0; i < fresh.length; i++) { const k = fresh[(k0 + i) % fresh.length], w = WORDS[k], j0 = HR() * KINDS[k].n | 0; for (const l of beasts) if (l.kind === k && l.rig.on && !l.gh.on && (l.i >= j0 || !j0) && l.o.voice?.(w[HR() * w.length | 0])) return; } }
+    if (here && ctx.station && isOn('longneck') && longneck.rig.on && r < 0.26 && longneck.voice(HR() < 0.55 ? 'song' : HR() < 0.6 ? 'snort' : 'swish')) return;
+    if (r > 0.8 && isOn('flyer') && flyer.voice(HR() < 0.6 ? 'caw' : 'click')) return;
     const k0 = HR() * N | 0; for (let i = 0; i < N; i++) { const q = runners[(k0 + i) % N]; if (q.rig.on && q.voice(RCALL[HR() * 5 | 0])) return; }
-    flyer.voice('caw');
+    if (isOn('flyer')) flyer.voice('caw');
   }
   function tick(dt) {
     world.t += dt; world.arrowT += dt; world.spotT += dt; if (world.arrowT > 2.5) world.arrowOn = false;
     world.view.copy(ctx.camera.position); world.quiet += dt;
     if (world.quiet > world.nextCall) voices();
-    longneck.step(dt, world.t); flyer.step(dt, world.t); odd ^= 1; const far = world.riding && Math.hypot(ctx.camera.position.x - home.px, ctx.camera.position.z - home.pz) > 130; // mid-ride, across the gap, the herd runs at half rate (never by camera alone: same seed, same scene)
+    if (longneck.rig.on) longneck.step(dt, world.t); if (flyer.rig.on) flyer.step(dt, world.t); odd ^= 1; const far = world.riding && Math.hypot(ctx.camera.position.x - home.px, ctx.camera.position.z - home.pz) > 130; // mid-ride, across the gap, the herd runs at half rate (never by camera alone: same seed, same scene)
     for (const r of runners) if (r.rig.on) { if (!far) r.step(dt, world.t); else if ((r.id & 1) === odd) r.step(dt * 2, world.t); }
+    let bad = false; for (const l of beasts) if (l.rig.on) try { l.o.step(dt, world.t); } catch (e) { fail(l.kind, e); bad = true; } // one that breaks goes home, the game runs on
+    if (bad) repick(); part(dt);
   }
-  function update(dt) { // dt already carries slow motion; long steps are split so springs and feet stay exact
+  function update(dt) {
+    unseen = false; sinceVisit++; cutNow = camWas.distanceToSquared(ctx.camera.position) > 625; camWas.copy(ctx.camera.position); if (Math.round(tw('kindsPerVisit', 4)) !== count) repick(); stage(cutNow); // 25 m in one frame = a camera cut, not a ride
+    // dt already carries slow motion; long steps are split so springs and feet stay exact
     const k = tw('dinoSpeed', 1), D2 = Math.min(dt, 0.05) * k; if (!(D2 > 1e-6)) return; const n = Math.min(5, Math.ceil(D2 / 0.034)); for (let i = 0; i < n; i++) tick(D2 / n);
     detail();
   }
   function reseed() { // same seed, same scene: everyone back to their marks
-    world.riding = false; visit(ctx.station ? 1 : 0);
+    world.riding = false; visits = 0; mix = []; prev = []; mixes.length = 0; unseen = false; order.splice(0, N, ...runners); visit(ctx.station ? 1 : 0); unseen = true;
   }
   function dispose() { ctx.scene.remove(group); for (const l of list) if (l.rig.c.mesh) { l.rig.c.mesh.geometry.dispose(); l.rig.c.mesh.skeleton && l.rig.c.mesh.skeleton.dispose(); } }
   setTier(ctx.tier ?? 2); reseed();
-  return { update, setTier, reseed, dispose, hitTest, positions, prey, ghost, visit, group,
-    _dbg: { longneck, flyer, runners, world, herd, homes: HOMES, dry, ghosts: () => list.filter((l) => l.gh.on).map((l) => l.who), states: () => ({ longneck: longneck.state, flyer: flyer.gh.on ? 'ghost' : flyer.mode, runners: runners.map((r) => r.state) }) } };
+  return { update, setTier, reseed, dispose, hitTest, skinPoint, positions, prey, ghost, hurt, visit, group, get mix() { return mix; }, mixes,
+    _dbg: { longneck, flyer, runners, list, broken, kit, world, herd, homes: HOMES, dry, ghosts: () => list.filter((l) => l.rig.on && l.gh.on).map((l) => l.who), states: () => ({ ...Object.fromEntries(beasts.filter((l) => l.rig.on).map((l) => [l.who, l.gh.on ? 'ghost' : l.o.state])), longneck: longneck.state, flyer: flyer.gh.on ? 'ghost' : flyer.mode, runners: runners.map((r) => r.state) }) } };
 }

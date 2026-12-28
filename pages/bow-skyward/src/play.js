@@ -122,9 +122,10 @@ export function createPlay(ctx) {
   const want = { yaw: 0, pitch: IDLE, power: 0 }, aimV = { yaw: 0, pitch: 0, power: 0 };
   const arrow = { pos: new V3(), vel: new V3(), live: false };
   const p0 = new V3(), p1 = new V3(), sv = new V3(), from = new V3();
-  const stats = { shots: 0, hits: 0, best: 0, last: 0, longest: 0, streak: 0, bestStreak: 0, bulls: 0, rides: 0, dinos: 0, ghosts: 0 };
+  const stats = { shots: 0, hits: 0, best: 0, last: 0, longest: 0, streak: 0, bestStreak: 0, bulls: 0, rides: 0, dinos: 0, ghosts: 0, hurts: 0 };
   const shots = [], timers = [], broken = new Set();
   let state = null, acc = 0, flown = 0, slow = false, impT = 0, impHold = 0, impSlow = 0, lastRt = null, held = null, freeze = false, arcOn = false, shot = null, ride = null;
+  let felt = null;                                                              // what the last dinosaur made of the arrow: 'ghost' | 'hurt'
   let turnDue = false, turnR = 0, turnV = 0;                                    // auto turn to the next target: what is left to turn, and its speed
   let placed = -1, ptr = null;                                                               // {id,x0,y0,x,y,gain,draw,moved,t0,early,hist}
 
@@ -241,8 +242,11 @@ export function createPlay(ctx) {
       shot.res = 'dino'; shot.who = ev.who; shot.dist = +dist.toFixed(1); A.archer?.setArrow?.(arrow.pos, sv, false);
       stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist);
       const q = prey().find(d => d.who === ev.who);
-      impact(1.9, 0.45); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: clamp((q?.r || 1.2) * 1.5, 1.9, 5.5), kind: 'dino' });
-      touched(ev.who, pos, dist); turnDue = true; return;
+      impact(1.9, 0.45); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: clamp((q?.r || 1.2) * 1.5, 1.9, 5.5), kind: 'dino', big: !!q?.big });
+      touched(ev.who, pos, dist); turnDue = true;
+      if (felt) shot.res = felt;
+      if (felt === 'hurt') { impHold = 1.5; impSlow = 0.35; }                   // not the last hit: the moment is a little shorter
+      return;
     }
     stats.streak = 0; shot.res = ev.surface;
     const solid = ev.surface === 'ground' || ev.surface === 'rock';
@@ -254,7 +258,8 @@ export function createPlay(ctx) {
 
   function touched(who, pos, dist, through) {                                   // an arrow met a dinosaur: it feels it, then turns into a ghost
     stats.dinos++; ctx.bus?.emit?.('dinotouch', through ? { pos, who, through } : { pos, who });
-    if (api().hunt?.hit?.(who, pos, dist)) stats.ghosts++;
+    felt = null;
+    if (api().hunt?.hit?.(who, pos, dist)) { stats.ghosts++; felt = 'ghost'; }
   }
 
   // ----- ride
@@ -358,7 +363,7 @@ export function createPlay(ctx) {
     ctx.bus?.emit?.('arrowmove', move);
   }
   function skip() {
-    if (state === 'flight') { prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; if (state === 'impact') { impSlow = Math.min(impSlow, 0.25); if (typeof shot?.res !== 'number' && shot?.res !== 'dino') toAim(); } }
+    if (state === 'flight') { prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; if (state === 'impact') { impSlow = Math.min(impSlow, 0.25); if (typeof shot?.res !== 'number' && !['dino', 'ghost', 'hurt'].includes(shot?.res)) toAim(); } }
     else if (state === 'impact') toAim();
     else if (state === 'ride' && ride) endRide(true);
   }
@@ -481,6 +486,7 @@ export function createPlay(ctx) {
     return true;
   }
 
+  ctx.bus?.on?.('dinohurt', () => { felt = 'hurt'; stats.hurts++; });           // hunt says it took the hit and stayed
   ctx.bus?.on?.('ui', e => { if (e?.name === 'play') start(); else if (e?.name === 'menu') toMenu(); });
   toStation(ctx.station === 1 ? 1 : 0);
   if (ctx.state === 'aim') toAim(true); else toMenu(true);

@@ -268,9 +268,9 @@ export function skinMaterial(look = {}, ctx, base = null) {
   const U = { ...dummyU, ...(ctx && ctx.U) }, L = { scale: 1, bump: 1, stripes: 20, width: 0.35, spots: 0, rough: 0.72, glow: [0.2, 1, 0.9], fill: 0.2, ink: [0.05, 0.12, 0.16], sss: [1, 0.35, 0.15], ...look };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: L.rough, metalness: 0, side: L.sheets ? THREE.DoubleSide : THREE.FrontSide });
   mat.defines.SKYWARD_SKIN = 1;
-  const ud = mat.userData; ud.glow = { value: 0 }; ud.pulse = { value: 0 }; ud.low = { value: 0 }; ud.tint = { value: new THREE.Color(1, 1, 1) };
+  const ud = mat.userData; ud.glow = { value: 0 }; ud.pulse = { value: 0 }; ud.low = { value: 0 }; ud.tint = { value: new THREE.Color(1, 1, 1) }; ud.flash = { value: 0 };
   if (base) Object.assign(ud, base.ud);
-  const uni = { skTex: { value: pebbleTex() }, skGlow: ud.glow, skPulse: ud.pulse, skLow: ud.low, skFill: { value: L.fill }, skTint: ud.tint, skSun: U.uSunDir, skSunC: U.uSunCol, skHor: U.uSkyHor, skDusk: U.uDusk, skNight: U.uNight, skTime: U.uTime,
+  const uni = { skTex: { value: pebbleTex() }, skGlow: ud.glow, skPulse: ud.pulse, skLow: ud.low, skFill: { value: L.fill }, skTint: ud.tint, skFlash: base ? { value: 0 } : ud.flash, skSun: U.uSunDir, skSunC: U.uSunCol, skHor: U.uSkyHor, skDusk: U.uDusk, skNight: U.uNight, skTime: U.uTime,
     skPat: { value: new THREE.Vector4(L.stripes, L.width, L.spots, L.scale) }, skBump: { value: L.bump }, skGlowC: { value: new THREE.Color(...L.glow) }, skInk: { value: new THREE.Color(...L.ink) }, skSss: { value: new THREE.Color(...L.sss) } };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni);
@@ -280,7 +280,7 @@ varying highp vec3 skP; varying vec3 skN; varying vec2 skM; varying vec4 skA;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 skP = position; skN = normal; skM = vec2(mark, body); skA = skAux;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D skTex; uniform float skGlow, skPulse, skLow, skFill, skDusk, skNight, skTime, skBump; uniform vec4 skPat; uniform vec3 skTint, skSun, skSunC, skHor, skGlowC, skInk, skSss;
+uniform sampler2D skTex; uniform float skGlow, skPulse, skLow, skFill, skDusk, skNight, skTime, skBump, skFlash; uniform vec4 skPat; uniform vec3 skTint, skSun, skSunC, skHor, skGlowC, skInk, skSss;
 varying highp vec3 skP; varying vec3 skN; varying vec2 skM; varying vec4 skA;
 vec3 skSlope; float skH, skMot, skMk, skRib, skCore;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -356,6 +356,8 @@ if (skLow < 0.5) { // pebble slope is known in rest space; carry it to the posed
   float br = 0.85 + 0.15 * sin(skTime * 1.3 - skM.y * 14.0);
   totalEmissiveRadiance += skGlowC * (skCore * (on * br * 1.7 + pul * 4.0) + skMk * on * 0.12);
   totalEmissiveRadiance += skGlowC * diffuseColor.rgb * pul * 0.9;
+  // a hit that is not the last: warm white-gold from inside, hottest on the marks and the rim
+  if (skFlash > 0.0) totalEmissiveRadiance += skFlash * (vec3(1.0, 0.58, 0.16) * (0.13 + 1.6 * max(skCore, skMk) + 1.3 * fr) + diffuseColor.rgb * 0.3);
 }`);
   };
   if (base) { const plain = mat.onBeforeCompile; mat.onBeforeCompile = (s) => { plain(s); Object.assign(s.uniforms, base.uni);
@@ -482,7 +484,8 @@ function buildEyes(e, ctx) {
 const cache = new WeakMap(), warmed = new WeakMap(); let ghosts = 0;
 const speck = () => { const g = new THREE.BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3], ['color', 3], ['mark', 1], ['body', 1], ['skAux', 4], ['skinWeight', 4]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n)); g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(12), 4)); return g; };
 export function creatureGeo(shape) { // full and light mesh live in the same buffers, so a mesh can switch (and cast its shadow) by index alone
-    const sc = sculpt(shape), lo = sculpt({ ...shape, res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
+    // a sheet may name a coarser grid for the light mesh (far: [nu, nv]), a bit may stay out of it (near: true): five feathered raptors add up
+    const sc = sculpt(shape), lo = sculpt({ ...shape, sheets: shape.sheets?.map((s) => (s.far ? { ...s, nu: s.far[0], nv: s.far[1] } : s)), bits: shape.bits?.filter((b) => !b.near), res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
     const g = sc.geometry, n = g.attributes.position.count, full = new THREE.BufferGeometry(), light = new THREE.BufferGeometry();
     for (const k in g.attributes) { const a = g.attributes[k], b = lo.attributes[k], d = new a.array.constructor(a.array.length + b.array.length); d.set(a.array); d.set(b.array, a.array.length); const at2 = new THREE.BufferAttribute(d, a.itemSize); full.setAttribute(k, at2); light.setAttribute(k, at2); }
     full.setIndex(g.index); light.setIndex(Array.from(lo.index.array, (i) => i + n)); full.boundingSphere = light.boundingSphere = g.boundingSphere; full.boundingBox = light.boundingBox = g.boundingBox;
@@ -503,7 +506,8 @@ export function makeCreature(shape, ctx, opts = {}) {
     (b.parent ? bones[b.parent] : root).add(o);
   }
   root.updateMatrixWorld(true);
-  const mat = skinMaterial(shape.look, ctx); if (opts.tint) mat.userData.tint.value.set(opts.tint);
+  const sl = opts.look ? { ...shape.look, ...opts.look } : shape.look; // one animal's own paint over the shared body
+  const mat = skinMaterial(sl, ctx); if (opts.tint) mat.userData.tint.value.set(opts.tint);
   const mesh = new THREE.SkinnedMesh(sc.geometry, mat); mesh.name = shape.name || 'creature'; mesh.castShadow = mesh.receiveShadow = true;
   root.add(mesh); mesh.bind(new THREE.Skeleton(list), new THREE.Matrix4());
   mesh.boundingSphere = sc.geometry.boundingSphere.clone(); mesh.boundingSphere.radius *= 1.3; // roomy: poses never pop out, no per-vertex recompute
@@ -515,7 +519,7 @@ export function makeCreature(shape, ctx, opts = {}) {
   const eyes = buildEyes(shape.eye, ctx); bones.head.add(eyes.mesh);
 
   // ghost twin: same skeleton, same buffers, hidden until the hit
-  const U = { ...dummyU, ...(ctx && ctx.U) }, ud = mat.userData, look = { stripes: 20, width: 0.35, spots: 0, scale: 1, glow: [0.2, 1, 0.9], ...shape.look }, R = sc.geometry.boundingSphere.radius, legs = !!bones.BLUp || !!bones.FLUp, box = sc.geometry.boundingBox || (sc.geometry.computeBoundingBox(), sc.geometry.boundingBox);
+  const U = { ...dummyU, ...(ctx && ctx.U) }, ud = mat.userData, look = { stripes: 20, width: 0.35, spots: 0, scale: 1, glow: [0.2, 1, 0.9], ...sl }, R = sc.geometry.boundingSphere.radius, legs = !!bones.BLUp || !!bones.FLUp, box = sc.geometry.boundingBox || (sc.geometry.computeBoundingBox(), sc.geometry.boundingBox);
   const gKu = { value: 0 }, heart = at.chest || at.hips || [0, shape.height / 2, 0], span = Math.max(Math.abs(box.max.z - heart[2]), Math.abs(box.min.z - heart[2]), box.max.x) || R;
   const field = { gK: gKu, gHeart: { value: new THREE.Vector4(...heart, 1 / span) }, gFreq: { value: 3.4 / Math.sqrt(R) } };
   const gu = { ...(AT ? AT.atmosUniforms(ctx) : {}), ...field, skTime: U.uTime, skNight: U.uNight, skDusk: U.uDusk, skHor: U.uSkyHor, skSun: U.uSunDir, skLow: ud.low, skGlow: ud.glow, skPulse: ud.pulse, skGlowC: { value: new THREE.Color(...look.glow) }, skPat: { value: new THREE.Vector4(look.stripes, look.width, look.spots, look.scale) },
@@ -523,7 +527,7 @@ export function makeCreature(shape, ctx, opts = {}) {
   const gBase = { uniforms: gu, vertexShader: GHOST_VS, side: mat.side, fog: false, toneMapped: false };
   const gPre = new THREE.ShaderMaterial({ ...gBase, name: 'GhostDepth', fragmentShader: GHOST_PRE_FS, transparent: true, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2, forceSinglePass: true });
   const gMat = new THREE.ShaderMaterial({ ...gBase, name: 'Ghost', fragmentShader: GHOST_FS(AT), transparent: true, depthWrite: false, forceSinglePass: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  const burn = skinMaterial(shape.look, ctx, { ud, uni: field });
+  const burn = skinMaterial(sl, ctx, { ud, uni: field });
   const twin = (m, g, name) => { const o = new THREE.SkinnedMesh(g, m); o.name = name; o.bind(mesh.skeleton, mesh.bindMatrix); o.castShadow = o.receiveShadow = false; o.visible = false; root.add(o); return o; };
   const pre = twin(gPre, sc.geometry, 'ghost-depth'), ghost = twin(gMat, sc.geometry, 'ghost'); // same renderOrder and depth: three then draws by id, pre first, and far ghosts before near ones
   pre.renderOrder = ghost.renderOrder = 5.5; mirrored(pre); mirrored(ghost); // over the water (it writes no depth), under halos and particles
@@ -536,6 +540,7 @@ export function makeCreature(shape, ctx, opts = {}) {
     if (on) pre.boundingSphere = ghost.boundingSphere = mesh.boundingSphere; pre.frustumCulled = ghost.frustumCulled = mesh.frustumCulled;
   }
   return { root, mesh, bones, mat, height: shape.height, blink: eyes.blink, setGhost, get ghostK() { return gk; }, ghost,
+    setFlash(k) { mat.userData.flash.value = clamp(+k || 0, 0, 1); },
     setLight(on, wantEyes = !on) { const g = on ? sc.light : sc.geometry; if (mesh.geometry !== g) mesh.geometry = pre.geometry = ghost.geometry = g; eyesOn = wantEyes; eyes.mesh.visible = wantEyes && gk < 0.3; }, eyes: eyes.mesh, eyePos: shape.eye.pos,
     dispose() { root.removeFromParent(); for (const m of [mat, burn, gPre, gMat]) m.dispose(); for (const o of seeds) o.geometry.dispose(); eyes.mesh.geometry.dispose(); eyes.mesh.material.dispose(); mesh.skeleton.dispose(); } };
 }

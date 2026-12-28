@@ -2,6 +2,7 @@
 import * as config from './config.js';
 import * as save from './save.js';
 import { ISLANDS } from './layout.js';
+import { labelOf } from './kinds.js';
 
 const S = save.data;
 const RING = 'M12 3.5a8.5 8.5 0 1 0 0 17a8.5 8.5 0 1 0 0-17z';
@@ -55,6 +56,8 @@ export function createUI(ctx) {
 
   /* ---------- settings that live outside the tweak list ---------- */
   const url = new URLSearchParams(location.search);
+  // Read by dinos.js, which is built after this: a new mix at every opening, the same one when a ?seed asks for a fixed scene.
+  if (url.has('seed')) ctx.mixPlay = 0; else { ctx.mixPlay = ++S.plays; save.persist(); }
   const motionQuery = window.matchMedia?.('(prefers-reduced-motion: reduce)');
   let audioSeen = null;
   function applyAudio() {
@@ -202,6 +205,8 @@ export function createUI(ctx) {
   pops.before(picker);
   const session = { shots: 0, hits: 0, bestRing: 0, longestHit: 0, streak: 0 };
   const shots = [];
+  const kinds = {}; // arrows that hit and ghosts made, per kind of dinosaur
+  const tally = (kind) => (kinds[kind] ||= { hits: 0, ghosts: 0 });
   let shot = null;
   const buzz = (p) => { if (S.haptics) try { navigator.vibrate?.(p); } catch { /* not allowed yet */ } };
   const record = (o) => {
@@ -244,9 +249,18 @@ export function createUI(ctx) {
     const m = Math.round(e.dist || 0);
     session.hits++; session.streak++; session.longestHit = Math.max(session.longestHit, m);
     record({ result: 'ghost', who: e.who, dist: m });
-    setLast(({ longneck: 'Long-neck', flyer: 'Flyer' }[e.kind] || 'Runner') + ' ' + m + ' m', e.left === 0);
+    const k = tally(e.kind); k.hits++; k.ghosts++;
+    setLast(labelOf(e.kind) + ' ' + m + ' m', e.left === 0);
     huntChip.classList.remove('sk-bump'); void huntChip.offsetWidth; huntChip.classList.add('sk-bump');
     buzz(e.left === 0 ? [20, 40, 45] : 28);
+  });
+  on('dinohurt', (e) => {
+    const m = Math.round(e.dist || 0);
+    session.hits++; session.streak++; session.longestHit = Math.max(session.longestHit, m);
+    record({ result: 'hurt', who: e.who, dist: m });
+    tally(e.kind).hits++;
+    setLast(`${labelOf(e.kind)} ${e.max - e.left}/${e.max}`);
+    buzz(20);
   });
   on('beaconopen', () => ui.pop('Beacon is open'));
   on('cancel', () => { shot = null; });
@@ -320,11 +334,12 @@ export function createUI(ctx) {
         buildStamp()));
   }
   function howPanel() {
+    const big = Math.round(tw('bigHits') || 1);
     return el('div', { class: 'sk-card sk-how' },
       el('h2', { text: 'How to play' }),
       el('div', { html: DRAWING }),
       el('ol', null,
-        el('li', { text: 'Drag down, then let go to let fly.' }),
+        el('li', { text: 'Drag down, then let go to let fly.' + (big > 1 ? ` The two biggest need ${big} hits.` : '') }),
         el('li', { text: 'Swipe left or right to look around.' }),
         el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
         el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
@@ -474,6 +489,7 @@ export function createUI(ctx) {
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
       session: { ...session, ...(played || {}) }, shots, tweaksChanged: changed(),
+      mix: { play: ctx.mixPlay | 0, visits: ctx.api?.dinos?.mixes || [] }, kinds,
     });
   }
 
@@ -497,6 +513,7 @@ export function createUI(ctx) {
   }
   function refreshBadges() { dev.hidden = Object.keys(changed()).length === 0; }
 
+  let beaconHalf = 0;
   function frameBeacon() {
     const here = ISLANDS[ctx.station | 0].station, g = ctx.api?.hunt?.goal?.(); // next dinosaur, or the beacon once enough are ghosts
     if (!g?.pos) { beacon.hidden = true; return; }
@@ -512,13 +529,16 @@ export function createUI(ctx) {
       const rx = W / 2 - 52, ry = H / 2 - 116, k = 1 / Math.max(Math.abs(dx) / rx, Math.abs(dy) / Math.max(60, ry));
       x = W / 2 + dx * k; y = H / 2 + dy * k; a = Math.atan2(dx, -dy);
     }
-    x = Math.min(W - 64, Math.max(64, x)); y = Math.min(H - 56, Math.max(108, y));
-    if (!weaponBtn.hidden && y < 170) x = Math.min(x, W - 136); // keep clear of the weapon button
     beacon.classList.toggle('sk-on', inside);
+    const m = Math.round(Math.hypot(g.pos.x - here.x, g.pos.y - here.y - 1.5, bz - here.z)) + ' m';
+    // a big one says how many arrows it still needs; the others how far and how many ghosts are still wanted
+    const label = g.kind !== 'dino' ? 'Beacon ' + m : g.max > 1 ? `${labelOf(g.prey)} ${g.hp} more hit${g.hp > 1 ? 's' : ''}` : `Dino ${m} \u00b7 ${g.left} left`;
+    if (beaconText._v !== label) { text(beaconText, label); beaconHalf = beaconText.offsetWidth / 2; } // measured only when the words change
+    const edge = Math.max(64, beaconHalf + 8); // long names stay on the glass
+    x = Math.min(W - edge, Math.max(edge, x)); y = Math.min(H - 56, Math.max(108, y));
+    if (!weaponBtn.hidden && y < 170) x = Math.min(x, W - Math.max(136, beaconHalf + 76)); // keep clear of the weapon button
     beacon.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
     beaconArrow.style.transform = `rotate(${a.toFixed(2)}rad)`;
-    const m = Math.round(Math.hypot(g.pos.x - here.x, g.pos.y - here.y - 1.5, bz - here.z)) + ' m';
-    text(beaconText, g.kind === 'dino' ? `Dino ${m} \u00b7 ${g.left} left` : 'Beacon ' + m);
   }
 
   function frame() {
