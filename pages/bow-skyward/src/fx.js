@@ -459,7 +459,7 @@ export function createFx(ctx) {
     for (let i = nK(7 * b); i--;) emit(x, y, z, rs() * b, 1 + 1.6 * rng() * b, rs() * b, 0.6 + 0.5 * rng(), CLOUD, 0.8, 0, 0.15, 0.6 * b, PUFF, 2.4, 2, 0.5, 0.3);
   }
   function cloudPuff(pos) {
-    if (ctx.mode === 'fly') { // an arrow that flew past: a small puff where it went, not a billow from the sea
+    if (ctx.mode === 'fly' || ctx.mode === 'hatch') { // hatch: the flyer's birth is the show // an arrow that flew past: a small puff where it went, not a billow from the sea
       for (let i = nK(10); i--;) emit(pos.x, pos.y, pos.z, rs() * 2.5, rs() * 1.5 + 0.5, rs() * 2.5, 0.9 + 0.8 * rng(), CLOUD, 1, 0, 0.2, 1 + rng(), PUFF, 2.4, -0.1, 0.4, 0.4);
       return;
     }
@@ -467,6 +467,14 @@ export function createFx(ctx) {
     for (let i = nK(26); i--;) { const a = rng() * TAU, sp = 3 + 9 * rng(), up = 6 + 15 * rng() * rng(); emit(x, y, z, Math.cos(a) * sp, up, Math.sin(a) * sp, 2 + 2.2 * rng(), CLOUD, 1.05, 0, 1, 3.5 + 4.5 * rng(), PUFF, 1.7, 1.2, 0.5, 0); }
     emit(x, y + 1.5, z, 0, 1, 0, 1.8, CLOUD, 0.7, 0.8, 1.5, 15, RING, 0, 0, 0, 0.16);
     for (let i = nK(24); i--;) emit(x, y, z, rs() * 6, 6 + 9 * rng(), rs() * 6, 1.2 + 1.4 * rng(), WARM, 1.8, 1, 0.09, 0.03, GLOW, 1.3, 2, 0.6, 0);
+  }
+  // hatch mode: the shell gives way, a small sparkle in the egg kind's glow (linear rgb, as rules.js ART)
+  const HATCH_GLOW = { longneck: [0.12, 1.05, 0.95], runner: [1.3, 0.62, 0.14], flyer: [1, 0.28, 1.1], horn: [0.85, 1.1, 0.16], plate: [1, 0.52, 0.05], rex: [1.5, 0.42, 0.08], raptor: [1.5, 0.5, 0.08], spino: [0.04, 0.36, 1.35] };
+  function hatchSparkle(pos, kind) {
+    const c = HATCH_GLOW[kind] || GOLD, x = pos.x, y = pos.y + 0.35, z = pos.z, calm = ctx.reduced ? 0.5 : 1;
+    emit(x, y, z, 0, 0, 0, 0.4, c, 1.3 * calm, 1, 0.7, 0.15, STAR, 0, 0, 0, 0);
+    emit(x, pos.y + 0.05, z, 0, 1, 0, 0.8, c, 1.4 * calm, 1, 0.15, 1.1, RING, 0, 0, 0, 0.08);
+    for (let i = nK(22 * calm); i--;) { const a = rng() * TAU, sp = 0.5 + 1.6 * rng(); emit(x, y, z, Math.cos(a) * sp, 0.6 + 2.2 * rng(), Math.sin(a) * sp, 0.6 + 0.7 * rng(), i & 3 ? c : CREAM, 2.2, 1, 0.025 + 0.02 * rng(), 0.006, i % 5 ? GLOW : STAR, 1.8, 1.6, 0.2, 0); }
   }
   const tmp = new THREE.Vector3(), camV = new THREE.Vector3(), camP = new THREE.Vector3(), fwd = new THREE.Vector3(), headV = new THREE.Vector3();
   function release(power) {
@@ -592,7 +600,8 @@ export function createFx(ctx) {
   on('release', (e) => { drawP = 0; tN = 0; uPower.value = e?.power ?? 1; setLook(); release(uPower.value); });
   on('arrowmove', (e) => { if (e?.pos && e.vel) trailMove(e.pos, e.vel); });
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
-  on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
+  on('miss', (e) => { if (!e?.pos) return; const small = ctx.mode === 'hatch'; if (e.surface === 'water') splash(e.pos, !small); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, small ? 0.45 : 1, e.surface === 'rock'); });
+  on('hatchopen', (e) => { if (e?.pos) hatchSparkle(e.pos, e.kind); });
   on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
   on('flygrade', (e) => { const a = ctx.api.archer; if (e?.grade !== 'perfect' || !a?.muzzle) return; const r = a.muzzle(tmp) || tmp; pin = true; sparkle(r.x, r.y, r.z, 0.5); pin = false; });
   on('ghost', (e) => { if (e?.pos) onPerfect(e.pos, 1.6); });

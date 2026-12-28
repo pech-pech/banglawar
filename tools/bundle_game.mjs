@@ -3,7 +3,7 @@
 // Usage: node tools/bundle_game.mjs bow-skyward     (needs esbuild 0.28.2: npm i esbuild@0.28.2, or ESBUILD=<path to its package folder>)
 // Reads pages/<game>/bundle.json: { "entries": ["main"], "world": [src names whose change must rebuild saved shapes; optional] }
 // Optional "lazy": ["fly"]: src/fly/fly.js becomes its own file dist/fly.js, fetched by main only when the player asks for it. It holds src/fly/ and
-//   nothing else: what it imports from outside (three, config ...) is the copy inside dist/main.js, handed over in globalThis.__sky, which
+//   what it takes from another lazy folder, nothing else: what it imports from outside (three, config ...) is the copy inside dist/main.js, handed over in globalThis.__sky, which
 //   src/<name>share.js fills (written here while packing). main imports that file first: see flyFile in bow-skyward/src/main.js.
 // Writes pages/<game>/dist/*.js and dist/source.txt (hash of src + vendor). tools/check_pwa.py goes red when source.txt is out of date.
 import { createHash } from 'node:crypto';
@@ -28,12 +28,12 @@ const common = {
 };
 const lazy = cfg.lazy || [], shared = {};
 for (const name of lazy) {
-  const dir = join(root, 'src', name), names = new Set();
+  const dir = join(root, 'src', name), names = new Set(), own = [dir, ...lazy.filter((l) => l !== name).map((l) => join(root, 'src', l))]; // main holds nothing of another lazy folder: such a file is packed in here too
   await esbuild.build({ ...common, entryPoints: { [name]: join(dir, name + '.js') }, plugins: [{ name: 'borrow', setup(b) {
     b.onResolve({ filter: /.*/ }, (a) => {
       if (a.kind === 'entry-point' || a.namespace === 'borrow') return;
       if (!a.path.startsWith('.')) return { errors: [{ text: `write "${a.path}" as a relative path` }] };
-      const file = resolve(a.resolveDir, a.path); if (!relative(dir, file).startsWith('..')) return;
+      const file = resolve(a.resolveDir, a.path); if (own.some((d) => !relative(d, file).startsWith('..'))) return;
       const id = relative(root, file).replaceAll('\\', '/').replace(/\.js$/, ''); readFileSync(file); names.add(id); return { path: id, namespace: 'borrow' };
     });
     // getters: a value main changes later is seen here too

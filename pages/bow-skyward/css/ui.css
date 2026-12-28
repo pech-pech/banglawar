@@ -268,3 +268,24 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .fh-hint { position: absolute; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 24px); padding: 8px 20px; border: 1px solid var(--line); border-radius: 24px; background: rgba(26, 27, 58, 0.62); font-size: 18px; letter-spacing: 0.04em; text-align: center; }
 .sk-reduced .fh-mark, .sk-reduced .fh-focus.fh-shake { animation: none; }
 .sk-reduced .fh-glow { display: none !important; }
+
+/* ---------- hatch mode (owner: HUD) ---------- */
+#hatch-hud { position: absolute; inset: 0; overflow: hidden; font-size: 15px; text-shadow: 0 1px 6px rgba(20, 10, 40, 0.7); }
+.hh-count { position: absolute; left: max(12px, env(safe-area-inset-left)); top: calc(max(10px, env(safe-area-inset-top)) + 8px); }
+.hh-right { position: absolute; right: max(12px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 8px; }
+.hh-egg { position: absolute; left: 0; top: 0; width: 96px; height: 96px; padding: 0; border: 0; border-radius: 50%; background: none; pointer-events: auto; touch-action: none; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.hh-pips { position: absolute; inset: 0; pointer-events: none; }
+.hh-pips i { position: absolute; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; border-radius: 50%; border: 1.5px solid var(--ink); background: var(--gold2); box-shadow: 0 0 8px rgba(20, 10, 40, 0.8); }
+.hh-pips i.hh-done { background: rgba(26, 27, 58, 0.55); border-color: var(--line); }
+.hh-btn { position: absolute; left: max(12px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); width: 72px; height: 72px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 0; border-radius: 50%; border: 1px solid var(--line); background: var(--glass); font-size: 14px; line-height: 1.1; white-space: nowrap; pointer-events: auto; cursor: pointer; }
+.hh-btn:active { background: rgba(244, 200, 112, 0.3); }
+#hh-weapon { top: auto; bottom: max(14px, env(safe-area-inset-bottom)); width: 72px; height: 72px; }
+#hh-weapon img { width: 54px; height: 54px; }
+.hh-hint, .hh-name { position: absolute; left: 0; top: 0; width: max-content; pointer-events: none; }
+.hh-hint::before, .hh-name::before { content: none; }
+.hh-hint, .hh-name { translate: -50% 0; padding: 6px 18px; border: 1px solid var(--line); border-radius: 22px; background: rgba(26, 27, 58, 0.66); text-align: center; white-space: nowrap; letter-spacing: 0.04em; }
+.hh-hint { font-size: 18px; }
+.hh-name { font-size: 15px; border-color: var(--gold); }
+/* three menu buttons in a row */
+.sk-pair.sk-trio, .sk-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sk-trio .sk-btn.sk-primary { min-width: 0; padding: 8px 2px; font-size: 17px; letter-spacing: 0.08em; }

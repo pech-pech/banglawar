@@ -53,6 +53,16 @@ export const TWEAKS = [
   T('flyTap', 'Tap size (px)', 'Fly', 16, 80, 2, 44),
   T('flyTrail', 'Ghosts follow you', 'Fly', 0, 1, 1, 1),
   T('flyDayMin', 'Fly day length (minutes)', 'Fly', 0.5, 20, 0.5, 4),
+  T('hatchTaps', 'Taps to crack', 'Hatch', 1, 5, 1, 3),
+  T('hatchMax', 'Most dinosaurs (0 = by quality)', 'Hatch', 0, 80, 1, 0),
+  T('hatchMini', 'Mini dinosaur size', 'Hatch', 0.5, 2, 0.1, 1),
+  T('hatchGrow', 'Grow per hit', 'Hatch', 1, 2, 0.05, 1.35),
+  T('hatchWalk', 'Walk speed', 'Hatch', 0, 3, 0.1, 1),
+  T('hatchBirth', 'Birth time (s)', 'Hatch', 0.5, 4, 0.1, 1.5),
+  T('hatchDrop', 'Egg drop time (s)', 'Hatch', 0.2, 2, 0.1, 0.6),
+  T('hatchFlyY', 'Flyer height (m)', 'Hatch', 10, 60, 1, 30),
+  T('hatchFade', 'Fade out (s)', 'Hatch', 0.1, 3, 0.1, 0.5),
+  T('hatchBeacon', 'Beacon open', 'Hatch', 0, 1, 1, 1),
 ];
 const BY = new Map(TWEAKS.map((t) => [t.key, t]));
 const values = Object.create(null);

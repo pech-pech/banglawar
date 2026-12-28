@@ -166,6 +166,7 @@ export function createCamera(ctx) {
   const A = { pos: {} }, v1 = {}, v2 = {}, v3 = {}, v3a = {};
   let trauma = 0, swing = 0, bank = 0, cPitch = 0, side = 1, shPhase = 0;
   let move = null;                                                                 // timed orbit between aim and pick
+  let punch = 1;                                                                   // seconds since a hatch birth: a short push in
 
   const aspect = () => (cam.aspect > 0.05 ? cam.aspect : 1);
   const play = () => ctx.api?.play;
@@ -176,7 +177,20 @@ export function createCamera(ctx) {
     for (let i = 0; i <= 8; i++) { const k = i / 8 * 0.88; const o = { x: lerp(p.x, q.x, k), y: lerp(p.y, q.y, k), z: lerp(p.z, q.z, k) }; m = Math.min(m, o.y - floorY(o.x, o.z), (crowns(null, o) - 0.95) * 4); }
     return m;
   }
+  // Hatch birth: frame a ball of radius r. In the air, stay above the cloud tops (CLOUD_Y + 28) and look down on it.
+  function birthAt(o, s, tt) {
+    const P = data.pos, n = data.normal, asp = aspect(), F = framing(asp), r = data.r || 1.2;
+    const half = Math.tan(F.fov * D2R / 2) * Math.min(1, asp);
+    const e = 1 - Math.exp(-tt * 1.5);
+    const ang = Math.atan2(n.x, n.z) + s * lerp(0.42, 0.8, e);
+    const R = clamp(r / (0.55 * half), 5.5, 44) * lerp(1, 1.08, e), el = data.big ? 0.2 : 0.36;
+    const flat = data.air ? Math.max(28, R) : Math.cos(el) * R;
+    o.x = P.x + Math.sin(ang) * flat; o.z = P.z + Math.cos(ang) * flat;
+    o.y = data.air ? Math.max(P.y, CLOUD_Y + 22) + 18 : P.y + Math.sin(el) * R;
+    return o;
+  }
   function impactAt(o, s, tt) {
+    if (data.kind === 'birth') return birthAt(o, s, tt);
     const P = data.pos, n = data.normal, asp = aspect(), F = framing(asp);
     const half = Math.tan(F.fov * D2R / 2) * Math.min(1, asp);
     const small = data.kind !== 'target' && data.kind !== 'beacon';
@@ -231,6 +245,7 @@ export function createCamera(ctx) {
       impactAt(D.pos, side, ctx.reduced ? 0.6 : t);
       D.look.x = data.pos.x; D.look.z = data.pos.z; D.look.y = data.pos.y + (data.kind === 'target' ? 0.15 : 0.5);
       D.useLook = true; D.roll = 0; D.fov = F.fov - 4;
+      if (data.kind === 'birth') D.look.y = data.air ? Math.max(data.pos.y, CLOUD_Y + 22) : data.pos.y + 0.45 * (data.r || 1.2);
       if (data.kind === 'cloud') { // stay in clear air, look down on the puff and out to the horizon
         const x = D.pos.x - data.pos.x, z = D.pos.z - data.pos.z, k = 34 / (Math.hypot(x, z) || 1);
         D.pos.x = data.pos.x + x * k; D.pos.z = data.pos.z + z * k; D.pos.y = CLOUD_Y + 42; D.look.y = CLOUD_Y + 30;
@@ -286,6 +301,8 @@ export function createCamera(ctx) {
     crowns(o, p);
     const list = ctx.api?.dinos?.positions?.();
     if (Array.isArray(list)) for (const d of list) if (d?.pos) { const R = (d.r || 1) * 0.8 + 0.9; shove(o, p, d.pos.x, d.pos.y, d.pos.z, R, R); }
+    const hatched = ctx.mode === 'hatch' ? ctx.api?.hatch?.crowd?.items : null;
+    if (hatched) for (const d of hatched) if (d.shown && !d.dying) { const R = (d.r || 1) * 0.8 + 0.9; shove(o, p, d.x, d.air ? d.y : d.y + (d.h || 0) / 2, d.z, R, R); }
     const k = cut ? 1 : 1 - Math.exp(-rdt * 7);
     for (const c of ['x', 'y', 'z']) { push[c] += (o[c] - push[c]) * k; p[c] += push[c]; }
   }
@@ -368,7 +385,9 @@ export function createCamera(ctx) {
     trauma = Math.max(0, trauma - rdt * 1.7);
     cam.position.set(cur.x, cur.y, cur.z);
     cam.rotation.set(cur.pitch + sp, cur.yaw + sy, cur.roll + sr, 'YXZ');
-    if (Math.abs(cam.fov - cur.fov) > 0.002) { cam.fov = cur.fov; cam.updateProjectionMatrix?.(); }
+    let fov = cur.fov;
+    if (punch < 0.8) { punch += rdt; if (punch < 0.8 && !ctx.reduced) fov -= 4 * Math.sin(Math.PI * punch / 0.8); }
+    if (Math.abs(cam.fov - fov) > 0.002) { cam.fov = fov; cam.updateProjectionMatrix?.(); }
     cam.updateMatrixWorld?.();
   }
   function decay(c, h, dec) { const x = off[c], v = offV[c], q = v + w * x; off[c] = (x + q * h) * dec; offV[c] = (v - w * q * h) * dec; }
@@ -377,6 +396,8 @@ export function createCamera(ctx) {
   const dist = p => (p ? Math.hypot(p.x - cur.x, p.y - cur.y, p.z - cur.z) : 99);
   ctx.bus?.on?.('hit', e => shake(e?.bull ? 0.75 : 0.45));
   ctx.bus?.on?.('beacon', () => shake(0.5));
+  ctx.bus?.on?.('hatchborn', () => { punch = 0; });
+  ctx.bus?.on?.('hatchgrow', () => { punch = 0; });
   ctx.bus?.on?.('release', e => shake(0.12 + 0.2 * (e?.power || 0)));
   ctx.bus?.on?.('miss', e => { if (e?.surface !== 'cloud') shake(0.22); });
   ctx.bus?.on?.('step', e => { if (e?.big) shake(0.2 * clamp(1 - dist(e.pos) / 45, 0, 1)); });

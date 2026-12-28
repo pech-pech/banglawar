@@ -197,8 +197,15 @@ export function createUI(ctx) {
     } else {
       if (history.state?.skPick && !backPending) { backPending = true; history.back(); }
       weaponBtn.hidden = ctx.state !== 'aim';
-      if (hadFocus) (flying() ? document.getElementById('fh-weapon') : weaponBtn.hidden ? null : weaponBtn)?.focus({ preventScroll: true });
+      if (hadFocus && hatching()) focusHatchWeapon();
+      else if (hadFocus) (flying() ? document.getElementById('fh-weapon') : weaponBtn.hidden ? null : weaponBtn)?.focus({ preventScroll: true });
     }
+  }
+
+  // hatchhud.js may show its button again only on its next frame, so ask a second time
+  function focusHatchWeapon() {
+    const go = () => { const b = document.getElementById('hh-weapon'); b?.focus({ preventScroll: true }); return !!b && document.activeElement === b; };
+    if (!go()) setTimeout(() => { if (hatching() && !screen && picker.hidden) go(); }, 120);
   }
 
   /* ---------- session record (for the report) ---------- */
@@ -226,7 +233,8 @@ export function createUI(ctx) {
   }
   const on = (n, fn) => ctx.bus?.on(n, fn);
   const flying = () => ctx.mode === 'fly'; // fly mode sends the same events: the hunt session and HUD ignore them
-  const onHunt = (n, fn) => on(n, (e) => { if (!flying()) fn(e); });
+  const hatching = () => ctx.mode === 'hatch'; // the same for hatch mode, which runs on the hunt engine
+  const onHunt = (n, fn) => on(n, (e) => { if (!flying() && !hatching()) fn(e); });
   onHunt('release', (e) => {
     session.shots++;
     shot = { n: session.shots, station: ctx.station | 0, power: +(+e?.power || 0).toFixed(2), result: 'flying' };
@@ -303,7 +311,7 @@ export function createUI(ctx) {
     overlay.hidden = true;
     overlay.replaceChildren();
     const fly = flying();
-    hud.hidden = fly;
+    hud.hidden = fly || hatching();
     hint.hidden = S.hintDone;
     if (fly) ctx.pause?.(false);
     if (ctx.state === 'menu') setState(fly ? 'fly' : 'aim');
@@ -314,10 +322,11 @@ export function createUI(ctx) {
     if (audioSeen !== ctx.api?.audio) applyAudio();
     if (name !== 'load') booted = true;
     if ((name === 'menu' || name === 'how') && flying()) { ctx.pause?.(false); ctx.api?.fly?.leave?.(); }
+    if (name === 'menu' || name === 'how') leaveHatch();
     if (name === 'menu') { mount('menu', menuPanel()); setState('menu'); ctx.api?.cam?.set?.('menu'); }
     else if (name === 'how') { mount('how', howPanel()); setState('menu'); }
     else if (name === 'settings') {
-      if (screen !== 'settings') from = screen === 'menu' || screen === 'how' ? 'menu' : flying() ? 'fly' : 'hud';
+      if (screen !== 'settings') from = screen === 'menu' || screen === 'how' ? 'menu' : flying() ? 'fly' : hatching() ? 'hatch' : 'hud';
       renderSettings();
       if (from === 'fly') ctx.pause?.(true);
     } else if (name === 'load') { screen = 'load'; root.classList.add('sk-screen'); loading.hidden = false; hud.hidden = true; overlay.hidden = true; }
@@ -334,13 +343,23 @@ export function createUI(ctx) {
     else ctx.api?.cam?.set?.('aim');
     emit('ui', { name: 'play' });
   }
-  function fly() {
-    if (!ctx.startFly) return;
+  // Fly and Hatch are fetched on their first tap: load bar, then the mode.
+  function startMode(name, start, label, failText) {
+    if (!start) return;
     applyAudio();
     ctx.api?.audio?.resume?.();
-    if (!ctx.api?.fly) { barFill.style.transform = 'scaleX(0.04)'; loadLabel.textContent = 'Calling your cloud'; show('load'); }
-    const fail = (e) => { console.error('[skyward] fly mode failed', e); show('menu'); ui.pop('Could not start flying'); };
-    try { Promise.resolve(ctx.startFly()).then(() => { if (screen) hide(); emit('ui', { name: 'fly' }); }, fail); } catch (e) { fail(e); }
+    if (!ctx.api?.[name]) { barFill.style.transform = 'scaleX(0.04)'; loadLabel.textContent = label; show('load'); }
+    const fail = (e) => { console.error(`[skyward] ${name} mode failed`, e); show('menu'); ui.pop(failText); };
+    try { Promise.resolve(start()).then(() => { if (screen) hide(); emit('ui', { name }); }, fail); } catch (e) { fail(e); }
+  }
+  const fly = () => startMode('fly', ctx.startFly, 'Calling your cloud', 'Could not start flying');
+  const hatch = () => startMode('hatch', ctx.startHatch, 'Warming the eggs', 'Could not start hatching');
+  // leave() goes back through the menu state, which lands here again: once is enough
+  let leaving = false;
+  function leaveHatch() {
+    if (leaving || !hatching()) return;
+    leaving = true;
+    try { ctx.api?.hatch?.leave?.(); } finally { leaving = false; }
   }
   function leaveFlight() {
     ctx.pause?.(false);
@@ -349,16 +368,20 @@ export function createUI(ctx) {
   }
   const buildStamp = () => el('span', { 'data-pgs-build': '', class: 'sk-build', text: window.PGS_BUILD ? 'build ' + window.PGS_BUILD : '' });
 
+  const modeRow = (cls = '') => el('div', { class: 'sk-trio ' + cls },
+    btn('Hunt', 'sk-play', play, 'sk-primary'), btn('Fly', 'sk-fly', fly, 'sk-primary'), btn('Hatch', 'sk-hatch', hatch, 'sk-primary'));
+
   function menuPanel() {
     return el('div', { class: 'sk-menu' },
       el('header', null, el('h1', { class: 'sk-title', text: 'Skyward' }), el('p', { class: 'sk-sub', text: 'A bow above the clouds' })),
       el('nav', null,
-        el('div', { class: 'sk-pair' }, btn('Hunt', 'sk-play', play, 'sk-primary'), btn('Fly', 'sk-fly', fly, 'sk-primary')),
+        modeRow(),
         el('div', { class: 'sk-pair' }, btn('How to play', 'sk-howbtn', () => show('how')), btn('Settings', 'sk-setbtn', () => show('settings'))),
         buildStamp()));
   }
   function howPanel() {
     const big = Math.round(tw('bigHits') || 1);
+    const taps = Math.round(tw('hatchTaps') || 3);
     return el('div', { class: 'sk-card sk-how' },
       el('h2', { text: 'How to play' }),
       el('div', { html: DRAWING }),
@@ -367,12 +390,19 @@ export function createUI(ctx) {
         el('li', { text: 'Swipe left or right to look around.' }),
         el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
         el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
-      el('h3', { text: 'Fly' }),
-      el('ul', null,
-        el('li', { text: 'Ride the cloud. Drag sideways to steer.' }),
-        el('li', { text: 'Tap a dinosaur to slow time.' }),
-        el('li', { text: 'Drag to draw, then let go when the ring is tight.' })),
-      el('div', { class: 'sk-pair sk-go' }, btn('Hunt', 'sk-play', play, 'sk-primary'), btn('Fly', 'sk-fly', fly, 'sk-primary')),
+      // one block for both, so the wide two column layout in ui.css keeps one place for the extra modes
+      el('section', { style: 'display: flex; flex-direction: column; gap: inherit' },
+        el('h3', { text: 'Fly' }),
+        el('ul', null,
+          el('li', { text: 'Ride the cloud. Drag sideways to steer.' }),
+          el('li', { text: 'Tap a dinosaur to slow time.' }),
+          el('li', { text: 'Drag to draw, then let go when the ring is tight.' })),
+        el('h3', { text: 'Hatch' }),
+        el('ul', null,
+          el('li', { text: taps > 1 ? `Tap the egg ${taps} times to crack it open.` : 'Tap the egg to crack it open.' }),
+          el('li', { text: 'Shoot: where it lands, that dinosaur is born. Shoot the sky for a flyer.' }),
+          el('li', { text: 'Want another kind? Tap New egg.' }))),
+      modeRow('sk-go'),
       btn('Back', 'sk-back', () => show('menu')));
   }
 
@@ -488,7 +518,8 @@ export function createUI(ctx) {
     tweaks.open = tweaksOpen;
 
     const close = () => (from === 'menu' ? show('menu') : hide());
-    const quit = from === 'fly' ? btn('Leave flight', 'sk-leave', leaveFlight) : from === 'hud' ? btn('Main menu', 'sk-quit', () => show('menu')) : null;
+    const quit = from === 'fly' ? btn('Leave flight', 'sk-leave', leaveFlight) : from === 'hud' ? btn('Main menu', 'sk-quit', () => show('menu'))
+      : from === 'hatch' ? [btn('Clear world', 'sk-clear', () => { ctx.api?.hatch?.clear?.(); hide(); }), btn('Leave Hatch', 'sk-leave', () => show('menu'))] : null;
     const panel = el('div', { class: 'sk-card sk-settings' },
       el('div', { class: 'sk-head' }, el('h2', { text: 'Settings' }), btn('Done', 'sk-close', close, 'sk-primary sk-small')),
       msg,
@@ -514,7 +545,7 @@ export function createUI(ctx) {
     const p = ctx.api?.play;
     const played = typeof p?.stats === 'function' ? p.stats() : p?.stats;
     return JSON.stringify({
-      game: 'bow-skyward', mode: ctx.mode || 'hunt', fly: ctx.api?.fly?.report?.(), build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
+      game: 'bow-skyward', mode: ctx.mode || 'hunt', fly: ctx.api?.fly?.report?.(), hatch: ctx.api?.hatch?.report?.(), build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
       weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
@@ -580,7 +611,7 @@ export function createUI(ctx) {
     }
     if (screen === 'load' && booted && ctx.state === 'fly') hide();
     if (screen) return;
-    if (flying()) { hud.hidden = true; return; } // flyhud.js draws the flight
+    if (flying() || hatching()) { hud.hidden = true; return; } // flyhud.js draws the flight, hatchhud.js the eggs
     hud.hidden = false;
     const H = ctx.api?.hunt; if (H) { text(huntText, Math.min(H.hits, H.need) + '/' + H.need); huntChip.classList.toggle('sk-bull', H.open); }
     const want = !!tw('showFps');
@@ -615,7 +646,7 @@ export function createUI(ctx) {
       else if (screen === 'load' && booted) hide();
     },
     pop(str, worldPos) {
-      if (screen) return;
+      if (screen || hatching()) return;
       let x = innerWidth / 2, y = innerHeight * 0.24;
       if (worldPos && project(worldPos.x, worldPos.y, worldPos.z) && screenPos.front) { x = screenPos.x; y = screenPos.y; }
       const n = el('span', { class: 'sk-pop', text: String(str) });

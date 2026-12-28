@@ -116,6 +116,7 @@ export function createPlay(ctx) {
   const tw = k => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : DEF[k]; };
   const opts = { get pullMax() { return tw('pullMax'); }, get aimSensY() { return tw('aimSensY'); } };
   const now = () => (typeof performance !== 'undefined' ? performance.now() : 0);
+  const H = () => (ctx.mode === 'hatch' ? api().hatch : null);                  // the egg mode; null in the hunt
   const IDLE = pullToAim(DRAW_PX).pitch * D2R;
 
   const aim = { yaw: 0, pitch: IDLE, power: 0 };                                // smoothed: what everyone sees
@@ -238,6 +239,12 @@ export function createPlay(ctx) {
       return;
     }
     if (ev.kind === 'beacon') { shot.res = 'beacon'; stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist); stats.rides++; startRide(1 - ctx.station, pos, dir); return; }
+    if (ev.kind === 'dino' && H()) {                                            // a standing one: it grows, nothing is hurt
+      shot.res = 'dino'; shot.who = ev.who; shot.dist = +dist.toFixed(1); A.archer?.setArrow?.(arrow.pos, sv, false);
+      stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist);
+      born(H().struck?.(ev.who, pos, dist), pos, n, false);
+      return;
+    }
     if (ev.kind === 'dino') {
       shot.res = 'dino'; shot.who = ev.who; shot.dist = +dist.toFixed(1); A.archer?.setArrow?.(arrow.pos, sv, false);
       stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist);
@@ -249,11 +256,24 @@ export function createPlay(ctx) {
       return;
     }
     stats.streak = 0; shot.res = ev.surface;
+    const egg = H();
+    if (egg) {                                                                  // the weapon turns into the dinosaur: nothing sticks
+      A.archer?.setArrow?.(arrow.pos, sv, false);
+      born(egg.landed?.(ev.surface, pos, sv.clone()), pos, n, ev.surface === 'cloud');
+      ctx.bus?.emit?.('miss', { pos, surface: ev.surface });
+      return;
+    }
     const solid = ev.surface === 'ground' || ev.surface === 'rock';
     if (solid) A.archer?.stick?.(pos, dir);
     A.archer?.setArrow?.(arrow.pos, sv, false);
     impact(0.8, 0); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: ev.surface === 'cloud' ? 2.2 : 1.1, kind: ev.surface });
     ctx.bus?.emit?.('miss', { pos, surface: ev.surface });
+  }
+
+  // Hatch: hold on the birth at normal speed (it runs on world time).
+  function born(b, pos, n, air) {
+    impact(b?.hold ?? 0.8, 0);
+    camImpact({ pos: b?.pos || pos, normal: n, r: b?.r || 1.2, big: !!b?.big, air: b?.air ?? air, kind: 'birth' });
   }
 
   function touched(who, pos, dist, through) {                                   // an arrow met a dinosaur: it feels it, then turns into a ghost
@@ -313,7 +333,7 @@ export function createPlay(ctx) {
     if (ev?.kind === 'dino') {
       const end = pathEnd();
       if (end?.kind === 'beacon') {                                             // on course for the ring: a dino feels it, the arrow flies on
-        if (!brushed.has(ev.who)) { brushed.add(ev.who); touched(ev.who, p1.clone().copy(ev.pos), from.distanceTo(p1), true); }
+        if (!H() && !brushed.has(ev.who)) { brushed.add(ev.who); touched(ev.who, p1.clone().copy(ev.pos), from.distanceTo(p1), true); }
         ev = end.now ? end : null;
       }
     }
@@ -324,14 +344,14 @@ export function createPlay(ctx) {
   let curList = [], curB = null;
   function prepFlight() { curList = targets(); for (const T of curList) if (T.active) broken.delete(T.id); curB = isOpen() ? beacon() : null; env.g = tw('gravity'); env.beacon = curB?.pos || null; env.help = null; }
   function aimHelp() {                                                          // close to a living dinosaur: the arrow bends a little its way
-    env.help = null; const H = tw('aimHelp'); if (!(H > 0)) return;
+    env.help = null; const help = H() ? 0 : tw('aimHelp'); if (!(help > 0)) return;
     const sp = sv.length() || 1; let best = 1e9;
     for (const d of prey()) {
       if (d.ghost) continue;
       const x = d.pos.x - p1.x, y = d.pos.y - p1.y, z = d.pos.z - p1.z, al = (x * sv.x + y * sv.y + z * sv.z) / sp;
       if (al < 0.5 || al > 22 || al > best) continue;
       const off = Math.sqrt(Math.max(0, x * x + y * y + z * z - al * al)), r = d.kind === 'longneck' ? 2 : d.r * 0.6;
-      if (off > r && off < r + H + 0.3) { best = al; env.help = d.pos; }
+      if (off > r && off < r + help + 0.3) { best = al; env.help = d.pos; }
     }
   }
   function preyNear(a, b) {
@@ -363,22 +383,27 @@ export function createPlay(ctx) {
     ctx.bus?.emit?.('arrowmove', move);
   }
   function skip() {
-    if (state === 'flight') { prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; if (state === 'impact') { impSlow = Math.min(impSlow, 0.25); if (typeof shot?.res !== 'number' && !['dino', 'ghost', 'hurt'].includes(shot?.res)) toAim(); } }
-    else if (state === 'impact') toAim();
+    if (state === 'flight') { prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; if (state === 'impact') { impSlow = Math.min(impSlow, 0.25); if (!H() && typeof shot?.res !== 'number' && !['dino', 'ghost', 'hurt'].includes(shot?.res)) toAim(); } }
+    else if (state === 'impact') { if (!H() || impT > 0.25) toAim(); }           // hatch: the tap that skipped does not skip the birth too
     else if (state === 'ride' && ride) endRide(true);
   }
 
   // ----- input
   const evT = e => (Number.isFinite(e.timeStamp) && e.timeStamp > 0 ? e.timeStamp : now());
   function rebase(p) {
-    p.x0 = p.x; p.y0 = p.y; p.draw = false; p.early = false; p.moved = 0;
+    p.x0 = p.x; p.y0 = p.y; p.draw = false; p.early = false; p.moved = 0; p.locked = false;
     p.gain = strokeGain(p.y0, el?.clientHeight || 640); p.hist = [];
   }
   function sample(p, x, y, t) {
     const dx = x - p.x, dyRaw = y - p.y0; p.x = x; p.y = y;
     p.moved = Math.max(p.moved, Math.hypot(x - p.x0, y - p.y0));
     if (p.early || state !== 'aim') return;
+    const was = p.draw, egg = H();
     p.draw = dyRaw >= DRAW_PX;
+    if (egg && (p.locked || (p.draw && !egg.armed))) {                           // no egg open: this stroke only looks around
+      if (!p.locked) { p.locked = true; ctx.bus?.emit?.('hatchlocked', {}); if (was) ctx.bus?.emit?.('cancel', {}); }
+      p.draw = false;
+    }
     if (!p.draw && Math.abs(x - p.x0) > 14) turnR = turnV = 0;                    // looking around by hand wins
     want.yaw -= dx * (p.draw ? tw('aimSensX') : tw('lookSens')) * D2R;
     if (p.draw) { const a = pullToAim(gearDy(dyRaw, p.gain), opts); want.pitch = a.pitch * D2R; want.power = a.power; }
@@ -406,6 +431,7 @@ export function createPlay(ctx) {
     const wasDraw = p.draw;
     if (e.clientX !== p.x || e.clientY !== p.y) sample(p, e.clientX, e.clientY, t);
     ptr = null;
+    if (p.locked) { stopDraw(false); return; }
     if (p.y - p.y0 < DRAW_PX) { stopDraw(wasDraw || p.hist.some(h => h.draw)); return; }
     let s = p.hist[p.hist.length - 1]; const T = t - 60;
     for (let i = p.hist.length - 1; i >= 0 && p.hist[i].draw; i--) if (p.hist[i].t <= T) {   // the aim before the thumb rolled off the glass;
