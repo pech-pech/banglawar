@@ -2,7 +2,7 @@
 // (the old pose + velocity decays into the new one), so nothing ever pops and fast arrows never leave the frame.
 // Conventions: radians. yaw 0 looks down -Z, positive turns left (same as Object3D.rotation.y). pitch up is positive.
 // No three import: only ctx.camera is touched, so this file also runs in node.
-import { ISLANDS, ISLETS, LAKE, CLOUD_Y, clamp, lerp, smooth, edgeT, groundY } from './layout.js';
+import { ISLANDS, LANDS, RIDES, ISLETS, CLOUD_Y, clamp, lerp, smooth, edgeT, groundY, waterAt } from './layout.js';
 
 const D2R = Math.PI / 180;
 export const wrap = a => { a = (a + Math.PI) % (Math.PI * 2); return (a < 0 ? a + Math.PI * 2 : a) - Math.PI; };
@@ -11,7 +11,7 @@ export const dirOf = (yaw, pitch, o = {}) => { const c = Math.cos(pitch); o.x = 
 // ---------- solid world for the camera: a continuous floor (islands slope away steeply past the rim)
 export function floorY(x, z) {
   let f = CLOUD_Y - 400;
-  for (const I of ISLANDS) {
+  for (const I of LANDS) {
     const dx = x - I.c[0], dz = z - I.c[2], d = Math.hypot(dx, dz);
     if (d > I.R * 1.8) continue;
     const t = edgeT(I, x, z);
@@ -19,7 +19,7 @@ export function floorY(x, z) {
     if (t <= 0.995) g = groundY(x, z);
     else { const k = 0.995 / t; g = groundY(I.c[0] + dx * k, I.c[2] + dz * k); if (g != null) g -= 3 * d * (1 - k); }
     if (g == null) continue;
-    if (I.id === 1 && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r) g = Math.max(g, LAKE.y);
+    const w = t <= 0.995 ? waterAt(x, z) : null; if (w !== null && w > g) g = w;
     if (g > f) f = g;
   }
   for (const s of ISLETS) { const g = s.y - 3 * Math.max(0, Math.hypot(x - s.x, z - s.z) - s.r - 0.6); if (g > f) f = g; }
@@ -80,20 +80,9 @@ export const PICK_TIME = 0.5;
 // ---------- ride path: centripetal-ish Catmull-Rom with an arc length table, plus a directed camera.
 // The lens hangs on the arrow and looks where the show is, not where the arrow points: it follows, slides alongside, and at the
 // end lets the arrow chase it home, so it lands already facing the aim view and no bend ever whips the picture round.
-const RIDE_VIA = [
-  // to island 0 (beacon west of the meadow): climb over the herd, out over the east rim, past the falls front, home over the meadow
-  [[-26, 15, -3], [-9, 20, 9], [17, 24, 5], [36, 26, -20], [35, 25, -54], [13, 22, -78], [-13, 20, -66], [-19, 17, -34], [-10, 11, -4], [-2.5, 5.5, 15]],
-  // to island 1 (beacon by the river): over the rim, out in front of the island, up the great waterfall, round the long-neck, home over the lake
-  [[-27, 27, -192], [-43, 32, -186], [-51, 33, -156], [-61, 31, -122], [-46, 25, -92], [-18, 15, -84], [5, 8, -92], [13, 9, -114], [14, 15, -140], [11, 17.5, -168], [2, 16.5, -200], [2, 15.5, -230]],
-];
-// [share of the path, yaw deg, pitch deg]
-const RIDE_VIEW = [
-  [[0, 170, -4], [0.07, 200, -14], [0.16, 290, -15], [0.25, 352, -11], [0.34, 366, -7], [0.46, 364, -5], [0.60, 354, -4], [0.76, 340, -5], [0.9, 356, -5], [1, 360, -4]],
-  [[0, 5, -4], [0.1, 0, -12], [0.24, -22, -14], [0.40, -30, -8], [0.52, -10, 3], [0.66, -2, 1], [0.75, -30, -6], [0.87, -115, -5], [0.96, -172, -4], [1, -180, -4]],
-];
 export function buildRide(to, start, dir) {
   const st = ISLANDS[to].station, fz = -Math.cos(st.yaw);
-  const via = RIDE_VIA[to];
+  const via = RIDES[to].via;
   const P = [[start.x - dir.x * 30, start.y - dir.y * 30, start.z - dir.z * 30], [start.x, start.y, start.z], ...via,
     [st.x, st.y + 1.6, st.z], [st.x, st.y + 1.2, st.z - fz * 12]];
   const n = P.length - 3, SUB = 24, T = [0]; let Q = [];
@@ -131,7 +120,7 @@ export function buildRide(to, start, dir) {
     const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z, l = Math.hypot(x, y, z) || 1;
     o.x = x / l; o.y = y / l; o.z = z / l; return o;
   };
-  const VK = RIDE_VIEW[to], N0 = VK.length - 1;
+  const VK = RIDES[to].view, N0 = VK.length - 1;
   const view = (s, o = {}) => {                                   // cubic through the keys: yaw and pitch in radians
     const k = clamp(s / len, 0, 1); let i = 0; while (i < N0 - 1 && VK[i + 1][0] < k) i++;
     const A = VK[Math.max(0, i - 1)], B = VK[i], C = VK[i + 1], E = VK[Math.min(N0, i + 2)], h = C[0] - B[0], t = (k - B[0]) / h, t2 = t * t, t3 = t2 * t;

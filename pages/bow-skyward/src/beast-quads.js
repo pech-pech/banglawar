@@ -130,7 +130,7 @@ function quad(kit, K) {
       for (const o of kit.others(me)) if (o.gh && o.gh.on) { const dx = g.x - o.a.x, dz = g.z - o.a.z, d = Math.hypot(dx, dz) || 1, n = K.body + 2.6; if (d < n) { const w = 0.35 * e * dt * (n - d) / d; g.x += dx * w; g.z += dz * w; } }
       a.x = g.x + e * (1.5 * Math.sin(tt * 0.24) + 0.5 * Math.sin(tt * 0.53 + 1)); a.z = g.z + e * (1.1 * Math.cos(tt * 0.21) + 0.4 * Math.sin(tt * 0.47));
       for (const o of h.posts) if (o.hard) { const dx = a.x - o.x, dz = a.z - o.z, d = Math.hypot(dx, dz) || 1, r0 = o.hard + K.body; if (d < r0) { const w = (r0 - d) * smooth(0, 3, g.t) / d; a.x += dx * w; a.z += dz * w; } }
-      let gy = groundY(a.x, a.z) ?? a.y; if (h.id && gy < LAKE.y) gy = LAKE.y; a.y = damp(a.y, gy, 2.5, dt);
+      let gy = groundY(a.x, a.z) ?? a.y; if (h.lake && gy < LAKE.y) gy = LAKE.y; a.y = damp(a.y, gy, 2.5, dt);
       const ba = Math.atan2(p.x - a.x, p.z - a.z); a.yawRate = damp(a.yawRate, clamp(wrap(ba + g.dir * (1.25 + 0.4 * Math.sin(tt * 0.19)) - a.yaw) * 0.4, -0.35, 0.35) * e, 1.6, dt); a.yaw += a.yawRate * dt;
       if (g.flip >= 0) { g.flip += dt / 5; if (g.flip >= 1) g.flip = -1; } else if ((g.nextFlip -= dt) < 0) { g.nextFlip = 14 + R() * 16; g.flip = 0; } // a slow somersault, higher up so the nose clears the grass
       const u0 = clamp(g.t / 1.5, 0, 1), turn0 = TAU * u0 * u0 * (3 - 2 * u0), spinY = g.kind === 0 ? turn0 * g.dir : 0, flipX = (g.flip >= 0 ? TAU * smooth(0, 1, g.flip) * g.dir : 0) - (g.kind === 2 ? turn0 : 0), over = Math.max(g.flip >= 0 ? Math.sin(Math.PI * smooth(0, 1, g.flip)) : 0, g.kind === 2 ? Math.sin(Math.PI * u0) : 0);
