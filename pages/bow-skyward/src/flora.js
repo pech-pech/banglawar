@@ -152,10 +152,11 @@ export function leafData() { // left: soft round leaves, right: needle spray. R 
   const W = 256, H = 128, f = new Float32Array(W * H * 2), R = mulberry32(8123), leaves = [];
   for (let i = 0; i < 34; i++) { const a = R() * TAU, r = Math.sqrt(R()) * 0.72; leaves.push([Math.cos(a) * r, Math.sin(a) * r, a + (R() - 0.5) * 1.6, 0.17 + R() * 0.12, 0.55 + R() * 0.45]); }
   const nd = []; for (let i = 0; i < 46; i++) { const a = R() * TAU; nd.push([Math.cos(a), Math.sin(a), 0.55 + R() * 0.42, 0.5 + R() * 0.5, (R() - 0.5) * 0.3, (R() - 0.5) * 0.3]); }
+  const turn = leaves.map((l) => [Math.cos(l[2]), Math.sin(l[2])]);
   for (let y = 0; y < H; y++) for (let x = 0; x < H; x++) {
     const u = (x + 0.5) / H * 2 - 1, v = (y + 0.5) / H * 2 - 1; let k = (y * W + x) * 2;
-    for (const [cx, cy, a, s, sh] of leaves) { const dx = u - cx, dy = v - cy, lx = (dx * Math.cos(a) + dy * Math.sin(a)) / s, ly = (-dx * Math.sin(a) + dy * Math.cos(a)) / (s * 0.52), w = 1 - lx * lx; if (w > 0 && Math.abs(ly) < w) { f[k] = sh * (0.8 + 0.2 * Math.min(1, Math.abs(ly) * 5)) * (0.75 + 0.25 * lx); f[k + 1] = 1; } }
-    k = (y * W + x + H) * 2; for (const [cx, cy, l, sh, ox, oy] of nd) { const dx = u - ox, dy = v - oy, t = clamp((dx * cx + dy * cy) / l, 0, 1), d = Math.hypot(dx - cx * l * t, dy - cy * l * t); if (d < 0.05 * (1.15 - t)) { f[k] = sh * (0.6 + 0.4 * t); f[k + 1] = 1; } }
+    for (let i = 0; i < 34; i++) { const L = leaves[i], s = L[3], sh = L[4], ca = turn[i][0], sa = turn[i][1], dx = u - L[0], dy = v - L[1], lx = (dx * ca + dy * sa) / s, ly = (-dx * sa + dy * ca) / (s * 0.52), w = 1 - lx * lx; if (w > 0 && Math.abs(ly) < w) { f[k] = sh * (0.8 + 0.2 * Math.min(1, Math.abs(ly) * 5)) * (0.75 + 0.25 * lx); f[k + 1] = 1; } }
+    k = (y * W + x + H) * 2; for (let i = 0; i < 46; i++) { const N = nd[i], cx = N[0], cy = N[1], l = N[2], sh = N[3], ox = N[4], oy = N[5], dx = u - ox, dy = v - oy, t = clamp((dx * cx + dy * cy) / l, 0, 1), d = Math.hypot(dx - cx * l * t, dy - cy * l * t); if (d < 0.05 * (1.15 - t)) { f[k] = sh * (0.6 + 0.4 * t); f[k + 1] = 1; } }
   }
   const mips = []; let w = W, h = H, src = f;
   const pack = (s, w, h, target) => { // scale alpha so the share of texels over the cutoff stays the same

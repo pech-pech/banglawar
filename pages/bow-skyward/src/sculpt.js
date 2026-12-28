@@ -16,7 +16,7 @@ function compile(prims, boneIx) {
   return prims.map((p) => {
     const [ax, ay, az] = p.a, k = p.k ?? 0.1, bone = boneIx[p.bone] ?? 0, sub = !!p.sub;
     const o = { t: ROUND, ax, ay, az, k: Math.max(k, 1e-4), bone, sub, col: p.color || [0.5, 0.5, 0.5], mark: p.mark ?? 0, u0: 0, u1: 0,
-      bx: 0, by: 0, bz: 0, r1: 0, r2: 0, l2: 1, rr: 0, a2: 1, il2: 1, sx: p.sx ?? 1, m: null, R: null, w: 1, reach: 0 };
+      bx: 0, by: 0, bz: 0, r1: 0, r2: 0, l2: 1, rr: 0, a2: 1, il2: 1, sx: p.sx ?? 1, m: null, R: null, w: 1, reach: 0, cx: 0, cy: 0, cz: 0, cr: 0, cs: 1 };
     if (Array.isArray(p.u)) { o.u0 = p.u[0]; o.u1 = p.u[1]; } else o.u0 = o.u1 = p.u ?? 0.5;
     if (p.type === 'ellipsoid') {
       o.t = ELL;
@@ -35,6 +35,9 @@ function compile(prims, boneIx) {
       o.l2 = Math.max(o.bx ** 2 + o.by ** 2 + o.bz ** 2, 1e-9); o.rr = o.r1 - o.r2; o.a2 = Math.max(o.l2 - o.rr * o.rr, 1e-9); o.il2 = 1 / o.l2;
       o.reach = Math.sqrt(o.l2) + Math.max(o.r1, o.r2); o.w = p.w ?? 0.8 * (o.r1 + o.r2) / 2;
     }
+    // a ball round it: outside, primD is never below cs * (distance to the ball)
+    if (o.t === ELL) { o.cx = o.ax; o.cy = o.ay; o.cz = o.az; o.cr = o.reach; o.cs = o.minR / o.reach; }
+    else { o.cx = o.ax + o.bx * o.sx / 2; o.cy = o.ay + o.by / 2; o.cz = o.az + o.bz / 2; o.cr = (Math.sqrt(o.l2) / 2 + Math.max(o.r1, o.r2)) * Math.max(1, o.sx); o.cs = o.sx < 1 ? 0.5 + 0.5 * o.sx : 1 / o.sx; }
     return o;
   });
 }
@@ -59,12 +62,15 @@ function primD(o, x, y, z) {
 function reachD(o, x, y, z) { // safe lower bound on distance, for culling (the ellipsoid formula overshoots far away)
   if (o.t !== ELL) return primD(o, x, y, z) * (o.sx > 1 ? 1 / o.sx : 1);
   const m = o.m, R = o.R, px = x - o.ax, py = y - o.ay, pz = z - o.az;
-  return Math.hypot(Math.max(0, Math.abs(m[0] * px + m[1] * py + m[2] * pz) - R[0]), Math.max(0, Math.abs(m[3] * px + m[4] * py + m[5] * pz) - R[1]), Math.max(0, Math.abs(m[6] * px + m[7] * py + m[8] * pz) - R[2]));
+  const a = Math.max(0, Math.abs(m[0] * px + m[1] * py + m[2] * pz) - R[0]), b = Math.max(0, Math.abs(m[3] * px + m[4] * py + m[5] * pz) - R[1]), c = Math.max(0, Math.abs(m[6] * px + m[7] * py + m[8] * pz) - R[2]);
+  return Math.sqrt(a * a + b * b + c * c);
 }
 function field(list, floor, x, y, z) {
   let d = 1e3;
   for (let i = 0; i < list.length; i++) {
-    const o = list[i], e = primD(o, x, y, z), k = o.k;
+    const o = list[i], k = o.k, gx = x - o.cx, gy = y - o.cy, gz = z - o.cz, no = Math.max(0, (o.sub ? k - d : d + k) / o.cs) + o.cr + 1e-6;
+    if (gx * gx + gy * gy + gz * gz > no * no) continue; // too far to change anything here: the ball says so without the full sum
+    const e = primD(o, x, y, z);
     if (o.sub) { const h = k - Math.abs(d + e); d = Math.max(d, -e); if (h > 0) d += h * h / (4 * k); }
     else { const h = k - Math.abs(d - e); if (e < d) d = e; if (h > 0) d -= h * h / (4 * k); }
   }
@@ -92,20 +98,26 @@ function polygonise(all, floor, h, region, holes, out) {
   const nx = bx * B, ny = by * B, nz = bz * B, sy = nx, sz = nx * ny;
   const F = new Float32Array(nx * ny * nz), cellV = new Int32Array(nx * ny * nz).fill(-1);
   const half = h * B / 2, rad = half * 1.7321, band = rad * 1.35 + h * 2.5, blocks = [];
+  // A cube of n samples: only next to the surface does the exact distance matter, elsewhere the side is enough. One look at the middle settles most cubes.
+  const fill = (live, X, Y, Z, n) => {
+    const m = (n - 1) / 2, d = field(live, floor, x0 + (X + m) * h, y0 + (Y + m) * h, z0 + (Z + m) * h), far = Math.abs(d) > (m * 1.7321 + 1) * 1.6 * h;
+    if (!far && n === 4) { for (let q = 0; q < 8; q++) fill(live, X + (q & 1) * 2, Y + (q >> 1 & 1) * 2, Z + (q >> 2) * 2, 2); return; }
+    for (let c = 0; c < n; c++) for (let b = 0; b < n; b++) for (let a = 0; a < n; a++)
+      F[X + a + (Y + b) * sy + (Z + c) * sz] = far ? (d < 0 ? -1e3 : 1e3) : field(live, floor, x0 + (X + a) * h, y0 + (Y + b) * h, z0 + (Z + c) * h);
+  };
   for (let k = 0; k < bz; k++) for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
     const cx = x0 + i * B * h + half, cy = y0 + j * B * h + half, cz = z0 + k * B * h + half;
     let live = null, val = 1e3;
     const inReg = !region || Math.hypot(cx - region.c[0], cy - region.c[1], cz - region.c[2]) < region.r + rad + h;
     if (inReg) {
-      const ds = all.map((o) => reachD(o, cx, cy, cz));
       const d = field(all, null, cx, cy, cz); val = d;
-      if (Math.abs(d) < band || (floor !== null && d < band && Math.abs(cy - floor) < band)) live = all.filter((o, q) => ds[q] < rad * 1.2 + h * 2 + Math.max(o.k, o.sub ? 0 : o.w)); // only what can touch the surface here
+      if (Math.abs(d) < band || (floor !== null && d < band && Math.abs(cy - floor) < band)) live = all.filter((o) => reachD(o, cx, cy, cz) < rad * 1.2 + h * 2 + Math.max(o.k, o.sub ? 0 : o.w)); // only what can touch the surface here
     }
     const ox = i * B, oy = j * B, oz = k * B;
     if (!live) { const v = val < 0 ? -1e3 : 1e3; for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) F.fill(v, ox + (oy + b) * sy + (oz + c) * sz, ox + B + (oy + b) * sy + (oz + c) * sz); continue; }
     blocks.push({ ox, oy, oz, live });
-    for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++)
-      F[ox + a + (oy + b) * sy + (oz + c) * sz] = field(live, floor, x0 + (ox + a) * h, y0 + (oy + b) * h, z0 + (oz + c) * h);
+    fill(live, ox, oy, oz, 4); fill(live, ox + 4, oy, oz, 4); fill(live, ox, oy + 4, oz, 4); fill(live, ox + 4, oy + 4, oz, 4);
+    fill(live, ox, oy, oz + 4, 4); fill(live, ox + 4, oy, oz + 4, 4); fill(live, ox, oy + 4, oz + 4, 4); fill(live, ox + 4, oy + 4, oz + 4, 4);
   }
   const cIx = new Int32Array(8), cv = new Float64Array(8);
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
@@ -116,14 +128,14 @@ function polygonise(all, floor, h, region, holes, out) {
   };
   for (const bl of blocks) for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++) {
     const X = bl.ox + a, Y = bl.oy + b, Z = bl.oz + c; if (X + 1 >= nx || Y + 1 >= ny || Z + 1 >= nz) continue;
-    const id = X + Y * sy + Z * sz; let mask = 0;
+    const id = X + Y * sy + Z * sz; if (F[id] === 1e3 || F[id] === -1e3) continue; let mask = 0; // not next to the surface
     for (let q = 0; q < 8; q++) { cIx[q] = id + (q & 1) + ((q >> 1) & 1) * sy + (q >> 2) * sz; cv[q] = F[cIx[q]]; if (cv[q] < 0) mask |= 1 << q; }
     if (mask === 0 || mask === 255) continue;
     const mx = x0 + (X + 0.5) * h, my = y0 + (Y + 0.5) * h, mz = z0 + (Z + 0.5) * h;
     if (region && Math.hypot(mx - region.c[0], my - region.c[1], mz - region.c[2]) > region.r) continue;
     let skip = false; for (const H of holes) if (Math.hypot(mx - H.c[0], my - H.c[1], mz - H.c[2]) < H.r - 2.6 * h) { skip = true; break; } if (skip) continue;
     let n = 0, vx = 0, vy = 0, vz = 0;
-    for (const [p, q] of E) if ((cv[p] < 0) !== (cv[q] < 0)) {
+    for (let w = 0; w < 12; w++) { const p = E[w][0], q = E[w][1]; if ((cv[p] < 0) === (cv[q] < 0)) continue;
       const t = cv[p] / (cv[p] - cv[q]); n++;
       vx += (p & 1) + t * ((q & 1) - (p & 1)); vy += ((p >> 1) & 1) + t * (((q >> 1) & 1) - ((p >> 1) & 1)); vz += (p >> 2) + t * ((q >> 2) - (p >> 2));
     }
@@ -143,7 +155,7 @@ function polygonise(all, floor, h, region, holes, out) {
   };
   for (const bl of blocks) for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++) {
     const X = bl.ox + a, Y = bl.oy + b, Z = bl.oz + c; if (!X || !Y || !Z || X + 1 >= nx || Y + 1 >= ny || Z + 1 >= nz) continue;
-    const id = X + Y * sy + Z * sz, s = F[id] < 0;
+    const id = X + Y * sy + Z * sz, s = F[id] < 0; if (F[id] === 1e3 || F[id] === -1e3) continue;
     if (s !== F[id + 1] < 0) quad(cellV[id - sy - sz], cellV[id - sz], cellV[id], cellV[id - sy], !s);
     if (s !== F[id + sy] < 0) quad(cellV[id - 1 - sz], cellV[id - 1], cellV[id], cellV[id - sz], !s);
     if (s !== F[id + sz] < 0) quad(cellV[id - 1 - sy], cellV[id - sy], cellV[id], cellV[id - 1], !s);
@@ -268,9 +280,9 @@ export function skinMaterial(look = {}, ctx, base = null) {
   const U = { ...dummyU, ...(ctx && ctx.U) }, L = { scale: 1, bump: 1, stripes: 20, width: 0.35, spots: 0, rough: 0.72, glow: [0.2, 1, 0.9], fill: 0.2, ink: [0.05, 0.12, 0.16], sss: [1, 0.35, 0.15], ...look };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: L.rough, metalness: 0, side: L.sheets ? THREE.DoubleSide : THREE.FrontSide });
   mat.defines.SKYWARD_SKIN = 1;
-  const ud = mat.userData; ud.glow = { value: 0 }; ud.pulse = { value: 0 }; ud.low = { value: 0 }; ud.tint = { value: new THREE.Color(1, 1, 1) };
+  const ud = mat.userData; ud.glow = { value: 0 }; ud.pulse = { value: 0 }; ud.low = { value: 0 }; ud.tint = { value: new THREE.Color(1, 1, 1) }; ud.flash = { value: 0 };
   if (base) Object.assign(ud, base.ud);
-  const uni = { skTex: { value: pebbleTex() }, skGlow: ud.glow, skPulse: ud.pulse, skLow: ud.low, skFill: { value: L.fill }, skTint: ud.tint, skSun: U.uSunDir, skSunC: U.uSunCol, skHor: U.uSkyHor, skDusk: U.uDusk, skNight: U.uNight, skTime: U.uTime,
+  const uni = { skTex: { value: pebbleTex() }, skGlow: ud.glow, skPulse: ud.pulse, skLow: ud.low, skFill: { value: L.fill }, skTint: ud.tint, skFlash: base ? { value: 0 } : ud.flash, skSun: U.uSunDir, skSunC: U.uSunCol, skHor: U.uSkyHor, skDusk: U.uDusk, skNight: U.uNight, skTime: U.uTime,
     skPat: { value: new THREE.Vector4(L.stripes, L.width, L.spots, L.scale) }, skBump: { value: L.bump }, skGlowC: { value: new THREE.Color(...L.glow) }, skInk: { value: new THREE.Color(...L.ink) }, skSss: { value: new THREE.Color(...L.sss) } };
   mat.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, uni);
@@ -280,7 +292,7 @@ varying highp vec3 skP; varying vec3 skN; varying vec2 skM; varying vec4 skA;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
 skP = position; skN = normal; skM = vec2(mark, body); skA = skAux;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
-uniform sampler2D skTex; uniform float skGlow, skPulse, skLow, skFill, skDusk, skNight, skTime, skBump; uniform vec4 skPat; uniform vec3 skTint, skSun, skSunC, skHor, skGlowC, skInk, skSss;
+uniform sampler2D skTex; uniform float skGlow, skPulse, skLow, skFill, skDusk, skNight, skTime, skBump, skFlash; uniform vec4 skPat; uniform vec3 skTint, skSun, skSunC, skHor, skGlowC, skInk, skSss;
 varying highp vec3 skP; varying vec3 skN; varying vec2 skM; varying vec4 skA;
 vec3 skSlope; float skH, skMot, skMk, skRib, skCore;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -356,6 +368,8 @@ if (skLow < 0.5) { // pebble slope is known in rest space; carry it to the posed
   float br = 0.85 + 0.15 * sin(skTime * 1.3 - skM.y * 14.0);
   totalEmissiveRadiance += skGlowC * (skCore * (on * br * 1.7 + pul * 4.0) + skMk * on * 0.12);
   totalEmissiveRadiance += skGlowC * diffuseColor.rgb * pul * 0.9;
+  // a hit that is not the last: warm white-gold from inside, hottest on the marks and the rim
+  if (skFlash > 0.0) totalEmissiveRadiance += skFlash * (vec3(1.0, 0.58, 0.16) * (0.13 + 1.6 * max(skCore, skMk) + 1.3 * fr) + diffuseColor.rgb * 0.3);
 }`);
   };
   if (base) { const plain = mat.onBeforeCompile; mat.onBeforeCompile = (s) => { plain(s); Object.assign(s.uniforms, base.uni);
@@ -482,7 +496,8 @@ function buildEyes(e, ctx) {
 const cache = new WeakMap(), warmed = new WeakMap(); let ghosts = 0;
 const speck = () => { const g = new THREE.BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3], ['color', 3], ['mark', 1], ['body', 1], ['skAux', 4], ['skinWeight', 4]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(3 * n), n)); g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(12), 4)); return g; };
 export function creatureGeo(shape) { // full and light mesh live in the same buffers, so a mesh can switch (and cast its shadow) by index alone
-    const sc = sculpt(shape), lo = sculpt({ ...shape, res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
+    // a sheet may name a coarser grid for the light mesh (far: [nu, nv]), a bit may stay out of it (near: true): five feathered raptors add up
+    const sc = sculpt(shape), lo = sculpt({ ...shape, sheets: shape.sheets?.map((s) => (s.far ? { ...s, nu: s.far[0], nv: s.far[1] } : s)), bits: shape.bits?.filter((b) => !b.near), res: shape.res * 2.1, lod: [], parts: Object.fromEntries(Object.entries(shape.parts || {}).map(([k, p]) => [k, { ...p, res: (p.res || shape.res) * 1.8 }])) }).geometry;
     const g = sc.geometry, n = g.attributes.position.count, full = new THREE.BufferGeometry(), light = new THREE.BufferGeometry();
     for (const k in g.attributes) { const a = g.attributes[k], b = lo.attributes[k], d = new a.array.constructor(a.array.length + b.array.length); d.set(a.array); d.set(b.array, a.array.length); const at2 = new THREE.BufferAttribute(d, a.itemSize); full.setAttribute(k, at2); light.setAttribute(k, at2); }
     full.setIndex(g.index); light.setIndex(Array.from(lo.index.array, (i) => i + n)); full.boundingSphere = light.boundingSphere = g.boundingSphere; full.boundingBox = light.boundingBox = g.boundingBox;
@@ -503,7 +518,8 @@ export function makeCreature(shape, ctx, opts = {}) {
     (b.parent ? bones[b.parent] : root).add(o);
   }
   root.updateMatrixWorld(true);
-  const mat = skinMaterial(shape.look, ctx); if (opts.tint) mat.userData.tint.value.set(opts.tint);
+  const sl = opts.look ? { ...shape.look, ...opts.look } : shape.look; // one animal's own paint over the shared body
+  const mat = skinMaterial(sl, ctx); if (opts.tint) mat.userData.tint.value.set(opts.tint);
   const mesh = new THREE.SkinnedMesh(sc.geometry, mat); mesh.name = shape.name || 'creature'; mesh.castShadow = mesh.receiveShadow = true;
   root.add(mesh); mesh.bind(new THREE.Skeleton(list), new THREE.Matrix4());
   mesh.boundingSphere = sc.geometry.boundingSphere.clone(); mesh.boundingSphere.radius *= 1.3; // roomy: poses never pop out, no per-vertex recompute
@@ -515,7 +531,7 @@ export function makeCreature(shape, ctx, opts = {}) {
   const eyes = buildEyes(shape.eye, ctx); bones.head.add(eyes.mesh);
 
   // ghost twin: same skeleton, same buffers, hidden until the hit
-  const U = { ...dummyU, ...(ctx && ctx.U) }, ud = mat.userData, look = { stripes: 20, width: 0.35, spots: 0, scale: 1, glow: [0.2, 1, 0.9], ...shape.look }, R = sc.geometry.boundingSphere.radius, legs = !!bones.BLUp || !!bones.FLUp, box = sc.geometry.boundingBox || (sc.geometry.computeBoundingBox(), sc.geometry.boundingBox);
+  const U = { ...dummyU, ...(ctx && ctx.U) }, ud = mat.userData, look = { stripes: 20, width: 0.35, spots: 0, scale: 1, glow: [0.2, 1, 0.9], ...sl }, R = sc.geometry.boundingSphere.radius, legs = !!bones.BLUp || !!bones.FLUp, box = sc.geometry.boundingBox || (sc.geometry.computeBoundingBox(), sc.geometry.boundingBox);
   const gKu = { value: 0 }, heart = at.chest || at.hips || [0, shape.height / 2, 0], span = Math.max(Math.abs(box.max.z - heart[2]), Math.abs(box.min.z - heart[2]), box.max.x) || R;
   const field = { gK: gKu, gHeart: { value: new THREE.Vector4(...heart, 1 / span) }, gFreq: { value: 3.4 / Math.sqrt(R) } };
   const gu = { ...(AT ? AT.atmosUniforms(ctx) : {}), ...field, skTime: U.uTime, skNight: U.uNight, skDusk: U.uDusk, skHor: U.uSkyHor, skSun: U.uSunDir, skLow: ud.low, skGlow: ud.glow, skPulse: ud.pulse, skGlowC: { value: new THREE.Color(...look.glow) }, skPat: { value: new THREE.Vector4(look.stripes, look.width, look.spots, look.scale) },
@@ -523,7 +539,7 @@ export function makeCreature(shape, ctx, opts = {}) {
   const gBase = { uniforms: gu, vertexShader: GHOST_VS, side: mat.side, fog: false, toneMapped: false };
   const gPre = new THREE.ShaderMaterial({ ...gBase, name: 'GhostDepth', fragmentShader: GHOST_PRE_FS, transparent: true, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2, forceSinglePass: true });
   const gMat = new THREE.ShaderMaterial({ ...gBase, name: 'Ghost', fragmentShader: GHOST_FS(AT), transparent: true, depthWrite: false, forceSinglePass: true, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-  const burn = skinMaterial(shape.look, ctx, { ud, uni: field });
+  const burn = skinMaterial(sl, ctx, { ud, uni: field });
   const twin = (m, g, name) => { const o = new THREE.SkinnedMesh(g, m); o.name = name; o.bind(mesh.skeleton, mesh.bindMatrix); o.castShadow = o.receiveShadow = false; o.visible = false; root.add(o); return o; };
   const pre = twin(gPre, sc.geometry, 'ghost-depth'), ghost = twin(gMat, sc.geometry, 'ghost'); // same renderOrder and depth: three then draws by id, pre first, and far ghosts before near ones
   pre.renderOrder = ghost.renderOrder = 5.5; mirrored(pre); mirrored(ghost); // over the water (it writes no depth), under halos and particles
@@ -536,6 +552,7 @@ export function makeCreature(shape, ctx, opts = {}) {
     if (on) pre.boundingSphere = ghost.boundingSphere = mesh.boundingSphere; pre.frustumCulled = ghost.frustumCulled = mesh.frustumCulled;
   }
   return { root, mesh, bones, mat, height: shape.height, blink: eyes.blink, setGhost, get ghostK() { return gk; }, ghost,
+    setFlash(k) { mat.userData.flash.value = clamp(+k || 0, 0, 1); },
     setLight(on, wantEyes = !on) { const g = on ? sc.light : sc.geometry; if (mesh.geometry !== g) mesh.geometry = pre.geometry = ghost.geometry = g; eyesOn = wantEyes; eyes.mesh.visible = wantEyes && gk < 0.3; }, eyes: eyes.mesh, eyePos: shape.eye.pos,
     dispose() { root.removeFromParent(); for (const m of [mat, burn, gPre, gMat]) m.dispose(); for (const o of seeds) o.geometry.dispose(); eyes.mesh.geometry.dispose(); eyes.mesh.material.dispose(); mesh.skeleton.dispose(); } };
 }

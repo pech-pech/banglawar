@@ -35,8 +35,9 @@ export const ISLETS = [                                                      // 
 export function rimR(isl, ang) { const k = isl.id * 37.7; return isl.R * (1 + 0.15 * fbm2(Math.cos(ang) * 1.7 + k, Math.sin(ang) * 1.7 + k, 3)); }
 export function rimZ() { // z of the waterfall lip on island 1 at x = FALLS.x
   const I = ISLANDS[1]; let z = I.c[2] + I.R * 0.7; while (edgeT(I, FALLS.x, z) < 0.985) z += 0.25; return z; }
-export function edgeT(isl, x, z) { const dx = x - isl.c[0], dz = z - isl.c[2]; return Math.hypot(dx, dz) / rimR(isl, Math.atan2(dz, dx)); } // 0 centre, 1 rim
-export function islandAt(x, z) { for (const I of ISLANDS) if (edgeT(I, x, z) <= 1) return I; return null; }
+let eI = null, eX = 0, eZ = 0, eT = 0; // the last answer: the same spot is asked for two or three times in a row (islandAt, groundY, then the caller)
+export function edgeT(isl, x, z) { if (isl === eI && x === eX && z === eZ) return eT; const dx = x - isl.c[0], dz = z - isl.c[2]; eT = Math.hypot(dx, dz) / rimR(isl, Math.atan2(dz, dx)); eI = isl; eX = x; eZ = z; return eT; } // 0 centre, 1 rim
+export function islandAt(x, z) { for (const I of ISLANDS) { const dx = x - I.c[0], dz = z - I.c[2]; if (dx * dx + dz * dz < 1.44 * I.R * I.R && edgeT(I, x, z) <= 1) return I; } return null; } // the rim never reaches 1.2 R
 // Top surface height of the ground (lake and river beds included). null when off both islands.
 export function groundY(x, z) {
   const I = islandAt(x, z); if (!I) return null;

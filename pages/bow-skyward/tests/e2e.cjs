@@ -7,6 +7,7 @@ const http = require('http');
 const path = require('path');
 const assert = require('assert');
 const { execSync } = require('child_process');
+const { pathToFileURL } = require('url');
 
 let pw;
 try { pw = require('playwright'); } catch { pw = require(path.join(process.env.NODE_PATH || execSync('npm root -g').toString().trim(), 'playwright')); }
@@ -38,6 +39,9 @@ async function check(name, fn) {
 }
 
 (async () => {
+  const mod = (f) => import(pathToFileURL(path.join(GAME, 'src', f)).href);
+  const { KEYS } = await mod('bake.js'), { KINDS, labelOf } = await mod('kinds.js'), PARTS = KEYS.length;
+  const NEW = Object.keys(KINDS).filter((k) => KINDS[k].fresh), BIG = Object.keys(KINDS).filter((k) => KINDS[k].big);
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}/${path.basename(GAME)}/index.html`;
   const browser = await pw.chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -58,7 +62,7 @@ async function check(name, fn) {
     await ev(() => {
       const c = window.__test.ctx;
       const log = window.__log = [];
-      for (const n of ['release', 'cancel', 'hit', 'miss', 'beacon', 'ridestart', 'rideend', 'dinotouch', 'ghost', 'beaconopen', 'draw']) c.bus.on(n, (e) => log.push({ n, id: e && e.id, who: e && e.who }));
+      for (const n of ['release', 'cancel', 'hit', 'miss', 'beacon', 'ridestart', 'rideend', 'dinotouch', 'dinohurt', 'ghost', 'beaconopen', 'draw']) c.bus.on(n, (e) => log.push({ n, id: e && e.id, who: e && e.who }));
       window.__ptr = [];
       for (const n of ['pointerdown', 'pointerup', 'pointercancel']) c.renderer.domElement.addEventListener(n, (e) => window.__ptr.push(n + ':' + e.pointerType));
       // Game frames without drawing: software GL is far too slow to render every one.
@@ -100,8 +104,43 @@ async function check(name, fn) {
     p.fire(a.yaw * 180 / Math.PI, a.pitch * 180 / Math.PI, a.power); return true;
   }, id);
   const prey = () => ev(() => window.__test.ctx.api.dinos.prey().map((d) => ({ who: d.who, kind: d.kind, ghost: d.ghost, pos: [d.pos.x, d.pos.y, d.pos.z].map((v) => +v.toFixed(3)) })));
-  /** Shoot the goal and land the arrow at once (nothing moves meanwhile). True when it counted. */
-  const shootGoal = () => ev(() => { const c = window.__test.ctx, P = c.api.play, g = c.api.hunt.goal(), a = g && P.solve(g.id), S = P.stats, n = S.ghosts + S.rides, D = 180 / Math.PI; if (!a) return false; P.fire(a.yaw * D, a.pitch * D, 1); P.skip(); return S.ghosts + S.rides === n + 1; });
+  /** Shoot the goal and land the arrow at once (nothing moves meanwhile). A big one takes several arrows, each must count, and the goal stays on it. True when it counted. */
+  const shootGoal = () => ev(() => {
+    const c = window.__test.ctx, P = c.api.play, H = c.api.hunt, S = P.stats, D = 180 / Math.PI, g = H.goal(); if (!g) return false;
+    const id = g.id, max = g.kind === 'dino' ? g.max || 1 : 1, n = S.ghosts + S.rides;
+    for (let i = 0; i < max; i++) {
+      if (H.goal()?.id !== id) return false;
+      const a = P.solve(id), hurts = S.hurts; if (!a) return false;
+      P.fire(a.yaw * D, a.pitch * D, 1); P.skip();
+      if (S.ghosts + S.rides === n + 1) return true;
+      if (S.hurts !== hurts + 1) return false;
+    }
+    return false;
+  });
+  /** One arrow at a named animal, landed at once: 'ghost' | 'dinohurt' | null (something else was in the way). */
+  const shootAt = (who) => ev((who) => {
+    const c = window.__test.ctx, P = c.api.play, a = P.solve(who), L = window.__log, n = L.length, D = 180 / Math.PI; if (!a) return null;
+    P.fire(a.yaw * D, a.pitch * D, 1); P.skip();
+    return L.slice(n).find((e) => (e.n === 'ghost' || e.n === 'dinohurt') && e.who === who)?.n || null;
+  }, who);
+  /** Arrows at one animal until the wanted answer; the herd moves on between them. */
+  const arrowsUntil = async (who, want) => { for (let i = 0; i < 8; i++) { if (await shootAt(who) === want) return true; await adv(90); } return false; };
+  /** Kinds with a body in the scene that would be drawn. */
+  const drawn = () => ev((all) => { const names = new Set(); window.__test.ctx.scene.traverseVisible((o) => { if (o.isSkinnedMesh && all.includes(o.name)) names.add(o.name); }); return [...names].sort(); }, Object.keys(KINDS));
+  /** Is a visible body holding a bone where this animal is said to be? */
+  const bodyAt = (who) => ev((who) => {
+    const c = window.__test.ctx, d = c.api.dinos.prey().find((q) => q.who === who); if (!d) return false;
+    const v = d.pos.clone(), p = d.pos.clone(); let found = false;
+    c.scene.traverseVisible((o) => { if (o.isSkinnedMesh && o.skeleton.bones.some((b) => p.setFromMatrixPosition(b.matrixWorld).distanceTo(v) < 1)) found = true; });
+    return found;
+  }, who);
+  /** Change a Tweak the way a player does (Settings), so the packed game hears it. */
+  async function setTweak(key, value) {
+    await page.tap('.sk-gear'); if (!(await page.isVisible('#tw-' + key))) await page.tap('#sk-tweaksbtn');
+    await page.fill('#tw-' + key, String(value)); await page.tap('#sk-close');
+    assert.strictEqual(await ev((k) => window.__test.ctx.tw(k), key), value, 'tweak ' + key);
+  }
+  const frames = () => ev(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))); // the HUD writes on real frames
   let booted = false;
 
   /* ---------- checks ---------- */
@@ -115,7 +154,7 @@ async function check(name, fn) {
   });
   if (!booted) await open('?tier=0&seed=1').catch(() => {});
 
-  await check('world: workers build all 20 parts, the store gives them back equal to a build here, and no Worker still loads', async () => {
+  await check(`world: workers build all ${PARTS} parts, the store gives them back equal to a build here, and no Worker still loads`, async () => {
     const errs = [];
     const fresh = async (init) => {
       const cx = await browser.newContext({ viewport: { width: 475, height: 638 }, deviceScaleFactor: 1, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
@@ -137,13 +176,13 @@ async function check(name, fn) {
       keys = await ask(s.getAllKeys()); db.close();
       return keys.map((k) => k.split('/')[1]);
     }, drop);
-    const filled = async (pg) => { for (let t = Date.now(); (await store(pg)).length !== 20; await pg.waitForTimeout(200)) assert.ok(Date.now() - t < 10000, 'store not filled: ' + (await store(pg)).length); };
+    const filled = async (pg) => { for (let t = Date.now(); (await store(pg)).length !== PARTS; await pg.waitForTimeout(200)) assert.ok(Date.now() - t < 10000, 'store not filled: ' + (await store(pg)).length); };
     await cdp.send('Page.setWebLifecycleState', { state: 'frozen' }); // the main page's game would fight for the 4 cores
     let [cx, pg] = await fresh();
     try {
-      assert.deepStrictEqual(await load(pg), { stored: 0, workers: 20, here: 0 }, 'first open');
+      assert.deepStrictEqual(await load(pg), { stored: 0, workers: PARTS, here: 0 }, 'first open');
       await filled(pg);
-      assert.deepStrictEqual(await load(pg), { stored: 20, workers: 0, here: 0 }, 'second open');
+      assert.deepStrictEqual(await load(pg), { stored: PARTS, workers: 0, here: 0 }, 'second open');
       const diff = await pg.evaluate(async () => {
         const { pack, openStore, KEYS } = await import('./src/bake.js'), { JOBS } = await import('./src/bake-jobs.js');
         const db = await openStore(), s = db.transaction('parts').objectStore('parts');
@@ -164,14 +203,37 @@ async function check(name, fn) {
         return bad;
       });
       assert.deepStrictEqual(diff, [], 'stored parts differ from a build here');
-      assert.strictEqual((await store(pg, 'ruins')).length, 19);
-      assert.deepStrictEqual(await load(pg), { stored: 19, workers: 1, here: 0 }, 'one part deleted');
+      assert.strictEqual((await store(pg, 'ruins')).length, PARTS - 1);
+      assert.deepStrictEqual(await load(pg), { stored: PARTS - 1, workers: 1, here: 0 }, 'one part deleted');
       await filled(pg);
       await cx.close();
       [cx, pg] = await fresh(() => { delete window.Worker; });
-      assert.deepStrictEqual(await load(pg), { stored: 0, workers: 0, here: 20 }, 'no Worker');
+      assert.deepStrictEqual(await load(pg), { stored: 0, workers: 0, here: PARTS }, 'no Worker');
       assert.deepStrictEqual(errs, []);
     } finally { await cx.close(); await cdp.send('Page.setWebLifecycleState', { state: 'active' }); }
+  });
+
+  await check('late kinds: without the workers new kinds are built when a visit needs them, and every scene is the same as with all of them ready', async () => {
+    const errs = [], scenes = async (query) => {
+      const cx = await browser.newContext({ viewport: { width: 475, height: 638 }, deviceScaleFactor: 1, serviceWorkers: 'block' }), pg = await cx.newPage(); pg.on('pageerror', (e) => errs.push(e.message));
+      try {
+        await pg.goto(base + '?tier=0&seed=3' + query, { waitUntil: 'load', timeout: 60000 }); await pg.waitForFunction(() => window.__test, null, { timeout: 30000 });
+        return await pg.evaluate(async (KN) => {
+          await window.__test.ready; const c = window.__test.ctx, d = c.api.dinos, list = d._dbg.list, kinds = () => new Set(list.map((l) => l.kind)).size, atReady = kinds(), unbuilt = [], out = [];
+          const shot = () => out.push(d.mix.join() + ' ' + list.filter((l) => l.rig.on).map((l) => [l.who, l.o.a ? [l.o.a.x, l.o.a.y, l.o.a.z, l.o.a.yaw] : '', l.o.state].join()).join(' '));
+          for (const seed of [3, 11]) { c.seed = seed; d.reseed(); for (let v = 0; v < 4; v++) { d.visit(v % 2); unbuilt.push(...d.mix.filter((k) => !list.some((l) => l.kind === k))); shot(); for (let i = 0; i < 20; i++) d.update(1 / 30); shot(); } }
+          for (const t = Date.now(); kinds() < KN && Date.now() - t < 10000;) { d.update(1 / 30); await new Promise((r) => setTimeout(r, 50)); }
+          return { atReady, unbuilt, end: list.map((l) => l.who).join(), out };
+        }, Object.keys(KINDS).length);
+      } finally { await cx.close(); }
+    };
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+    try {
+      const late = await scenes(''), all = await scenes('&bake');
+      assert.strictEqual(all.atReady, Object.keys(KINDS).length); assert.ok(late.atReady < all.atReady, 'nothing was left for later');
+      assert.deepStrictEqual(late.unbuilt, []); assert.strictEqual(late.end, all.end, 'the quiet moments did not build the rest, or in another order');
+      assert.deepStrictEqual(late.out, all.out); assert.deepStrictEqual(errs, []);
+    } finally { await cdp.send('Page.setWebLifecycleState', { state: 'active' }); }
   });
 
   await check('states: every __test state is reachable at 475x638, HUD hidden behind menu/how/settings', async () => {
@@ -248,7 +310,7 @@ async function check(name, fn) {
     const id = await ev(() => window.__test.ctx.api.hunt.goal().id);
     assert.ok(await shootGoal(), 'solved shot missed'); assert.strictEqual(await count('ghost'), 1);
     await adv(300); const g = (await prey()).find((d) => d.who === id), p0 = g.pos; assert.ok(g.ghost);
-    const see = await ev((id) => { const c = window.__test.ctx, d = c.api.dinos.prey().find((q) => q.who === id), v = d.pos.clone(), V = v.constructor; let mesh = false; c.scene.traverseVisible((o) => { if (o.isSkinnedMesh && new V().setFromMatrixPosition(o.skeleton.bones[0].matrixWorld).distanceTo(v) < 4) mesh = true; }); return { mesh, hit: c.api.dinos.hitTest(new V(v.x, v.y + 6, v.z), new V(v.x, v.y - 1, v.z))?.who }; }, id);
+    const see = await ev((id) => { const c = window.__test.ctx, d = c.api.dinos.prey().find((q) => q.who === id), v = d.pos.clone(), V = v.constructor; let mesh = false; c.scene.traverseVisible((o) => { if (o.isSkinnedMesh && o.skeleton.bones.some((b) => new V().setFromMatrixPosition(b.matrixWorld).distanceTo(v) < 1)) mesh = true; }); return { mesh, hit: c.api.dinos.hitTest(new V(v.x, v.y + 6, v.z), new V(v.x, v.y - 1, v.z))?.who }; }, id);
     assert.ok(see.mesh, 'ghost not drawn'); assert.notStrictEqual(see.hit, id, 'arrow still hits the ghost');
     await adv(240); const p1 = (await prey()).find((d) => d.who === id).pos; assert.ok(Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]) > 0.05, 'ghost stands still');
   });
@@ -256,10 +318,13 @@ async function check(name, fn) {
   await check('goal: pointer and view go dinosaur by dinosaur, the beacon rises only after three; both islands, and again after coming back', async () => {
     await open('?tier=0&seed=1'); await toAim();
     for (let i = 0; i < 12; i++) {
-      await adv(260); const k = i % 4;
-      const g = await ev(() => { const c = window.__test.ctx, q = c.api.hunt.goal(), v = q.pos.clone().project(c.camera), B = c.api.targets.beacon(1 - c.station), t = document.querySelector('.sk-beacon'); return { id: q.id, kind: q.kind, left: q.left, sx: v.x, text: t.textContent, hidden: t.hidden, rise: B.rise, chip: document.querySelector('.sk-hunt b').textContent, live: c.api.dinos.prey().filter((d) => !d.ghost).length }; });
-      assert.ok(!g.hidden, 'pointer hidden'); assert.ok(Math.abs(g.sx) < (k < 3 ? 0.6 : 0.12), `goal ${g.id} not centred: ${g.sx}`);
-      assert.strictEqual(g.left, 3 - k); assert.strictEqual(g.kind, k < 3 ? 'dino' : 'beacon'); assert.ok(g.text.startsWith(k < 3 ? 'Dino' : 'Beacon'), g.text); assert.strictEqual(g.chip, k + '/3');
+      await adv(190); const k = i % 4;
+      // the view turns once, then the player aims: the flyer keeps circling and may fly off or become the nearest later, so then the turn itself is judged
+      const turned = await ev(() => { const c = window.__test.ctx; return c.api.hunt.goal().pos.clone().project(c.camera).x; });
+      await adv(70);
+      const g = await ev(() => { const c = window.__test.ctx, q = c.api.hunt.goal(), v = q.pos.clone().project(c.camera), B = c.api.targets.beacon(1 - c.station), t = document.querySelector('.sk-beacon'); return { id: q.id, kind: q.kind, left: q.left, prey: q.prey, hp: q.hp, max: q.max, sx: v.x, text: t.textContent, hidden: t.hidden, rise: B.rise, chip: document.querySelector('.sk-hunt b').textContent, live: c.api.dinos.prey().filter((d) => !d.ghost).length }; });
+      assert.ok(!g.hidden, 'pointer hidden'); const sx = g.prey === 'flyer' ? turned : g.sx; assert.ok(Math.abs(sx) < (k < 3 ? 0.6 : 0.12), `station ${Math.floor(i / 4) % 2} goal ${g.id} not centred: ${sx}`);
+      assert.strictEqual(g.left, 3 - k); assert.strictEqual(g.kind, k < 3 ? 'dino' : 'beacon'); assert.ok(g.text.startsWith(k === 3 ? 'Beacon' : g.max > 1 ? `${labelOf(g.prey)} ${g.hp} more hit` : 'Dino'), g.text); assert.strictEqual(g.chip, k + '/3');
       assert.strictEqual(g.rise, k < 3 ? 0 : 1, 'beacon rise'); assert.ok(k || g.live >= 4, 'only ' + g.live + ' living');
       assert.ok(await shootGoal(), `missed ${g.id}`); if ((await snap()).state === 'ride') await ev(() => window.__test.ctx.api.play.skip());
     }
@@ -319,6 +384,11 @@ async function check(name, fn) {
     assert.ok(Number.isInteger(r.stats.tier), 'tier ' + r.stats.tier);
     assert.ok(typeof r.stats.gpu === 'string' && r.stats.gpu.length > 0, 'gpu missing');
     assert.ok(Array.isArray(r.shots) && r.shots.length > 0 && r.shots[r.shots.length - 1].result !== 'flying', 'shots ' + JSON.stringify(r.shots && r.shots.slice(-1)));
+    assert.strictEqual(r.mix?.play, 0, 'a ?seed scene must not count openings');
+    const v = r.mix.visits; assert.ok(Array.isArray(v) && v.length >= 1 && v.length <= 8, 'visits ' + JSON.stringify(v));
+    for (const q of v) assert.ok(Number.isInteger(q.visit) && (q.station === 0 || q.station === 1) && q.kinds.length >= 2 && q.kinds.every((k) => KINDS[k]), 'visit ' + JSON.stringify(q));
+    const t = Object.entries(r.kinds || {}); assert.ok(t.length && t.every(([k, n]) => KINDS[k] && Number.isInteger(n.hits) && Number.isInteger(n.ghosts) && n.ghosts <= n.hits), 'kinds ' + JSON.stringify(r.kinds));
+    assert.ok(t.some(([, n]) => n.ghosts > 0), 'no ghost counted');
   });
 
   await check('quality: Max forces tier 3, Auto returns', async () => {
@@ -346,6 +416,7 @@ async function check(name, fn) {
     await toAim(); await ev(() => window.__test.ctx.api.armory.set(2, 1)); await open('?tier=0'); await toAim();
     assert.deepStrictEqual(await ev(() => { const A = window.__test.ctx.api.armory; return [A.def.name, A.look.name]; }), ['Axe', 'Steel']);
     assert.ok(/axe\/steel/i.test(await ev(() => JSON.stringify(window.__test.ctx.api.ui.report?.() ?? ''))), 'report has no weapon');
+    assert.ok(await ev(() => JSON.parse(window.__test.ctx.api.ui.report()).mix.play >= 1), 'an opening without ?seed is not counted');
   });
 
   await check('picker: button opens the drawer, weapon and look change at once, no shot while open, Use and Escape close it', async () => {
@@ -381,11 +452,12 @@ async function check(name, fn) {
       const c = window.__test.ctx, d = c.api.dinos, p = c.api.play;
       const who = () => d.positions().map((q) => q.who).sort();
       const before = who();
-      const one = d.positions().find((q) => q.who.startsWith('runner'));
+      const names = d.prey().filter((q) => q.who !== 'flyer').map((q) => q.who);
+      const one = d.positions().find((q) => q.who === names[0]);
       const V = c.camera.position.constructor;
       const direct = !!d.hitTest(new V(one.pos.x, one.pos.y + 3, one.pos.z), new V(one.pos.x, one.pos.y - 0.2, one.pos.z));
       let tries = 0, touched = null;
-      for (const name of before.filter((n) => n.startsWith('runner')).concat('longneck')) {
+      for (const name of names.concat('longneck')) {
         if (touched) break;
         window.__adv(1); await window.__test.goto('aim'); window.__log.length = 0;
         const q = d.positions().find((x) => x.who === name); if (!q) continue;
@@ -403,6 +475,76 @@ async function check(name, fn) {
     assert.ok(r.touched, `no dinotouch after ${r.tries} aimed shots`);
     assert.ok(r.dinos >= 1);
     assert.deepStrictEqual(r.after, r.before, 'a dino disappeared');
+  });
+
+  await check('kinds: every new kind can be forced on, turned into a ghost by arrows, and stays drawn', async () => {
+    await open('?tier=0&seed=1'); await toAim();
+    try {
+      await setTweak('kindsPerVisit', 8); await toAim(); await adv(120);
+      const herd = await prey(), seen = await drawn(), bad = [];
+      for (const kind of NEW) {
+        const d = herd.find((q) => q.kind === kind); if (!d) { bad.push(kind + ': not on'); continue; }
+        if (!seen.includes(kind)) bad.push(kind + ': not drawn');
+        const need = KINDS[kind].big ? 3 : 1; let got = 0;
+        for (let i = 1; i <= need; i++) if (await arrowsUntil(d.who, i < need ? 'dinohurt' : 'ghost')) got++;
+        await adv(240);
+        const now = (await prey()).find((q) => q.who === d.who);
+        if (got !== need || !now?.ghost) bad.push(`${d.who}: ${got}/${need} arrows, ghost ${now?.ghost}`);
+        else if (!(await bodyAt(d.who))) bad.push(d.who + ': ghost not drawn');
+      }
+      assert.deepStrictEqual(bad, []);
+      await ev(() => window.__test.step(1)); // one real picture with ghosts in it
+    } finally { await setTweak('kindsPerVisit', 4); }
+  });
+
+  await check('mix: six landings show 4 kinds each, another mix every time, no errors', async () => {
+    const before = errors.length;
+    await open('?tier=0&seed=1'); await toAim();
+    const seen = [];
+    for (let v = 0; v < 6; v++) {
+      await adv(120); await ev(() => window.__test.step(1));
+      const s = await snap(), mix = await ev(() => [...window.__test.ctx.api.dinos.mix]), herd = await prey(), set = [...mix].sort(), at = `landing ${v} ${set}`;
+      assert.strictEqual(s.station, v % 2, at); assert.strictEqual(new Set(mix).size, 4, at);
+      assert.deepStrictEqual([...new Set(herd.map((d) => d.kind))].sort(), set, at + ': prey');
+      assert.ok(herd.filter((d) => !d.ghost).length >= 4, at + ': living');
+      assert.deepStrictEqual(await drawn(), [...new Set(s.station ? set : set.concat('longneck'))].sort(), at + ': drawn'); // the long-neck is scenery seen from the first isle
+      if (v) assert.notDeepStrictEqual(set, seen[v - 1], at + ': same mix twice');
+      seen.push(set);
+      if (v === 5) break;
+      for (let i = 0; i < 10 && !(await ev(() => window.__test.ctx.api.hunt.open)); i++) { if (!(await shootGoal())) await adv(90); }
+      await adv(200); assert.ok(await shootGoal(), at + ': beacon'); await ev(() => window.__test.ctx.api.play.skip());
+      assert.strictEqual((await snap()).state, 'aim', at + ': ride not over');
+    }
+    assert.ok(new Set(seen.map(String)).size >= 4, 'few different mixes: ' + seen.join(' | '));
+    const m = await ev(() => window.__test.ctx.api.dinos.mixes.map((q) => [q.station, [...q.kinds].sort().join()]));
+    assert.deepStrictEqual(m.slice(-6), seen.map((set, i) => [i % 2, set.join()]), 'mixes');
+    assert.deepStrictEqual(errors.slice(before), []);
+  });
+
+  await check('hud: big dinosaurs show hits, every new line fits at 344 px', async () => {
+    assert.strictEqual(page.viewportSize().width, 344);
+    await open('?tier=0&seed=1'); await toAim();
+    const box = (sel) => ev((sel) => { const e = document.querySelector(sel), r = e.getBoundingClientRect(), g = document.querySelector('.sk-gear').getBoundingClientRect(), t = e.querySelector('.sk-beacon-text') || e; return { text: e.textContent, shown: !e.hidden && r.width > 0, ok: r.left >= -0.5 && r.right <= innerWidth + 0.5 && t.scrollWidth <= t.clientWidth + 1, gear: r.right > g.left && r.left < g.right && r.bottom > g.top && r.top < g.bottom }; }, sel);
+    const fits = (b, at) => assert.ok(b.shown && b.ok && !b.gear, `${at}: ${JSON.stringify(b)}`);
+    try {
+      await setTweak('kindsPerVisit', 8);
+      for (const kind of BIG) {
+        await toAim(); await adv(120);
+        const who = (await prey()).find((d) => d.kind === kind)?.who; assert.ok(who, kind + ' not on');
+        assert.ok(await arrowsUntil(who, 'dinohurt'), 'no hurt on ' + kind);
+        await page.waitForTimeout(600); let chip = await box('.sk-last'); fits(chip, 'hurt chip'); assert.ok(chip.text.startsWith(`${labelOf(kind)} 1/3`), chip.text);
+        await until("c.state === 'aim'", 900); await adv(60); await frames(); await page.waitForTimeout(100);
+        const ptr = await box('.sk-beacon'); fits(ptr, 'pointer'); assert.strictEqual(ptr.text, `${labelOf(kind)} 2 more hits`);
+        assert.ok(await arrowsUntil(who, 'dinohurt'), 'no second hurt on ' + kind);
+        assert.ok(await arrowsUntil(who, 'ghost'), 'no ghost from ' + kind);
+        await page.waitForTimeout(600); chip = await box('.sk-last'); fits(chip, 'ghost chip'); assert.ok(new RegExp(`^${labelOf(kind)} \\d+ m`).test(chip.text), chip.text);
+        const res = await ev(() => JSON.parse(window.__test.ctx.api.ui.report()).shots.map((q) => q.result));
+        assert.ok(res.includes('hurt') && res.includes('ghost'), 'shot results ' + res);
+      }
+      await ev(() => window.__test.goto('how'));
+      const how = await ev(() => { const e = document.querySelector('.sk-how'); return { text: e.textContent, over: [e, ...e.querySelectorAll('li')].filter((n) => n.scrollWidth > n.clientWidth + 1 || n.getBoundingClientRect().right > innerWidth + 0.5).length }; });
+      assert.ok(how.text.includes('The two biggest need 3 hits.'), how.text); assert.strictEqual(how.over, 0, 'how-to cut off');
+    } finally { await toAim(); await setTweak('kindsPerVisit', 4); }
   });
 
   await check('source: no Math.random in src', async () => {

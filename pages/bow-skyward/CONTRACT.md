@@ -170,3 +170,89 @@ W: src/weapons.js. H: src/archer.js. F: src/fx.js. C: src/camera.js. U: src/ui.j
 - Write dynamic imports out in full, `() => import('./sky.js')`. `import(variable)` cannot be packed; the packer stops on it.
 - `sw.js` has `cacheFirst: true`: files of this build open from the phone, a new build comes from the network (see `../_shared/CONTRACT-pwa-update.md`).
 - The saved world is keyed by `__WORLD_HASH__` (hash of the `world` files in `bundle.json` + vendor), so only a change there builds it again.
+
+
+# Slice 4: more dinosaurs (M, 2026-12-28 17:05 UTC). THIS SLICE'S CONTRACT
+M's words: "Want to add more dinosaurs to skyward game." "1a. Also add velociraptor types and a spinosaurus". Tapped: random mix each visit; big ones need more hits; build straight, M judges in the live game.
+MUST: 1 horn-face (three horns, frill). 2 plate-back (back plates, spike tail). 3 big hunter (giant two-leg, big jaws). 4 velociraptor types (more than one look). 5 a spinosaurus. 6 random mix of kinds each landing, from the seed, no new island. 7 small ones 1 hit; big hunter and spinosaurus 3 hits, flash on each hit; beacon still after 3 GHOSTS. 8 the game's current look: smooth sculpted, painted, glowing markings, all made in code.
+Keep exactly: hit = ghost, stays visible, no blood; ghosts live again on a new visit; long-neck, flyer, runners look and move as before; arrow flight, weapons, sounds picked by M.
+
+## One owner per file. Nobody edits another owner's file. No git commands. No waiting, no questions: guess, comment `// admin default`, go on
+| Maker | Files |
+|---|---|
+| S1..S5 shapes | src/shape-horn.js, shape-plate.js, shape-rex.js, shape-spino.js, shape-raptor.js (one each) |
+| Q quads | src/beast-quads.js |
+| H hunters | src/beast-hunters.js |
+| R raptors | src/beast-raptors.js |
+| D herd | src/dinos.js |
+| G flash | src/sculpt.js, src/fx.js |
+| A sounds | src/audio.js |
+| U rules + ui | src/hunt.js, src/play.js, src/ui.js, css/ui.css, src/config.js, src/save.js, src/camera.js |
+| T tests | tests/play.test.mjs, tests/e2e.cjs, tests/kinds.test.mjs (new) |
+| Lead / integrator | everything else (kinds.js, shapekit.js, dinorig.js, bake*, bundle.json, dist/, this file) |
+
+## Ready now (working)
+- `src/kinds.js` KINDS, kindOf(who), labelOf(kind), pickKinds(), SPOTS. `src/dinorig.js` springs, Rig, Legs, dangle, lookAngles... `src/shapekit.js` sculpt words. Bake lists know the five shapes already.
+- `src/shape-*.js` hold a STAND-IN with the real export name, `name` and bone table, so behaviour can be built and seen from minute 0. Shape makers replace the body, keep export name, `name`, bone names, parents and FT/UP/LO order; joints may move up to 10%.
+- who names: 'horn', 'plate', 'rex', 'spino', 'raptor0'..'raptor4'. kind = kindOf(who).
+
+## Shapes (S)
+Quality bar = LONGNECK and RUNNER in dinoshapes.js: read both first. Real anatomy (muscle masses, hip, shoulder, ankle, toes with nails, eyelid, nostril, mouth), clean silhouette you can name at 40 m on a phone, own palette (countershaded, warm/cool), `mark` pattern that glows at dusk, own glow colour. Bright storybook colours, friendly not gory. Mouth has a separate `part:'jaw'` that opens on bone jaw. Teeth/horns/plates/spikes = `bits` or `sheets`/prims with own colour. No outside assets.
+Triangles, full mesh (index.count/3): horn 14k, plate 14k, rex 18k, raptor 8k, spino 18k at most; light mesh < 25% of that. creatureGeo() under 600 ms in node. Sheets are double sided only when `look.sheets: true`; closed prims are better for thick things.
+- horn: about 6 m long, 2.9 m high at the frill; big frill with a glowing rim pattern, two long brow horns, short nose horn, beak, barrel body, short tail.
+- plate: about 7 m long, 4 m high with plates; small low head, arched back, two staggered rows of leaf plates (biggest over the hips, glowing veins), 4 tail spikes on tail4.
+- rex: 5.2 m high, 10 m long; huge deep skull, big jaws with visible teeth, tiny two-finger arms, massive thighs, thick tail, brow ridges, dark stripes with ember glow.
+- spino: 6.2 m to the sail top, 11 m long; tall sail on spines hips..chest (rigid enough, skinned over hips/spine1/spine2/chest) with glowing bands that shine at dusk, long narrow crocodile snout with teeth, strong arms with claws, paddle-like tail.
+- raptor: 1.75 m high, 3.3 m long; long low body, big sickle claw raised on each foot, feathered arms and tail fan, long flat snout with small teeth, bone `crest` carries a feather crest that lies alone on that bone (scaled to 0 for looks without a crest). Base paint pale and neutral enough that a tint changes the whole look. Also export `RAPTOR_LOOKS = [{ name:'Striped', tint, look:{...}, crest:0 }, { name:'Spotted', ... crest:0 }, { name:'Crested', ... crest:1 }]`: `look` overrides fields of RAPTOR.look (stripes, width, spots, glow, ink), clearly different at 25 m.
+Check with the viewer: `flock /tmp/gl.lock timeout 170 node $V/shot.cjs shape-horn HORN out.png` ($V in your brief): 4 views, full mesh; add `dusk` as 5th word for the glow. Improve at least twice from your own pictures.
+
+## Behaviour (Q, H, R)
+Exports: `createHorn(kit)`, `createPlate(kit)` (Q); `createRex(kit)`, `createSpino(kit)` (H); `createRaptors(kit)` -> array of 5 (R). Copy the way long-neck (quads) and runners (two legs) are done in dinos.js; share inside your file, not across. Build everything from dinorig.js.
+kit (made by D in dinos.js):
+```
+ctx, world {t, arrow, arrowOn, arrowT, spot, spotT, view, riding, quiet}
+make(shape, scale, who, bound[x,y,z,r], opts{tint, look}) -> Rig (creature added to the scene; rig.c = creature, rig.on)
+stream(f)   seeded random: stream((seed) => seed + 211) -> R(). Restarted by every visit. Offsets: Q 211.., H 311.., R 411..
+tw(key, def)  fun()  emit(name, who, pos, big, water)  say(who, call, pos, big)  chat(who, call, pos)
+home()      current island { id, st (station), cx, cz, px, pz, reach, rim, posts[{x,z,r,hard}], I, f }     front(h, z)  dry(h, x, z)  fair(h, x, z, pad)
+spot(kind, R, out, pad) -> out{x,z}: a fair place near SPOTS[kind][home().id] (spino on island 1: wet, in the lake)
+archerPos() -> Vector3      others(me) -> array of {a, r, rig, gh} of all other animals that are on: keep clear of the living ones
+steer(me, dir{x,z}, pad)   soft push away from rim, posts, archer (stay 11 m or more in front), others; changes dir
+```
+Animal object (all required):
+```
+who, kind, rig, a {x,z,y,yaw,yawRate,speed,hop}, legs, gh (makeGhost()), r (radius for picture and aim help), body (radius kept clear on the ground), get state()
+SPH: [[bone, radius m]..] hit balls, covering the body fairly (3 to 7), CHEST: index in SPH of the chest ball
+reset()            new visit: alive, solid (setGhost(0)), standing at its spot side on to the archer, all springs 0
+step(dt, t)        one step, dt <= 0.034; also floats the ghost when gh.on
+ghost() -> bool    true once; becomes a floating ghost like the others (setGhost fade over HIT, hangs, turns, wails/giggles through say(), dangle() legs)
+hurt(pos, left)    big ones, hit but not beaten: rig.c.setFlash?.(1) and fade it to 0 over 0.45 s in step, stagger away from pos, roar call, glow pulse; stays shootable. left = hits still needed; the less, the more wound up (faster, louder, more glow). Never hurts or charges the archer
+startle(p, delay) glance(delay) touch() calm() voice(name) -> bool  force(state, sec, x, z)
+```
+Life in every animal: weighty walk with planted feet (Legs), breathing, blink (rig.skin), gaze that follows the arrow and now and then the archer, tail follow-through, 4 or more own tricks driven by fun(), idle variety. No Math.random, no allocation per step.
+- horn: grazes, paws the ground and tosses its head, short bluff trot, shakes its frill (glow pulse), scratches a horn, snorts. Startle: turns to face the noise, head low, stamps, backs off; sometimes trots away.
+- plate: slow graze, plates pulse with light in a wave, tail swishes and thumps, sits down, slow look round. Startle: turns its tail to the noise and swings the spikes.
+- rex: slow patrol, head level, stops to sniff, big roar (body low, neck out, jaw wide), stomp (call 'stomp'), yawns, scratches with a foot. Startled runners/raptors nearby are a bonus. Does not run from hits.
+- spino: island 1 wades along the near shore of the lake (feet on the bed, splashes), dips its snout and snaps up, sail shivers with light, shakes water off, hisses; island 0 walks and does the dry version.
+- raptors: pack of 5 (3 at tier 0, D switches rig.on), looks from RAPTOR_LOOKS as [0,1,2,0,1] by index so three animals already show all three looks; one leads, others follow; zigzag dashes, sudden stops, head low stalking with claw taps, side hops, screech and answering clicks, preen, lie down at night. Faster than runners.
+Test alone: your own scratch page with a fake kit (or viewer's `beast.html`, see brief). Prove in node or browser: 60 s of steps with no NaN, feet slide < 3 cm while planted, stays on dry ground (spino: bed), reset() gives the same scene twice.
+
+## dinos.js (D)
+prepareCreatures() with all 8 shapes; build kit; create the new animals; `list` holds everybody with SPH and CHEST from the animal. Old three keep their code.
+- Mix: at each visit(st) `pickKinds({seed: ctx.seed, play: ctx.mixPlay|0, visit, station, count: tw('kindsPerVisit',4), last})`. reseed() starts at visit 0 again (same scene every time). A change of the tweak kindsPerVisit works at once (new pick, soft).
+- who is on: rig.on, root.visible (flyer: its holder). Kinds not in the mix are off: no step, not drawn, no shadow, not in prey(), hitTest(), positions(), voices. Exceptions: seen from station 0 the long-neck is always on as scenery on the other isle (not prey, as today); during a ride the flyer always flies beside the camera, and after it, when not in the mix, it flies on and is switched off as soon as it is out of view or 90 m away (never prey meanwhile). Nothing pops in or out in view: at a visit in mid-ride the long-neck is only switched when it is out of the camera's view or beyond 120 m; reseed and a skipped ride switch at once.
+- prey(): entries gain `big` (bool), `hp`, `max`. hp counted here: `hurt(who, pos)` -> number of hits still needed after this one (0 = call ghost()). Not big: 0 at once. max = big ? round(tw('bigHits',3)) : 1. visit refills hp. `ghost()` as today.
+- api adds: `hurt`, `mix` (kinds of this landing), `mixes` (last 8: {visit, station, kinds}). At least 4 living prey at tier 0 too.
+- LOD numbers for new kinds, startle/glance on hit, miss, ghost, roar for all new ones; voices() includes them (each kind's calls below). Budget tier 2: at most 95 draw calls and 420K triangles in the aim view for any mix; hidden animals cost nothing per frame.
+
+## Flash (G)
+sculpt.js: `makeCreature(shape, ctx, {tint, look})` (look = overrides merged over shape.look, geometry still shared by shape) and creature.`setFlash(k)` 0..1: whole skin lights up warm white-gold from the inside, brightest on the marks and rim, no new shader program, no cost when 0. Works on the skin only (a ghost ignores it). fx.js: on 'dinohurt' a spark ring and a burst at the hit point, bigger each time, no blood, clearly less than a ghost burst; 'ghost' burst uses e.r for the new kinds; 'stomp' dust for rex; splash works for spino.
+
+## Hunt, play, ui, config (U)
+- hunt.hit(who,pos,dist): `const left = dinos.hurt ? dinos.hurt(who,pos) : 0; if (left > 0) { emit('dinohurt', {who, kind, pos, r, left, max}); return false }` then the ghost as today. Goal stays on a big one that is already hurt (sticks to it) as long as it lives.
+- play: stats.hurts++; after a hurt the impact camera, slow motion and turn work as for a ghost, a little shorter. The shot record tells ghost or hurt.
+- config: `kindsPerVisit` 'Kinds of dinosaur per visit' Hunt 2..8 step 1 def 4; `bigHits` 'Hits for big dinosaurs' Hunt 1..5 step 1 def 3. save.js: `plays` counter; `ctx.mixPlay` = plays, +1 at each opening, 0 when the URL has ?seed (set in createUI, which runs before dinos).
+- ui: names from labelOf(kind); last-hit chip "Big hunter 1/3" on a hurt, "Big hunter 38 m" on the ghost; pointer text for a big one shows hits left, e.g. "Big hunter 2 more hits"; small pips are fine. Must fit 344 px. How-to line 1 gains: "The two biggest need 3 hits." (from bigHits). Copy report: `mix` = {play, visits: dinos.mixes}, `kinds` = {kind: {shots hit, ghosts}}, shots gain result 'hurt'. Presets already carry new tweaks.
+- camera.js only if a 10 m animal does not fit the impact picture.
+## Sounds (A)
+CALLS per kind through 'dinocall' {who, kind, call, pos, big}: horn `snort bellow stamp`, plate `rumble swish thump`, rex `roar growl stomp sniff yawn`, raptor `screech click chatter hiss`, spino `hiss bellow snap splash`, all kinds `wail giggle` as ghosts (pitch by size). 'dinohurt' = a clear hit tone that climbs with each hit + the animal's own cry; must not sound like the ghost reward. 'ghost' for new kinds. Unknown call = silent, never an error. kindOf from kinds.js. All synthesised, voice cap and loudness rules as before. rex `roar` is the showpiece: deep, long, rolling, not scary-gory.

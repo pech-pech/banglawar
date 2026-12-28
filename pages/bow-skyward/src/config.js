@@ -15,6 +15,8 @@ export const TWEAKS = [
   T('rideSec', 'Arrow ride time (s)', 'Camera', 2, 12, 0.5, 6),
   T('shake', 'Camera shake', 'Camera', 0, 2, 0.1, 1),
   T('dinosUp', 'Dinosaurs before beacon', 'Hunt', 1, 6, 1, 3),
+  T('kindsPerVisit', 'Kinds of dinosaur per visit', 'Hunt', 2, 8, 1, 4),
+  T('bigHits', 'Hits for big dinosaurs', 'Hunt', 1, 5, 1, 3),
   T('dinoHit', 'Dinosaur hit size', 'Hunt', 0.6, 2.5, 0.1, 1.3),
   T('aimHelp', 'Aim help (metres)', 'Hunt', 0, 4, 0.25, 1), // the arrow bends to a live dinosaur this close to its path
   T('dinoSpeed', 'Dinosaur speed', 'Hunt', 0, 3, 0.1, 1),

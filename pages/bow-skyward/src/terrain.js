@@ -238,7 +238,9 @@ export function pathPoint(I, k) {
   return [u * u * a.x + 2 * u * k * mx + k * k * b.x, u * u * a.z + 2 * u * k * mz + k * k * b.z];
 }
 const pathPts = ISLANDS.map(I => Array.from({ length: 33 }, (_, i) => pathPoint(I, i / 32)));
-export function pathDist(I, x, z) { let m = 99; const P = pathPts[I.id]; for (let i = 0; i < 32; i++) { const d = segDist(x, z, P[i][0], P[i][1], P[i + 1][0], P[i + 1][1])[0]; if (d < m) m = d; } return m; }
+export function pathDist(I, x, z) { let m = 99; const P = pathPts[I.id]; // asked for every ground texel: no array per call, and the exact root only for a piece that can win
+  for (let i = 0; i < 32; i++) { const ax = P[i][0], az = P[i][1], dx = P[i + 1][0] - ax, dz = P[i + 1][1] - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1), ex = x - ax - dx * t, ez = z - az - dz * t; if (ex * ex + ez * ez > m * m * 1.000001) continue; const d = Math.hypot(ex, ez); if (d < m) m = d; }
+  return m; }
 
 /** Hanging rock. I needs {id,c,R,depth}; yAt(ang) gives the rim height. M points around, K rows. First row = rim (shared look with the top). */
 function under(G, I, M, K, yAt, rim, seed, moss = 1) {

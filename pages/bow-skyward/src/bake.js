@@ -5,9 +5,9 @@
 // ?nobake turns all of it off (used by the tests to compare).
 import * as THREE from '../vendor/three.module.js';
 
-export const FILES = ['layout', 'atmos', 'terrain', 'flora', 'sculpt', 'dinoshapes', 'bake', 'bake-jobs'];
+export const FILES = ['layout', 'atmos', 'terrain', 'flora', 'sculpt', 'shapekit', 'dinoshapes', 'shape-horn', 'shape-plate', 'shape-rex', 'shape-spino', 'shape-raptor', 'bake', 'bake-jobs'];
 // in the order the game asks for them; the longneck takes longest, so one worker starts on it at once
-export const KEYS = ['longneck', 'isleTex', 'isle0hi', 'isle0uHi', 'isle0lo', 'isle0uLo', 'isle1hi', 'isle1uHi', 'isle1lo', 'isle1uLo', 'small', 'far', 'ruins', 'map0', 'map1', 'leaf', 'trees', 'pebble', 'flyer', 'runner'];
+export const KEYS = ['longneck', 'spino', 'rex', 'isleTex', 'isle0hi', 'isle0uHi', 'isle0lo', 'isle0uLo', 'isle1hi', 'isle1uHi', 'isle1lo', 'isle1uLo', 'small', 'far', 'ruins', 'map0', 'map1', 'leaf', 'trees', 'pebble', 'flyer', 'runner', 'raptor', 'horn', 'plate'];
 const DB = 'skyward-world', STORE = 'parts';
 export const stats = { stored: 0, workers: 0, here: 0 };
 
@@ -69,7 +69,7 @@ async function fingerprint() {
 }
 
 /* ---- jobs */
-const box = new Map(); let begun = false;
+const box = new Map(); let begun = false; export const baking = () => begun; // false: every take() builds right here, on the main thread
 const slot = (key) => { let o = box.get(key); if (!o) { o = {}; o.p = new Promise((r) => { o.r = r; }); box.set(key, o); } return o; };
 export function start() {
   if (begun || new URLSearchParams(location.search).has('nobake')) return; begun = true;

@@ -393,6 +393,18 @@ export function createFx(ctx) {
       emit(x, base + H * rng(), z, R * (0.15 + 0.75 * rng()), (i & 1) * Math.PI + f * 3.4 + rs() * 0.8, up * (0.7 + 1.5 * rng()), 1.6 + 2 * rng(), SPIRIT[(rng() * 3) | 0], 2 * calm, 1, (0.035 + 0.045 * rng()) * s, 0.012, SWIRL, R * 0.5 * rng(), 1.8 + 1.6 * rng(), 0.3, 0); }
     delay = 0;
   }
+  function hurt(pos, r = 1, level = 1) { // a big one takes a hit: spark ring and a small burst where it struck, bigger each time, far short of a ghost
+    faceStation(pos);
+    const g = 0.7 + 0.35 * clamp(level, 1, 4), off = clamp(r * 0.2, 0.2, 0.9), calm = ctx.reduced ? 0.5 : 1;
+    const x = pos.x + nx * off, y = pos.y + ny * off, z = pos.z + nz * off; // pulled towards the archer so the hide does not swallow it
+    emit(x, y, z, 0, 0, 0, 0.26, GOLD, 0.8 * calm, 1, 0.4 * g, 1.1 * g, GLOW, 0, 0, 0, 0);
+    emit(x, y, z, 0, 0, 0, 0.32, GOLD, 1.1 * calm, 1, 1.4 * g, 0.3, STAR, 0, 0, 0, 0);
+    for (let i = 0; i < (level > 1 ? 2 : 1); i++) { delay = 0.1 * i; emit(x, y, z, nx, ny, nz, 0.55, i ? CREAM : GOLD, 2 * calm, 1, 0.3, (1.8 - 0.3 * i) * g * (1 + 0.5 * i), RING, 0, 0, 0, 0.07); } delay = 0;
+    const n = nK(14 + 14 * level);
+    for (let i = 0; i < n; i++) { const a = (i + rng() * 0.6) / n * TAU, sp = (6 + 3 * rng()) * g, ca = Math.cos(a) * sp, sa = Math.sin(a) * sp; // even round the disc, so it reads as a ring
+      emit(x, y, z, ux * ca + wx * sa + nx * 1.5, uy * ca + wy * sa + ny * 1.5, uz * ca + wz * sa + nz * 1.5, 0.35 + 0.35 * rng(), rng() < 0.5 ? GOLD : CREAM, 2.4, 1, 0.03 * g, 0.006, SPARK, 3, 3, 0.2, 0.05); }
+    for (let i = nK(5 * level); i--;) emit(x, y, z, rs() * 2.5 + nx, rs() * 2 + 0.8, rs() * 2.5 + nz, 0.7 + 0.6 * rng(), rng() < 0.6 ? GOLD : WARM, 1.8 * calm, 1, 0.05 + 0.04 * rng(), 0.012, GLOW, 2.2, -0.2, 0.6, 0);
+  }
   function wisp(p, r) { // a live ghost leaves a slow thread of light now and then
     const a = rng() * TAU, d = r * (0.3 + 0.8 * rng()); emit(p.x, p.y + rs() * r * 0.5, p.z, d, a, 0.25 + 0.4 * rng(), 2.2 + 1.6 * rng(), rng() < 0.5 ? MOON : AQUA, 1.2, 1, 0.03 + 0.018 * r, 0.01, SWIRL, 0.2 * r, 0.5 * (rng() < 0.5 ? -1 : 1), 0.4, 0);
   }
@@ -425,7 +437,7 @@ export function createFx(ctx) {
     for (let i = nK(12 * big); i--;) { const a = rng() * TAU, sp = 1 + 3 * rng(); emit(x, y, z, Math.cos(a) * sp, 2 + 3.5 * rng(), Math.sin(a) * sp, 0.6 + 0.6 * rng(), rock ? ROCK : rng() < 0.6 ? GRASS : DUST, 1, 0, 0.025 + 0.03 * rng(), 0.02, PETAL, 0.8, 9.8, 0.15, 0); }
   }
   function splash(pos, big = false) {
-    const b = big ? 2 : 1, x = pos.x, y = pos.y + 0.05, z = pos.z;
+    const b = big ? 2 : 1, x = pos.x, z = pos.z, y = (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r ? Math.max(pos.y, LAKE.y) : pos.y) + 0.05; // a wader's foot or snout is below the surface
     emit(x, y, z, 0, 1, 0, 0.9 * b, WATER, 0.7, 0.6, 0.15, 1.6 * b, RING, 0, 0, 0, 0.1);
     for (let i = nK(26 * b); i--;) { const a = rng() * TAU, sp = (0.5 + 1.8 * rng()) * b; emit(x, y, z, Math.cos(a) * sp, (2.4 + 3.6 * rng()) * Math.sqrt(b), Math.sin(a) * sp, 0.55 + 0.5 * rng() * b, WATER, 1.1, 0.45, 0.022 + 0.02 * rng(), 0.012, SPARK, 0.5, 9.8, 0.2, 0.035); }
     for (let i = nK(7 * b); i--;) emit(x, y, z, rs() * b, 1 + 1.6 * rng() * b, rs() * b, 0.6 + 0.5 * rng(), CLOUD, 0.8, 0, 0.15, 0.6 * b, PUFF, 2.4, 2, 0.5, 0.3);
@@ -542,9 +554,11 @@ export function createFx(ctx) {
   on('hit', (e) => { if (e?.pos) hit(e.pos, e.score || 1, !!e.bull); });
   on('miss', (e) => { if (!e?.pos) return; if (e.surface === 'water') splash(e.pos, true); else if (e.surface === 'cloud') cloudPuff(e.pos); else dust(e.pos, 1, e.surface === 'rock'); });
   on('dinotouch', (e) => { if (e?.pos) petals(e.pos); });
-  on('ghost', (e) => { if (e?.pos) ghostBurst(e.pos, e.r > 0 ? e.r : e.kind === 'longneck' ? 5 : e.kind === 'flyer' ? 2.2 : 0.9, e.kind); });
+  const SIZE = { longneck: 5, flyer: 2.2, horn: 2.6, plate: 3, rex: 4, spino: 4.5, raptor: 1.2 }; // when the event brings no radius
+  on('ghost', (e) => { if (e?.pos) ghostBurst(e.pos, e.r > 0 ? e.r : SIZE[e.kind] || 0.9, e.kind); });
+  on('dinohurt', (e) => { if (e?.pos) hurt(e.pos, e.r > 0 ? e.r : SIZE[e.kind] || 3, e.max - e.left > 0 ? e.max - e.left : 1); });
   on('beaconopen', (e) => { if (e?.pos) beaconRise(e.pos); });
-  on('dinocall', (e) => { if (!e?.pos || (e.call !== 'stomp' && e.call !== 'dig')) return; const c = ctx.camera.position, d = Math.hypot(e.pos.x - c.x, e.pos.y - c.y, e.pos.z - c.z); if (e.call === 'stomp') { if (d < 140) stomp(e.pos, !!e.big || e.kind === 'longneck'); } else if (d < 45) dig(e.pos); });
+  on('dinocall', (e) => { if (!e?.pos || (e.call !== 'stomp' && e.call !== 'dig')) return; const c = ctx.camera.position, d = Math.hypot(e.pos.x - c.x, e.pos.y - c.y, e.pos.z - c.z); if (e.call === 'stomp') { if (d < 140) stomp(e.pos, !!e.big || e.kind === 'longneck' || e.kind === 'rex'); } else if (d < 45) dig(e.pos); });
   on('splash', (e) => { if (e?.pos) splash(e.pos, !!e.big); });
   on('step', (e) => { // feet: only where it can be seen, and never on the lake (splash does that)
     if (!e?.pos || ctx.tier < 1) return; const p = e.pos, c = ctx.camera.position, d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
@@ -609,5 +623,5 @@ export function createFx(ctx) {
   }
   setTier(ctx.tier ?? 2);
   function dispose() { for (const f of offs) f(); for (const m of [burst, trail, ambient]) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } }
-  return { update, setTier, reset, dispose, hit, petals, dust, splash, cloudPuff, beaconBurst, ghostBurst, beaconRise, stomp, dig, emit, KIND: { GLOW, SPARK, PETAL, PUFF, RING, STAR, BLOOM, SWIRL, SWIRLP } };
+  return { update, setTier, reset, dispose, hit, petals, dust, splash, cloudPuff, beaconBurst, ghostBurst, hurt, beaconRise, stomp, dig, emit, KIND: { GLOW, SPARK, PETAL, PUFF, RING, STAR, BLOOM, SWIRL, SWIRLP } };
 }
