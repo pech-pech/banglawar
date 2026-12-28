@@ -1,91 +1,121 @@
-// SHARED CONTRACT FILE (owner: lead). World numbers + seeded helpers. No three import, runs in node. Do not edit.
-export const TAU = Math.PI * 2;
-export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-export const lerp = (a, b, t) => a + (b - a) * t;
-export const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-}
-const h2 = (x, y) => { let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
-export function noise2(x, y) { // value noise -1..1
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  return lerp(lerp(h2(xi, yi), h2(xi + 1, yi), u), lerp(h2(xi, yi + 1), h2(xi + 1, yi + 1), u), v) * 2 - 1;
-}
-export const fbm2 = (x, y, o = 4) => { let a = 0.5, s = 0, f = 1; for (let i = 0; i < o; i++) { s += a * noise2(x * f, y * f); f *= 2.03; a *= 0.5; } return s; };
+// SHARED CONTRACT FILE (owner: lead). The world in play, behind one set of names. No three import, runs in node, page and workers.
+// Which world: chosen once, when this file loads (worlds/pick.js). Another world = save the pick, reload the page.
+import { clamp, lerp, smooth, fbm2, TAU } from './worlds/num.js';
+import { WORLD_ID, LAND_K } from './worlds/pick.js';
+import sky from './worlds/sky.js';
+import redrock from './worlds/redrock.js';
+import ember from './worlds/ember.js';
+import frost from './worlds/frost.js';
+export * from './worlds/num.js';
 
-// Metres, Y up. Archer on island 0 faces -Z, towards island 1. On island 1 archer faces +Z, back over the lake.
+export const WORLDS = [sky, redrock, ember, frost];
+export const WORLD = WORLDS.find((w) => w.id === WORLD_ID) || sky;
+export const BIG = WORLD !== sky;                                             // one of the big lands (120 m), drawn by worlds/*.js
+/** Land size Tweak: the new worlds are written for 1. Everything in x and z (and radii) is multiplied by it, heights are not. */
+export const K = BIG ? LAND_K : 1;
+const P = (o) => { if (K === 1) return { ...o }; const q = { ...o }; for (const k of ['x', 'z', 'r', 'cx', 'cz', 'rx', 'rz', 'half', 'z0', 'z1']) if (typeof q[k] === 'number') q[k] *= K; return q; };
+
+// Metres, Y up.
 export const CLOUD_Y = -46;                       // mean top of the cloud sea
-export const ISLANDS = [
-  { id: 0, name: 'Meadow Isle', c: [0, 0, 0], R: 48, depth: 44, station: { x: 0, z: 27, yaw: 0 }, beacon: { x: -34, z: -12 },
-    hills: [{ x: -32, z: 6, r: 17, h: 9 }, { x: 31, z: 16, r: 15, h: 6 }, { x: 24, z: -26, r: 12, h: 4 }] },
-  { id: 1, name: 'Falls Isle', c: [10, 10, -215], R: 66, depth: 62, station: { x: 6, z: -254, yaw: Math.PI }, beacon: { x: -18, z: -170 },
-    hills: [{ x: -30, z: -222, r: 22, h: 17 }, { x: 52, z: -232, r: 18, h: 12 }, { x: 42, z: -182, r: 13, h: 5 }] },
-];
-export const LAKE = { x: 14, z: -205, r: 25, y: 9.0, depth: 4 };           // water surface y
-export const RIVER = { x: 14, z0: -182, z1: -146, half: 3.6 };               // lake -> front rim, runs +Z, falls off the rim
-export const FALLS = { x: 14, width: 7.2, topY: 8.8, bottomY: -58 };        // z of the lip = rimZ() below
-export const HERD_HOME = { x: 6, z: -6, r: 16 };                             // small herd on island 0
-export const HERD_STAGE = { x: 3.2, z: 10.2, r: 6 };                               // where the herd likes to be: in front of the archer, in the default view
-export const LONGNECK_HOME = { x: 16, z: -207, yaw: -1.25 };                             // wades in the lake, in the default view of station 1
-export const FLYER_PATH = { cx: 8, cy: 34, cz: -105, rx: 62, rz: 88 };       // ellipse between the islands
-export const ISLETS = [                                                      // small floating rocks, flat-ish top at y
-  { x: -30, y: 6, z: -72, r: 7 }, { x: 34, y: 14, z: -88, r: 8 }, { x: -8, y: -7, z: -98, r: 6 }, { x: -46, y: 19, z: -118, r: 9 },
-  { x: 58, y: 3, z: -124, r: 7 }, { x: -62, y: 28, z: -172, r: 8 }, { x: 88, y: 24, z: -196, r: 10 } ];
+const NONE = -1000;                               // "no such water here": below everything
 // ---- stations by index. A world has 2 or more archer spots; several can share one piece of land, so:
 //   ISLANDS[st] = archer spot st with the land it stands on; LANDS = every piece of land once (loop over this one); ISLANDS[st].land = its index in LANDS.
-export const LANDS = ISLANDS.filter((I, i) => { const k = ISLANDS.findIndex((J) => J.c === I.c); I.land = k === i ? ISLANDS.slice(0, i).filter((J, j) => ISLANDS.findIndex((Q) => Q.c === J.c) === j).length : ISLANDS[k].land; return k === i; });
+const centre = new Map();
+export const ISLANDS = WORLD.stations.map((s) => {
+  if (!centre.has(s.c)) centre.set(s.c, { land: centre.size, c: [s.c[0] * K, s.c[1], s.c[2] * K] });
+  const { land, c } = centre.get(s.c);
+  return { ...s, land, c, R: s.R * K, station: BIG ? P(s.station) : s.station, beacon: BIG ? P(s.beacon) : s.beacon, seed: BIG ? 5 + WORLDS.indexOf(WORLD) * 11 : s.id };
+});
+export const LANDS = ISLANDS.filter((I, i) => ISLANDS.findIndex((J) => J.land === I.land) === i);
+const pads = LANDS.map((L) => ISLANDS.filter((I) => I.land === L.land).flatMap((I) => [I.station, I.beacon]));
 export const nextStation = (st) => (st + 1) % ISLANDS.length;                // where the beacon you see from spot st takes you
 export const prevStation = (st) => (st + ISLANDS.length - 1) % ISLANDS.length; // from where the beacon of spot st is seen
-/** Height of the lake or river surface here, null where there is none. (LAKE.y alone = the lake animals wade in; far below everything in a world without one.) */
-export function waterAt(x, z) {
-  if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r) return LAKE.y;
-  return z > RIVER.z0 - 4 && z < RIVER.z1 + 12 && Math.abs(x - RIVER.x) < RIVER.half + 1.4 && islandAt(x, z) ? FALLS.topY : null;
-}
-/** true where no animal may stand although there is ground (a gorge, hot rock, a steep wall). */
-export function noGo() { return false; }
-// One home per station: where the herd stands. marks: [x, z, r] per runner, near ones first in view. ruins: [x, z, r] things to keep clear of. lap, dream: the flyer's loop, and its loop as a ghost.
-// skim: metres in front of the archer where the flyer crosses. lake: the wading lake is in this home. ln: the long-neck can be hunted from here (else it is scenery).
-export const HOMES = [
-  { px: 0, pz: 2, reach: 30, rim: 0.86, marks: [[4.5, 12.5, 2.6], [-7, 5, 3.4], [2, 11, 2.4], [9, 1, 3.6], [-5, -7, 4], [-2.5, 13, 2], [8, -11, 4]], ruins: [[-19, 14, 3.5], [24, -20, 5]],
-    lap: { cx: 4, cy: 18, cz: -44, rx: 36, rz: 34 }, dream: { cx: 1, cy: 13, cz: -13, rx: 15, rz: 10 }, skim: 24, lake: false, ln: false },
-  { px: 9, pz: -237, reach: 29, rim: 0.86, marks: [[9.5, -239.5, 2.6], [20, -235, 2.8], [7, -238, 2.4], [-8.5, -231, 3.4], [30, -229, 3], [1, -238, 2.4], [-9.5, -223, 2.8]], ruins: [[-21, -207, 6]],
-    lap: { cx: 6, cy: 29, cz: -186, rx: 36, rz: 34 }, dream: { cx: 5, cy: 27, cz: -213, rx: 16, rz: 10 }, skim: 33, lake: true, ln: true },
-];
-// The ride to station i. via: points on the way. view: [share of the path, yaw deg, pitch deg], ends facing the way that station faces.
-export const RIDES = [
-  { // to island 0 (beacon west of the meadow): climb over the herd, out over the east rim, past the falls front, home over the meadow
-    via: [[-26, 15, -3], [-9, 20, 9], [17, 24, 5], [36, 26, -20], [35, 25, -54], [13, 22, -78], [-13, 20, -66], [-19, 17, -34], [-10, 11, -4], [-2.5, 5.5, 15]],
-    view: [[0, 170, -4], [0.07, 200, -14], [0.16, 290, -15], [0.25, 352, -11], [0.34, 366, -7], [0.46, 364, -5], [0.60, 354, -4], [0.76, 340, -5], [0.9, 356, -5], [1, 360, -4]] },
-  { // to island 1 (beacon by the river): over the rim, out in front of the island, up the great waterfall, round the long-neck, home over the lake
-    via: [[-27, 27, -192], [-43, 32, -186], [-51, 33, -156], [-61, 31, -122], [-46, 25, -92], [-18, 15, -84], [5, 8, -92], [13, 9, -114], [14, 15, -140], [11, 17.5, -168], [2, 16.5, -200], [2, 15.5, -230]],
-    view: [[0, 5, -4], [0.1, 0, -12], [0.24, -22, -14], [0.40, -30, -8], [0.52, -10, 3], [0.66, -2, 1], [0.75, -30, -6], [0.87, -115, -5], [0.96, -172, -4], [1, -180, -4]] },
-];
-export function rimR(isl, ang) { const k = isl.id * 37.7; return isl.R * (1 + 0.15 * fbm2(Math.cos(ang) * 1.7 + k, Math.sin(ang) * 1.7 + k, 3)); }
-export function rimZ() { // z of the waterfall lip on island 1 at x = FALLS.x
+export const LAKE = WORLD.lake || { x: 0, z: 0, r: 1, y: NONE, depth: 0 };    // the lake animals wade in; water surface y
+export const RIVER = WORLD.river || { x: 0, z0: 1e6, z1: 1e6, half: 1 };      // lake -> front rim, runs +Z, falls off the rim
+export const FALLS = WORLD.falls || { x: 0, width: 1, topY: NONE, bottomY: NONE }; // z of the lip = rimZ() below
+export const HERD_HOME = P(WORLD.herdHome);
+export const HERD_STAGE = P(WORLD.herdStage);                                 // where the herd likes to be: in front of the archer, in the default view
+export const LONGNECK_HOME = P(WORLD.longneck);
+export const FLYER_PATH = P(WORLD.flyer);                                     // wide lap behind the menu
+export const ISLETS = WORLD.islets.map(P);                                    // small floating rocks, flat-ish top at y
+/** Water, ice and lava of the new worlds: discs { kind, x, z, r, y } and ribbons { kind, y, pts: [[x, z, half width], ...] }. kind: 'river' | 'ice' | 'lava'. */
+export const POOLS = (WORLD.pools || []).map((p) => { const q = P(p); if (p.pts) q.pts = p.pts.map((a) => a.map((v) => v * K)); return q; });
+/** Things that stand in the air and stop an arrow, besides the ground: chains of balls [[x, y, z, r], ...] (stone and ice arches). */
+export const ARCHES = (WORLD.arches || []).map((a) => a.map(([x, y, z, r]) => [x * K, y, z * K, r]));
+/** Points where steam comes out, birds sit ...: { kind, x, z, ... }, for worlds/air.js */
+export const VENTS = (WORLD.vents || []).map((v) => { const q = P(v); if (typeof v.r === 'number') q.r = v.r; return q; });
+
+export function rimR(isl, ang) { const k = isl.seed * 37.7; return isl.R * (1 + 0.15 * fbm2(Math.cos(ang) * 1.7 + k, Math.sin(ang) * 1.7 + k, 3)); }
+export function rimZ() { // z of the waterfall lip on island 1 at x = FALLS.x (Sky Meadows only)
+  if (!WORLD.falls) return NONE;
   const I = ISLANDS[1]; let z = I.c[2] + I.R * 0.7; while (edgeT(I, FALLS.x, z) < 0.985) z += 0.25; return z; }
 let eI = null, eX = 0, eZ = 0, eT = 0; // the last answer: the same spot is asked for two or three times in a row (islandAt, groundY, then the caller)
 export function edgeT(isl, x, z) { if (isl === eI && x === eX && z === eZ) return eT; const dx = x - isl.c[0], dz = z - isl.c[2]; eT = Math.hypot(dx, dz) / rimR(isl, Math.atan2(dz, dx)); eI = isl; eX = x; eZ = z; return eT; } // 0 centre, 1 rim
 export function islandAt(x, z) { for (const I of LANDS) { const dx = x - I.c[0], dz = z - I.c[2]; if (dx * dx + dz * dz < 1.44 * I.R * I.R && edgeT(I, x, z) <= 1) return I; } return null; } // the rim never reaches 1.2 R
-// Top surface height of the ground (lake and river beds included). null when off both islands.
+const raw = (x, z, I, t) => WORLD.height(x / K, z / K, I, t);
+// Top surface height of the ground (lake and river beds included). null when off every land.
 export function groundY(x, z) {
   const I = islandAt(x, z); if (!I) return null;
-  const t = edgeT(I, x, z), y0 = I.c[1];
-  let y = y0 + 0.9 * fbm2(x * 0.045 + 9, z * 0.045 - 4, 4) + 0.16 * noise2(x * 0.35, z * 0.35);
-  for (const h of I.hills) { const d = Math.hypot(x - h.x, z - h.z) / h.r; if (d < 1.6) y += h.h * Math.exp(-d * d * 2.2) * (1 + 0.25 * fbm2(x * 0.12, z * 0.12, 3)); }
-  if (I.id === 1) {
-    const d = Math.hypot(x - LAKE.x, z - LAKE.z) / LAKE.r;
-    if (d < 1.25) y = lerp(LAKE.y - LAKE.depth * (1 - Math.min(1, d) ** 2), y, smooth(0.93, 1.25, d));
-    if (z > RIVER.z0 - 4) { const q = Math.abs(x - RIVER.x - 1.2 * Math.sin(z * 0.16) * smooth(RIVER.z0, RIVER.z0 + 8, z) * (1 - smooth(-160, -150, z))) / RIVER.half; if (q < 1.8) y = lerp(FALLS.topY - 0.9, y, smooth(0.7, 1.8, q)); }
-  }
-  for (const p of [I.station, I.beacon]) y = lerp(y0 + (I.id ? 1.4 : 1.0), y, smooth(2.2, 6.5, Math.hypot(x - p.x, z - p.z)));
+  const t = edgeT(I, x, z); let y = raw(x, z, I, t);
+  for (const p of pads[I.land]) { const d = Math.hypot(x - p.x, z - p.z); if (d < 6.5) { if (p.flat === undefined) p.flat = WORLD.pad ? WORLD.pad(I) : raw(p.x, p.z, I, edgeT(I, p.x, p.z)); y = lerp(p.flat, y, smooth(2.2, 6.5, d)); } }
   return y - 2.6 * smooth(0.93, 1.0, t) ** 2;
 }
+/** Distance to the middle line of a ribbon pool as a share of its half width there (1 = bank), 99 far away. */
+export function ribbonQ(p, x, z) {
+  let m = 99;
+  for (let i = 1; i < p.pts.length; i++) { const a = p.pts[i - 1], b = p.pts[i], ux = b[0] - a[0], uz = b[1] - a[1], k = clamp(((x - a[0]) * ux + (z - a[1]) * uz) / (ux * ux + uz * uz || 1), 0, 1); m = Math.min(m, Math.hypot(x - a[0] - ux * k, z - a[1] - uz * k) / lerp(a[2], b[2], k)); }
+  return m;
+}
+/** Height of the lake or river surface here, null where there is none (ice and lava are not water). LAKE.y alone = the lake animals wade in; far below everything in a world without one. */
+export function waterAt(x, z) {
+  if (BIG) { for (const p of POOLS) if (p.kind === 'river' && islandAt(x, z) && (p.pts ? ribbonQ(p, x, z) < 1 : Math.hypot(x - p.x, z - p.z) < p.r)) return p.y; return null; }
+  if (Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r) return LAKE.y;
+  return z > RIVER.z0 - 4 && z < RIVER.z1 + 12 && Math.abs(x - RIVER.x) < RIVER.half + 1.4 && islandAt(x, z) ? FALLS.topY : null;
+}
+/** The pool (POOLS entry) under this point, or null. */
+export function poolAt(x, z) { for (const p of POOLS) if (p.pts ? ribbonQ(p, x, z) < 1 : Math.hypot(x - p.x, z - p.z) < p.r) return p; return null; }
+/** true where no animal may stand although there is ground (a gorge, hot rock, a steep wall). Cheap enough for every step. */
+export function noGo(x, z) {
+  if (!BIG) return false;
+  const q = poolAt(x, z); if (q && q.kind !== 'ice') return true;
+  if (WORLD.noGo && WORLD.noGo(x / K, z / K)) return true;
+  const y = groundY(x, z), a = groundY(x + 1.2, z), b = groundY(x, z + 1.2); return y === null || a === null || b === null || Math.hypot(a - y, b - y) > 1.0; // steeper than about 40 degrees
+}
+/** true inside a stone or ice arch */
+export function inArch(x, y, z) { for (const A of ARCHES) for (const b of A) { const dx = x - b[0], dy = y - b[1], dz = z - b[2]; if (dx * dx + dy * dy + dz * dz < b[3] * b[3]) return true; } return false; }
+
+// One home per station: where the herd stands. marks: [x, z, r] per runner, near ones first in view. ruins: [x, z, r] things to keep clear of. lap, dream: the flyer's loop, and its loop as a ghost.
+// skim: metres in front of the archer where the flyer crosses. lake: the wading lake is in this home. ln: the long-neck can be hunted from here (else it is scenery).
+const xz = (l) => l.map(([x, z, r]) => [x * K, z * K, r]);
+export const HOMES = WORLD.homes.map((h) => (BIG ? { ...h, px: h.px * K, pz: h.pz * K, reach: h.reach * K, marks: xz(h.marks), ruins: xz(h.ruins), lap: P(h.lap), dream: P(h.dream) } : h));
+
 // Ring target spots per station. base = foot of post (y filled below), r = target radius m. Targets never move.
-const S = (x, z, r, up = 2.2, islet = -1) => ({ x, z, r, up, islet });
-export const TARGET_SPOTS = [
-  [S(-9, -4, 1.1), S(12, -14, 1.1), S(-24, -18, 1.2, 2.6), S(3, -36, 1.3), S(-30, -72, 1.8, 2.6, 0), S(34, -88, 1.9, 2.6, 1), S(-8, -98, 1.9, 2.6, 2), S(-46, -118, 2.3, 3, 3), S(58, -124, 2.3, 3, 4)],
-  [S(-14, -232, 1.1), S(32, -230, 1.1), S(-10, -196, 1.3, 2.8), S(40, -196, 1.4, 2.8), S(4, -166, 1.5, 3), S(-62, -172, 2.1, 3, 5), S(88, -196, 2.1, 3, 6), S(58, -124, 2.4, 3, 4), S(-46, -118, 2.4, 3, 3)],
-];
+export const TARGET_SPOTS = WORLD.spots.map((l) => l.map((s) => ({ ...s, x: s.x * K, z: s.z * K })));
 for (const list of TARGET_SPOTS) for (const s of list) { s.y = s.islet >= 0 ? ISLETS[s.islet].y : groundY(s.x, s.z); s.cy = s.y + s.up; } // cy = target centre
 for (const I of ISLANDS) { I.station.y = groundY(I.station.x, I.station.z); I.beacon.y = groundY(I.beacon.x, I.beacon.z); I.beacon.cy = I.beacon.y + 6; }
+
+// The ride to station i. via: points on the way. view: [share of the path, yaw deg, pitch deg], ends facing the way that station faces.
+// Big lands: one wide turn round the land from the beacon to the archer spot, high enough over everything, looking inwards; a world may bring its own (rides[i]).
+const D = 180 / Math.PI;
+function autoRide(i) {
+  const I = ISLANDS[i], B = I.beacon, S = I.station, cx = I.c[0], cz = I.c[2], f = Math.cos(S.yaw) > 0 ? -1 : 1, end = [S.x, S.z + f * 13];
+  const a0 = Math.atan2(B.z - cz, B.x - cx), a1 = Math.atan2(end[1] - cz, end[0] - cx), r0 = Math.hypot(B.x - cx, B.z - cz), r1 = Math.hypot(end[0] - cx, end[1] - cz);
+  let turn = a1 - a0; while (turn < 0) turn += TAU; if (turn < 2.2) turn -= TAU; // the way round that shows more land
+  const n = 11, via = [];
+  const top = (x, z) => { let m = I.c[1]; for (let k = 0; k < 9; k++) { const g = groundY(x + (k % 3 - 1) * 9, z + (Math.floor(k / 3) - 1) * 9); if (g !== null && g > m) m = g; } for (const A of ARCHES) for (const b of A) if (Math.hypot(b[0] - x, b[2] - z) < b[3] + 9 && b[1] + b[3] > m) m = b[1] + b[3]; return m; };
+  for (let k = 0; k < n; k++) {
+    const u = (k + 0.6) / n, a = a0 + turn * u, r = lerp(r0, r1, smooth(0, 1, u)) + (I.R * 0.78 - Math.max(r0, r1) * 0.6) * Math.sin(Math.PI * u) ** 1.2, x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    via.push([x, top(x, z) + lerp(9, 12, Math.sin(Math.PI * u)), z]);
+  }
+  for (let it = 0; it < 3; it++) for (let k = 1; k < n - 1; k++) via[k][1] = Math.max(via[k][1], (via[k - 1][1] + via[k + 1][1]) / 2); // no dips
+  via.push([end[0], S.y + 5.5, end[1]]);
+  const from = ISLANDS[prevStation(i)].station, view = [[0, Math.atan2(-(B.x - from.x), -(B.z - from.z)) * D, -4]]; let last = view[0][1];
+  const near = (y) => { while (y - last > 180) y -= 360; while (y - last < -180) y += 360; return (last = y); };
+  for (const k of [1, 3, 5, 7, 9]) { // half along the path, half towards the middle of the land
+    const p = via[k], q = via[k + 1], tx = q[0] - p[0], tz = q[2] - p[2], tl = Math.hypot(tx, tz) || 1, mx = cx - p[0], mz = cz - p[2], ml = Math.hypot(mx, mz) || 1;
+    view.push([(k + 1) / (n + 1.6), near(Math.atan2(-(tx / tl + 0.8 * mx / ml), -(tz / tl + 0.8 * mz / ml)) * D), -11]);
+  }
+  view.push([1, near(S.yaw * D), -4]);
+  return { via, view };
+}
+export const RIDES = ISLANDS.map((I, i) => WORLD.rides?.[i] || autoRide(i));
