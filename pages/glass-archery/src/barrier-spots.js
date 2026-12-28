@@ -170,7 +170,10 @@ void main(){ vec3 c = vC; float flash = vS.x, dim = vS.y;
     float k = smoothstep(.25, .95, arm)*smoothstep(.08, .55, r) + .25*smoothstep(.7, 1., fine)*smoothstep(.3, .9, r);
     c = vC*(.045 + .1*r*r + .62*k*(.35 + .65*r)) + vec3(1.2, 1., 1.6)*exp(-r*r*60.)*.5;
     c += (vC*.34 + .05)*flash*(1. - .6*r);
-  } else if (vF < 2.5) { c = c*(1. + .6*flash) + flash*.22; c *= 1. - .82*dim; if (vF > 1.5) c *= 1. - .7*vS.z; }
+  } else if (vF > 1.5 && vF < 2.5) {   // burst ring: stays bright and breaks up in grain (opaque: darkening it left a muddy band)
+    if (fract(52.98*fract(dot(gl_FragCoord.xy, vec2(.0671, .00584)))) < vS.z*1.3 - .1) discard;
+    c *= 1.25;
+  } else if (vF < 2.5) { c = c*(1. + .6*flash) + flash*.22; c *= 1. - .82*dim; }
   else c *= 1. - .4*dim;
   ${A ? 'c = mix(c, applyFog(c, vW, cameraPosition), .3);' : ''}
   gl_FragColor = vec4(c, 1.); }` });
