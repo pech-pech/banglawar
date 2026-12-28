@@ -104,29 +104,41 @@ export function createQueue({ cap = 40 } = {}) {
   return {
     add(id) { if (!ids.includes(id)) ids.push(id); return trim(); },
     remove(id) { const i = ids.indexOf(id); if (i >= 0) ids.splice(i, 1); return i >= 0; },
-    setCap(n) { max = Math.max(1, n | 0); return trim(); },
+    setCap(n, room = Infinity) { max = Math.max(1, n | 0, ids.length - Math.max(0, room)); return trim(); }, // room: at most so many leave now, ask again for the rest
     get count() { return ids.length; },
     oldest() { return ids.length ? ids[0] : null; },
   };
 }
 
-// Feed it real frame times. True = take one dinosaur out now.
-export function slowMeter({ limit = 20, hold = 2000, every = 400, floor = 6 } = {}) {
-  const N = 2048, ring = new Float32Array(N); let head = 0, len = 0, sum = 0, wait = 0, max = limit;
-  const reset = () => { head = len = 0; sum = wait = 0; };
+// Feed it real frame times. True = take one dinosaur out now. Slow = more than half of the frames of the last 2 s are over the limit (the median): a hitch never counts.
+// watch() is what the game calls: picture quality goes down first, dinosaurs only when that is not enough (lowest rung of the governor) or the player set the quality by hand.
+export function slowMeter({ limit = 20, hold = 2000, every = 400, floor = 6, settle = 4000 } = {}) {
+  const N = 2048, ring = new Float32Array(N); let head = 0, len = 0, sum = 0, slow = 0, wait = 0, max = limit, quiet = 0, rung = -2, tier = -1;
+  const reset = () => { head = len = 0; sum = slow = wait = 0; quiet = settle; };
+  const shift = () => { const o = ring[head]; sum -= o; if (o > max) slow--; head = (head + 1) % N; len--; };
+  const setLimit = (ms) => { if (ms === max) return; max = ms; slow = 0; for (let i = 0; i < len; i++) if (ring[(head + i) % N] > max) slow++; };
+  function tick(ms, count) {
+    if (!(ms > 0)) return false;
+    if (len === N) shift();
+    const at = (head + len) % N; ring[at] = clamp(ms, 0, 250); len++; sum += ring[at]; if (ring[at] > max) slow++;
+    while (len > 1 && sum - ring[head] >= hold) shift();
+    if (sum < hold || slow * 2 <= len) { wait = 0; return false; }
+    wait -= ring[at];
+    if (wait > 0 || !(count > floor)) return false;
+    wait = every; return true;
+  }
   return {
-    reset,
-    setLimit(ms) { max = ms; },
-    tick(ms, count) {
+    reset, setLimit, tick,
+    /** gov = the engine's quality governor { auto, i, targetMs }. Starts over after a pause, a hidden tab or any change of quality; the governor then needs up to 3.5 s to see a 30 fps screen for what it is. */
+    watch(ms, count, gov, t) {
+      const i = gov && gov.auto ? gov.i : -1;
+      if (i !== rung || t !== tier) { rung = i; tier = t; reset(); }
       if (!(ms > 0)) return false;
-      const v = clamp(ms, 0, 250); // one hitch is not a slow game
-      if (len === N) { sum -= ring[head]; head = (head + 1) % N; len--; }
-      ring[(head + len) % N] = v; len++; sum += v;
-      while (len > 1 && sum - ring[head] >= hold) { sum -= ring[head]; head = (head + 1) % N; len--; }
-      if (sum < hold || sum / len <= max) { wait = 0; return false; }
-      wait -= v;
-      if (wait > 0 || !(count > floor)) return false;
-      wait = every; return true;
+      if (ms > 1000) { reset(); return false; }
+      if (i > 0) return false;
+      if (quiet > 0) { quiet -= ms; return false; }
+      setLimit(Math.max(i < 0 ? 35 : 20, ((gov && gov.targetMs) || 0) * 1.25)); // by hand nobody looks for a 30 fps screen: a steady 30 is fine there // admin default
+      return tick(ms, count);
     },
   };
 }

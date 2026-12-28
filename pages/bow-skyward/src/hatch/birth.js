@@ -238,7 +238,7 @@ export function createBirth(ctx, { bodies, crowd }) {
     it = null; stage = 0;
   }
   // the crowd body comes in whole (no dither): it is never half there beside the full one
-  function reveal() { if (!it.shown) { crowd.show(it); it.fade = 1; it.glowK = 0.6; } }
+  function reveal() { it.solid = false; if (!it.shown) { crowd.show(it); it.fade = 1; it.glowK = 0.6; } }
   // the crowd body has no folded wings: a land-born flyer whose birth is cut short lifts at once instead of standing spread
   function liftNow() { if (it && it.id === id && it.kind === 'flyer' && !it.air && it.m) { it.m.go = true; it.m.wait = it.m.run = 1e3; } }
   function finish() { if (it && it.id === id) { liftNow(); reveal(); } give(); }
@@ -331,9 +331,11 @@ export function createBirth(ctx, { bodies, crowd }) {
       const cy = isAir ? Math.max(y, LOW) : it.air ? y : y + H * 0.48;
       emit(PULSE, x, cy, z, 0, 0, 0, 0.44, glow, 1.15 * (ctx.reduced ? 0.7 : 1), 0.45, H * 0.55, H * 0.7, 0, 0, 0, 14); }
     if (stage === 0 && u >= (isAir ? 0.16 : 0.24)) { stage = 1; pop(); if (body) body.holder.visible = true; }
-    if (stage === 1 && u >= (isAir ? 0.42 : 0.6)) { stage = 2; shout(); if (!isAir) { emit(RING, x, y + H * 0.85, z, 0, 0, 0, 0.55, WHITE, 0.9 * calm(), 0.55, H * 0.2, H * 0.95, 0, 0, 0, 24); } }
+    if (stage === 1 && u >= (isAir ? 0.42 : 0.6)) { stage = 2; it.solid = true; shout(); // the full body stands: an arrow can hit it
+      if (!isAir) { emit(RING, x, y + H * 0.85, z, 0, 0, 0, 0.55, WHITE, 0.9 * calm(), 0.55, H * 0.2, H * 0.95, 0, 0, 0, 24); } }
     if (stage === 2 && u >= 1 && !isAir && it.kind === 'flyer' && body && !body.lost && aloft < 0.6 && t < T + 12) { it.m.go = true; if (it.air) aloft += dt; } // born on land: the full body runs, opens its wings and is swapped in the air
-    else if (stage === 2 && u >= 1) { stage = 3; reveal(); motes(x, isAir ? Math.max(y, LOW) - H * 0.5 : y, z, H * 0.6, H, 18, 0.3); }
+    else if (stage === 2 && u >= 1) { stage = 3; liftNow(); reveal(); // (lift: the full body may be lost to the mini)
+      motes(x, isAir ? Math.max(y, LOW) - H * 0.5 : y, z, H * 0.6, H, 18, 0.3); }
 
     if (isAir && u > 0.16) { // a wake of light behind the newcomer
       trail -= dt;
@@ -367,7 +369,7 @@ export function createBirth(ctx, { bodies, crowd }) {
   /** A hit on a standing dinosaur: ring, swell and a wave of the egg's glow. The size itself is eased by crowd. */
   function grow(item, kind) {
     if (!item) return;
-    if (it === item) finish();
+    if (it) finish(); // the ring and the clock below are shared with a running birth
     paints(item, kind);
     const x = item.x, y = item.y, z = item.z, h = measure(item), fly = !!item.air, cy = fly ? y : y + h * 0.5, R = clamp(h * 0.9, 2, 10);
     T = 1.5;

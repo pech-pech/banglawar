@@ -460,6 +460,15 @@ const D = 180 / Math.PI;
     assert.strictEqual((await snap()).stats.capDrops, born.length - 4, 'stats.capDrops');
   });
 
+  await check('capstep: a much lower cap fades all of them, a few at a time', async () => {
+    await fresh({ hatchMax: 40 });
+    const r = await ev(() => { const c = window.__test.ctx, h = c.api.hatch; h.debug.fill(40); c.step(30, false); const from = h.crowd.items.length; c.config.set('hatchMax', 4);
+      let last = from, most = 0, gone = 0;
+      for (let i = 0; i < 600; i++) { const was = h.crowd.items.map((o) => o.id); c.step(1, false); const now = new Set(h.crowd.items.map((o) => o.id)); let k = 0; for (const id of was) if (!now.has(id)) { k++; gone++; } most = Math.max(most, k); last = now.size; }
+      return { from, last, most, gone, fading: h.crowd.stats.fading }; });
+    assert.ok(r.from === 40 && r.last === 4 && r.gone === 36 && r.most <= 6 && r.fading === 0, JSON.stringify(r));
+  });
+
   await check('ride: the beacon rides to the other island and the dinosaurs stay', async () => {
     await fresh();
     await loose(await landAim(0)); await loose(await skyAim(1));
@@ -521,6 +530,8 @@ const D = 180 / Math.PI;
     assert.ok(await ev(() => { const h = document.getElementById('hatch-hud'); return !h || h.hidden || getComputedStyle(h).display === 'none'; }), '#hatch-hud still shown');
     await page.tap('#sk-play'); await adv(60);
     assert.deepStrictEqual(await hunt(), before, 'hunt not as it was');
+    const off = await ev(() => { const c = window.__test.ctx, g = c.api.hunt.goal().pos, p = { x: 0, z: 27 } /* station 0 */, d = c.api.play.aim.yaw - Math.atan2(-(g.x - p.x), -(g.z - p.z)); return Math.abs(d - Math.PI * 2 * Math.round(d / (Math.PI * 2))) * 180 / Math.PI; });
+    assert.ok(off < 6, 'hunt does not look at the next dinosaur: ' + off.toFixed(1) + ' degrees off');
     await noBodies('in hunt');
     const after = new Map(await sceneVis().then((l) => l.map((q) => [q[0], q[1]])));
     assert.deepStrictEqual(vis.filter((q) => q[1] !== after.get(q[0])).map((q) => `${q[2]}: ${q[1]} -> ${after.get(q[0])}`), [], 'scene not as before');

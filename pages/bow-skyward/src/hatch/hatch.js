@@ -157,13 +157,13 @@ export async function createHatch(ctx, onProgress = () => {}) {
   }
 
   /* ---- heavy? The oldest goes, first by number, then by real frame times */
-  const meter = rules.slowMeter({}); let lastNow = 0, limit = 0, cap = 0;
+  const meter = rules.slowMeter({}), FADE_ROOM = 6; let lastNow = 0; // the crowd fades 8 at once: 2 are kept for shots
   function guard() {
-    const c = capNow(); if (c !== cap) { cap = c; dropAll(queue.setCap(c), 'capDrops'); }
+    dropAll(queue.setCap(capNow(), FADE_ROOM - (crowd.stats?.fading || 0)), 'capDrops'); // a much lower number: a few at a time, so each one fades
     const now = performance.now(), ms = now - lastNow; lastNow = now;
-    if (ctx.stats.software || ctx.frozen || document.hidden || !(ms > 0) || ms > 1000) return;
-    const m = Math.max(20, (ctx.governor?.targetMs || 0) * 1.25); if (m !== limit) { limit = m; meter.setLimit(m); } // a 30 fps screen is not a slow game
-    if (meter.tick(ms, queue.count)) { const id = queue.oldest(); if (id != null) { queue.remove(id); call('crowd', 'drop', id); stats.slowDrops++; } }
+    if (ctx.stats.software || ctx.frozen) return;
+    if (document.hidden) { meter.reset(); return; }
+    if (meter.watch(ms, queue.count, ctx.governor, ctx.tier)) { const id = queue.oldest(); if (id != null) { queue.remove(id); call('crowd', 'drop', id); stats.slowDrops++; } }
   }
 
   /* ---- enter and leave: the hunt goes to sleep as it is and wakes up as it was */
@@ -188,7 +188,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
     ctx.mode = 'hatch'; bus.mute = MUTE; api.hunt = huntAd; api.dinos = dinosAd; swap(true); S.on = true; held = true;
     if (visits++ === 0) eggSeed = (ctx.seed + Math.imul(ctx.mixPlay | 0, 7919)) >>> 0; // each opening has its own row of eggs; ?seed gives the plain one
     for (const k in parts) call(k, 'setTier', ctx.tier);
-    safe('fx.reset', () => api.fx?.reset?.()); cap = 0; snap = true; moveSpot(0);
+    safe('fx.reset', () => api.fx?.reset?.()); snap = true; moveSpot(0);
     if (!hold) begin();
   }
   function begin() {
@@ -200,7 +200,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
     if (!S.on) return;
     held = true; follow = null; settleBirth(); call('hud', 'show', false); call('mini', 'hide'); call('egg', 'hide');
     safe('armory', () => { if (api.armory?.picking) api.armory.pick(false); });
-    safe('play', () => { api.play?.setStation?.(kept.station); api.play?.menu?.(); }); // still with the adapters: the hunt does not notice
+    safe('play', () => { api.play?.menu?.(); api.play?.setStation?.(kept.station); }); // still with the adapters: the hunt does not notice. Menu first: the turn to the next dinosaur then waits for the hunt
     if (S.phase !== 'drop') S.n++; // the next visit starts with a fresh egg
     S.on = false; held = false; S.phase = 'drop'; S.cracks = 0; S.glowK = 0;
     ctx.mode = 'hunt'; bus.mute = null; api.hunt = kept.hunt; api.dinos = kept.dinos; swap(false);

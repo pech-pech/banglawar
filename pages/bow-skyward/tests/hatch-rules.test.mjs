@@ -1,4 +1,5 @@
 // node --test tests/hatch-rules.test.mjs
+import { Governor } from '../src/engine.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ISLANDS, ISLETS, LAKE, FALLS, CLOUD_Y, TAU, mulberry32, edgeT, groundY, islandAt, rimZ } from '../src/layout.js';
@@ -114,3 +115,36 @@ test('slow meter', () => {
   m.setLimit(40); m.reset(); assert.equal(run(m, 30, 300, 40), 0);
 });
 test('the first egg is never a flyer', () => { for (let s = 0; s < 3000; s++) assert.notEqual(R.eggKind(s * 7919 + 1, 0), 'flyer'); });
+
+// ---- heavy: watch() with the governor, as hatch.js calls it
+const feed = (m, frames, n, gov, tier = 0) => { for (const ms of frames) if (m.watch(ms, n, gov, tier)) n--; return n; };
+const same = (ms, sec) => Array(Math.round(sec * 1000 / ms)).fill(ms);
+const HITCHES = same(16.7, 20); for (const i of [600, 630, 660, 661, 662]) HITCHES[i] = 250;
+test('heavy: a truly slow phone at the lowest quality loses the oldest, never below 6', () => {
+  const gov = { auto: true, i: 0, targetMs: 16.7 }, m = R.slowMeter();
+  assert.equal(feed(m, same(40, 5.5), 40, gov), 40); const n = feed(m, same(40, 4), 40, gov); assert.ok(n < 36 && n > 26, String(n));
+  assert.equal(feed(m, same(40, 60), n, gov), 6);
+});
+test('heavy: quality goes down first, dinosaurs stay', () => { for (const i of [1, 5, 9]) assert.equal(feed(R.slowMeter(), same(40, 30), 40, { auto: true, i, targetMs: 16.7 }), 40); });
+test('heavy: hitches never cost a dinosaur', () => { for (const auto of [true, false]) assert.equal(feed(R.slowMeter(), HITCHES, 40, { auto, i: 0, targetMs: 16.7 }), 40); });
+test('heavy: quality by hand: steady 30 fps is fine, 20 fps is not', () => {
+  const gov = { auto: false, i: 5, targetMs: 16.7 };
+  assert.equal(feed(R.slowMeter(), same(33.4, 60), 40, gov, 2), 40); assert.equal(feed(R.slowMeter(), same(50, 60), 40, gov, 2), 6);
+});
+test('heavy: a pause, a tier change, a new rung and a hidden tab start over', () => {
+  const gov = { auto: true, i: 0, targetMs: 16.7 };
+  for (const change of [(m) => m.watch(5000, 40, gov, 0), (m) => m.watch(40, 40, gov, 1), (m) => m.watch(40, 40, { ...gov, i: 1 }, 0), (m) => m.reset()]) {
+    const m = R.slowMeter(); feed(m, same(40, 5.8), 40, gov); assert.ok(!change(m)); assert.equal(feed(m, same(40, 5), 40, gov), 40);
+  }
+});
+test('heavy: a real governor with a battery saver at 30 fps keeps the world', () => {
+  const g = new Governor({ maxPr: 2, tier: 2, pr: 1.25 }), m = R.slowMeter(); let n = 40;
+  for (let i = 0; i < 3600; i++) { g.frame(33.4); if (m.watch(33.4, n, g, g.tier)) n--; }
+  assert.equal(n, 40);
+});
+test('queue: a much lower cap goes in steps', () => {
+  const q = R.createQueue({ cap: 40 }); for (let i = 1; i <= 40; i++) q.add(i);
+  assert.deepEqual(q.setCap(12, 6), [1, 2, 3, 4, 5, 6]); assert.deepEqual(q.setCap(12, -1), []); assert.deepEqual(q.add(41), [7]);
+  let k = 0; while (q.setCap(12, 6).length) k++;
+  assert.equal(q.count, 12); assert.equal(k, 4); assert.equal(q.oldest(), 30);
+});

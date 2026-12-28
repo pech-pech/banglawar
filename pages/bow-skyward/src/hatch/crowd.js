@@ -76,7 +76,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
   /* ---- the animals */
   const items = [], fading = [], pool = [];
   const blank = () => ({ id: 0, who: '', kind: '', paint: '', look: 0, air: false, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, phase: 0, walk: 0, t: 0, idle: 0, size: 0, sc: 1,
-    glow: new THREE.Color(), glowK: 0, fade: 0, shown: false, dying: false, age: 0, h: 1, r: 1, home: { x: 0, z: 0 }, m: {},
+    glow: new THREE.Color(), glowK: 0, fade: 0, shown: false, solid: false, dying: false, age: 0, h: 1, r: 1, home: { x: 0, z: 0 }, m: {},
     // private to the crowd
     _k: null, _tint: new THREE.Color(), _str: 20, _crest: 1, _from: 1, _to: 1, _gt: 1, _off: 0, _px: 0, _seen: false, _near: false, _sx: 1e9, _sz: 1e9, _nx: 0, _nz: 0 });
   for (let i = 0; i < ALL; i++) pool.push(blank());
@@ -91,7 +91,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
   }
   const measure = (o) => { o.h = o._k.h * o.sc; o.r = o._k.r * o.sc; };
   const remove = (arr, i) => { const o = arr[i]; for (let j = i + 1; j < arr.length; j++) arr[j - 1] = arr[j]; arr.length--; return o; };
-  const free = (o) => { o.shown = false; o.dying = false; pool.push(o); };
+  const free = (o) => { o.solid = false; o.shown = false; o.dying = false; pool.push(o); };
 
   function add(s) {
     const k = kinds[s.kind] || list[0];
@@ -102,7 +102,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
     o.x = s.x || 0; o.y = s.y || 0; o.z = s.z || 0; o.yaw = s.yaw || 0; o.pitch = o.roll = 0; o.home.x = o.x; o.home.z = o.z;
     const r = mulberry32((Math.imul(o.id, 2246822519) ^ 0x2b91) >>> 0); r(); r();
     o._off = r() * 6.28; o.phase = r(); o.t = r() * 9; o.idle = 0; o.walk = o.air ? 1 : 0; o.size = 0; o.sc = o._from = o._to = scaleOf(0); o._gt = 1;
-    o.glowK = 0; o.fade = 0; o.shown = false; o.dying = false; o.age = 0; o._sx = o._sz = 1e9;
+    o.glowK = 0; o.fade = 0; o.shown = false; o.solid = false; o.dying = false; o.age = 0; o._sx = o._sz = 1e9;
     for (const n in o.m) delete o.m[n];
     measure(o);
     const p = paint(o, o.paint); o._tint.copy(p.tint); o.glow.copy(p.glow); o._str = p.stripes; o._crest = +p.crest;
@@ -110,7 +110,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
     if (o.air || o.kind === 'flyer') flock?.start(o, s.vel); else wander?.start(o, s.islet ?? -1);
     return o;
   }
-  function show(o) { if (!o || o.shown || o.dying) return; o.shown = true; o.age = 0; o.fade = 0; if (!o.air) wander?.greet?.(o, items); }
+  function show(o) { if (!o || o.shown || o.dying) return; o.solid = false; o.shown = true; o.age = 0; o.fade = 0; if (!o.air) wander?.greet?.(o, items); }
   function grow(o, kind) {
     if (!o || o.dying) return;
     o.size = Math.min(2, o.size + 1); o._from = o.sc; o._to = scaleOf(o.size); o._gt = 0; o.glowK = 1;
@@ -140,7 +140,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
   function hitTest(a, b) {
     D.subVectors(b, a); const L2 = D.lengthSq() || 1e-9, big = tw('dinoHit', 1.3) / 1.3 * 1.14; let best = 2;
     for (let i = 0; i < items.length; i++) {
-      const o = items[i]; if (!o.shown || o.dying) continue;
+      const o = items[i]; if (!(o.shown || o.solid) || o.dying) continue; // solid: birth.js's full body stands for it
       const k = o._k, far = k.big * o.sc * 1.6 + 1, t0 = clamp(((o.x - a.x) * D.x + (o.y - a.y) * D.y + (o.z - a.z) * D.z) / L2, 0, 1);
       if ((a.x + D.x * t0 - o.x) ** 2 + (a.y + D.y * t0 - o.y) ** 2 + (a.z + D.z * t0 - o.z) ** 2 > far * far) continue;
       origin(o, W); turn(o);

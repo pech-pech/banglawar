@@ -34,7 +34,8 @@ function rig() {
     return { full, light };
   };
   const fresh = () => { seen = false; };
-  return { birth, crowd, frame, fresh };
+  const lose = () => { user.lost = true; user.holder.visible = false; };
+  return { birth, crowd, frame, fresh, lose };
 }
 const run = (r, it, n) => { let last; for (let i = 0; i < n; i++) last = r.frame(it); return last; };
 
@@ -57,4 +58,47 @@ test('a land-born flyer cut short lifts at once', () => {
   r.fresh();
   assert.equal(r.frame(it).light, true);
   assert.equal(it.air, true);
+});
+
+test('a newcomer can be hit while its full body stands', async () => {
+  const { createCrowd } = await import('../src/hatch/crowd.js');
+  const geo = new THREE.BoxGeometry(2, 2, 4).translate(0, 1, 0), K = { geoNear: geo, geoFar: geo, modelH: 2, chest: [0, 1, 0] };
+  const attr = () => new THREE.InstancedBufferAttribute(new Float32Array(400), 4);
+  const baked = { kinds: { horn: K, flyer: K }, makeMesh: (k, far, cap) => ({ mesh: new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial(), cap), aAnim: attr(), aTint: attr(), aGlow: attr() }), paintOf: () => null };
+  const crowd = await createCrowd({}, baked);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), hit = (o) => !!crowd.hitTest(a.set(o.x, o.y + 1, o.z - 20), b.set(o.x, o.y + 1, o.z + 20));
+  for (const kind of ['horn', 'flyer']) {
+    crowd.clear();
+    const o = crowd.add({ kind, x: 4, y: 1, z: -8 });
+    const birth = createBirth({ seed: 1 }, { bodies: { take: () => ({ holder: new THREE.Group(), c: { bones: {} }, place() {}, paint() {}, setGlow() {}, animate() {} }), give() {} }, crowd });
+    birth.land(o);
+    assert.equal(hit(o), false, kind + ': only an orb yet');
+    for (let i = 0; i < 60; i++) birth.update(1 / 60);
+    assert.equal(o.shown, false);
+    assert.equal(hit(o), true, kind + ': full body stands');
+    for (let i = 0; i < 40 && kind === 'horn'; i++) birth.update(1 / 60);
+    if (kind === 'horn') assert.deepEqual([o.shown, o.solid], [true, false]);
+    crowd.drop(o.id);
+    assert.equal(hit(o), false);
+  }
+});
+
+test('growing another dinosaur ends the running birth and keeps the newborn whole', () => {
+  const r = rig(), old = r.crowd.add('horn'); old.shown = true;
+  const f = r.crowd.add('flyer');
+  r.birth.land(f); run(r, f, 180);
+  r.birth.grow(old, 'rex');
+  r.fresh();
+  assert.equal(r.frame(f).light, true);
+  assert.equal(f.air, true);
+  assert.equal(r.birth.busy, false);
+});
+
+test('a flyer whose full body is lost to the mini lifts at once', () => {
+  const r = rig(), f = r.crowd.add('flyer');
+  r.birth.land(f); run(r, f, 60);
+  r.lose(); r.fresh();
+  run(r, f, 40);
+  assert.equal(f.shown, true);
+  assert.equal(f.air, true);
 });
