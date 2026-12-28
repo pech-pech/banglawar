@@ -85,8 +85,9 @@ for (let n = 5; n <= 12; n++) {
       assert.ok(best(rows, (q) => +(q.type === 'life'), Math.min) >= 2, `life on every path, seed ${seed}`);
       const types = new Set(all.map((q) => q.type));
       for (const t of ['storm', 'long', 'keeper', 'talk', 'life']) assert.ok(types.has(t), `${t} seed ${seed}`);
-      const extras = ['train', 'shop', 'rest'].filter((t) => types.has(t));
-      assert.equal(extras.length >= (n === 5 ? 1 : 3), true, `extras ${extras} seed ${seed}`);
+      assert.ok(!types.has('train'), `train node, seed ${seed}`);
+      const extras = ['shop', 'rest'].filter((t) => types.has(t));
+      assert.equal(extras.length >= (n === 5 ? 1 : 2), true, `extras ${extras} seed ${seed}`);
     }
   });
 }
@@ -98,7 +99,7 @@ test('10-row season: every counting clause at tier 3 is reachable on some path',
     assert.ok(best(rows, (q) => +isKick(q)) >= need('goals'));
     assert.ok(best(rows, (q) => +(isKick(q) && Math.hypot(q.ball.x, q.ball.z) >= 25)) >= need('long'), `long ${seed}`);
     assert.ok(best(rows, (q) => +(isKick(q) && q.rain >= 0.8)) >= need('storm'), `storm ${seed}`);
-    assert.ok(best(rows, (q) => +(q.type === 'train')) >= need('train'), `train ${seed}`);
+    assert.ok(need('train') <= rows.length - 1, 'one drill per row can meet it');
   }
 });
 
@@ -183,6 +184,9 @@ test('feedClauses reacts to each event', () => {
   assert.deepEqual(feedClauses(all, { type: 'train', hit: false }), []);
   assert.deepEqual(feedClauses(all, { type: 'train', hit: true }).map((c) => c.def), ['train']);
   assert.ok(get('clean').done);
+  assert.deepEqual(feedClauses([makeClause('storm', 1), makeClause('goals', 1)], { ...kick, node: { type: 'storm', rain: 1, drill: { id: 'wet' } } }), []);
+  assert.deepEqual([1, 2, 3].map((t) => makeClause('train', t).target), [3, 5, 7]);
+  assert.equal(clauseText(makeClause('train', 2)), 'Win 5 silver or better drill medals');
   const wild = { ...kick, result: { ...result, outcome: 'wide' } };
   for (let i = 0; i < 4; i++) feedClauses(all, wild);
   assert.ok(get('clean').done && !get('clean').failed);
@@ -212,7 +216,7 @@ for (let n = 5; n <= 12; n++) {
       const { rows } = makeSeason({ r: rng(seed), season: 1 + (seed % 5), T: { rows: n }, level: 0.2, gates });
       const all = rows.flat();
       assert.equal(rows.length, n);
-      assert.ok(all.every((q) => !['storm', 'shop', 'talk'].includes(q.type)), `gated type, seed ${seed}`);
+      assert.ok(all.every((q) => !['storm', 'shop', 'talk', 'train'].includes(q.type)), `gated type, seed ${seed}`);
       assert.ok(rows[0].every(isKick));
       assert.equal(rows[n - 1].length, 1);
       assert.equal(rows[n - 1][0].type, 'boss');

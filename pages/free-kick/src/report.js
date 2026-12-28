@@ -2,6 +2,7 @@
 import { TWEAKS } from './config.js';
 
 const MAX = 60;
+const CAREER_MIN = 18; // lines kept for the career block (level, class, nodes, life, medals) // admin default
 const num = (v, d = 2) => (Number.isFinite(v) ? String(+v.toFixed(d)) : '-');
 const one = (v) => String(v ?? '-').replace(/\s+/g, ' ').trim().slice(0, 160);
 
@@ -43,6 +44,10 @@ export function buildReport({ build, seed, viewport, backend, quality, fps, T, c
 
   const kickList = (kicks || []).slice(-12);
   const kickLines = [`KICKS (last ${kickList.length})`, ...kickList.map(kickLine)];
+
+  // a long tweak list gives way to the career block
+  const tweakRoom = MAX - head.length - kickLines.length - 1 - CAREER_MIN;
+  if (tweakLines.length > tweakRoom) tweakLines.splice(tweakRoom - 1, Infinity, `  (+${tweakLines.length - tweakRoom + 1} more tweak lines)`);
 
   // career gets whatever room is left
   const room = MAX - head.length - tweakLines.length - kickLines.length - 1;

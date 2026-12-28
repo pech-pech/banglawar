@@ -24,7 +24,6 @@
 .cr-title { font: 800 28px/1.08 var(--cond); text-transform: uppercase; letter-spacing: .01em; }
 .cr-sub { color: var(--soft); }
 .cr-h2 { display: flex; align-items: center; gap: 8px; min-width: 0; font: 800 19px/1.15 var(--cond); text-transform: uppercase; letter-spacing: .03em; }
-.cr-group { font: 800 16px/1.2 var(--cond); text-transform: uppercase; letter-spacing: .12em; color: var(--gold); border-bottom: 1px solid rgba(242,184,75,.4); padding-bottom: 4px; }
 .cr-text { font-size: 15px; }
 .cr-note { font-size: 13px; color: var(--soft); }
 .cr-gold, .cr-pay { color: var(--gold); }
@@ -117,22 +116,17 @@
 .cr-live-top > :first-child { min-width: 0; }
 .cr-live-bot { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 
-/* pick cards: train, talk, points */
-.cr .cr-pick, .cr .cr-skill { width: 100%; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; text-align: left; color: var(--cream); font: 400 15px/1.35 system-ui, sans-serif; cursor: pointer; overflow-wrap: anywhere; white-space: normal; }
-.cr-pick > span, .cr-skill > span { display: block; }
+/* pick cards: talk */
+.cr .cr-pick { width: 100%; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; text-align: left; color: var(--cream); font: 400 15px/1.35 system-ui, sans-serif; cursor: pointer; overflow-wrap: anywhere; white-space: normal; }
+.cr-pick > span { display: block; }
 .cr .cr-pick > .cr-pick-top { display: flex; align-items: center; gap: 8px; color: var(--teal); }
 .cr-pick-top .cr-h2 { color: var(--cream); }
 .cr .cr-pick > .cr-tags { display: flex; }
-.cr-pick:active, .cr-skill:active:not(:disabled) { border-color: var(--teal) !important; }
-.cr-goal { width: 100%; max-height: 92px; }
+.cr-pick:active { border-color: var(--teal) !important; }
 .cr .cr-pick > .cr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .cr-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 8px; border: 1px solid; border-radius: 3px; font-size: 13px; }
 .cr-chip.good { color: #7fe3d6; }
 .cr-chip.bad { color: #ff93a1; }
-.cr-skill > .cr-skill-top, .cr-skills .cr-skill-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.cr-lv { font: 800 16px/1.2 var(--cond); text-transform: uppercase; color: var(--gold); white-space: nowrap; }
-.cr-skill > .cr-live-bot, .cr-skills .cr-live-bot { display: flex; margin: 0; }
-.cr-skill > .cr-place { display: flex; align-items: center; gap: 6px; color: var(--teal); font: 700 14px/1.2 var(--cond); text-transform: uppercase; letter-spacing: .1em; }
 
 /* season end / career end / profile */
 .cr-verdicts li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(242,234,216,.12); }
@@ -155,8 +149,16 @@
 .cr-stars { display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--gold); padding: 6px 0; }
 .cr-stars svg { width: 48px; height: 48px; }
 .cr-stars b { font: 800 56px/1.15 var(--cond); margin-bottom: 4px; }
-.cr-skills li { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid rgba(242,234,216,.12); }
-.cr-skills li:first-child { border-top: 0; padding-top: 0; }
+.cr-trees { display: flex; flex-direction: column; gap: 8px; }
+.cr-trees li { display: grid; grid-template-columns: 20px 74px minmax(0, 1fr) 40px; align-items: center; gap: 8px; }
+.cr-trees .cr-ic { color: var(--c); }
+.cr-trees-name { font: 700 16px/1.2 var(--cond); text-transform: uppercase; }
+.cr-trees .cr-pips { flex-wrap: nowrap; gap: 3px; }
+.cr-trees .cr-pips.seg i.on { background: var(--c); height: 12px; }
+.cr-trees .cr-pips.seg { align-items: center; }
+.cr button.tr-lane:disabled { opacity: 1; }
+.cr-points .tr-lanes { width: 100%; }
+@media (min-width: 700px) { .cr-points .tr-lanes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .cr-perks li { display: flex; flex-direction: column; gap: 2px; padding: 6px 0; }
 .cr-sets { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 6px; }
 .cr-set { display: flex; align-items: center; gap: 6px; padding: 8px; border: 1px solid currentColor; border-radius: 4px; font: 700 14px/1.2 var(--cond); text-transform: uppercase; }

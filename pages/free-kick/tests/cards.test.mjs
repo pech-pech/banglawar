@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CARDS, SUITS, START_DECK, SETS, MAX_COPIES, MIN_DECK, MENTOR_ID, cardById, checkSet, draw, keep, applyDeck, deckNotes, optionChips } from '../src/cards.js';
+import { CARDS, SUITS, START_DECK, SETS, MAX_COPIES, MIN_DECK, MENTOR_ID, CARD_XP, cardById, checkSet, draw, keep, applyDeck, deckNotes, optionChips } from '../src/cards.js';
 
 const SKILLS = ['curl', 'power', 'placement', 'nerve', 'trick', 'charm', 'discipline', 'wit', 'cool'];
 const FX = ['money', 'fame', 'rep', 'form', 'formMax', 'xp', 'points', 'wageMul', 'perk'];
@@ -120,4 +120,7 @@ test('every option has chips or a deck effect', () => {
     for (const k of chips) assert.ok(typeof k.text === 'string' && typeof k.good === 'boolean');
   }
   assert.deepEqual(optionChips({ fx: { money: -500, wageMul: 1.12 } }), [{ text: '-500 cash', good: false }, { text: 'Wage +12%', good: true }]);
+  assert.equal(CARD_XP, 2);
+  assert.deepEqual(optionChips({ fx: { xp: { wit: 2, cool: 3 }, points: 1 } }), [{ text: '+10 kicker xp', good: true }, { text: '+1 life point', good: true }]);
+  assert.deepEqual(optionChips({ fx: { xp: { wit: 3 }, points: 2 } }, { cardXp: 0 }), [{ text: '+2 life points', good: true }]);
 });

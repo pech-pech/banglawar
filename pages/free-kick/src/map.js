@@ -1,4 +1,5 @@
 // PURE. The season branch map. r is any () => [0,1) stream; no Math.random.
+// No training nodes on the map: drills live on the training ground between rows (fk-4). trainNode stays for the demo.
 // Shape with rows >= 8 (default 10): even rows are matches (6 kicks with the boss), odd rows 1,3,5,7 offer life. The first and
 // last life rows are all life (every path has 2); the middle ones are [special, life, special], so a path can take 4.
 // Smaller maps keep the old mix: rows 1 and rows-2 all life. The last row is the boss. // admin default
@@ -84,9 +85,9 @@ function alternating(r, n) {
   for (const y of shuffle(r, matchRows).slice(0, 2)) rows[y][2] = 'long';
   rows[pick(r, matchRows)][1] = 'keeper';
   rows[0][0] = 'league';
-  // middle life rows: training down one edge (two in a row are always linked, edge 0-0), talk and rest on the other
+  // middle life rows: talk or rest down one edge, life or (beside the talk) rest on the other
   const middle = lifeRows.filter((y) => !forced.includes(y));
-  for (const y of middle) rows[y][0] = 'train';
+  for (const y of middle) rows[y][0] = y === talkRow ? 'rest' : 'life'; // admin default
   for (const y of middle) rows[y][2] = y === talkRow ? 'talk' : 'rest';
   // whatever has no gap takes the middle of a match row
   for (const t of ['talk', 'rest', 'shop']) {
@@ -113,16 +114,11 @@ function layout(r, n) {
   }
   const mid = [];
   for (let y = 2; y <= n - 3; y++) mid.push(y);
-  const others = shuffle(r, mid.filter((y) => y !== talkRow));
 
   for (const y of shuffle(r, mid).slice(0, 2)) rows[y][0] = 'storm';
   rows[talkRow][1] = 'talk';
-  if (mid.length >= 4) {
-    for (const y of others.slice(0, 2)) rows[y][2] = 'long';
-    for (const y of others.slice(0, 3)) rows[y][1] = 'train';
-  }
   const free = () => shuffle(r, mid.flatMap((y) => [1, 2].filter((x) => !rows[y][x]).map((x) => [y, x])));
-  const missing = shuffle(r, ['train', 'shop', 'rest']).filter((t) => !mid.some((y) => rows[y].includes(t)));
+  const missing = shuffle(r, ['shop', 'rest']).filter((t) => !mid.some((y) => rows[y].includes(t)));
   const slots = free();
   missing.slice(0, slots.length).forEach((t, i) => { const [y, x] = slots[i]; rows[y][x] = t; });
   for (const [y, x] of free()) rows[y][x] = pick(r, ['league', 'league', 'keeper', 'storm', 'long', 'life']);
@@ -147,7 +143,7 @@ function layout(r, n) {
 
 /** Swaps out node types the rank has not opened (gate === false). Kick stays kick, stop stays stop. */
 function applyGates(r, types, gates) {
-  const swap = { storm: ['league', 'keeper'], shop: ['rest'], talk: ['train', 'rest'] };
+  const swap = { storm: ['league', 'keeper'], shop: ['rest'], talk: ['rest'] };
   return types.map((row) => row.map((t) => (swap[t] && gates?.[t] === false ? pick(r, swap[t]) : t)));
 }
 

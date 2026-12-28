@@ -123,7 +123,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick, onShot,
   function solveLift(c, input, height, tx) {
     const g = geo(c), n = c.node || {}, m = c.mods || {};
     const wall = !!(n.wall && n.wall.count > 0) && !m.ghostWall;
-    const key = [g.bx, g.bz, n.seed, n.wet, n.wind && n.wind.x, n.wind && n.wind.z, wall, m.powerMul, m.bendMul, m.dipMul, m.magnet, m.doubleCurve, m.windMul,
+    const key = [g.bx, g.bz, n.seed, n.wet, n.wind && n.wind.x, n.wind && n.wind.z, wall, m.powerMul, m.bendMul, m.dipMul, m.magnet, m.doubleCurve, m.windMul, m.dragMul, m.cornerWide,
       T.gravity, T.drag, T.magnus, T.knuckle, T.minSpeed, T.maxSpeed, T.spinMax, T.windMul,
       input.shot, m.shotDefs ? JSON.stringify(m.shotDefs) : '', input.power.toFixed(2), input.yaw.toFixed(2), (input.side || 0).toFixed(1), height.toFixed(2), tx == null ? '' : tx.toFixed(2)].join();
     let hit = cache.get(key);
@@ -299,7 +299,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick, onShot,
     if (scheme === 'taps' && phase !== 'done') {
       const c = ctx();
       const danger = num(c.node && c.node.danger, 1);
-      t += dt * clamp(num(T.tapSpeed, 1), 0.4, 2.5) * (1 + clamp(num(T.tapDanger, 0.045), 0, 0.5) * (danger - 1));
+      t += dt * clamp(num(T.tapSpeed, 1), 0.4, 2.5) * (1 + clamp(num(T.tapDanger, 0.045), 0, 0.5) * (danger - 1)) * num(c.mods && c.mods.tapMul, 1);
       if (phase === 'aim') {
         const a = t / AIM_PERIOD * Math.PI * 2 + 0.9;
         goalX = 3.3 * Math.sin(a); goalY = 1.4 + 0.65 * Math.sin(2 * a);
@@ -504,7 +504,7 @@ export function createControls({ pad, hud, T, getContext, onAim, onKick, onShot,
     get scheme() { return scheme; },
     get deckHeight() { return deckH || num(deck.height && deck.height(), 0); },
     get state() {
-      return { scheme, enabled, phase, press: !!drag, side, top, lift, shot, bar, needle, aim: { x: goalX, y: goalY },
+      return { scheme, enabled, phase, press: !!drag, left: !!ctx().left, side, top, lift, shot, bar, needle, aim: { x: goalX, y: goalY },
         power: drag ? dragInput(ctx()).power : scheme === 'taps' ? bar : 0 };
     },
   };

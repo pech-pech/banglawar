@@ -25,6 +25,13 @@
 .fkh-pips i{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--cream)}
 .fkh-pips i.u{background:var(--cream)}
 .fkh-pips i.n{background:var(--gold);border-color:var(--gold);box-shadow:0 0 7px var(--gold)}
+/* drill pips: full = filled, half = half filled, miss = a cross (never colour alone) */
+.fkh-drill{gap:3px}
+.fkh-drill i{width:12px;height:12px}
+.fkh-drill i.full{background:var(--teal);border-color:var(--teal)}
+.fkh-drill i.half{border-color:var(--teal);background:linear-gradient(90deg,var(--teal) 50%,transparent 50%)}
+.fkh-drill i.miss{border:0;background:linear-gradient(45deg,transparent 41%,#ff7183 41% 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,#ff7183 41% 59%,transparent 59%);border-radius:0}
+.fkh-task{font-size:15px;border-left:3px solid var(--teal)}
 .fkh-wind{flex:0 0 auto;display:flex;align-items:center;gap:4px;padding:3px 4px 3px 3px;background:var(--teal);color:var(--navy);white-space:nowrap}
 .fkh-arrow{display:flex}
 .fkh-wind-text b{display:block;font-size:19px;font-weight:800;line-height:1.1}
@@ -46,6 +53,7 @@
 
 .fkh-flash{position:absolute;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);top:calc(var(--st) + 214px);text-align:center;font-size:34px;font-weight:800;text-transform:uppercase;
   text-shadow:0 2px 10px #000,0 0 3px #000;opacity:0;transition:opacity .15s}
+.fkh-flash small{display:block;margin-top:3px;font-size:16px;font-weight:700;line-height:1.2;text-transform:none;color:var(--cream)}
 .fkh-flash.on{opacity:1}
 .fkh-flash[data-kind=good]{color:var(--gold)}
 .fkh-flash[data-kind=bad]{color:#ff7183}

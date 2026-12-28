@@ -156,9 +156,14 @@ function howto(vm, ctx) {
           ['target', 'Five personal goals', 'Meet 3 to open the trial kick. They are yours, not the team\'s.'],
           ['trophy', 'Trial kick', 'One kick at season end. Score it and your rank goes up.'],
           ['star', 'Perks and clubs', 'A goal offers three perks for one season. From Star, clubs bid for you.']])),
+      panel('Getting better',
+        list([['ball', 'Kicks give xp', 'Every kick fills your kicker level. Goals fill it fastest.'],
+          ['star', 'Levels give points', 'Spend them in the skill trees: Artist bends it, Cannon hits it, Ice stays calm.'],
+          ['crown', 'Class at First Team', 'Pick one tree as your class. Only that tree opens to the very top.'],
+          ['dumbbell', 'Training ground', 'Between map stops you may play one drill: five kicks, a medal, more xp.']])),
       panel('Off the pitch',
-        list([['deck', 'Luck deck', 'Draw three life cards, keep one. Your choices change the deck.'],
-          ['brain', 'Skills', 'You learn by doing: bend it to grow Curl, bargain to grow Charm.'],
+        list([['deck', 'Luck deck', 'Draw life cards, keep one. Your choices change the deck.'],
+          ['brain', 'Life points', 'Events and cards give them. They grow Charm, Discipline, Wit and Cool.'],
           ['heart', 'Form', 'Miss every try and you lose form. At zero the career ends.']]))),
     backFoot(ctx));
 }

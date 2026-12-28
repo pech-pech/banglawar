@@ -1,6 +1,7 @@
 // Career screens (contract section 7). Each screen: name(vm, ctx) -> HTMLElement, built only from its view model.
 import * as kit from './ui-kit.js';
 import { rankBadge, goalList } from './ui-rank.js';
+import { lifeLanes } from './ui-trees.js';
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const list = (v) => (Array.isArray(v) ? v : []);
@@ -236,33 +237,7 @@ function brief(vm, ctx) {
   });
 }
 
-/* ---------- train ---------- */
-function goalZone(zone) {
-  const svg = document.createElementNS(SVGNS, 'svg');
-  svg.setAttribute('viewBox', '0 0 120 48');
-  svg.setAttribute('class', 'cr-goal');
-  svg.setAttribute('aria-hidden', 'true');
-  const [v, hz] = String(zone || '').split('-');
-  const x = hz === 'right' ? 60 : 4, y = v === 'low' ? 24 : 4;
-  svg.innerHTML = (zone ? `<rect x="${x}" y="${y}" width="56" height="20" fill="#f2b84b" opacity=".85"/>` : '')
-    + '<path d="M4 46V4h112v42" fill="none" stroke="#f2ead8" stroke-width="3.5"/><path d="M32 4v40M60 4v40M88 4v40M4 24h112" fill="none" stroke="#f2ead8" stroke-opacity=".22" stroke-width="1"/>';
-  return svg;
-}
-const words = (s) => String(s || '').replace(/-/g, ' ');
-const cap = (s) => words(s).replace(/^./, (m) => m.toUpperCase());
-function train(vm, ctx) {
-  return screen('train', {
-    body: [
-      heading('Training', 'Pick one drill', 'One try. No form lost if you miss.'),
-      h('div', 'cr-three', list(vm.drills).map((d) => tap('cr-card cr-pick', () => ctx.act('pick', { skill: d.skill }),
-        h('span', 'cr-pick-top', icon('dumbbell', 22), t('span', 'cr-h2', d.name)),
-        goalZone(d.zone),
-        t('span', 'cr-text', d.text),
-        h('span', 'cr-tags', d.zone ? t('span', 'cr-badge', 'Target ' + words(d.zone)) : null, d.shot ? t('span', 'cr-badge', cap(d.shot) + ' shot') : null, t('span', 'cr-badge teal', cap(d.skill) + ' XP')),
-      ))),
-    ],
-  });
-}
+const cap = (s) => String(s || '').replace(/-/g, ' ').replace(/^./, (m) => m.toUpperCase());
 
 /* ---------- talk ---------- */
 function talk(vm, ctx) {
@@ -278,28 +253,14 @@ function talk(vm, ctx) {
   });
 }
 
-/* ---------- points ---------- */
-function skillBody(s) {
-  const max = s.lv >= 10;
-  return [
-    h('span', 'cr-skill-top', t('span', 'cr-h2', s.name), t('span', 'cr-lv', max ? 'Lv 10 max' : 'Lv ' + s.lv)),
-    h('span', 'cr-live-bot', bar(max ? 1 : s.xp, max ? 1 : s.need, 'teal'), t('span', 'cr-cmp-v', max ? 'Full' : `${s.xp} of ${s.need} XP`)),
-    t('span', 'cr-text', s.effect),
-    t('span', 'cr-note', s.how),
-  ];
-}
+/* ---------- points: life points only, football points live in the skill trees ---------- */
 function points(vm, ctx) {
-  const group = (title, skills) => h('div', 'cr-col', t('h2', 'cr-group', title), list(skills).map((s) => {
-    const b = tap('cr-card cr-skill', () => ctx.act('place', { id: s.id }), skillBody(s),
-      s.lv >= 10 ? null : h('span', 'cr-place', icon('plus', 16), t('span', '', 'Place a point')));
-    b.disabled = s.lv >= 10 || !(vm.left > 0);
-    return b;
-  }));
+  const left = finite(vm.left) ? vm.left : 0;
   return screen('points', {
     memo: 'points',
     body: [
-      heading(vm.source, vm.left === 1 ? '1 skill point to place' : `${vm.left} skill points to place`, 'Each point is one full level.'),
-      h('div', 'cr-split', group('Football', vm.football), group('Life', vm.life)),
+      heading(vm.source, left === 1 ? '1 life point to place' : `${left} life points to place`, 'Each branch has two steps. Kicks earn nothing here: life does.'),
+      lifeLanes(vm.life, { left, onPlace: (id) => ctx.act('place', { id }) }),
     ],
   });
 }
@@ -370,9 +331,23 @@ function careerEnd(vm, ctx) {
 const SUITS = ['Money', 'Body', 'Mind', 'Fame', 'Trouble'];
 const historyLine = (s) => (typeof s === 'string' ? s
   : s.text || [s.season && 'Season ' + s.season, s.club, s.headline, s.goals !== undefined && s.goals + ' goals'].filter(Boolean).join(', '));
+function kickerPanel(p, ctx) {
+  if (!p) return null;
+  const top = finite(p.cap) && p.level >= p.cap;
+  const free = finite(p.points) ? p.points : 0;
+  return section(`Kicker level ${p.level}`,
+    h('div', 'cr-live-bot', bar(top ? 1 : p.xp, top ? 1 : p.need, 'teal'), t('span', 'cr-cmp-v', top ? 'Top level' : `${Math.floor(p.xp || 0)} of ${p.need} xp`)),
+    t('p', 'cr-text', p.cls ? `Class: ${p.clsName}` : p.classDue ? 'Class: pick one at the training ground' : 'Class: comes at First Team'),
+    h('ul', 'cr-trees', list(p.trees).map((x) => {
+      const n = list(x.nodes).filter((k) => k.owned).length, of = list(x.nodes).length;
+      const row = h('li', '', icon(x.icon || 'star', 20), t('span', 'cr-trees-name', x.name), pips(n, of, 'seg'), t('span', 'cr-cmp-v', `${n}/${of}`));
+      row.style.setProperty('--c', x.colour || '#19c3b1');
+      return row;
+    })),
+    button('Skill trees', { kind: free ? 'main' : 'ghost', sub: free ? `${free} ${free === 1 ? 'point' : 'points'} to spend` : 'No free points', onClick: () => ctx.ui('openTrees') }));
+}
 function profile(vm, ctx) {
   const c = vm.contract;
-  const skills = (title, arr) => section(title, h('ul', 'cr-skills', list(arr).map((s) => h('li', '', skillBody(s)))));
   const sets = vm.sets || {};
   const r = vm.rank;
   const root = screen('profile', {
@@ -394,7 +369,7 @@ function profile(vm, ctx) {
             icon(kit.SUIT?.[s]?.icon || 'deck', 20), t('span', '', s), t('b', '', (sets[s] || 0) + '/3'))))),
           section('Career record', statGrid(vm.stats)),
           list(vm.history).length ? section('History', h('ul', 'cr-lines', list(vm.history).map((x) => t('li', '', historyLine(x))))) : null),
-        h('div', 'cr-col', skills('Football skills', vm.football), skills('Life skills', vm.life))),
+        h('div', 'cr-col', kickerPanel(vm.prog, ctx), section('Life', lifeLanes(list(vm.life).length ? vm.life : vm.prog?.life)))),
     ],
     foot: button('Close', { kind: 'ghost', onClick: () => ctx.ui('back') }),
   });
@@ -403,4 +378,4 @@ function profile(vm, ctx) {
   return root;
 }
 
-export const careerScreens = { offers, bargain, brief, train, talk, points, seasonEnd, careerEnd, profile };
+export const careerScreens = { offers, bargain, brief, talk, points, seasonEnd, careerEnd, profile };

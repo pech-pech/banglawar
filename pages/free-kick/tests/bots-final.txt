@@ -1,178 +1,448 @@
-skill                             0.25              0.55              0.85             0.55r
-careers                            100               100               100               100
-reach Reserve                      70%               90%               99%               88%
-reach First Team                   55%               81%               98%               74%
-reach Star                         18%               61%               91%               39%
-reach Captain                       1%               32%               87%               19%
-reach Legend                        0%                0%               33%                0%
-Reserve by s1 end                  57%               81%               99%               76%
-First Team by s3                   40%               78%               97%               67%
-Star by s4                          2%               16%               70%               19%
-seasons at r1                 1.2 (70)          1.1 (90)          1.0 (99)          1.2 (88)
-seasons at r2                 1.7 (55)          1.2 (81)          1.1 (98)          1.3 (74)
-seasons at r3                 3.2 (18)          2.8 (61)          2.0 (91)          2.3 (39)
-seasons at r4                  1.0 (1)          2.8 (32)          2.1 (87)          3.1 (19)
-seasons at r5                    - (0)             - (0)          2.0 (33)             - (0)
-trial r1 pass/try        77% (91) 2.1k    89% (101) 1.7k    100% (99) 1.3k    87% (101) 1.8k
-trial r2 pass/try        60% (92) 2.2k     85% (95) 1.9k    96% (102) 1.4k     79% (94) 1.9k
-trial r3 pass/try        51% (35) 2.3k     64% (95) 2.2k    89% (102) 1.6k     80% (49) 1.9k
-trial r4 pass/try         17% (6) 2.2k     48% (67) 1.9k    77% (113) 1.6k     54% (35) 1.8k
-trial r5 pass/try             - (0) -k       0% (1) 1.0k     45% (73) 1.1k          - (0) -k
-rank goals/season                 2.21              2.23              2.63              2.23
-  met% clauses                44% (32)          43% (87)         52% (142)          44% (57)
-  met% clauses@3              52% (25)          53% (40)          51% (43)          40% (30)
-  met% clauses@4               14% (7)          52% (29)          57% (46)          75% (16)
-  met% clauses@5                 - (0)           6% (18)          54% (39)           9% (11)
-  met% clauses@6                 - (0)             - (0)          36% (14)             - (0)
-  met% corner                71% (118)         77% (173)         81% (243)         70% (164)
-  met% corner@1               81% (54)          96% (54)         100% (54)          94% (54)
-  met% corner@2               91% (35)          95% (41)         100% (50)          88% (42)
-  met% corner@3               27% (22)          70% (37)          83% (40)          47% (38)
-  met% corner@4                29% (7)          64% (25)          78% (40)          40% (20)
-  met% corner@5                  - (0)           0% (16)          54% (41)           0% (10)
-  met% corner@6                  - (0)             - (0)          33% (18)             - (0)
-  met% fame                  84% (108)         91% (124)         95% (157)         94% (117)
-  met% fame@1                100% (48)         100% (48)         100% (48)          98% (48)
-  met% fame@2                 89% (35)          98% (43)         100% (55)         100% (46)
-  met% fame@3                 50% (24)          64% (28)          84% (43)          70% (20)
-  met% fame@4                   0% (1)          100% (5)          91% (11)          100% (3)
-  met% form                  64% (121)         82% (165)         90% (242)         75% (156)
-  met% form@1                 74% (47)          94% (47)         100% (47)          91% (47)
-  met% form@2                 79% (33)          87% (46)          98% (51)          91% (45)
-  met% form@3                 42% (31)          69% (36)          83% (48)          42% (36)
-  met% form@4                  22% (9)          87% (23)          93% (44)          74% (19)
-  met% form@5                 100% (1)          46% (13)          94% (36)           44% (9)
-  met% form@6                    - (0)             - (0)          38% (16)             - (0)
-  met% goals                 72% (128)         72% (182)         75% (237)         68% (173)
-  met% goals@1                92% (53)          96% (53)         100% (53)          92% (53)
-  met% goals@2                89% (37)          90% (52)         100% (47)          86% (44)
-  met% goals@3                32% (28)          53% (32)          60% (45)          44% (41)
-  met% goals@4                 11% (9)          53% (30)          65% (40)          50% (26)
-  met% goals@5                  0% (1)           0% (15)          50% (36)            0% (9)
-  met% goals@6                   - (0)             - (0)          38% (16)             - (0)
-  met% keeper                51% (118)         65% (178)         85% (256)         69% (158)
-  met% keeper@1               51% (49)          69% (49)          80% (49)          67% (49)
-  met% keeper@2               58% (33)          70% (46)          85% (52)          67% (48)
-  met% keeper@3               38% (29)          76% (45)          93% (44)          70% (37)
-  met% keeper@4                71% (7)          63% (19)         100% (40)          75% (20)
-  met% keeper@5                  - (0)          21% (19)          92% (48)           75% (4)
-  met% keeper@6                  - (0)             - (0)          39% (23)             - (0)
-  met% long                  76% (117)         77% (183)         82% (240)         76% (157)
-  met% long@1                 83% (47)          94% (47)          96% (47)          87% (47)
-  met% long@2                 93% (40)          92% (49)         100% (58)          90% (50)
-  met% long@3                 57% (21)          72% (46)          86% (49)          67% (36)
-  met% long@4                  13% (8)          57% (30)          79% (42)          59% (17)
-  met% long@5                   0% (1)           9% (11)          50% (28)            0% (7)
-  met% long@6                    - (0)             - (0)          25% (16)             - (0)
-  met% money                 77% (122)         70% (175)         68% (237)         68% (157)
-  met% money@1               100% (53)         100% (53)         100% (53)          98% (53)
-  met% money@2                76% (38)          77% (48)          88% (41)          74% (50)
-  met% money@3                37% (19)          26% (31)          27% (48)          19% (31)
-  met% money@4                42% (12)          70% (33)          66% (41)          63% (16)
-  met% money@5                   - (0)          20% (10)          68% (38)           29% (7)
-  met% money@6                   - (0)             - (0)          44% (16)             - (0)
-  met% set                   53% (118)         53% (174)         47% (216)         17% (159)
-  met% set@1                  41% (49)          35% (49)          29% (49)           8% (49)
-  met% set@2                  64% (36)          51% (47)          47% (49)          11% (46)
-  met% set@3                  68% (25)          77% (31)          76% (37)          33% (39)
-  met% set@4                   43% (7)          82% (33)          74% (34)          36% (14)
-  met% set@5                    0% (1)           0% (14)          26% (47)           0% (11)
-  met% shot                  84% (106)         87% (159)         91% (231)         85% (129)
-  met% shot@1                 95% (43)          98% (43)         100% (43)          95% (43)
-  met% shot@2                 97% (34)         100% (39)          98% (44)          97% (32)
-  met% shot@3                 64% (22)          87% (39)         100% (49)          82% (34)
-  met% shot@4                  14% (7)          85% (26)         100% (38)          77% (13)
-  met% shot@5                    - (0)          17% (12)          71% (42)            0% (7)
-  met% shot@6                    - (0)             - (0)          47% (15)             - (0)
-  met% storm                  30% (10)          38% (42)         65% (108)          18% (28)
-  met% storm@4                30% (10)          58% (24)          77% (48)          31% (16)
-  met% storm@5                   - (0)          11% (18)          64% (44)           0% (12)
-  met% storm@6                   - (0)             - (0)          31% (16)             - (0)
-  met% streak                62% (122)         66% (178)         84% (231)         73% (145)
-  met% streak@1               79% (57)          91% (57)          96% (57)          88% (57)
-  met% streak@2               97% (29)          90% (39)         100% (48)          92% (37)
-  met% streak@3                3% (29)          35% (40)          70% (44)          46% (28)
-  met% streak@4                33% (6)          46% (28)          84% (31)          60% (15)
-  met% streak@5                 0% (1)          29% (14)          81% (36)            0% (8)
-  met% streak@6                  - (0)             - (0)          33% (15)             - (0)
-kicks to First Team          41.8 (55)         29.5 (81)         21.7 (98)         30.2 (74)
-end: complete                      20%               54%               75%               29%
-end: form                          80%               46%               12%               71%
-end: legend                         0%                0%               13%                0%
-score /career                      259               394               559               342
-goal% league                34% (1053)        45% (1465)        76% (1361)        47% (1216)
-goal% keeper                22% (1034)        31% (1146)        51% (1124)        31% (1168)
-goal% storm                   32% (41)         40% (227)         67% (394)          51% (49)
-goal% long                  25% (1315)        36% (1904)        51% (2103)        35% (1429)
-goal% boss                   19% (862)        25% (1308)        40% (1446)        26% (1043)
-goal% train                  51% (130)         67% (230)         89% (283)          68% (76)
-goal% trial                  29% (488)         37% (696)         57% (696)         42% (514)
-  r1 league                  32% (387)         43% (303)         69% (206)         46% (297)
-  r1 keeper                  22% (357)         31% (306)         50% (217)         32% (320)
-  r1 long                    22% (463)         31% (380)         47% (284)         30% (358)
-  r1 boss                    16% (308)         26% (250)         35% (208)         28% (243)
-  r2 league                  38% (326)         45% (309)         72% (209)         48% (326)
-  r2 keeper                  25% (359)         35% (242)         56% (174)         34% (270)
-  r2 long                    27% (373)         37% (346)         52% (337)         37% (332)
-  r2 boss                    20% (275)         28% (222)         44% (193)         29% (228)
-  r3 league                  30% (294)         47% (506)         76% (383)         46% (345)
-  r3 keeper                  18% (287)         28% (365)         44% (320)         27% (346)
-  r3 long                    26% (423)         36% (682)         49% (608)         37% (452)
-  r3 boss                    19% (235)         22% (461)         30% (436)         25% (328)
-  r4 league                   48% (42)         44% (317)         82% (297)         48% (223)
-  r4 keeper                   14% (29)         28% (215)         54% (199)         33% (208)
-  r4 storm                    31% (39)         40% (194)         65% (226)          51% (49)
-  r4 long                     35% (55)         38% (445)         53% (535)         35% (260)
-  r4 boss                     23% (43)         25% (334)         44% (350)         23% (226)
-  r5 league                    25% (4)          60% (30)         80% (252)          48% (25)
-  r5 keeper                     0% (2)          39% (18)         56% (201)          17% (24)
-  r5 storm                     50% (2)          39% (33)         69% (157)             - (0)
-  r5 long                     100% (1)          43% (51)         54% (296)          22% (27)
-  r5 boss                     100% (1)          24% (41)         52% (241)          39% (18)
-  r6 league                      - (0)             - (0)          86% (14)             - (0)
-  r6 keeper                      - (0)             - (0)          62% (13)             - (0)
-  r6 storm                       - (0)             - (0)          91% (11)             - (0)
-  r6 long                        - (0)             - (0)          51% (43)             - (0)
-  r6 boss                        - (0)             - (0)          61% (18)             - (0)
-match goal% r1              23% (1515)        33% (1239)         50% (915)        34% (1218)
-match goal% r2              28% (1333)        37% (1119)         56% (913)        38% (1156)
-match goal% r3              24% (1239)        34% (2014)        49% (1747)        34% (1471)
-match goal% r4               31% (208)        35% (1505)        58% (1607)         35% (966)
-match goal% r5                40% (10)         40% (173)        62% (1147)          31% (94)
-match goal% r6                   - (0)             - (0)          64% (99)             - (0)
-form left (s1 end)                 1.8               2.2               2.6               2.2
-clauses met                        78%               78%               82%               79%
-money s1 end                      3843              3958              4175              3589
-money career end                  8950             18796             37107             10315
-  wage /season                 809 22%          1317 24%          1597 20%          1072 23%
-  fee /season                  865 24%          1279 23%          2032 25%          1191 25%
-  clause /season               699 19%          2024 36%          3908 48%          1446 31%
-  card /season                1280 35%           872 16%            554 7%           942 20%
-  talk /season                    3 0%             53 1%             79 1%             23 0%
-  skip /season                    0 0%              0 0%              0 0%              0 0%
-  spent /season                  -1542             -2477             -3337             -2729
-shop buys /season                  0.5               0.7               0.8               0.8
-shop: cannot afford                97%               83%               62%               87%
-tier 1 met / value           68% £1378         77% £1708         84% £1982         77% £1598
-tier 2 met / value           44% £1303         55% £1811         67% £2377         55% £1682
-tier 3 met / value           25% £1154         34% £1816         51% £2986         35% £1686
-stars /career                     14.1              25.5              44.1              20.4
-1st / all 7 unlocks              1 / 7             1 / 4             1 / 3             1 / 5
-seasons survived                   3.0               5.3               7.3               4.1
-kicks per career                  49.2              69.8              74.1              55.0
-first perk (kick)                  3.7               3.0               1.9               2.9
-first perk (~s)                    113               100                79                99
-points placed                      2.6               5.2               7.5               3.5
-life draws /season                 3.1               2.9               2.9               3.3
-seasons with a set                 35%               32%               32%                9%
-cpu time s                        43.5              63.0              73.0              50.2
+Floodlight Free Kick fk-4: final bot results, 2026-12-27 22:54 UTC
+Settings: 40 careers per column, default tweaks, DRILLS=0.8, SEED0=1000, 4 workers on a shared 4-core machine (load about 6).
+Tuned: thunder power 1.15 error 0.7; trial[0].skill 0.3 tries 2; trial[1].skill 0.4 tries 2; drill xp 3/7/12/24; nodes c1 c4 c5 c8 i2 i4 i5 i8 i10.
+STILL MISSING: 0.55 Star 63 (25..45), 0.55 kicks to First Team 32 (20..30), 0.85 Legend 53 (20..40), 0.25 Reserve 75 (40..60).
+0.55 Legend prints 5 as MISS because the pass range ends at 4.99. Ice at level 10 is barely above no tree (see the kick table).
+After this run: node i3 (Second Look) also got a small keeper delay (0.025). The kick harness was run again, the careers were not.
+
+== bots.mjs 40 (0.25 0.55 0.85)
+skill                             0.25              0.55              0.85
+careers                             40                40                40
+reach Reserve                      75%               88%              100%
+reach First Team                   63%               85%              100%
+reach Star                         45%               63%              100%
+reach Captain                      18%               40%               98%
+reach Legend                        0%                5%               53%
+Reserve by s1 end                  40%               78%               98%
+First Team by s3                   43%               70%              100%
+Star by s4                         10%               18%               75%
+seasons at r1                 1.5 (30)          1.1 (35)          1.0 (40)
+seasons at r2                 1.7 (25)          1.5 (34)          1.1 (40)
+seasons at r3                 2.9 (18)          2.4 (25)          1.9 (40)
+seasons at r4                  2.9 (7)          2.3 (16)          2.0 (39)
+seasons at r5                    - (0)           2.0 (2)          2.0 (21)
+trial r1 pass/try        64% (47) 1.7k     88% (40) 1.5k    100% (40) 1.2k
+trial r2 pass/try        61% (41) 1.9k     68% (50) 1.7k     93% (43) 1.2k
+trial r3 pass/try        64% (28) 2.4k     71% (35) 2.2k     89% (45) 1.6k
+trial r4 pass/try        70% (10) 1.6k     70% (23) 1.7k     80% (49) 1.4k
+trial r5 pass/try          0% (1) 1.0k      33% (6) 1.2k     51% (41) 1.1k
+rank goals/season                 1.99              2.28              2.73
+  met% clauses                55% (22)          45% (44)          65% (65)
+  met% clauses@3              60% (10)          47% (17)          90% (20)
+  met% clauses@4              60% (10)          56% (16)          65% (20)
+  met% clauses@5                0% (2)           22% (9)          56% (18)
+  met% clauses@6                 - (0)           50% (2)           14% (7)
+  met% corner                 60% (52)          70% (67)          88% (90)
+  met% corner@1               76% (21)          95% (21)         100% (21)
+  met% corner@2               92% (12)         100% (11)         100% (21)
+  met% corner@3                40% (5)          67% (15)          100% (7)
+  met% corner@4               20% (10)          45% (11)          80% (15)
+  met% corner@5                 0% (4)           13% (8)          80% (15)
+  met% corner@6                  - (0)            0% (1)          55% (11)
+  met% fame                   92% (38)          93% (41)          97% (73)
+  met% fame@1                 95% (19)          95% (19)         100% (19)
+  met% fame@2                 100% (8)          100% (9)         100% (23)
+  met% fame@3                 82% (11)          83% (12)          92% (25)
+  met% fame@4                    - (0)          100% (1)          100% (6)
+  met% form                   83% (52)          92% (64)          89% (94)
+  met% form@1                 88% (16)          94% (16)         100% (16)
+  met% form@2                 94% (17)         100% (16)         100% (17)
+  met% form@3                  78% (9)          87% (15)          82% (17)
+  met% form@4                  63% (8)         100% (12)         100% (15)
+  met% form@5                  50% (2)           50% (4)         100% (17)
+  met% form@6                    - (0)          100% (1)          42% (12)
+  met% goals                  57% (68)          67% (76)         72% (109)
+  met% goals@1                80% (20)         100% (20)         100% (20)
+  met% goals@2                83% (18)         100% (21)         100% (20)
+  met% goals@3                36% (14)          39% (18)          79% (19)
+  met% goals@4                20% (10)          25% (12)          61% (18)
+  met% goals@5                 17% (6)            0% (4)          37% (19)
+  met% goals@6                   - (0)            0% (1)          46% (13)
+  met% keeper                 67% (57)          73% (80)         85% (114)
+  met% keeper@1               64% (22)          59% (22)          73% (22)
+  met% keeper@2               79% (14)          76% (17)          89% (19)
+  met% keeper@3               75% (12)          72% (18)          95% (19)
+  met% keeper@4                57% (7)          92% (13)         100% (22)
+  met% keeper@5                 0% (2)           67% (9)          95% (19)
+  met% keeper@6                  - (0)          100% (1)          46% (13)
+  met% long                   84% (51)          75% (68)         81% (102)
+  met% long@1                 91% (22)          91% (22)          95% (22)
+  met% long@2                100% (12)          94% (17)          95% (22)
+  met% long@3                 77% (13)          61% (18)          77% (13)
+  met% long@4                  33% (3)           60% (5)          80% (20)
+  met% long@5                   0% (1)           20% (5)          80% (15)
+  met% long@6                    - (0)            0% (1)          30% (10)
+  met% money                  71% (65)          74% (68)          66% (95)
+  met% money@1               100% (21)         100% (21)         100% (21)
+  met% money@2                93% (14)         100% (14)          93% (14)
+  met% money@3                43% (14)          36% (14)          28% (18)
+  met% money@4                50% (10)           67% (9)          56% (18)
+  met% money@5                 17% (6)           33% (9)          71% (14)
+  met% money@6                   - (0)          100% (1)          40% (10)
+  met% set                    43% (60)          45% (80)         56% (102)
+  met% set@1                  23% (22)          36% (22)          45% (22)
+  met% set@2                  44% (16)          50% (26)          35% (20)
+  met% set@3                  85% (13)          60% (15)          83% (24)
+  met% set@4                   50% (6)          55% (11)          83% (18)
+  met% set@5                    0% (3)            0% (6)          28% (18)
+  met% shot                   81% (64)          86% (78)         87% (103)
+  met% shot@1                 95% (19)         100% (19)         100% (19)
+  met% shot@2                 95% (21)          95% (21)          95% (19)
+  met% shot@3                 77% (13)          82% (17)         100% (18)
+  met% shot@4                  50% (6)          91% (11)          88% (17)
+  met% shot@5                  20% (5)          40% (10)          74% (19)
+  met% shot@6                    - (0)             - (0)          55% (11)
+  met% storm                  45% (11)          56% (18)          75% (44)
+  met% storm@4                 50% (8)          70% (10)          75% (16)
+  met% storm@5                 33% (3)           29% (7)          84% (19)
+  met% storm@6                   - (0)          100% (1)           56% (9)
+  met% streak                 65% (60)          75% (76)         83% (109)
+  met% streak@1               89% (18)          94% (18)         100% (18)
+  met% streak@2               94% (18)         100% (23)          96% (25)
+  met% streak@3               27% (11)          36% (11)          70% (20)
+  met% streak@4               25% (12)          71% (14)          87% (15)
+  met% streak@5                 0% (1)           33% (9)          82% (22)
+  met% streak@6                  - (0)            0% (1)           33% (9)
+kicks to First Team          43.5 (25)         32.5 (34)         21.3 (40)
+end: complete                      50%               58%               78%
+end: form                          50%               40%                0%
+end: legend                         0%                3%               23%
+score /career                      323               413               607
+goal% league                 33% (685)         48% (647)         76% (564)
+goal% keeper                 25% (506)         39% (502)         55% (509)
+goal% storm                   26% (53)         45% (127)         69% (187)
+goal% long                   28% (622)         34% (651)         55% (807)
+goal% boss                   24% (465)         29% (543)         46% (581)
+goal% trial                  33% (239)         40% (267)         62% (287)
+  r1 league                  32% (201)         40% (151)         68% (105)
+  r1 keeper                  28% (156)         39% (101)          54% (82)
+  r1 long                    27% (181)         34% (138)          53% (92)
+  r1 boss                    24% (119)         22% (120)          43% (77)
+  r2 league                  36% (178)         47% (180)         66% (101)
+  r2 keeper                  25% (140)         41% (148)          61% (67)
+  r2 long                    28% (161)         35% (110)         50% (138)
+  r2 boss                    25% (115)         34% (111)          39% (89)
+  r3 league                  29% (223)         50% (165)         71% (153)
+  r3 keeper                  17% (139)         35% (166)         49% (159)
+  r3 long                    28% (201)         30% (274)         56% (192)
+  r3 boss                    20% (152)         23% (184)         39% (154)
+  r4 league                   34% (71)         58% (109)         84% (103)
+  r4 keeper                   37% (68)          44% (78)         57% (108)
+  r4 storm                    27% (41)          43% (95)          65% (89)
+  r4 long                     32% (79)          40% (83)         55% (207)
+  r4 boss                     29% (69)         36% (101)         54% (134)
+  r5 league                   75% (12)          50% (40)          91% (92)
+  r5 keeper                    67% (3)           33% (9)          60% (87)
+  r5 storm                    25% (12)          44% (27)          71% (83)
+  r5 long                        - (0)          48% (46)         54% (158)
+  r5 boss                     30% (10)          50% (26)         53% (112)
+  r6 league                      - (0)           50% (2)          90% (10)
+  r6 keeper                      - (0)             - (0)           67% (6)
+  r6 storm                       - (0)           80% (5)          80% (15)
+  r6 long                        - (0)             - (0)          80% (20)
+  r6 boss                        - (0)          100% (1)          53% (15)
+match goal% r1               28% (657)         34% (510)         55% (356)
+match goal% r2               29% (594)         40% (549)         54% (395)
+match goal% r3               25% (715)         34% (789)         54% (658)
+match goal% r4               32% (328)         44% (466)         61% (641)
+match goal% r5                46% (37)         47% (148)         64% (532)
+match goal% r6                   - (0)           75% (8)          74% (66)
+form left (s1 end)                 1.9               2.1               2.7
+clauses met                        65%               85%               89%
+money s1 end                      3434              3934              4282
+money career end                 15302             23826             47145
+  wage /season                1058 24%          1367 23%          1794 20%
+  fee /season                 1053 24%          1443 24%          2189 24%
+  clause /season              1244 28%          2251 38%          4490 50%
+  card /season                1111 25%           863 14%            436 5%
+  talk /season                   12 0%             45 1%            103 1%
+  skip /season                    0 0%              0 0%              0 0%
+  spent /season                  -1701             -2148             -3208
+shop buys /season                  0.5               0.6               0.9
+shop: cannot afford                80%               72%               66%
+tier 1 met / value           71% £1593         82% £1850         92% £2166
+tier 2 met / value           46% £1478         58% £1974         75% £2722
+tier 3 met / value           27% £1335         36% £1968         57% £3358
+stars /career                     19.5              27.8              50.3
+1st / all 7 unlocks              1 / 5             1 / 4             1 / 2
+seasons survived                   4.7               5.6               8.0
+kicks per career                  64.3              68.4              73.4
+first perk (kick)                  3.0               2.4               1.5
+first perk (~s)                    100                88                71
+life points placed                 4.1               5.1               6.8
+level career end                  15.8              20.1              29.6
+points spent                      15.5              19.5              24.7
+level at r2                   8.3 (30)          7.9 (35)          8.7 (40)
+level at r3                  13.8 (25)         13.4 (34)         14.1 (40)
+level at r4                  19.4 (18)         19.5 (25)         20.1 (40)
+level at r5                   22.6 (7)         23.4 (16)         25.5 (39)
+level at r6                      - (0)          25.0 (2)         29.1 (21)
+training stops /car               45.7              53.6              71.5
+drills /career                    36.6              43.0              57.5
+hoops -/b/s/g %        73/21/5/1 (226) 29/37/24/10 (261)   0/5/24/71 (399)
+bar -/b/s/g %         56/26/16/1 (280)  26/37/31/6 (321)  2/21/43/34 (378)
+wall -/b/s/g %        50/28/16/5 (222) 21/32/27/20 (262)   1/3/15/81 (406)
+target -/b/s/g %      68/22/10/0 (228)  38/34/21/6 (280)   0/3/21/76 (372)
+wet -/b/s/g %         47/30/19/4 (507) 22/28/31/19 (596)   1/8/20/71 (743)
+xp from kicks                      43%               38%               28%
+xp from drills                     20%               27%               41%
+xp from goals                      25%               25%               22%
+xp from cards                      12%               10%                9%
+goal% artist                 23% (361)         36% (452)         60% (722)
+goal% cannon                 33% (429)         40% (593)         58% (685)
+goal% ice                    26% (373)         39% (488)         59% (678)
+Star/Legend artist          86%/0% (7)       80%/0% (10)     100%/43% (14)
+Star/Legend cannon         70%/0% (10)       69%/0% (13)     100%/62% (13)
+Star/Legend ice             63%/0% (8)      73%/18% (11)     100%/54% (13)
+level end artist                  22.3              22.2              29.8
+level end cannon                  21.1              22.4              29.2
+level end ice                     19.8              22.5              29.7
+thunder /career                   0.23              0.38              0.70
+late dips /career                 0.35              0.33              0.35
+life draws /season                 3.2               3.2               3.1
+seasons with a set                 39%               38%               40%
+cpu time s                       200.3             230.8             306.9
 pacing bands:
-  PASS  skill 0.55  Reserve by end of season 1: 81 (target 80%, pass 70..90, n=100)
-  MISS  skill 0.55  First Team by end of season 3: 78 (target 60%, pass 50..70, n=100)
-  MISS  skill 0.55  Star in the career: 61 (target 35%, pass 25..45, n=100)
-  PASS  skill 0.55  Legend in the career: 0 (target under 5%, pass 0..5, n=100)
-  PASS  skill 0.55  kicks to First Team: 29 (target about 25, pass 20..30, n=100)
-  PASS  skill 0.85  Star by end of season 4: 70 (target 70%, pass 60..80, n=100)
-  PASS  skill 0.85  Legend in the career: 33 (target 30%, pass 20..40, n=100)
-  MISS  skill 0.25  Reserve in the career: 70 (target 50%, pass 40..60, n=100)
-wall time s 57.9
+  PASS  skill 0.55  Reserve by end of season 1: 78 (target 80%, pass 70..90, n=40)
+  PASS  skill 0.55  First Team by end of season 3: 70 (target 60%, pass 50..70, n=40)
+  MISS  skill 0.55  Star in the career: 63 (target 35%, pass 25..45, n=40)
+  MISS  skill 0.55  Legend in the career: 5 (target under 5%, pass 0..5, n=40)
+  MISS  skill 0.55  kicks to First Team: 32 (target about 25, pass 20..30, n=40)
+  PASS  skill 0.85  Star by end of season 4: 75 (target 70%, pass 60..80, n=40)
+  MISS  skill 0.85  Legend in the career: 53 (target 30%, pass 20..40, n=40)
+  MISS  skill 0.25  Reserve in the career: 75 (target 50%, pass 40..60, n=40)
+wall time s 187.0
+
+== bots.mjs 40 0.55-artist 0.55-cannon 0.55-ice
+skill                      0.55-artist       0.55-cannon          0.55-ice
+careers                             40                40                40
+reach Reserve                      93%               95%               93%
+reach First Team                   90%               95%               88%
+reach Star                         73%               73%               78%
+reach Captain                      33%               60%               55%
+reach Legend                        3%                3%               13%
+Reserve by s1 end                  83%               80%               75%
+First Team by s3                   73%               83%               75%
+Star by s4                         20%               13%               30%
+seasons at r1                 1.1 (37)          1.2 (38)          1.2 (37)
+seasons at r2                 1.6 (36)          1.4 (38)          1.5 (35)
+seasons at r3                 2.5 (29)          2.6 (29)          2.5 (31)
+seasons at r4                 2.3 (13)          2.2 (24)          2.1 (22)
+seasons at r5                  3.0 (1)           2.0 (1)           2.2 (5)
+trial r1 pass/try        90% (41) 1.5k     86% (44) 1.5k     84% (44) 1.3k
+trial r2 pass/try        63% (57) 1.8k     69% (55) 1.7k     67% (52) 1.7k
+trial r3 pass/try        71% (41) 2.0k     60% (48) 2.2k     82% (38) 1.9k
+trial r4 pass/try        46% (28) 1.9k     77% (31) 1.4k     81% (27) 1.5k
+trial r5 pass/try         17% (6) 1.3k      50% (2) 1.0k     38% (13) 1.2k
+rank goals/season                 2.22              2.24              2.29
+  met% clauses                59% (41)          52% (46)          51% (53)
+  met% clauses@3              65% (20)          57% (21)          63% (19)
+  met% clauses@4              59% (17)          61% (18)          47% (17)
+  met% clauses@5               33% (3)           17% (6)          43% (14)
+  met% clauses@6                0% (1)            0% (1)           33% (3)
+  met% corner                 74% (73)          74% (73)          72% (85)
+  met% corner@1               95% (21)          95% (21)          90% (21)
+  met% corner@2              100% (15)          93% (14)         100% (17)
+  met% corner@3               68% (19)          88% (16)          81% (16)
+  met% corner@4               50% (12)          54% (13)          53% (15)
+  met% corner@5                 0% (6)            0% (8)          31% (13)
+  met% corner@6                  - (0)            0% (1)            0% (3)
+  met% fame                   92% (53)          98% (47)          98% (50)
+  met% fame@1                 95% (19)         100% (19)         100% (19)
+  met% fame@2                 95% (19)         100% (17)         100% (13)
+  met% fame@3                 85% (13)          91% (11)          94% (16)
+  met% fame@4                 100% (2)             - (0)          100% (2)
+  met% form                   84% (68)          84% (69)          91% (81)
+  met% form@1                 94% (16)          88% (16)         100% (16)
+  met% form@2                100% (20)         100% (16)         100% (17)
+  met% form@3                 63% (16)          87% (15)          88% (17)
+  met% form@4                 90% (10)          92% (12)          89% (18)
+  met% form@5                  60% (5)          40% (10)          82% (11)
+  met% form@6                   0% (1)             - (0)           50% (2)
+  met% goals                  77% (74)          67% (81)          64% (87)
+  met% goals@1               100% (20)          95% (20)         100% (20)
+  met% goals@2               100% (23)         100% (20)          96% (25)
+  met% goals@3                53% (15)          53% (19)          41% (17)
+  met% goals@4                50% (12)          36% (11)          27% (15)
+  met% goals@5                  0% (3)          10% (10)           13% (8)
+  met% goals@6                  0% (1)            0% (1)            0% (2)
+  met% keeper                 69% (71)          74% (82)          76% (75)
+  met% keeper@1               64% (22)          77% (22)          64% (22)
+  met% keeper@2               64% (14)          83% (18)          73% (15)
+  met% keeper@3               87% (15)          70% (20)          75% (12)
+  met% keeper@4               77% (13)          75% (12)         100% (18)
+  met% keeper@5                43% (7)          60% (10)           67% (6)
+  met% keeper@6                  - (0)             - (0)           50% (2)
+  met% long                   82% (73)          74% (85)          69% (83)
+  met% long@1                 95% (22)          91% (22)          82% (22)
+  met% long@2                100% (20)          94% (18)          95% (20)
+  met% long@3                 78% (18)          82% (22)          55% (11)
+  met% long@4                  38% (8)           63% (8)          65% (17)
+  met% long@5                  50% (4)          21% (14)          30% (10)
+  met% long@6                   0% (1)            0% (1)            0% (3)
+  met% money                  78% (67)          69% (80)          83% (75)
+  met% money@1               100% (21)         100% (21)         100% (21)
+  met% money@2                100% (9)         100% (17)         100% (12)
+  met% money@3                57% (14)          29% (14)          67% (18)
+  met% money@4                73% (15)          75% (16)          70% (10)
+  met% money@5                 38% (8)           8% (12)          82% (11)
+  met% money@6                   - (0)             - (0)           33% (3)
+  met% set                    53% (78)          52% (92)          44% (78)
+  met% set@1                  36% (22)          36% (22)          36% (22)
+  met% set@2                  50% (22)          58% (24)          52% (21)
+  met% set@3                  94% (16)          79% (19)          60% (15)
+  met% set@4                  70% (10)          83% (12)          55% (11)
+  met% set@5                    0% (8)           7% (15)            0% (9)
+  met% shot                   88% (89)          80% (90)          85% (89)
+  met% shot@1                100% (19)         100% (19)         100% (19)
+  met% shot@2                100% (24)          95% (22)          91% (23)
+  met% shot@3                 85% (20)          79% (19)          94% (18)
+  met% shot@4                 78% (18)          82% (17)         100% (10)
+  met% shot@5                  50% (8)          23% (13)          56% (16)
+  met% shot@6                    - (0)             - (0)            0% (3)
+  met% storm                  61% (18)          57% (21)          56% (25)
+  met% storm@4                77% (13)          82% (11)          71% (14)
+  met% storm@5                 20% (5)           33% (9)           38% (8)
+  met% storm@6                   - (0)            0% (1)           33% (3)
+  met% streak                 67% (75)          74% (84)          72% (69)
+  met% streak@1               89% (18)          94% (18)          94% (18)
+  met% streak@2              100% (19)         100% (24)          91% (22)
+  met% streak@3               36% (14)          50% (14)          25% (16)
+  met% streak@4               60% (15)          73% (15)           75% (8)
+  met% streak@5                13% (8)          23% (13)           75% (4)
+  met% streak@6                 0% (1)             - (0)            0% (1)
+kicks to First Team          33.5 (36)         31.8 (38)         33.3 (35)
+end: complete                      70%               75%               73%
+end: form                          30%               25%               25%
+end: legend                         0%                0%                3%
+score /career                      426               464               463
+goal% league                 51% (670)         49% (744)         48% (707)
+goal% keeper                 35% (553)         34% (543)         33% (560)
+goal% storm                  50% (113)         37% (130)         52% (128)
+goal% long                   36% (745)         39% (747)         33% (856)
+goal% boss                   30% (581)         33% (581)         31% (591)
+goal% trial                  38% (303)         41% (308)         46% (273)
+  r1 league                  40% (150)         43% (148)         43% (148)
+  r1 keeper                  39% (100)         40% (103)         39% (111)
+  r1 long                    33% (130)         35% (149)         29% (160)
+  r1 boss                    28% (109)         32% (105)         18% (129)
+  r2 league                  53% (169)         46% (191)         50% (169)
+  r2 keeper                  38% (154)         38% (143)         33% (169)
+  r2 long                    35% (167)         46% (121)         32% (141)
+  r2 boss                    32% (126)         36% (117)         35% (108)
+  r3 league                  51% (205)         50% (220)         47% (197)
+  r3 keeper                  29% (178)         28% (200)         26% (186)
+  r3 long                    35% (277)         34% (295)         30% (288)
+  r3 boss                    25% (206)         28% (203)         27% (193)
+  r4 league                  58% (126)         52% (147)         53% (126)
+  r4 keeper                  35% (105)          35% (82)          43% (70)
+  r4 storm                   50% (104)          34% (97)          50% (86)
+  r4 long                    39% (141)         45% (122)         37% (175)
+  r4 boss                    36% (121)         40% (114)         42% (112)
+  r5 league                   65% (20)          61% (38)          43% (65)
+  r5 keeper                   31% (16)          40% (15)          46% (24)
+  r5 storm                     56% (9)          45% (33)          54% (37)
+  r5 long                     47% (30)          48% (60)          46% (92)
+  r5 boss                     53% (19)          36% (42)          46% (48)
+  r6 league                      - (0)             - (0)           50% (2)
+  r6 storm                       - (0)             - (0)           80% (5)
+  r6 boss                        - (0)             - (0)          100% (1)
+match goal% r1               35% (489)         38% (505)         32% (548)
+match goal% r2               40% (616)         42% (572)         38% (587)
+match goal% r3               35% (866)         35% (918)         32% (864)
+match goal% r4               44% (597)         43% (562)         44% (569)
+match goal% r5                50% (94)         47% (188)         46% (266)
+match goal% r6                   - (0)             - (0)           75% (8)
+form left (s1 end)                 2.1               2.3               1.9
+clauses met                        84%               85%               83%
+money s1 end                      3982              4067              3808
+money career end                 24305             26301             31773
+  wage /season                1393 23%          1377 23%          1463 22%
+  fee /season                 1394 23%          1494 24%          1539 23%
+  clause /season              2323 38%          2357 39%          2620 40%
+  card /season                1030 17%           839 14%           872 13%
+  talk /season                   44 1%             47 1%             75 1%
+  skip /season                    0 0%              0 0%              0 0%
+  spent /season                  -2627             -2392             -2011
+shop buys /season                  0.7               0.7               0.5
+shop: cannot afford                79%               68%               69%
+tier 1 met / value           83% £1876         84% £1924         81% £1888
+tier 2 met / value           59% £2025         58% £2045         56% £1993
+tier 3 met / value           38% £2114         37% £2026         36% £2062
+stars /career                     28.6              32.0              33.0
+1st / all 7 unlocks              1 / 4             1 / 3             1 / 3
+seasons survived                   6.3               6.5               6.5
+kicks per career                  74.1              76.3              77.9
+first perk (kick)                  2.4               2.5               2.6
+first perk (~s)                     89                90                93
+life points placed                 5.9               5.5               5.3
+level career end                  21.6              22.2              21.8
+points spent                      21.1              21.3              20.9
+level at r2                   8.1 (37)          8.0 (38)          7.9 (37)
+level at r3                  13.8 (36)         13.5 (38)         13.4 (35)
+level at r4                  19.4 (29)         19.6 (29)         19.3 (31)
+level at r5                  24.0 (13)         23.9 (24)         22.9 (22)
+level at r6                   27.0 (1)          26.0 (1)          26.0 (5)
+training stops /car               59.0              61.0              60.4
+drills /career                    47.2              49.0              48.5
+hoops -/b/s/g %       32/36/24/9 (928)    43/29/29/0 (7)    11/67/22/0 (9)
+bar -/b/s/g %          14/50/36/0 (14)  27/40/27/7 (972)   31/46/23/0 (13)
+wall -/b/s/g %       18/29/31/23 (929)    0/14/71/14 (7)    29/43/0/29 (7)
+target -/b/s/g %       45/27/27/0 (11)     83/17/0/0 (6)  37/36/21/6 (954)
+wet -/b/s/g %            0/40/60/0 (5) 21/27/31/21 (970) 21/31/32/17 (955)
+xp from kicks                      37%               37%               38%
+xp from drills                     28%               28%               26%
+xp from goals                      25%               26%               26%
+xp from cards                      10%               10%               10%
+goal% artist                39% (1698)             - (0)             - (0)
+goal% cannon                     - (0)        39% (1820)             - (0)
+goal% ice                        - (0)             - (0)        39% (1835)
+Star/Legend artist         81%/3% (36)           -/- (0)           -/- (0)
+Star/Legend cannon             -/- (0)       76%/3% (38)           -/- (0)
+Star/Legend ice                -/- (0)           -/- (0)      89%/14% (35)
+level end artist                  23.2                 -                 -
+level end cannon                     -              23.1                 -
+level end ice                        -                 -              23.7
+thunder /career                   0.00              1.25              0.00
+late dips /career                 1.50              0.00              0.00
+life draws /season                 3.3               3.2               3.1
+seasons with a set                 40%               40%               35%
+cpu time s                       166.1             185.7             182.2
+pacing bands:
+wall time s 135.6
+
+== kick-level class harness, before tuning (same nodes and seeds for every class)
+goal% per try (boss+trial) [node won%]; 2000 node visits per cell
+skill 0.55  no tree 27.0 (18.5) [49.8]
+  L10  artist 30.3 (19.6) [54.4]  cannon 30.9 (22.4) [55.5]  ice 27.9 (18.0) [51.3]  gap 2.9
+  L20  artist 39.6 (24.9) [65.6]  cannon 41.5 (45.6) [68.3]  ice 31.1 (28.9) [55.5]  gap 10.5
+  L30  artist 42.5 (29.4) [68.8]  cannon 41.6 (44.3) [68.3]  ice 34.7 (35.6) [60.7]  gap 7.7
+skill 0.85  no tree 42.0 (29.0) [66.9]
+  L10  artist 45.0 (31.8) [70.1]  cannon 51.0 (40.8) [76.4]  ice 43.1 (28.4) [68.0]  gap 7.9
+  L20  artist 58.1 (35.7) [80.7]  cannon 64.1 (72.7) [86.4]  ice 48.6 (41.2) [73.8]  gap 15.5
+  L30  artist 62.0 (41.2) [84.0]  cannon 66.1 (70.5) [88.0]  ice 54.9 (50.7) [79.4]  gap 11.2
+secs 57.874
+
+== kick-level class harness, after tuning
+goal% per try (boss+trial) [node won%]; 2000 node visits per cell
+skill 0.55  no tree 26.8 (16.0) [49.0]
+  L10  artist 30.2 (17.5) [53.7]  cannon 29.9 (18.4) [53.8]  ice 27.6 (17.5) [50.2]  gap 2.6
+  L20  artist 38.8 (22.9) [64.5]  cannon 38.5 (43.7) [64.6]  ice 35.1 (30.9) [60.6]  gap 3.8
+  L30  artist 41.2 (28.6) [67.5]  cannon 40.0 (42.7) [66.4]  ice 37.2 (35.9) [63.3]  gap 4.0
+skill 0.85  no tree 41.8 (26.9) [66.5]
+  L10  artist 44.9 (30.6) [69.8]  cannon 48.5 (36.8) [73.5]  ice 43.7 (28.7) [68.4]  gap 4.8
+  L20  artist 56.7 (38.3) [79.8]  cannon 60.2 (69.2) [83.5]  ice 55.9 (52.2) [80.3]  gap 4.3
+  L30  artist 60.5 (40.5) [82.6]  cannon 62.3 (69.2) [84.7]  ice 59.5 (57.1) [83.0]  gap 2.8
+secs 66.993
+
+== kick harness, final numbers (with i3 0.025)
+goal% per try (boss+trial) [node won%]; 2000 node visits per cell
+skill 0.55  no tree 26.8 (16.0) [49.0]
+  L10  artist 30.2 (17.5) [53.7]  cannon 29.9 (18.4) [53.8]  ice 28.8 (18.0) [52.1]  gap 1.4
+  L20  artist 38.8 (22.9) [64.5]  cannon 38.5 (43.7) [64.6]  ice 36.0 (32.8) [61.6]  gap 2.8
+  L30  artist 42.8 (29.8) [69.2]  cannon 41.0 (43.9) [67.6]  ice 38.9 (38.5) [65.3]  gap 3.9
+skill 0.85  no tree 41.8 (26.9) [66.5]
+  L10  artist 44.9 (30.6) [69.8]  cannon 48.5 (36.8) [73.5]  ice 45.7 (28.7) [70.5]  gap 3.6
+  L20  artist 56.7 (38.3) [79.8]  cannon 60.2 (69.2) [83.5]  ice 58.2 (54.9) [82.3]  gap 3.5
+  L30  artist 62.3 (41.4) [83.9]  cannon 64.4 (70.3) [86.1]  ice 61.1 (58.5) [84.3]  gap 3.3
+secs 62.901

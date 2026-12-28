@@ -5,12 +5,15 @@ import { buildReport } from './report.js';
 import { createUI } from './ui.js';
 import { createControls } from './controls.js';
 import { createMore } from './more.js';
+import { createMoves } from './moves.js';
 import { createAudio } from './audio.js';
 import { createCareer } from './career.js';
 import { newMeta, buyUnlock, starsForV1, UNLOCKS } from './unlocks.js';
 import { rankAt } from './rules-ranks.js';
-import { trainNode } from './map.js';
+import { makeSeason } from './map.js';
+import { newMods } from './perks.js';
 import { autoInput } from './kicksim.js';
+import { autoDrill } from './drills.js';
 import { rng } from './rng.js';
 import { createEngine } from './engine.js';
 import { createWorld } from './world.js';
@@ -63,6 +66,9 @@ const controls = createControls({
   onUi,
 });
 const more = createMore({ root: $('ui'), onUi, T, get: () => ({ scheme: settings.control, left: settings.hand === 'left' }) });
+/** Thunderbolt and Late dip: play says when they show, the player's taps come back here. */
+const moves = createMoves({ root: $('ui'), onThunder: (on) => play?.armThunder(on), onDip: () => play?.dip() });
+const hideMoves = () => moves.set({ mode: 'hidden', thunder: false, armed: false, dip: false, left: settings.hand === 'left' });
 controls.setScheme(settings.control);
 
 // ---- career <-> screens -------------------------------------------------------------------------------------------------------
@@ -79,7 +85,7 @@ function dressGround() {
 }
 
 function title() {
-  where = 'title'; career = null; more.close();
+  where = 'title'; career = null; more.close(); hideMoves();
   dressGround();
   hud.setMode('hidden'); ui.setStrip(null); ui.show('title', titleVm());
   if (play) demo();
@@ -89,7 +95,7 @@ function start(saved) {
   if (!career) { ui.toast('That save could not be read. Start a new career.', 'bad'); return; }
   store(); render(true);
 }
-const SOUND = { sign: 'sign', keep: 'keep', choose: 'deal', buy: 'coin', pick: 'keep', place: 'level', build: 'level', go: 'ui', start: 'whistle' };
+const SOUND = { sign: 'sign', keep: 'keep', choose: 'deal', buy: 'coin', pick: 'keep', place: 'level', build: 'level', go: 'ui', start: 'whistle', drill: 'whistle' };
 const RANK_NEWS = ['goal', 'rank']; // career events: a rank goal met, the trial open, a new trait or shot
 function act(name, payload) {
   if (!career) return { ok: false };
@@ -97,7 +103,7 @@ function act(name, payload) {
   if (r.ok) for (const n of document.querySelectorAll('.toast')) n.remove(); // old news never covers the next screen
   if (r.msg) ui.toast(r.msg, r.ok ? 'good' : 'bad');
   for (const e of r.events || []) if (e.text && e.text !== r.msg && !/^0 /.test(e.text)) ui.toast(e.text, RANK_NEWS.includes(e.type) ? 'gold' : e.type);
-  const news = career.phase === 'rankUp' || (r.events || []).some((e) => RANK_NEWS.includes(e.type));
+  const news = career.phase === 'rankUp' || was === 'classPick' || (r.events || []).some((e) => RANK_NEWS.includes(e.type));
   if (r.ok) audio.sfx(news ? 'level' : SOUND[name] || 'ui');
   if (was === 'careerEnd' && name === 'finish' && r.ok) {
     if (!testing) { save.set('meta', meta); save.del('career'); }
@@ -114,6 +120,7 @@ function render(first) {
   ui.closeOverlay?.(); more.close();
   dressGround();
   if (phase === 'kick') { ui.setStrip(null); beginKick(); return; }
+  hideMoves();
   if (phase === 'result') { showResult(); return; }
   if (play && (first || play.state !== 'idle')) { play.stop(); menuCam(phase); }
   hud.setMode('hidden');
@@ -140,15 +147,22 @@ async function beginKick() {
   const s = setupKick(), view = career.view();
   ui.show('none');
   hud.setKick({ ...view, opponent: s.node.opponent, form: career.state?.form }, { scheme: settings.control, shot: play.shot, left: settings.hand === 'left' });
-  await play.begin(s, { intro: s.tryNo <= 1 });
+  await play.begin(s, { intro: s.tryNo <= 1 && !s.node.drill });
 }
 function showResult() {
   const last = play?.demo ? null : play?.result, was = career.state?.last; // the bot's kick behind the title is not ours
   const v = { ...career.view(), ...(last ? { topSpeed: last.topSpeed, bendM: last.bendM } : {}), reason: last?.reason ?? was?.reason ?? null, tryNo: career.state?.tryNo, tries: career.kickSetup()?.tries };
-  ui.setStrip(null); more.close();
+  ui.setStrip(null); more.close(); hideMoves();
   ui.show('none');
   hud.setMode('hidden');
   hud.showResult(v, () => act('continue'));
+}
+/** The show is over. A match kick has its result; a drill goes straight to the next ball, then to its medal. */
+function onShowDone() {
+  if (!career) return;
+  if (career.phase === 'result') showResult();
+  else if (career.phase === 'kick') beginKick();
+  else render();
 }
 function onKickDone(result, input) { // money and saves settle at once, the show goes on
   kicks.push({ result, input }); if (kicks.length > 12) kicks.shift();
@@ -162,6 +176,15 @@ const report = () => buildReport({
   fps: eng ? { now: eng.stats.fps, 'p95 ms': eng.stats.p95, scale: eng.stats.scale, draws: eng.stats.drawCalls, tris: eng.stats.tris } : 0, T, career: career?.report?.() || [], clauses: career?.profile?.().contract?.clauses, kicks, preset: save.get('preset', null),
 });
 const paintDev = () => hud.setDev(isDev(T));
+const openTrees = () => ui.openOverlay('trees', career.trees());
+/** Points are spent on the overlay: save, tell, and draw it again with the new numbers. */
+function spend(r) {
+  if (r.msg) ui.toast(r.msg, r.ok ? 'good' : 'bad');
+  for (const e of r.events || []) if (e.text && e.text !== r.msg) ui.toast(e.text, e.type);
+  if (r.ok) { audio.sfx('level'); store(); if (where !== 'kick' && where !== 'result') ui.setStrip(career.strip()); }
+  openTrees();
+  return r;
+}
 function onUi(cmd, p = {}) {
   switch (cmd) {
     case 'askNewCareer': return ui.openOverlay('confirmNew', {});
@@ -175,6 +198,12 @@ function onUi(cmd, p = {}) {
     case 'openPause': return ui.openOverlay('pause', { strip: career?.strip() });
     case 'openDeck': return career && ui.openOverlay('deck', career.deckView());
     case 'openProfile': return career && ui.openOverlay('profile', career.profile());
+    case 'openTrees': return career && openTrees();
+    case 'buyNode': return career && spend(career.buyNode(p.id));
+    case 'respec': return career && spend(career.respec());
+    case 'overlayClosed': // the hub, the medal screen and the map show the free points
+      if (p.name === 'trees' && ['hub', 'drillEnd', 'map'].includes(career?.phase)) render();
+      return undefined;
     case 'openRank': return career && ui.openOverlay('rankCard', career.rankCard());
     case 'openTweaks': return openTweaks();
     case 'buyUnlock': { const r = buyUnlock(meta, p.id); ui.toast(r.msg, r.ok ? 'good' : 'bad'); if (r.ok && !testing) save.set('meta', meta); return ui.openOverlay('unlocks', { meta, unlocks: UNLOCKS }); }
@@ -234,7 +263,7 @@ async function make3d() {
     T, quality: eng.quality, seed: 7, pause: nextFrame,
     onProgress(p, label) { progress = { p, label }; ui.progress(Math.min(p, 0.97), label); },
   });
-  play = createPlay({ eng, world, T, audio, hud, controls, reduced, onResult: onKickDone, onDone: () => { if (career?.phase === 'result') showResult(); } });
+  play = createPlay({ eng, world, T, audio, hud, controls, reduced, onResult: onKickDone, onDone: onShowDone, moves, left: () => settings.hand === 'left' });
   menuCam(where); dressGround(); world.cam.update(0, 0, {});
   if (!software) await eng.warmup();
   // No GPU: the engine draws at most 2 frames a second outside a kick; the game steps with it, so the menus stay quick.
@@ -260,16 +289,16 @@ async function make3d() {
 }
 /** Behind the title a bot takes free kicks. */
 function demo() {
-  const nd = { ...trainNode(rng(newSeed()), 'curl', 3), type: 'league', kicks: 1, zone: null, rain: 0.8, wet: 1, keeper: { skill: 0.6, reach: 1.2, react: 0.25, reads: 0.3, twin: false, startX: 0 } };
-  const mods = { powerMul: 1, bendMul: 1.1, dipMul: 1, errorMul: 1, sweetMul: 1, aimPreview: 1, keeperReactAdd: 0, wallFreeze: false, windMul: 1, magnet: 0, ghostWall: false, extraTry: 0, doubleCurve: false, postCounts: false, coinMul: 1, shots: ['curl'] };
+  const nd = { ...makeSeason({ r: rng(newSeed()), season: 1, T }).rows.flat().find((n) => n?.type === 'league'), type: 'league', kicks: 1, zone: null, rain: 0.8, wet: 1, keeper: { skill: 0.6, reach: 1.2, react: 0.25, reads: 0.3, twin: false, startX: 0 } };
+  const mods = { ...newMods(), bendMul: 1.1 };
   play.begin({ node: nd, mods, tryNo: 1, tries: 1 }, { demo: true }).catch((e) => console.error(e));
 }
 
 // ---- test hooks -------------------------------------------------------------------------------------------------------------------
-const PHASES = ['offers', 'bargain', 'home', 'rankUp', 'wallTrait', 'signature', 'map', 'brief', 'perk', 'train', 'life', 'lifeChoice', 'lifeResult', 'points', 'talk', 'shop', 'rest', 'seasonEnd', 'careerEnd'];
-const STATES = ['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks', ...PHASES, 'deck', 'profile', 'rank-card', 'brief-trial', 'kick-drag', 'kick-taps', 'result-goal', 'result-miss'];
+const PHASES = ['offers', 'bargain', 'home', 'rankUp', 'wallTrait', 'signature', 'classPick', 'map', 'hub', 'drillEnd', 'brief', 'perk', 'life', 'lifeChoice', 'lifeResult', 'points', 'talk', 'shop', 'rest', 'seasonEnd', 'careerEnd'];
+const STATES = ['title', 'confirm-new', 'settings', 'tweaks', 'howto', 'unlocks', ...PHASES, 'deck', 'profile', 'trees', 'rank-card', 'brief-trial', 'kick-drag', 'kick-taps', 'kick-drill', 'result-goal', 'result-miss'];
 let testSeed = 7;
-const fakeKick = (goal, shot = 'curl', dist = 27) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot, quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist, targetHit: goal,
+const fakeKick = (goal, shot = 'curl', dist = 27) => ({ outcome: goal ? 'goal' : 'saved', events: [], flightTime: 1.1, topSpeed: 104, bendM: 1.7, zone: goal ? 'top-right' : null, offPost: false, shot, quality: 0.9, power: 0.8, side: 0.6, top: 0.1, dist, targetHit: goal, used: { dip: false, thunder: false },
   reason: goal ? null : { code: 'wind', text: 'Wind pushed it 1.2 m left', dir: 'left', amount: 1.2 } });
 /** One plausible act for any phase; `want` steers the map. */
 function botAct(c, r, want, lose) {
@@ -287,29 +316,31 @@ function botAct(c, r, want, lose) {
     }
     case 'brief': return c.act('start', {});
     case 'kick': { // all shots and ranges get used, so rank goals of every kind move
-      const s = c.kickSetup(), shots = s.mods.shots;
-      return c.onKick(fakeKick(!lose, shots[any(shots)], s.node.dist));
+      const s = c.kickSetup(), shots = s.mods.shots, res = fakeKick(!lose, shots[any(shots)], s.node.dist);
+      if (s.node.drill) res.drill = { hit: [1, 0.5, 1, 0, 1][s.node.drill.i], text: 'Test' };
+      return c.onKick(res);
     }
     case 'perk': return c.act('pick', { id: v.cards[0].id });
-    case 'train': return c.act('pick', { skill: v.drills[0].skill });
+    case 'hub': return ['drillEnd', 'kick-drill'].includes(want) ? c.act('drill', { id: 'hoops' }) : c.act('leave', {});
+    case 'classPick': return c.act('choose', { id: v.options[any(v.options)].id });
     case 'life': return c.act('keep', { i: any(v.cards) });
     case 'lifeChoice': case 'rest': case 'talk': return c.act('choose', { i: any(v.options) });
-    case 'points': return c.act('place', { id: v.football[0].id });
+    case 'points': return c.act('place', { id: (v.life.find((l) => l.can) || v.life[0]).id });
     case 'shop': return c.act('leave', {});
     case 'careerEnd': return null;
     default: return c.act('continue', {});
   }
 }
 // Test states that need a higher rank to exist: the career starts there (test copy of the tweaks only).
-const START_RANK = { offers: 4, bargain: 4, talk: 4, shop: 4, wallTrait: 4, signature: 5 };
-function careerAt(phase) {
+const START_RANK = { offers: 4, bargain: 4, talk: 4, shop: 4, wallTrait: 4, signature: 5, classPick: 2 };
+function careerAt(phase, rank) {
   const trial = phase === 'brief-trial';
   const node = { lifeChoice: 'life', lifeResult: 'life', points: 'life' }[phase] || phase;
-  const tt = { ...T, startRank: START_RANK[phase] || 1, goalsNeed: 1, goalMul: 0.5 };
+  const tt = { ...T, startRank: rank || START_RANK[phase] || 1, goalsNeed: 1, goalMul: 0.5, classPick: 0, drillEvery: T.drillEvery || 1 };
   for (let s = 0; s < 60; s++) {
     const c = createCareer({ seed: testSeed + s * 101, T: tt, meta: newMeta(), name: 'Rook Vale' }), r = rng(testSeed + s);
     for (let i = 0; i < 1500; i++) {
-      if (trial ? c.phase === 'brief' && c.view().trial : c.phase === phase) return c;
+      if (trial ? c.phase === 'brief' && c.view().trial : phase === 'kick-drill' ? c.phase === 'kick' && c.view().drill : c.phase === phase) return c;
       if (botAct(c, r, node, phase === 'careerEnd') === null) break;
     }
   }
@@ -324,10 +355,11 @@ async function goto(name) {
     if (name === 'confirm-new') onUi('askNewCareer');
     else if (name !== 'title') onUi('open' + name[0].toUpperCase() + name.slice(1));
   } else if (name === 'deck' || name === 'profile' || name === 'rank-card') { career = careerAt('map'); render(); onUi({ deck: 'openDeck', profile: 'openProfile', 'rank-card': 'openRank' }[name]); }
+  else if (name === 'trees') { career = careerAt('map', 3); render(); onUi('openTrees'); } // First Team: a class, points to spend
   else if (name.startsWith('kick-')) {
-    const scheme = name.slice(5);
+    const drill = name === 'kick-drill', scheme = drill ? 'drag' : name.slice(5);
     controls.setScheme(scheme);
-    career = careerAt('kick'); where = 'kick';
+    career = careerAt(drill ? name : 'kick'); where = 'kick';
     const s = setupKick(), view = career.view();
     ui.setStrip(null); ui.show('none');
     hud.setKick({ ...view, opponent: s.node.opponent, form: career.state?.form }, { scheme, shot: 'curl', left: settings.hand === 'left' });
@@ -338,13 +370,26 @@ async function goto(name) {
   await nextFrame();
   return true;
 }
+/** Test bot on the moving target: starts its run so that the boot meets the ball at the planned moment (inp.clock). */
+function kickOnTime(inp) {
+  const period = play.node.target.period, token = kickToken, lead = world.kickTimeline(inp.shot, inp.power).contactTime;
+  const late = () => (((play.clock + lead - inp.clock) % period) + period) % period; // s past the wanted moment
+  let was = late();
+  const id = setInterval(() => {
+    if (token !== kickToken || play.state !== 'aim') { clearInterval(id); return; }
+    const now = late();
+    if (now < was) { clearInterval(id); play.kick(inp); }
+    was = now;
+  }, 8);
+  return true;
+}
 let readyDone;
 const load = {}; // ms since the page was opened: menus usable, stadium built
 window.__test = { ctx: { stats: { load } }, ready: new Promise((r) => { readyDone = r; }), states: () => STATES.slice(), goto, seed(n) { testSeed = n >>> 0; } };
 window.__fk = {
   T, get eng() { return eng; }, get world() { return world; }, get play() { return play; }, get career() { return career; }, get ready3d() { return build3d; },
-  auto: (skill = 0.9, seed = 3) => autoInput(play.node, play.mods, T, rng(seed), skill),
-  kick: (inp) => play?.kick(inp || window.__fk.auto()),
+  auto: (skill = 0.9, seed = 3) => (play.node.drill && !play.demo ? autoDrill : autoInput)(play.node, play.mods, T, rng(seed), skill),
+  kick(inp = window.__fk.auto()) { return Number.isFinite(inp.clock) && play?.node?.target && play.state === 'aim' ? kickOnTime(inp) : play?.kick(inp); },
   state: () => (play && play.state !== 'idle' && !play.demo ? play.state : where), backend: () => eng?.backend || null, skip: () => play?.skip(), report, act, ui, hud, settings,
 };
 

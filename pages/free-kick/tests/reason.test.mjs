@@ -3,12 +3,20 @@ import assert from 'node:assert/strict';
 import { createKickSim, autoInput } from '../src/kicksim.js';
 import { kickReason } from '../src/reason.js';
 import { createKeepers, createWall } from '../src/keeper.js';
-import { makeSeason, trainNode } from '../src/map.js';
+import { makeSeason } from '../src/map.js';
 import { rng } from '../src/rng.js';
 import { tweaks } from '../src/config.js';
 
 const T = tweaks(), MODS = { shots: ['curl', 'knuckle', 'dip', 'driver', 'banana'] };
 const CODES = ['wind', 'power', 'spin', 'keeper', 'wall', 'post', 'aim', 'height'];
+
+// an open goal and three cones: the training kick of the first contracts, kept here so 'train' misses stay covered
+function trainNode(r) {
+  const x = r.range(-5, 5), d = r.range(18.5, 22);
+  return { id: 'train', type: 'train', seed: Math.floor(r() * 4294967295), ball: { x, z: Math.sqrt(d * d - x * x) }, zone: r.pick(['top-left', 'top-right']),
+    wall: { count: 3, jump: false, shift: 0, offset: x < 0 ? -0.5 : 0.5 }, keeper: { skill: 0, reach: 0.9, react: 0.45, reads: 0, twin: false, startX: 0 },
+    wind: { x: r.range(-1.5, 1.5), z: 0 }, rain: 0, wet: 0, bossId: null };
+}
 
 function kick(node, input, seed, mods = MODS) {
   const r = rng(seed);
@@ -22,7 +30,7 @@ export function misses(count) {
   const nodes = [];
   for (let s = 1; s <= 12; s++) {
     nodes.push(...makeSeason({ r: rng(s * 77), season: 1 + s % 3, T }).rows.flat().filter(n => n.ball));
-    nodes.push(trainNode(rng(s), ['placement', 'curl', 'power'][s % 3]));
+    nodes.push(trainNode(rng(s)));
   }
   const types = ['league', 'keeper', 'storm', 'long', 'boss', 'train'], out = [];
   for (let i = 0; out.length < count && i < count * 20; i++) {

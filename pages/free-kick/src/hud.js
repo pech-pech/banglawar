@@ -41,7 +41,9 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
   const dev = button('fkh-dev', null, () => onUi('openTweaks', {}), { id: 'devBadge', 'aria-label': 'Tweaks are on. Open tweak menu' });
   dev.append(txt('fkh-tag', 'DEV'));
   dev.hidden = true;
-  const tags = box('fkh-tags', box('fkh-tags-l', nodeTag, formTag), dev);
+  const task = box('fkh-clause-pill fkh-task'); // a drill's task: beside the name, on a narrow phone below it
+  task.hidden = true;
+  const tags = box('fkh-tags', box('fkh-tags-l', nodeTag, formTag, task), dev);
   const live = box('fkh-live');
   const fps = el('div', { class: 'fkh-fps', attrs: { id: 'fps' } });
   fps.hidden = true;
@@ -73,6 +75,7 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
   }
   function setMode(m) {
     mode = m;
+    if (m === 'flight') clearFlash();
     hudEl.dataset.mode = m;
     hideResult(); // main sets the mode before showResult, never after
   }
@@ -91,17 +94,23 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
     // a boss kick is titled with the boss name, already shown on the line above
     nodeTag.textContent = node.type === 'boss' && vm.title === opp ? 'Season Boss' : vm.title || '';
     nodeTag.hidden = !nodeTag.textContent;
+    const drill = vm.drill || null;
+    if (drill) { oppName.textContent = 'Drill'; nodeTag.textContent = drill.name; nodeTag.hidden = false; }
     formTag.textContent = vm.form != null ? `Form ${vm.form}` : '';
-    formTag.hidden = vm.form == null;
+    formTag.hidden = vm.form == null || !!drill;
     const d = vm.dist ?? (node.ball ? Math.hypot(node.ball.x, node.ball.z) : null);
     dist.textContent = d == null ? '' : `${Math.round(d)} m`;
     wallText.textContent = node.wall?.count ? `Wall ${node.wall.count}` : 'No wall';
-    const total = vm.tries || node.kicks || 1, no = vm.tryNo || 1;
+    const total = drill ? drill.of || 5 : vm.tries || node.kicks || 1, no = drill ? (drill.i || 0) + 1 : vm.tryNo || 1;
     kickNo = { no, total };
-    tries.replaceChildren(...pips(total, i => (i + 1 < no ? 'u' : i + 1 === no ? 'n' : '')));
+    const hits = drill?.hits || [];
+    tries.classList.toggle('fkh-drill', !!drill);
+    tries.replaceChildren(...pips(total, i => (i + 1 === no ? 'n' : i + 1 > no ? '' : drill ? hitClass(hits[i]) : 'u')));
     tries.setAttribute('role', 'img');
-    tries.setAttribute('aria-label', `Kick ${no} of ${total}`);
-    live.replaceChildren(...(vm.live || []).slice(0, 2).map(c => box('fkh-clause-pill', el('i'),
+    tries.setAttribute('aria-label', `Kick ${no} of ${total}${hits.length ? `, score ${hits.reduce((a, b) => a + (b || 0), 0)}` : ''}`);
+    task.hidden = !drill?.task;
+    if (drill) { task.replaceChildren(el('i'), el('span', { text: drill.task || '' })); live.replaceChildren(); }
+    else live.replaceChildren(...(vm.live || []).slice(0, 2).map(c => box('fkh-clause-pill', el('i'),
       el('span', {}, `Clause: ${c.text} `, el('em', { text: `(${c.progress ?? 0} / ${c.target ?? 1})` })))));
     setWind(node.wind);
     setScheme(opts.scheme || scheme);
@@ -111,12 +120,18 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
     hideResult();
   }
   const pips = (total, cls) => Array.from({ length: total }, (_, i) => el('i', { class: cls(i) }));
+  const hitClass = (h) => (h >= 1 ? 'full' : h > 0 ? 'half' : 'miss');
+  /** Drill verdict on the pip of the ball just hit. */
+  function drillHit(hit) { const p = tries.querySelector('.n'); if (p) p.className = hitClass(hit); }
+  function clearFlash() { clearTimeout(flashTimer); flash.classList.remove('on'); flash.textContent = ''; }
   function flashText(text, kind = 'info') {
     clearTimeout(flashTimer);
-    flash.textContent = text || '';
+    // a verdict with a joke behind it: the first sentence large, the rest small, and it may run on into the next kick
+    const cut = String(text || '').match(/^(.+?[.!?])\s+(.+)$/);
+    if (cut) flash.replaceChildren(cut[1].replace(/\.$/, ''), el('small', { text: cut[2] })); else flash.textContent = text || '';
     flash.dataset.kind = kind;
     flash.classList.toggle('on', !!text);
-    if (text) flashTimer = setTimeout(() => { flash.classList.remove('on'); flash.textContent = ''; }, 1400);
+    if (text) flashTimer = setTimeout(() => { flash.classList.remove('on'); flash.textContent = ''; }, cut ? 1800 : 1400);
   }
 
   function showResult(vm = {}, onContinue) {
@@ -216,6 +231,6 @@ export function createHud(root, { onUi = () => {}, T = {}, onMore } = {}) {
 
   setScheme('drag');
   setMode('hidden');
-  return { el: hudEl, meters, pad, setKick, setMode, showResult, setScheme, setDev, setFps, setWind, flashText,
+  return { el: hudEl, meters, pad, setKick, setMode, showResult, setScheme, setDev, setFps, setWind, flashText, drillHit,
     get mode() { return mode; } };
 }

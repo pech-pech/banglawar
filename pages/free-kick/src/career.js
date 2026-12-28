@@ -2,18 +2,26 @@
 // Views are read only: every dice roll happens on entering a phase or inside an act, and is stored in state.
 import { rng, hash32 } from './rng.js';
 import { DEFAULTS } from './config.js';
-import { SKILLS, MAX_LV, DANGER_STEP, newSkills, addXp, addLevel, kickXp, skillMods, askOdds, drawCount, wageMul, trainXpMul, formBonus, curseMul, skillVM as skillView } from './skills.js';
+import {
+  DANGER_STEP, newProg, addXp, treeMods, treesVM, lifeVM, noteUse, buyNode, respec, pickClass, placeLife, lifeRoom, fromSkills,
+  askOdds, wageMul, drawCount, curseMul, formBonus, drillXpMul,
+} from './trees.js';
+import { DRILLS, KICKS, MEDALS, drillNode, medalFor, drillXp } from './drills.js';
 import { PERKS, offerPerks, mergeMods, perkMods, perkById } from './perks.js';
 import { starsFor, applyStart, startPerks, newMeta } from './unlocks.js';
 import { CLUBS, HOME, clubById, offerClubs } from './clubs.js';
 import { offerClauses, makeClause, feedClauses, clauseText, clauseById } from './clauses.js';
-import { CARDS, START_DECK, SETS, checkSet, draw, keep, applyDeck, cardById, optionChips, deckNotes } from './cards.js';
-import { makeSeason, nodeInfo, trainNode } from './map.js';
+import { CARDS, START_DECK, SETS, CARD_XP, checkSet, draw, keep, applyDeck, cardById, optionChips, deckNotes } from './cards.js';
+import { makeSeason, nodeInfo } from './map.js';
 import {
   rankAt, shotsForRank, SHOT_ORDER, SHOT_NAMES, offerGoals, feedGoals, goalText, goalVM, goalsNeeded, goalsMet, goalStatus, money, trialTries, trialNode,
   WALL_TRAITS, applyWallTrait, SIG_TRAITS, SIG_DEFAULT_NAME, cleanSigName, shotDefs, rankRewards, careerScore, rankVM,
 } from './rules-ranks.js';
 
+// Kicker xp. A result can earn several rows: a boss goal is kick + target + goal + boss.
+const BAL = { kick: 4, target: 3, goal: 10, boss: 15, trial: 40, rankGoal: 25, quiet: 10, lifeSpill: 30 };
+const CLASS_RANK = 3; // First Team: pick a class
+const CLASS_IDS = [null, 'artist', 'cannon', 'ice']; // by T.classPick
 const KICK_TYPES = ['league', 'keeper', 'storm', 'long', 'boss'];
 const SUITS = ['Money', 'Body', 'Mind', 'Fame', 'Trouble'];
 const BOSS_ORDER = ['octopus', 'reader', 'twins']; // same fixed order as map.js
@@ -45,14 +53,12 @@ const ENDINGS = { // reason: [title, text]
   complete: ['Hung up the boots', 'You left on your own two legs.'],
   legend: ['A legend retires', 'One full season at the top. The statue is on order.'],
 };
-const DRILLS = {
-  curl: { shot: 'curl', text: 'Bend it round the cardboard defenders.' },
-  power: { shot: 'driver', text: 'Low and rude. The net has had it coming.' },
-  placement: { shot: 'curl', text: 'One small square. No excuses.' },
-  nerve: { shot: 'curl', text: 'Coach shouts. You ignore coach.' },
-  trick: { shot: 'knuckle', text: 'Hit it wrong on purpose, correctly.' },
+const MEDAL_LINE = { // by medal
+  none: 'The cones have seen worse. Not many, but some.',
+  bronze: 'A medal is a medal. This one is mostly brown.',
+  silver: 'Second best colour. The coach nearly nodded.',
+  gold: 'The groundsman stopped mowing to watch.',
 };
-const ZONE_TEXT = { 'top-left': 'top left', 'top-right': 'top right', 'low-left': 'low left', 'low-right': 'low right' };
 const OUTCOMES = {
   goal: ['GOAL', 'Nothing to discuss.'], saved: ['SAVED', 'The keeper had other plans.'], wall: ['WALL', 'Straight into the volunteers.'],
   post: ['POST', 'So close it hurts the furniture.'], wide: ['WIDE', 'The corner flag felt threatened.'], over: ['OVER', 'Row Z sends its thanks.'],
@@ -67,12 +73,16 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const num = (v, d = 0) => (Number.isFinite(v) ? v : d);
 const step5 = (n) => Math.round(n / 5) * 5; // wages, fees and prices stay in whole steps
 const idOf = (x) => (typeof x === 'string' ? x : x && x.id);
-const skillDef = (id) => SKILLS.find((s) => s.id === id);
+const drillDef = (id) => DRILLS.find((d) => d.id === id);
+const medalRank = (m) => MEDALS.indexOf(m) + 1; // no medal = 0
+const pairs = (o) => Object.entries(o).map(([k, v]) => `${k}:${v}`).join(' ');
+const round1 = (n) => Math.round(n * 10) / 10;
+const pointsText = (n) => `${n} ${n === 1 ? 'point' : 'points'}`;
 const perkVM = (id) => {
   const p = perkById(id);
   return p ? { id: p.id, name: p.name, rarity: p.rarity, kind: p.kind, text: p.text, icon: p.icon } : null;
 };
-const blankStats = () => ({ kicks: 0, goals: 0, won: 0, lost: 0, topSpeed: 0, bestBend: 0, bosses: 0, trainHits: 0, clauses: 0, clausesMissed: 0, wages: 0, sets: 0, goalsMet: 0 });
+const blankStats = () => ({ kicks: 0, goals: 0, won: 0, lost: 0, topSpeed: 0, bestBend: 0, bosses: 0, clauses: 0, clausesMissed: 0, wages: 0, sets: 0, goalsMet: 0 });
 const triesText = (n) => `${n} ${n === 1 ? 'try' : 'tries'}`;
 
 export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {}) {
@@ -106,7 +116,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   // what no perk offer should show again; a Legend has 6 shots already, so no Banana
   const taken = () => [...allPerks(), ...rankShots(), ...(s.rank === TOP ? ['banana'] : [])];
   const rankShort = () => ({ n: s.rank, name: rank().name });
-  const lv = (id) => (s.skills[id] ? s.skills[id].lv : 0);
   const allNodes = () => (s.map ? s.map.rows.flat() : []);
   const findNode = (id) => allNodes().find((n) => n.id === id) || null;
   const seasonRows = () => (s.map ? s.map.rows.filter((row) => row[0].type !== 'trial').length : t('rows'));
@@ -143,6 +152,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       s.careerStats.goalsMet += 1;
       s.seasonStats.goalsMet += 1;
       if (ev) ev.push({ type: 'goal', text: `Rank goal met: ${goalText(g)}` });
+      gainXp(BAL.rankGoal, ev);
     }
   }
 
@@ -164,27 +174,35 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     return moved;
   }
 
-  function levelled(id, before, ev) {
-    const now = lv(id);
-    const def = skillDef(id);
-    if (now > before) {
-      if (ev) ev.push({ type: 'level', text: `${def.name} is now level ${now}.` });
-      if (id === 'discipline') s.formMax += formBonus(s.skills) - Math.floor(before / 3);
+  // Kicker xp. `tally`, while set, adds up what one kick or one drill paid.
+  let tally = null;
+  function gainXp(amount, ev) {
+    if (!(amount > 0)) return 0;
+    const got = addXp(s.prog, amount, T);
+    if (got.up && ev) ev.push({ type: 'level', text: `Kicker level ${got.level}. ${pointsText(s.prog.points)} to spend.` });
+    if (tally) {
+      tally.gain += got.gain;
+      tally.up ||= got.up;
     }
-    return { skill: id, name: def.name, lv: now, up: now > before };
+    return got.gain;
   }
+  const startTally = () => { tally = { gain: 0, up: false }; };
+  const endTally = () => {
+    const { gain, up } = tally;
+    tally = null;
+    return { gain: round1(gain), up };
+  };
 
-  function gainXp(id, amount, ev) {
-    if (!s.skills[id] || !(amount > 0)) return null;
-    const before = lv(id);
-    addXp(s.skills, id, amount, T);
-    return levelled(id, before, ev);
+  // Life points with nowhere to go become kicker xp.
+  function spillLife(ev) {
+    const n = s.prog.lifePoints;
+    if (!(n > 0) || lifeRoom(s.prog)) return 0;
+    s.prog.lifePoints = 0;
+    return gainXp(n * BAL.lifeSpill, ev);
   }
-
-  const skillVM = (def) => skillView(s.skills, def.id);
 
   // Trouble hurts less with a cool head, more with the tweak slider.
-  const curseScale = () => t('troubleMul') * Math.max(0, curseMul(s.skills));
+  const curseScale = () => t('troubleMul') * Math.max(0, curseMul(s.prog));
 
   function setMods() {
     return s.sets.map((suit) => {
@@ -202,23 +220,26 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   }
 
   function modsFor(node, tryNo, shot) {
-    const m = mergeMods(skillMods(s.skills, node, tryNo, shot), perkMods(allPerks()), ...setMods());
-    // danger pressure; skillMods already takes Nerve's share off this
-    m.errorMul *= 1 + DANGER_STEP * Math.max(0, num(node?.danger, 1) - 1);
+    // the trees get the real number of tries, so 'last try' is the last try
+    const m = mergeMods(treeMods(s.prog, node.drill ? node : { ...node, kicks: triesFor() }, tryNo, shot, T), perkMods(allPerks()), ...setMods());
+    // danger pressure; treeMods already takes the Ice tree's share off this
+    m.errorMul *= 1 + DANGER_STEP * Math.max(0, num(node.danger, 1) - 1);
+    if (node.drill || s.used.dip === s.node) m.lateDip = false; // once per match
+    if (node.drill || s.used.thunder === s.season) m.thunder = false; // once per season
     const shots = new Set([...rankShots(), ...(m.shots || [])]);
-    if (node && node.drillShot) shots.add(node.drillShot);
     m.shots = SHOT_ORDER.filter((x) => shots.has(x));
     if (m.shots.length > MAX_SHOTS) m.shots = m.shots.filter((x) => x !== 'banana');
     m.shotDefs = shotDefs(s.signature);
     return m;
   }
 
+  // Only perks and card sets add tries, never a tree.
   function triesFor() {
     const n = s.kickNode;
     if (!n) return 1;
-    if (n.type === 'train') return 1;
+    if (n.drill) return KICKS;
     if (n.trial) return Math.max(1, n.kicks || 1); // set by rank and failed trials only, no perk adds to it
-    return Math.max(1, (n.kicks || 1) + Math.round(modsFor(n, 1).extraTry || 0));
+    return Math.max(1, (n.kicks || 1) + Math.round(mergeMods(perkMods(allPerks()), ...setMods()).extraTry || 0));
   }
 
   // ---------- clauses ----------
@@ -229,26 +250,32 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     return c;
   }
 
-  const clauseDefs = (r, cl, n, taken) => offerClauses(r, cl, s.season, n, taken).map((c) => c.def);
+  // Training ground visits this season still holds, from map row `row` on.
+  function drillVisits(row) {
+    const last = (s.map ? seasonRows() : clamp(Math.round(t('rows')), 5, 12)) - 1;
+    let n = 0;
+    for (let y = row; y < last; y++) if (hubAfter(y)) n += 1;
+    return n;
+  }
+  // The training clause is only offered when even its top tier fits into those visits.
+  const tooFewDrills = (row) => drillVisits(row) < makeClause('train', 3, s.season, T).target;
+  const clauseDefs = (r, cl, n, skip, row = 0) => offerClauses(r, cl, s.season, n, tooFewDrills(row) ? [...skip, 'train'] : skip).map((c) => c.def);
 
   const payOf = (c, mul = 1) => step5(c.bonus * mul * t('payMul'));
   const met = (c) => !!c.done && !c.failed;
   const liveVM = (c) => ({ text: clauseText(c), progress: c.progress, target: c.target, bonus: payOf(c), done: met(c) });
 
   function liveFor(node) {
-    if (!s.contract || node.trial) return []; // the contract is settled before a trial
+    if (!s.contract || node.trial || node.drill) return []; // the contract is settled before a trial
     // Which open clauses would move on a dream kick from here.
     return s.contract.clauses.filter((c) => {
       if (c.done || c.failed) return false;
       const probe = clone(c);
-      if (node.type === 'train') feedClauses([probe], { type: 'train', hit: true });
-      else {
-        for (const [shot, zone] of [['curl', 'top-left'], ['knuckle', 'top-right'], ['dip', 'low-left']]) {
-          const result = { outcome: 'goal', events: [], flightTime: 1, topSpeed: 120, bendM: 3, zone, offPost: true, shot, quality: 1, power: 0.9, side: 0.8, top: 0.5, dist: Math.hypot(node.ball.x, node.ball.z), targetHit: true };
-          feedClauses([probe], { type: 'kick', result, node, tryNo: 1 });
-        }
-        if (node.type === 'boss') feedClauses([probe], { type: 'boss', id: node.bossId });
+      for (const [shot, zone] of [['curl', 'top-left'], ['knuckle', 'top-right'], ['dip', 'low-left']]) {
+        const result = { outcome: 'goal', events: [], flightTime: 1, topSpeed: 120, bendM: 3, zone, offPost: true, shot, quality: 1, power: 0.9, side: 0.8, top: 0.5, dist: Math.hypot(node.ball.x, node.ball.z), targetHit: true };
+        feedClauses([probe], { type: 'kick', result, node, tryNo: 1 });
       }
+      if (node.type === 'boss') feedClauses([probe], { type: 'boss', id: node.bossId });
       return probe.progress !== c.progress || !!probe.done !== !!c.done;
     }).map(liveVM);
   }
@@ -262,7 +289,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   // Ranks 1 to 3: one contract at the home club, nothing to haggle over.
   function enterHome() {
     s.phase = 'home';
-    s.homeWage = step5(HOME.wage * rank().wageMul * wageMul(s.skills) * t('payMul') * num(t('homePay'), 1));
+    s.homeWage = step5(HOME.wage * rank().wageMul * wageMul(s.prog) * t('payMul') * num(t('homePay'), 1));
     s.homeClauses = rank().clauses > 0 ? clauseDefs(roll(), HOME, 3, []).map((d) => freshClause(d, 1)) : null;
   }
 
@@ -273,7 +300,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const cl = clubById(id);
       const defs = clauseDefs(roll(), cl, rank().clauses, []);
       const clauses = defs.map((d, i) => freshClause(d, i === 0 && cl.tier > 1 ? 2 : 1));
-      const wage = step5(cl.wage * rank().wageMul * wageMul(s.skills) * t('payMul'));
+      const wage = step5(cl.wage * rank().wageMul * wageMul(s.prog) * t('payMul'));
       return { clubId: id, wage, clauses };
     });
   }
@@ -316,6 +343,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   function enterNode(node, ev) {
     s.map.pos = node.id;
     s.node = node.id;
+    s.used.dip = null; // node ids repeat every season
     if (node.type === 'trial') {
       s.kickNode = applyWallTrait(clone(node), s.wallTrait);
       s.kickNode.kicks = trialTries(s.rank, s.trialFails, T);
@@ -331,16 +359,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       s.kickNode = applyWallTrait(clone(node), s.wallTrait);
       s.tryNo = 1;
       s.phase = 'brief';
-    } else if (node.type === 'train') {
-      s.drills = shuffled(Object.keys(DRILLS), roll()).slice(0, 3).map((skill) => {
-        const tn = clone(trainNode(roll(), skill, node.row));
-        tn.drillShot = DRILLS[skill].shot;
-        tn.drillSkill = skill;
-        return { skill, node: tn };
-      });
-      s.phase = 'train';
     } else if (node.type === 'life') {
-      const res = draw(s.deck, drawCount(s.skills));
+      const res = draw(s.deck, drawCount(s.prog));
       s.deck = res.deck;
       s.drawn = res.drawn.map(idOf);
       if (s.drawn.length) s.phase = 'life';
@@ -354,7 +374,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     if (s.node && s.map && !s.map.done.includes(s.node)) s.map.done.push(s.node);
     const n = findNode(s.node);
     s.kickNode = null;
-    s.drills = null;
     s.shop = null;
     s.talk = null;
     s.life = null;
@@ -364,7 +383,81 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       settleSeason(ev);
       if (s.trialOpen) s.phase = 'map';
       else enterSeasonEnd();
-    } else s.phase = 'map';
+    } else if (hubAfter(n.row)) enterHub();
+    else s.phase = 'map';
+  }
+
+  // ---------- training ground ----------
+  function hubAfter(row) {
+    const every = Math.round(t('drillEvery'));
+    return every > 0 && (row + 1) % every === 0;
+  }
+
+  function enterHub() {
+    if (classDue()) enterClass('hub');
+    else s.phase = 'hub';
+  }
+
+  function setDrillKick() {
+    const d = s.drill;
+    s.kickNode = clone(drillNode(d.id, d.i, d.seed, T, s.rank));
+    s.tryNo = d.i + 1;
+    s.phase = 'kick';
+  }
+
+  const drillPay = (medal, repeat) => drillXp(medal, repeat, T) * drillXpMul(s.prog);
+
+  // Five of these make a drill. No stats, no match clauses, no form, no money.
+  function resolveDrill(kick) {
+    const d = s.drill;
+    const ev = [];
+    const result = clone(kick);
+    result.events = [];
+    const raw = num(result.drill?.hit);
+    s.last = result;
+    d.hits.push(raw >= 1 ? 1 : raw >= 0.5 ? 0.5 : 0);
+    noteUse(s.prog, result, s.kickNode, s.tryNo);
+    if (d.hits.length < KICKS) {
+      d.i += 1;
+      setDrillKick();
+      return ev;
+    }
+    const score = d.hits.reduce((a, b) => a + b, 0);
+    const medal = medalFor(score, T);
+    const newBest = medalRank(medal) > medalRank(s.medals[d.id]);
+    if (newBest) s.medals[d.id] = medal;
+    s.lastDrill = d.id;
+    startTally();
+    gainXp(drillPay(medal, d.repeat), ev);
+    feed({ type: 'train', hit: medal === 'silver' || medal === 'gold' }, ev);
+    const { gain, up } = endTally();
+    const { level, xp, need } = treesVM(s.prog, s.rank, T);
+    s.drillRes = {
+      id: d.id, name: drillDef(d.id).name, hits: d.hits, score, medal, best: s.medals[d.id] || null, newBest,
+      xp: { gain, lv: level, up, xp, need, repeat: d.repeat }, line: MEDAL_LINE[medal || 'none'],
+    };
+    s.drill = null;
+    s.kickNode = null;
+    s.phase = 'drillEnd';
+    return ev;
+  }
+
+  // ---------- class ----------
+  const classDue = () => s.rank >= CLASS_RANK && !s.prog.cls;
+
+  // `next` is where the pick leads: 'hub', or 'reward' for the rest of a rank up.
+  function enterClass(next) {
+    s.classNext = next;
+    const auto = CLASS_IDS[Math.round(t('classPick'))];
+    if (auto && pickClass(s.prog, auto).ok) leaveClass();
+    else s.phase = 'classPick';
+  }
+
+  function leaveClass() {
+    const next = s.classNext;
+    s.classNext = null;
+    if (next === 'hub') s.phase = 'hub';
+    else afterReward();
   }
 
   // The boss is done: pay the contract, count the season towards the rank, maybe unlock the trial.
@@ -412,6 +505,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     s.topRank = Math.max(s.topRank, s.rank);
     s.rankSeason = 1;
     s.trialFails = 0;
+    s.prog.respecs = 1;
     s.trialOpen = false;
     s.trialEnd = 'won';
     s.rankLog.push({ rank: s.rank, season: s.season });
@@ -422,7 +516,8 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   function afterReward() {
     s.rewards = null;
-    if (s.rank === CAPTAIN) s.phase = 'wallTrait';
+    if (classDue()) enterClass('reward');
+    else if (s.rank === CAPTAIN) s.phase = 'wallTrait';
     else if (s.rank === TOP) s.phase = 'signature';
     else enterSeasonEnd();
   }
@@ -431,8 +526,10 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   const isLastSeason = () => legendDone() || s.season >= t('seasons');
 
   // a Legend names the price: every ask is a yes
-  const oddsFor = (cl) => (s.rank === TOP ? 1 : clamp(askOdds(s.skills, T, cl ? cl.tier : 1), 0, 1));
+  const oddsFor = (cl) => (s.rank === TOP ? 1 : clamp(askOdds(s.prog, T, cl ? cl.tier : 1), 0, 1));
   const oddsNow = () => oddsFor(club());
+
+  const quietChips = () => [{ text: `${round1(BAL.quiet * t('xpMul'))} kicker xp`, good: true }];
 
   function enterTalk() {
     const r = roll();
@@ -445,7 +542,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       opts.push({ id: 'raise', clause: c.id, title: 'Raise the bar', text: `${clauseText(next)}. Paid accordingly.`, chips: [{ text: `Bonus ${money(payOf(next))}`, good: true }, { text: 'Harder target', good: false }] });
     }
     if (clauses.length <= rank().clauses) { // one more than the rank slots
-      const [def] = clauseDefs(roll(), club(), 1, clauses.map((c) => c.def));
+      const [def] = clauseDefs(roll(), club(), 1, clauses.map((c) => c.def), findNode(s.node).row);
       if (def) {
         const c = makeClause(def, 1, s.season, T);
         opts.push({ id: 'add', def, title: 'One more clause', text: `${clauseText(c)}.`, chips: [{ text: `Bonus ${money(payOf(c))}`, good: true }, { text: 'Miss it and rep drops', good: false }] });
@@ -455,7 +552,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const cash = step5((s.contract.wage * 3 + 600) * t('payMul'));
     opts.push({ id: 'sponsor', cash, title: 'Sponsor deal', text: 'A mattress firm wants your face.', chips: [{ text: money(cash), good: true }, { text: 'Trouble card joins the deck', good: false }] });
     const chosen = shuffled(opts, roll()).slice(0, 3);
-    while (chosen.length < 3) chosen.push({ id: 'quiet', title: 'Say nothing', text: 'Nod. Leave. Radical.', chips: [{ text: 'Discipline xp', good: true }] });
+    while (chosen.length < 3) chosen.push({ id: 'quiet', title: 'Say nothing', text: 'Nod. Leave. Radical.', chips: quietChips() });
     s.talk = { options: chosen };
     s.phase = 'talk';
   }
@@ -568,10 +665,13 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   // 3D knows no 'trial' type: out there a trial is a boss with trial:true.
   const pitchNode = (n) => (n.trial ? { ...clone(n), type: 'boss' } : clone(n));
 
+  // the button after a lost match
+  const onwards = () => (hubAfter(findNode(s.node).row) ? 'Training ground' : 'Back to the map');
+
   function resolveKick(kick) {
     const node = s.kickNode;
+    if (node.drill) return resolveDrill(kick);
     const trial = !!node.trial;
-    const train = node.type === 'train';
     const boss = node.type === 'boss';
     const tries = triesFor();
     const mods = modsFor(node, s.tryNo, kick.shot);
@@ -587,38 +687,25 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
     for (const st of [s.seasonStats, s.careerStats]) {
       st.kicks += 1;
-      if (goal && !train) st.goals += 1;
-      if (result.targetHit && train) st.trainHits += 1;
+      if (goal) st.goals += 1;
       if (goal && boss) st.bosses += 1;
       st.topSpeed = Math.max(st.topSpeed, num(result.topSpeed));
       if (goal) st.bestBend = Math.max(st.bestBend, Math.abs(num(result.bendM)));
     }
 
-    // learn by doing
-    const gains = {};
-    for (const x of kickXp(result, pitchNode(node), s.tryNo) || []) gains[x.skill] = (gains[x.skill] || 0) + x.xp;
-    if (train) {
-      gains[node.drillSkill] = (gains[node.drillSkill] || 0) + (result.targetHit ? 3 : 1);
-      gains.discipline = (gains.discipline || 0) + 1;
-      const k = trainXpMul(s.skills);
-      for (const key of Object.keys(gains)) gains[key] *= k;
-    }
-    const xp = [];
-    for (const [skill, amount] of Object.entries(gains)) {
-      const gain = Math.round(amount * (s.xpBoost ? 2 : 1) * 10) / 10;
-      const got = gainXp(skill, gain, ev);
-      if (got) xp.push({ skill, name: got.name, gain: Math.round(gain * t('xpMul') * 10) / 10, lv: got.lv, up: got.up });
-    }
+    if (result.used?.dip) s.used.dip = s.node;
+    if (result.used?.thunder) s.used.thunder = s.season;
+    noteUse(s.prog, result, { ...node, kicks: tries }, s.tryNo);
+
+    startTally(); // rank goals met by this kick count into its row
+    const base = BAL.kick + (goal || result.outcome === 'saved' ? BAL.target : 0) + (goal ? BAL.goal + (boss ? BAL.boss : 0) + (trial ? BAL.trial : 0) : 0);
+    gainXp(base * (s.xpBoost ? 2 : 1), ev);
     s.xpBoost = false;
 
     let next;
     let earned = 0;
     let fameGain = 0;
-    if (train) {
-      moved.push(...feed({ type: 'train', hit: !!result.targetHit }, ev));
-      lines.push(result.targetHit ? 'Target hit. The cone is impressed.' : 'Target missed. The cone expected that.');
-      next = 'map';
-    } else if (trial) {
+    if (trial) {
       // One kick for the rank. It moves no clause, no rank goal, no form and no reputation.
       if (goal) {
         earned = step5(num(node.reward?.coins) * num(mods.coinMul, 1) * t('payMul'));
@@ -664,12 +751,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
     for (const e of ev) if (e.type === 'goal') lines.push(`${e.text}.`);
 
+    const { gain, up } = endTally();
+    const xp = gain > 0 ? [{ skill: 'level', name: 'Kicker level', gain, lv: s.prog.level, up }] : [];
     const [title, sub] = OUTCOMES[result.outcome] || OUTCOMES.wide;
     s.res = {
       outcome: result.outcome, title, sub, lines, xp,
       clauses: trial ? [] : s.contract.clauses.map((c, i) => ({ text: clauseText(c), progress: c.progress, target: c.target, done: met(c), just: moved.includes(c.id) && met(c) !== wasMet[i] })),
       money: earned, fame: fameGain, form: s.form, next,
-      label: next === 'kick' ? 'Try again' : next === 'perk' ? 'Pick a perk' : next === 'rankUp' ? 'Your new rank' : next === 'over' ? (s.form <= 0 ? 'Face the music' : 'Season report') : 'Back to the map',
+      label: next === 'kick' ? 'Try again' : next === 'perk' ? 'Pick a perk' : next === 'rankUp' ? 'Your new rank' : next === 'over' ? (s.form <= 0 ? 'Face the music' : 'Season report') : onwards(),
     };
     s.phase = 'result';
     return ev;
@@ -706,12 +795,14 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       changeForm(v);
       if (v) say(`Form ${signed(v)}.`);
     }
-    for (const [skill, amount] of Object.entries(fx.xp || {})) {
-      if (gainXp(skill, amount, ev)) say(`${skillDef(skill).name} xp +${amount}.`);
-    }
+    const teach = Object.values(fx.xp || {}).reduce((a, b) => a + b, 0) * CARD_XP * t('cardXp');
+    const learned = gainXp(teach, ev);
+    if (learned > 0) say(`Kicker xp +${round1(learned)}.`);
     if (fx.points) {
-      s.points += fx.points;
-      say(`Skill points +${fx.points}.`);
+      s.prog.lifePoints += fx.points;
+      say(`Life points +${fx.points}.`);
+      const spilled = spillLife(ev);
+      if (spilled > 0) say(`Your Life tree is full. Kicker xp +${round1(spilled)} instead.`);
     }
     if (fx.wageMul && s.contract) {
       const k = fx.wageMul < 1 && trouble ? Math.max(0, 1 - (1 - fx.wageMul) * curseScale()) : fx.wageMul;
@@ -758,8 +849,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     return ev;
   }
 
-  const roomForPoints = () => SKILLS.some((k) => lv(k.id) < MAX_LV);
-
   // ---------- views ----------
   const trialVM = (n, info, reach) => {
     const st = goalStatus(s, T);
@@ -779,7 +868,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
 
   const kickTitle = () => {
     const n = s.kickNode;
-    if (n.type === 'train') return `Drill: ${skillDef(n.drillSkill).name}`;
+    if (n.drill) return drillDef(n.drill.id).name;
     if (n.trial) return 'Trial Kick';
     if (n.type === 'boss') return n.bossName || BOSS[n.bossId]?.name || 'Boss';
     return nodeInfo(n.type).name;
@@ -879,6 +968,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const owned = modsFor(n, s.tryNo).shots;
       return {
         node: pitchNode(n), title: kickTitle(), tryNo: s.tryNo, tries: triesFor(), live: liveFor(n),
+        drill: s.drill ? { id: s.drill.id, name: drillDef(s.drill.id).name, task: n.drill.task, i: s.drill.i, of: KICKS, hits: s.drill.hits } : null,
         shots: SHOT_ORDER.map((id) => ({ id, name: id === 'signature' && s.signature ? s.signature.name : SHOT_NAMES[id], owned: owned.includes(id) })),
       };
     },
@@ -887,21 +977,40 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       cards: s.nextPerks.map(perkVM),
       reroll: { price: rerollPrice(), can: s.money >= rerollPrice() }, skip: { money: skipMoney() },
     }),
-    train: () => ({
-      drills: s.drills.map(({ skill, node }) => ({
-        skill, name: `${skillDef(skill).name} drill`, zone: node.zone, shot: node.drillShot,
-        text: `${DRILLS[skill].text} Aim ${ZONE_TEXT[node.zone] || 'at the target'}.`,
-      })),
+    hub: () => {
+      const { level, xp, need, points, trees } = treesVM(s.prog, s.rank, T);
+      const medals = DRILLS.map((d) => s.medals[d.id]).filter(Boolean);
+      return {
+        season: s.season, row: findNode(s.node).row + 1, rows: seasonRows(),
+        drills: DRILLS.map((d) => {
+          const last = s.lastDrill === d.id;
+          const pay = (medal) => round1(drillPay(medal, last) * t('xpMul'));
+          return {
+            id: d.id, name: d.name, text: d.text, task: d.task, icon: d.icon, feeds: d.feeds.map((id) => trees.find((x) => x.id === id).name),
+            best: s.medals[d.id] || null, last, xp: { bronze: pay('bronze'), silver: pay('silver'), gold: pay('gold') },
+          };
+        }),
+        level, xp, need, points,
+        medalText: medals.length ? `${medals.length} of ${DRILLS.length} medals, ${medals.filter((m) => m === 'gold').length} gold` : 'No medals yet. The shelf is ready.',
+      };
+    },
+    drillEnd: () => ({ ...s.drillRes, points: s.prog.points }),
+    classPick: () => ({
+      options: treesVM(s.prog, s.rank, T).trees.map((x) => {
+        const nodes = x.nodes.filter((n) => n.upper).map(({ name, text }) => ({ name, text }));
+        const top = nodes.pop();
+        return { id: x.id, name: x.name, tag: x.tag, text: x.text, colour: x.colour, icon: x.icon, top, nodes };
+      }),
+      respecs: s.prog.respecs,
     }),
     life: () => ({ cards: s.drawn.map(cardVM), kept: suitCounts(), deckCount: s.deck.length }),
     lifeChoice: () => ({
       card: s.life.vm,
-      options: cardById(s.life.card).options.map((o) => ({ text: o.text, chips: optionChips(o), deck: deckNotes(o) })),
+      options: cardById(s.life.card).options.map((o) => ({ text: o.text, chips: optionChips(o, T), deck: deckNotes(o) })),
     }),
     lifeResult: () => ({ card: s.life.vm, ...s.life.result }),
     points: () => ({
-      left: s.points, source: s.pointsSource,
-      football: SKILLS.filter((k) => k.side === 'football').map(skillVM), life: SKILLS.filter((k) => k.side === 'life').map(skillVM),
+      left: s.prog.lifePoints, source: s.pointsSource, life: lifeVM(s.prog),
     }),
     talk: () => ({ title: 'A word upstairs', text: 'The chairman has ten minutes and one biscuit.', options: s.talk.options.map(({ id, title, text, chips }) => ({ id, title, text, chips })) }),
     shop: () => ({ money: s.money, items: s.shop.items.map((it) => ({ id: it.id, name: it.name, text: it.text, price: it.price, can: canBuy(it), sold: it.sold, kind: it.kind })) }),
@@ -909,7 +1018,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       options: [
         { title: 'Sleep', text: 'Form +1. Phone in another room.' },
         { title: 'Think', text: 'Reshuffle your deck and peek at the top 5.' },
-        { title: 'Study film', text: 'Double xp on your next kick.' },
+        { title: 'Study film', text: 'Double kicker xp on your next match kick.' },
       ],
     }),
     seasonEnd: () => ({ ...s.end, rank: rankVM(s, T), trial: s.trialEnd }),
@@ -930,8 +1039,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     const b = s.bargain;
     if (b.patience <= 0) return no('Take it or leave it.');
     const won = roll().chance(oddsFor(clubById(b.clubId)));
-    const ev = [];
-    gainXp('charm', 1, ev);
     b.patience -= 1;
     if (!won) b.log.push('No. Said slowly, with eye contact.');
     else if (kind === 'wage') {
@@ -941,7 +1048,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       b.bonusMul *= ASK.bonus;
       b.log.push('Bonuses up 20%. Someone sighed.');
     }
-    return ok(ev, b.log[b.log.length - 1]);
+    return ok([], b.log[b.log.length - 1]);
   }
 
   const ACTS = {
@@ -1082,21 +1189,37 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         return ok(ev);
       },
     },
-    train: {
-      pick(p) {
-        const d = s.drills.find((x) => x.skill === p.skill);
-        if (!d) return no('No such drill.');
-        s.kickNode = clone(d.node);
-        s.tryNo = 1;
-        s.phase = 'kick';
+    hub: {
+      drill(p) {
+        if (!drillDef(p.id)) return no('No such drill.');
+        s.drill = { id: p.id, i: 0, hits: [], repeat: s.lastDrill === p.id, seed: Math.floor(roll()() * 4294967296) >>> 0 };
+        setDrillKick();
         return ok();
+      },
+      leave() {
+        s.phase = 'map';
+        return ok();
+      },
+    },
+    drillEnd: {
+      continue() {
+        s.drillRes = null;
+        s.phase = 'map';
+        return ok();
+      },
+    },
+    classPick: {
+      choose(p) {
+        const got = pickClass(s.prog, p.id);
+        if (!got.ok) return no(got.msg);
+        leaveClass();
+        return ok([{ type: 'rank', text: got.msg }], got.msg);
       },
     },
     life: {
       keep(p) {
         const i = index(p, s.drawn);
         if (i < 0) return no('No such card.');
-        const others = s.drawn.filter((_, k) => k !== i);
         const res = keep(s.deck, s.drawn, i);
         s.deck = res.deck;
         const card = cardById(idOf(res.card));
@@ -1104,9 +1227,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         s.kept.push(card.id);
         s.drawn = null;
         const ev = [];
-        gainXp('wit', card.suit === 'Mind' ? 2 : 1, ev);
-        if (card.suit === 'Trouble') gainXp('cool', 2, ev);
-        else if (others.some((id) => suitOf(id) === 'Trouble')) gainXp('discipline', 1, ev);
         feed({ type: 'card', suit: card.suit }, ev);
         s.life = { card: card.id, vm, result: null };
         s.pointsSource = card.name;
@@ -1123,25 +1243,21 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     },
     lifeResult: {
       continue() {
-        if (s.form > 0 && s.points > 0 && roomForPoints()) s.phase = 'points';
+        if (s.form > 0 && s.prog.lifePoints > 0) s.phase = 'points';
         else afterNode();
         return ok();
       },
     },
     points: {
       place(p) {
-        if (!skillDef(p.id)) return no('No such skill.');
-        if (lv(p.id) >= MAX_LV) return no('Already as good as it gets.');
-        const before = lv(p.id);
-        const ev = [];
-        addLevel(s.skills, p.id);
-        levelled(p.id, before, ev);
-        s.points -= 1;
-        if (s.points <= 0 || !roomForPoints()) {
-          s.points = 0;
-          afterNode();
-        }
-        return ok(ev);
+        const before = formBonus(s.prog);
+        const got = placeLife(s.prog, p.id);
+        if (!got.ok) return no(got.msg);
+        s.formMax += formBonus(s.prog) - before;
+        const ev = [{ type: 'level', text: got.msg }];
+        spillLife(ev);
+        if (s.prog.lifePoints <= 0) afterNode(ev);
+        return ok(ev, got.msg);
       },
     },
     talk: {
@@ -1161,14 +1277,11 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
           s.contract.clauses[k] = c;
           feed({ type: 'fame', value: s.fame }, ev);
           ev.push({ type: 'talk', text: 'Target raised. Brave.' });
-          gainXp('charm', 2, ev);
         } else if (o.id === 'add') {
           s.contract.clauses.push(freshClause(o.def, 1));
           feed({ type: 'fame', value: s.fame }, ev);
           ev.push({ type: 'talk', text: 'Clause added. The lawyer smiled, which is bad.' });
-          gainXp('charm', 2, ev);
         } else if (o.id === 'wage') {
-          gainXp('charm', 2, ev);
           if (roll().chance(oddsNow())) {
             s.contract.wage = step5(s.contract.wage * ASK.wage);
             const back = s.contract.wage * ASK.backWages;
@@ -1185,7 +1298,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
           const res = applyDeck(s.deck, { add: [card.id] }, roll());
           s.deck = res.deck;
           ev.push({ type: 'talk', text: res.added.length ? `Paid. ${card.name} is now in your deck.` : 'Paid. No new trouble, for once.' });
-        } else gainXp('discipline', 1, ev);
+        } else gainXp(BAL.quiet, ev);
         afterNode();
         return ok(ev);
       },
@@ -1217,7 +1330,6 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
         const i = index(p, [0, 1, 2]);
         if (i < 0) return no('Rest is not that complicated.');
         const ev = [];
-        gainXp('discipline', 1, ev);
         if (i === 0) {
           changeForm(1);
           ev.push({ type: 'rest', text: `Form ${s.form} of ${s.formMax}.` });
@@ -1226,7 +1338,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
           ev.push({ type: 'peek', text: `Top 5: ${s.deck.slice(0, 5).map((id) => cardById(id).name).join(', ')}.` });
         } else {
           s.xpBoost = true;
-          ev.push({ type: 'rest', text: 'Double xp on the next kick.' });
+          ev.push({ type: 'rest', text: 'Double kicker xp on the next match kick.' });
         }
         afterNode();
         return ok(ev);
@@ -1259,18 +1371,47 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
   };
 
   // ---------- setup ----------
+  // drill = the running drill {id, i, hits, repeat, seed}; used = the match (node id) and the season a move was last spent in
+  const blankGround = () => ({ medals: {}, lastDrill: null, drill: null, drillRes: null, classNext: null, used: { dip: null, thunder: null } });
+
+  // A save from before the trees, taken in any phase. Its contract, map and cards go on as they were.
+  function migrate(old) {
+    s = Object.assign(old, { v: 3, prog: fromSkills(old.skills, old.rank) }, blankGround());
+    s.prog.lifePoints = Math.max(0, Math.round(num(s.points)));
+    // the old Discipline is already inside formMax
+    s.formMax = Math.max(1, s.formMax + formBonus(s.prog) - Math.floor(num(s.skills?.discipline?.lv) / 3));
+    s.form = Math.min(s.form, s.formMax);
+    const onCones = s.phase === 'train' || (['kick', 'result'].includes(s.phase) && s.kickNode?.type === 'train');
+    for (const k of ['skills', 'points', 'pointsLog', 'drills']) delete s[k];
+    for (const st of [s.seasonStats, s.careerStats]) delete st.trainHits;
+    for (const n of allNodes()) if (n.type === 'train') n.type = 'rest';
+    for (const o of s.talk?.options || []) if (o.id === 'quiet') o.chips = quietChips();
+    if (s.res) {
+      s.res.xp = []; // rows of skills that are gone
+      if (s.res.next === 'map') s.res.label = onwards();
+    }
+    if (onCones) { // that training node ends here, at the training ground
+      s.res = null;
+      afterNode();
+      if (s.phase === 'map' && t('drillEvery') > 0) enterHub();
+    } else {
+      spillLife();
+      if (s.phase === 'points' && s.prog.lifePoints <= 0) afterNode();
+    }
+  }
+
   function fresh() {
     const startRank = clamp(Math.round(num(t('startRank'), 1)), 1, TOP); // test tool
     s = {
-      v: 2, seed: seed >>> 0, playerName: name || 'Rook Vale', season: 1, phase: 'home', money: 1000, fame: 5, rep: 30,
-      form: t('form'), formMax: t('form'), skills: newSkills(), points: 0, pointsLog: [], contract: null, map: null,
+      v: 3, seed: seed >>> 0, playerName: name || 'Rook Vale', season: 1, phase: 'home', money: 1000, fame: 5, rep: 30,
+      form: t('form'), formMax: t('form'), prog: newProg(T, startRank), contract: null, map: null,
       perks: [], nextPerks: [], deck: [], drawn: null, kept: [], sets: [], node: null, tryNo: 1, last: null,
       seasonStats: blankStats(), careerStats: blankStats(), history: [], owned: (meta.owned || []).slice(), rngN: 0, clauseN: 0,
       rank: startRank, topRank: startRank, rankSeason: 1, rankGoals: [], rankLog: [{ rank: startRank, season: 1 }], careerPerks: [], rewards: null,
       trialFails: 0, trialOpen: false, trialEnd: startRank < TOP ? 'locked' : 'none', // won, lost, locked or none: how this season's trial went
       wallTrait: startRank >= CAPTAIN ? WALL_TRAITS[0].id : null, // admin default for a high start
       signature: startRank === TOP ? { name: SIG_DEFAULT_NAME, traits: SIG_TRAITS.slice(0, 2).map((x) => x.id) } : null,
-      homeClauses: null, homeWage: 0, settled: null,
+      homeClauses: null, homeWage: 0, settled: null, ...blankGround(),
     };
     s.rankGoals = newGoals(1);
     s.deck = shuffled(START_DECK, roll());
@@ -1283,13 +1424,24 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     } else enterContract();
   }
 
-  if (saved && saved.v === 2) s = clone(saved);
+  if (saved && saved.v === 3) s = clone(saved);
+  else if (saved && saved.v === 2) migrate(clone(saved));
   else fresh();
+
+  // The tree screen opens over any phase but the kick.
+  const treeAct = (fn) => {
+    if (s.phase === 'kick') return no('Take the kick first.');
+    const got = fn();
+    return got.ok ? ok([{ type: 'level', text: got.msg }], got.msg) : no(got.msg);
+  };
 
   return {
     get state() { return s; },
     get phase() { return s.phase; },
     toJSON: () => clone(s),
+    trees: () => clone(treesVM(s.prog, s.rank, T)),
+    buyNode: (id) => treeAct(() => buyNode(s.prog, id, s.rank, T)),
+    respec: () => treeAct(() => respec(s.prog)),
     view: () => clone(VIEWS[s.phase]()),
     act(actName, payload) {
       const table = ACTS[s.phase];
@@ -1316,7 +1468,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       const { met: metNow, metAll, need, ready, open, metText } = goalStatus(s, T);
       return {
         club: cl ? cl.short || cl.name : '', colors: cl ? cl.colors : ['#19c3b1', '#f2ead8'], season: s.season, row: n ? Math.min(rows, n.row + 1) : 0, rows,
-        form: s.form, formMax: s.formMax, money: s.money, fame: s.fame, wage: s.contract?.wage || 0, points: s.points,
+        form: s.form, formMax: s.formMax, money: s.money, fame: s.fame, wage: s.contract?.wage || 0, level: s.prog.level, points: s.prog.points,
         rank: { n: s.rank, name: rank().name, met: metNow, metAll, need, ready, open, metText, last: s.rank === TOP },
       };
     },
@@ -1324,7 +1476,7 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
     profile() {
       return clone({
         name: s.playerName, season: s.season,
-        football: SKILLS.filter((k) => k.side === 'football').map(skillVM), life: SKILLS.filter((k) => k.side === 'life').map(skillVM),
+        prog: treesVM(s.prog, s.rank, T), life: lifeVM(s.prog),
         perks: s.perks.map(perkVM).filter(Boolean),
         contract: s.contract ? { club: club().name, wage: s.contract.wage, clauses: s.contract.clauses.map(liveVM) } : null,
         sets: suitCounts(), stats: statRows(), history: s.history,
@@ -1346,8 +1498,11 @@ export function createCareer({ seed = 1, T: tIn, meta: metaIn, saved, name } = {
       return [
         `Career seed ${s.seed} season ${s.season} phase ${s.phase} rng ${s.rngN}`,
         `Club ${club()?.name || 'none'} node ${s.node || 'none'} try ${s.tryNo}`,
-        `Form ${s.form}/${s.formMax} money ${s.money} fame ${s.fame} rep ${s.rep} points ${s.points}`,
-        `Skills ${Object.entries(s.skills).map(([k, v]) => `${k}:${v.lv}`).join(' ')}`,
+        `Form ${s.form}/${s.formMax} money ${s.money} fame ${s.fame} rep ${s.rep}`,
+        `Level ${s.prog.level} xp ${s.prog.xp} points ${s.prog.points} class ${s.prog.cls || 'none'} respecs ${s.prog.respecs}`,
+        `Nodes ${s.prog.nodes.join(',') || 'none'} use ${pairs(s.prog.use)}`,
+        `Life ${pairs(s.prog.life)} life points ${s.prog.lifePoints}`,
+        `Medals ${pairs(s.medals) || 'none'} last drill ${s.lastDrill || 'none'} dip used ${s.used.dip || 'no'} thunder used ${s.used.thunder ? `season ${s.used.thunder}` : 'no'}`,
         `Perks ${s.perks.join(',') || 'none'} sets ${s.sets.join(',') || 'none'} deck ${s.deck.length}`,
         `Kicks ${s.careerStats.kicks} goals ${s.careerStats.goals} clauses ${s.careerStats.clauses}/${s.careerStats.clauses + s.careerStats.clausesMissed}`,
         `Rank ${s.rank} ${rank().name} season-in-rank ${s.rankSeason} ${s.rank < TOP ? `goals ${goalStatus(s, T).met}/${goalsNeeded(T)}` : `goals met ${goalsMet(s.rankGoals)}`}: ${s.rankGoals.map((g) => `${g.id} ${g.progress}/${g.target}`).join(', ')} fails ${s.trialFails} tries ${s.rank < TOP ? trialTries(s.rank, s.trialFails, T) : 0}`,

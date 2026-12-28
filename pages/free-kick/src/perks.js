@@ -1,27 +1,44 @@
 // PURE. Perks: 4 shot types, 6 stat boosts, 4 wild, plus 1 wild locked behind an unlock. Also the Mods maths.
 
-const MUL = ['powerMul', 'bendMul', 'dipMul', 'errorMul', 'sweetMul', 'aimPreview', 'windMul', 'coinMul'];
+const MUL = ['powerMul', 'bendMul', 'dipMul', 'errorMul', 'sweetMul', 'aimPreview', 'windMul', 'coinMul', 'dragMul', 'tapMul', 'powerErrMul', 'wallJumpMul'];
 const ADD = ['keeperReactAdd', 'magnet', 'extraTry'];
-const FLAG = ['wallFreeze', 'ghostWall', 'doubleCurve', 'postCounts'];
+const MAX = ['heavy', 'rattle', 'cornerWide'];
+const FLAG = ['wallFreeze', 'ghostWall', 'doubleCurve', 'postCounts', 'lateDip', 'thunder', 'lastPath', 'secondLook', 'wallTell', 'windLine'];
 
 export const newMods = () => ({
   powerMul: 1, bendMul: 1, dipMul: 1, errorMul: 1, sweetMul: 1, aimPreview: 1,
   keeperReactAdd: 0, wallFreeze: false, windMul: 1, magnet: 0, ghostWall: false,
   extraTry: 0, doubleCurve: false, postCounts: false, coinMul: 1, shots: ['curl'],
+  dragMul: 1, tapMul: 1, powerErrMul: 1, wallJumpMul: 1, heavy: 0, rattle: 0, cornerWide: 0,
+  lateDip: false, thunder: false, lastPath: false, secondLook: false, wallTell: false, windLine: false,
 });
 
-// New object; inputs are not changed. Mul multiplies, Add adds, booleans OR, shots union.
+// New object; inputs are not changed. Mul multiplies, Add adds, Max keeps the biggest, booleans OR, shots union, shotDefs (only if given) combine by id.
 export function mergeMods(base, ...partials) {
   const out = newMods();
   for (const m of [base, ...partials]) {
     if (!m) continue;
     for (const k of MUL) if (m[k] !== undefined) out[k] *= m[k];
     for (const k of ADD) if (m[k] !== undefined) out[k] += m[k];
+    for (const k of MAX) if (m[k] !== undefined) out[k] = Math.max(out[k], m[k]);
     for (const k of FLAG) if (m[k]) out[k] = true;
+    if (m.shotDefs) out.shotDefs = { ...out.shotDefs, ...m.shotDefs };
     if (m.shots) for (const s of m.shots) if (!out.shots.includes(s)) out.shots.push(s);
   }
   out.magnet = Math.min(1, out.magnet);
   return out;
+}
+
+export const THUNDER = Object.freeze({ power: 1.15, error: 0.7 }); // admin default
+
+// Thunderbolt armed: a new Mods, the input is not changed.
+export function armThunder(mods) {
+  const m = mergeMods(mods);
+  m.shots = [...(mods?.shots || m.shots)];
+  m.powerMul *= THUNDER.power;
+  m.errorMul *= THUNDER.error;
+  m.thunder = true;
+  return m;
 }
 
 const P = (id, name, rarity, kind, icon, text, mods, extra) => ({ id, name, rarity, kind, icon, text, mods, ...extra });
@@ -46,7 +63,7 @@ export const PERKS = [
 
 // Only offered when the unlock is owned (see unlocks.js 'wild_pool').
 export const LOCKED_PERKS = [
-  P('postage_stamp', 'Postage Stamp', 'wild', 'wild', 'star', 'Shots drift 35% toward the nearest top corner', { magnet: 0.35 },
+  P('postage_stamp', 'Stamp Collector', 'wild', 'wild', 'star', 'Shots drift 35% toward the nearest top corner', { magnet: 0.35 },
     { unlock: 'wild_pool' }),
 ];
 
