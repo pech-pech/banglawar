@@ -69,7 +69,7 @@ async function fingerprint() {
 }
 
 /* ---- jobs */
-const box = new Map(); let begun = false;
+const box = new Map(); let begun = false; export const baking = () => begun; // false: every take() builds right here, on the main thread
 const slot = (key) => { let o = box.get(key); if (!o) { o = {}; o.p = new Promise((r) => { o.r = r; }); box.set(key, o); } return o; };
 export function start() {
   if (begun || new URLSearchParams(location.search).has('nobake')) return; begun = true;

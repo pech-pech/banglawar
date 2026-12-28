@@ -16,7 +16,7 @@ function compile(prims, boneIx) {
   return prims.map((p) => {
     const [ax, ay, az] = p.a, k = p.k ?? 0.1, bone = boneIx[p.bone] ?? 0, sub = !!p.sub;
     const o = { t: ROUND, ax, ay, az, k: Math.max(k, 1e-4), bone, sub, col: p.color || [0.5, 0.5, 0.5], mark: p.mark ?? 0, u0: 0, u1: 0,
-      bx: 0, by: 0, bz: 0, r1: 0, r2: 0, l2: 1, rr: 0, a2: 1, il2: 1, sx: p.sx ?? 1, m: null, R: null, w: 1, reach: 0 };
+      bx: 0, by: 0, bz: 0, r1: 0, r2: 0, l2: 1, rr: 0, a2: 1, il2: 1, sx: p.sx ?? 1, m: null, R: null, w: 1, reach: 0, cx: 0, cy: 0, cz: 0, cr: 0, cs: 1 };
     if (Array.isArray(p.u)) { o.u0 = p.u[0]; o.u1 = p.u[1]; } else o.u0 = o.u1 = p.u ?? 0.5;
     if (p.type === 'ellipsoid') {
       o.t = ELL;
@@ -35,6 +35,9 @@ function compile(prims, boneIx) {
       o.l2 = Math.max(o.bx ** 2 + o.by ** 2 + o.bz ** 2, 1e-9); o.rr = o.r1 - o.r2; o.a2 = Math.max(o.l2 - o.rr * o.rr, 1e-9); o.il2 = 1 / o.l2;
       o.reach = Math.sqrt(o.l2) + Math.max(o.r1, o.r2); o.w = p.w ?? 0.8 * (o.r1 + o.r2) / 2;
     }
+    // a ball round it: outside, primD is never below cs * (distance to the ball)
+    if (o.t === ELL) { o.cx = o.ax; o.cy = o.ay; o.cz = o.az; o.cr = o.reach; o.cs = o.minR / o.reach; }
+    else { o.cx = o.ax + o.bx * o.sx / 2; o.cy = o.ay + o.by / 2; o.cz = o.az + o.bz / 2; o.cr = (Math.sqrt(o.l2) / 2 + Math.max(o.r1, o.r2)) * Math.max(1, o.sx); o.cs = o.sx < 1 ? 0.5 + 0.5 * o.sx : 1 / o.sx; }
     return o;
   });
 }
@@ -59,12 +62,15 @@ function primD(o, x, y, z) {
 function reachD(o, x, y, z) { // safe lower bound on distance, for culling (the ellipsoid formula overshoots far away)
   if (o.t !== ELL) return primD(o, x, y, z) * (o.sx > 1 ? 1 / o.sx : 1);
   const m = o.m, R = o.R, px = x - o.ax, py = y - o.ay, pz = z - o.az;
-  return Math.hypot(Math.max(0, Math.abs(m[0] * px + m[1] * py + m[2] * pz) - R[0]), Math.max(0, Math.abs(m[3] * px + m[4] * py + m[5] * pz) - R[1]), Math.max(0, Math.abs(m[6] * px + m[7] * py + m[8] * pz) - R[2]));
+  const a = Math.max(0, Math.abs(m[0] * px + m[1] * py + m[2] * pz) - R[0]), b = Math.max(0, Math.abs(m[3] * px + m[4] * py + m[5] * pz) - R[1]), c = Math.max(0, Math.abs(m[6] * px + m[7] * py + m[8] * pz) - R[2]);
+  return Math.sqrt(a * a + b * b + c * c);
 }
 function field(list, floor, x, y, z) {
   let d = 1e3;
   for (let i = 0; i < list.length; i++) {
-    const o = list[i], e = primD(o, x, y, z), k = o.k;
+    const o = list[i], k = o.k, gx = x - o.cx, gy = y - o.cy, gz = z - o.cz, no = Math.max(0, (o.sub ? k - d : d + k) / o.cs) + o.cr + 1e-6;
+    if (gx * gx + gy * gy + gz * gz > no * no) continue; // too far to change anything here: the ball says so without the full sum
+    const e = primD(o, x, y, z);
     if (o.sub) { const h = k - Math.abs(d + e); d = Math.max(d, -e); if (h > 0) d += h * h / (4 * k); }
     else { const h = k - Math.abs(d - e); if (e < d) d = e; if (h > 0) d -= h * h / (4 * k); }
   }
@@ -92,20 +98,26 @@ function polygonise(all, floor, h, region, holes, out) {
   const nx = bx * B, ny = by * B, nz = bz * B, sy = nx, sz = nx * ny;
   const F = new Float32Array(nx * ny * nz), cellV = new Int32Array(nx * ny * nz).fill(-1);
   const half = h * B / 2, rad = half * 1.7321, band = rad * 1.35 + h * 2.5, blocks = [];
+  // A cube of n samples: only next to the surface does the exact distance matter, elsewhere the side is enough. One look at the middle settles most cubes.
+  const fill = (live, X, Y, Z, n) => {
+    const m = (n - 1) / 2, d = field(live, floor, x0 + (X + m) * h, y0 + (Y + m) * h, z0 + (Z + m) * h), far = Math.abs(d) > (m * 1.7321 + 1) * 1.6 * h;
+    if (!far && n === 4) { for (let q = 0; q < 8; q++) fill(live, X + (q & 1) * 2, Y + (q >> 1 & 1) * 2, Z + (q >> 2) * 2, 2); return; }
+    for (let c = 0; c < n; c++) for (let b = 0; b < n; b++) for (let a = 0; a < n; a++)
+      F[X + a + (Y + b) * sy + (Z + c) * sz] = far ? (d < 0 ? -1e3 : 1e3) : field(live, floor, x0 + (X + a) * h, y0 + (Y + b) * h, z0 + (Z + c) * h);
+  };
   for (let k = 0; k < bz; k++) for (let j = 0; j < by; j++) for (let i = 0; i < bx; i++) {
     const cx = x0 + i * B * h + half, cy = y0 + j * B * h + half, cz = z0 + k * B * h + half;
     let live = null, val = 1e3;
     const inReg = !region || Math.hypot(cx - region.c[0], cy - region.c[1], cz - region.c[2]) < region.r + rad + h;
     if (inReg) {
-      const ds = all.map((o) => reachD(o, cx, cy, cz));
       const d = field(all, null, cx, cy, cz); val = d;
-      if (Math.abs(d) < band || (floor !== null && d < band && Math.abs(cy - floor) < band)) live = all.filter((o, q) => ds[q] < rad * 1.2 + h * 2 + Math.max(o.k, o.sub ? 0 : o.w)); // only what can touch the surface here
+      if (Math.abs(d) < band || (floor !== null && d < band && Math.abs(cy - floor) < band)) live = all.filter((o) => reachD(o, cx, cy, cz) < rad * 1.2 + h * 2 + Math.max(o.k, o.sub ? 0 : o.w)); // only what can touch the surface here
     }
     const ox = i * B, oy = j * B, oz = k * B;
     if (!live) { const v = val < 0 ? -1e3 : 1e3; for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) F.fill(v, ox + (oy + b) * sy + (oz + c) * sz, ox + B + (oy + b) * sy + (oz + c) * sz); continue; }
     blocks.push({ ox, oy, oz, live });
-    for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++)
-      F[ox + a + (oy + b) * sy + (oz + c) * sz] = field(live, floor, x0 + (ox + a) * h, y0 + (oy + b) * h, z0 + (oz + c) * h);
+    fill(live, ox, oy, oz, 4); fill(live, ox + 4, oy, oz, 4); fill(live, ox, oy + 4, oz, 4); fill(live, ox + 4, oy + 4, oz, 4);
+    fill(live, ox, oy, oz + 4, 4); fill(live, ox + 4, oy, oz + 4, 4); fill(live, ox, oy + 4, oz + 4, 4); fill(live, ox + 4, oy + 4, oz + 4, 4);
   }
   const cIx = new Int32Array(8), cv = new Float64Array(8);
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
@@ -116,14 +128,14 @@ function polygonise(all, floor, h, region, holes, out) {
   };
   for (const bl of blocks) for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++) {
     const X = bl.ox + a, Y = bl.oy + b, Z = bl.oz + c; if (X + 1 >= nx || Y + 1 >= ny || Z + 1 >= nz) continue;
-    const id = X + Y * sy + Z * sz; let mask = 0;
+    const id = X + Y * sy + Z * sz; if (F[id] === 1e3 || F[id] === -1e3) continue; let mask = 0; // not next to the surface
     for (let q = 0; q < 8; q++) { cIx[q] = id + (q & 1) + ((q >> 1) & 1) * sy + (q >> 2) * sz; cv[q] = F[cIx[q]]; if (cv[q] < 0) mask |= 1 << q; }
     if (mask === 0 || mask === 255) continue;
     const mx = x0 + (X + 0.5) * h, my = y0 + (Y + 0.5) * h, mz = z0 + (Z + 0.5) * h;
     if (region && Math.hypot(mx - region.c[0], my - region.c[1], mz - region.c[2]) > region.r) continue;
     let skip = false; for (const H of holes) if (Math.hypot(mx - H.c[0], my - H.c[1], mz - H.c[2]) < H.r - 2.6 * h) { skip = true; break; } if (skip) continue;
     let n = 0, vx = 0, vy = 0, vz = 0;
-    for (const [p, q] of E) if ((cv[p] < 0) !== (cv[q] < 0)) {
+    for (let w = 0; w < 12; w++) { const p = E[w][0], q = E[w][1]; if ((cv[p] < 0) === (cv[q] < 0)) continue;
       const t = cv[p] / (cv[p] - cv[q]); n++;
       vx += (p & 1) + t * ((q & 1) - (p & 1)); vy += ((p >> 1) & 1) + t * (((q >> 1) & 1) - ((p >> 1) & 1)); vz += (p >> 2) + t * ((q >> 2) - (p >> 2));
     }
@@ -143,7 +155,7 @@ function polygonise(all, floor, h, region, holes, out) {
   };
   for (const bl of blocks) for (let c = 0; c < B; c++) for (let b = 0; b < B; b++) for (let a = 0; a < B; a++) {
     const X = bl.ox + a, Y = bl.oy + b, Z = bl.oz + c; if (!X || !Y || !Z || X + 1 >= nx || Y + 1 >= ny || Z + 1 >= nz) continue;
-    const id = X + Y * sy + Z * sz, s = F[id] < 0;
+    const id = X + Y * sy + Z * sz, s = F[id] < 0; if (F[id] === 1e3 || F[id] === -1e3) continue;
     if (s !== F[id + 1] < 0) quad(cellV[id - sy - sz], cellV[id - sz], cellV[id], cellV[id - sy], !s);
     if (s !== F[id + sy] < 0) quad(cellV[id - 1 - sz], cellV[id - 1], cellV[id], cellV[id - sz], !s);
     if (s !== F[id + sz] < 0) quad(cellV[id - 1 - sy], cellV[id - sy], cellV[id], cellV[id - 1], !s);

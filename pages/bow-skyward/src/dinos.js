@@ -8,6 +8,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, lerp, smooth, mulberry32, groundY, edgeT, ISLANDS, LAKE, LONGNECK_HOME, FLYER_PATH, ISLETS, TARGET_SPOTS } from './layout.js';
 import { makeCreature, prepareCreatures } from './sculpt.js';
+import { baking } from './bake.js';
 import { LONGNECK, FLYER, RUNNER } from './dinoshapes.js';
 import { HORN } from './shape-horn.js';
 import { PLATE } from './shape-plate.js';
@@ -28,7 +29,8 @@ const BEASTS = [
 
 export async function createDinos(ctx) {
   const OLD = [LONGNECK, RUNNER, FLYER]; let ready = true; // all in one go; when a new shape fails, the old three alone and the new ones one by one
-  try { await prepareCreatures([...OLD, ...BEASTS.flatMap((b) => b[1].map((k) => k[1]))]); } catch (e) { ready = false; await prepareCreatures(OLD); }
+  const lazy = !baking(); // no workers and nothing saved (no graphics chip): a new kind is built when a visit asks for it, the others one by one behind the picture
+  try { await prepareCreatures(lazy ? OLD : [...OLD, ...BEASTS.flatMap((b) => b[1].map((k) => k[1]))]); } catch (e) { ready = false; await prepareCreatures(OLD); }
   const streams = [], stream = (f) => { let r; const go = () => { r = mulberry32(f(ctx.seed | 0)); }; go(); streams.push(go); return () => r(); }; // every random stream can start over: see reseed
   const tw = (k, d) => { const v = ctx.tw ? ctx.tw(k) : undefined; return v === undefined ? d : v; };
   const group = new THREE.Group(); group.name = 'dinos'; ctx.scene.add(group);
@@ -461,11 +463,12 @@ export async function createDinos(ctx) {
   // ================================================================ THE NEW KINDS (beast-*.js)
   // World balls from live bones: hits, aim help, pictures.
   const SPH = { longneck: [['hips', 2.1], ['chest', 2.0], ['neck2', 1.2], ['neck4', 0.95], ['head', 0.95], ['tail2', 1.0]], flyer: [['chest', 1.5], ['head', 0.8], ['wingL2', 0.9], ['wingR2', 0.9]], runner: [['spine2', 0.55], ['head', 0.36], ['tail1', 0.36]] };
+  const rowOf = {}; // who -> its row
   const enlist = (o, kind, i, sph, k, chest, r, body) => {
     const sp = sph.filter((q) => o.rig.B[q[0]]).map((q) => ({ b: o.rig.B[q[0]], r: q[1] * k })), heart = o.rig.B[sph[chest]?.[0]] || sp[0].b;
     const l = { who: o.who, kind, i, o, rig: o.rig, gh: o.gh, body, big: !!KINDS[kind].big, taken: 0, far: false, node: o.node || o.rig.c.root, sp, chest: heart };
     l.seen = { who: o.who, kind, a: o.a, r: body, body, rig: o.rig, gh: o.gh, o }; // what others(me) hands out: r = room it takes on the ground
-    l.out = { who: o.who, kind, ghost: false, pos: V(), r, big: l.big, hp: 1, max: 1 }; list.push(l); if (KINDS[kind].fresh) beasts.push(l); return l;
+    l.out = { who: o.who, kind, ghost: false, pos: V(), r, big: l.big, hp: 1, max: 1 }; list.push(l); rowOf[l.who] = l; if (KINDS[kind].fresh) beasts.push(l); return l;
   };
   enlist(longneck, 'longneck', 0, SPH.longneck, 1, 1, 5, 4.5); enlist(flyer, 'flyer', 0, SPH.flyer, 1, 0, 2.2, 0);
   runners.forEach((r, i) => enlist(r, 'runner', i, SPH.runner, r.rig.s, 0, 0.9 * r.rig.s, 0.75 * r.rig.s));
@@ -499,14 +502,19 @@ export async function createDinos(ctx) {
   const kit = { ctx, world, make, stream, tw, fun, emit, say, chat, home: () => home, front, dry, fair, spot: kitSpot, archerPos, others, steer };
   const broken = new Set(); // kinds that failed: never picked again
   const fail = (kind, e) => { console.error(`[skyward] dinosaur "${kind}" is left out`, e); broken.add(kind); for (const l of list) if (l.kind === kind) setOn(l, false); };
-  for (const [file, kinds] of BEASTS) for (const [kind, shape, fn] of kinds) {
-    const kids = group.children.length, n0 = streams.length;
+  const waiting = new Map(), RANK = ['longneck', 'flyer', 'runner']; // kinds that are not built yet; the one order of `list`, however late somebody comes
+  function raise(kind) { // builds one kind; false when it breaks
+    const [mod, fn] = waiting.get(kind), kids = group.children.length, n0 = streams.length; waiting.delete(kind);
     try {
-      if (!ready) await prepareCreatures([shape]); const made = [(await file)[fn](kit)].flat();
+      if (mod.error) throw mod.error; const made = [mod[fn](kit)].flat();
       if (!made.length) throw new Error(fn + ' made nothing');
       for (const o of made) for (const k of ['who', 'rig', 'a', 'gh', 'SPH', 'reset', 'step', 'ghost']) if (!o[k]) throw new Error(`${fn}: ${k} is missing`);
-      made.forEach((o, i) => enlist(o, kind, i, o.SPH, 1, o.CHEST | 0, o.r || 2, o.body || (o.r || 2) * 0.6));
-    } catch (e) { for (const c of group.children.slice(kids)) group.remove(c); streams.length = n0; fail(kind, e); }
+      made.forEach((o, i) => enlist(o, kind, i, o.SPH, 1, o.CHEST | 0, o.r || 2, o.body || (o.r || 2) * 0.6)); return true;
+    } catch (e) { for (const c of group.children.slice(kids)) group.remove(c); streams.length = n0; fail(kind, e); return false; }
+  }
+  for (const [file, kinds] of BEASTS) {
+    const mod = await file.catch((error) => ({ error }));
+    for (const [kind, shape, fn] of kinds) { RANK.push(kind); waiting.set(kind, [mod, fn]); if (lazy) continue; if (!ready) await prepareCreatures([shape]).catch(() => {}); raise(kind); } // a shape that fails here fails again in raise, which reports it
   }
 
   // ================================================================ events
@@ -530,7 +538,6 @@ export async function createDinos(ctx) {
     if (e && e.who === 'rex' && e.call === 'roar') { for (const r of runners) if (r.rig.on) { const d = near(r, e.pos); if (d < 16) r.startle(e.pos, 0.1 + d * 0.015 + HR() * 0.15); else if (d < 70) r.glance(0.2 + HR() * 0.5); } alarm(e.pos, 16, 0, 70, 'rex'); } }); // small ones jump, big ones look up
 
   // ================================================================ ghosts, prey, moving house
-  const rowOf = {}; for (const l of list) rowOf[l.who] = l;
   let mix = [], prev = [], visits = 0, count = 0, unseen = false, sinceVisit = 0, cutNow = false; const mixes = [], camWas = V(), fr = new THREE.Frustum(), frM = new THREE.Matrix4(), ball = new THREE.Sphere();
   const isOn = (kind) => mix.includes(kind);
   const live = (l) => l.rig.on && (isOn(l.kind) || (l.kind === 'longneck' && !home.id)); // from station 0 the long-neck is scenery on the other isle; a flyer that only keeps a ride company is not
@@ -567,6 +574,14 @@ export async function createDinos(ctx) {
     for (const k of ['raptor', 'runner']) if (out.reduce((s, q) => s + KINDS[q].n0, 0) < MIN_PREY && pool.includes(k)) out.push(k);
     return out;
   }
+  // A kind that comes late: hidden, in its place in the lists, in the detail of the moment.
+  function wake(kind) {
+    if (!raise(kind)) return false; const by = (p, q) => RANK.indexOf(p.kind) - RANK.indexOf(q.kind) || p.i - q.i; list.sort(by); beasts.sort(by); onSet++;
+    for (const l of list) if (l.kind === kind) { setOn(l, false); const u = l.rig.c.mat?.userData; if (u?.low) u.low.value = tierNow <= 1 ? 1 : 0; } return true;
+  }
+  const pick = () => { let ks; do ks = choose(home.id, visits - 1); while (!ks.every((k) => !waiting.has(k) || wake(k))); return ks; }; // the mix of this landing, everybody in it built
+  let resting = false; // the rest of them, one per quiet moment, once the game is on screen
+  const quietly = () => { if (resting || !waiting.size) return; resting = true; const go = () => { resting = false; if (!gone && waiting.size) wake(waiting.keys().next().value); }; if (typeof requestIdleCallback === 'function') requestIdleCallback(go); else setTimeout(go, 60); };
   const moveTo = (l, x, z) => { const a = l.o.a; a.x = x; a.z = z; a.y = groundY(x, z) ?? a.y; l.o.legs?.reset(a); l.node.position.set(a.x, a.y, a.z); };
   // Back to the pose it was built in, so nothing of the visit before (a gaze reads the head bone, a cry the jaw) leaks into this one.
   const rest = (l) => { const g = l.rig; for (const n in g.B) { g.B[n].position.copy(g.rp[n]); g.B[n].quaternion.identity(); } g.breathe(0); l.gh.cry = l.gh.gig = l.gh.t = 0; Object.getPrototypeOf(l.node).updateMatrixWorld.call(l.node, true); };
@@ -597,7 +612,7 @@ export async function createDinos(ctx) {
     const soft = world.riding; home = HOMES[st ? 1 : 0]; if (unseen && visits) visits--; else prev = mix; // reseed() and then a landing before any frame: that landing is the first one
     unseen = false; sinceVisit = 0; count = Math.round(tw('kindsPerVisit', 4)); visits++;
     world.quiet = 0; world.nextCall = 3; if (!soft) { Object.assign(world, { t: 0, arrowOn: false, arrowT: 99, spotT: 99 }); odd = 0; for (const l of list) { l.rig.lid = 0; l.rig.blinkT = 1; } }
-    do { mix = choose(home.id, visits - 1); for (const go of streams) go(); if (soft) { longneck.revive(); if (flyer.rig.on) flyer.revive(); } else { longneck.reset(); longneck.rig.c.root.position.set(longneck.a.x, longneck.a.y, longneck.a.z); longneck.rig.c.root.rotation.set(0, longneck.a.yaw, 0); rest(rowOf.longneck); rest(rowOf.flyer); flyer.reset(); } } while (!cast(() => true)); // fail() takes a kind out, so this ends
+    do { mix = pick(); for (const go of streams) go(); if (soft) { longneck.revive(); if (flyer.rig.on) flyer.revive(); } else { longneck.reset(); longneck.rig.c.root.position.set(longneck.a.x, longneck.a.y, longneck.a.z); longneck.rig.c.root.rotation.set(0, longneck.a.yaw, 0); rest(rowOf.longneck); rest(rowOf.flyer); flyer.reset(); } } while (!cast(() => true)); // fail() takes a kind out, so this ends
     rowOf.longneck.taken = rowOf.flyer.taken = 0; const fl = rowOf.flyer; if (!soft) setOn(fl, isOn('flyer')); else if (isOn('flyer') && !fl.rig.on) { flyer.reset(); setOn(fl, true); }
     note(); stage(!soft); if (!soft) settle(); else if (!pose(() => true)) repick(); else { group.updateMatrixWorld(true); detail(); }
   }
@@ -608,7 +623,7 @@ export async function createDinos(ctx) {
   }
   // The Tweak changed or a kind broke: a new pick for this landing. Who stays is left alone, ghosts too.
   function repick() {
-    const was = mix; count = Math.round(tw('kindsPerVisit', 4)); do { mix = choose(home.id, visits - 1); } while (!cast((k) => !was.includes(k)));
+    const was = mix; count = Math.round(tw('kindsPerVisit', 4)); do { mix = pick(); } while (!cast((k) => !was.includes(k)));
     const fl = rowOf.flyer; if (isOn('flyer') && !was.includes('flyer') && !world.riding) { flyer.reset(); fl.taken = 0; setOn(fl, true); }
     note(); stage(!world.riding); if (!pose((k) => !was.includes(k))) return repick(); group.updateMatrixWorld(true); detail();
   }
@@ -640,7 +655,7 @@ export async function createDinos(ctx) {
   }
   function positions() { outOn.length = 0; for (const l of list) if (live(l)) { l.out.pos.setFromMatrixPosition(l.sp[0].b.matrixWorld); outOn.push(l.out); } return outOn; }
 
-  let odd = 0, tierNow = 2;
+  let odd = 0, tierNow = 2, gone = false;
   // Detail by distance: full mesh and eyes close up, light mesh further out, shadows only where the shadow map looks.
   const LODM = { longneck: [45, 60, 80, 400], flyer: [22, 32, 48, 200], runner: [9, 11, 17, 40], horn: [14, 16, 18, 120], plate: [14, 16, 18, 120], rex: [18, 21, 23, 200], spino: [18, 21, 23, 200], raptor: [8, 10, 13, 60] }; // full mesh for the hit picture, light one from the archer's place: 420K triangles is the limit at tier 2
   function detail() {
@@ -674,6 +689,7 @@ export async function createDinos(ctx) {
     if (bad) repick(); part(dt);
   }
   function update(dt) {
+    if (waiting.size) quietly();
     unseen = false; sinceVisit++; cutNow = camWas.distanceToSquared(ctx.camera.position) > 625; camWas.copy(ctx.camera.position); if (Math.round(tw('kindsPerVisit', 4)) !== count) repick(); stage(cutNow); // 25 m in one frame = a camera cut, not a ride
     // dt already carries slow motion; long steps are split so springs and feet stay exact
     const k = tw('dinoSpeed', 1), D2 = Math.min(dt, 0.05) * k; if (!(D2 > 1e-6)) return; const n = Math.min(5, Math.ceil(D2 / 0.034)); for (let i = 0; i < n; i++) tick(D2 / n);
@@ -682,7 +698,7 @@ export async function createDinos(ctx) {
   function reseed() { // same seed, same scene: everyone back to their marks
     world.riding = false; visits = 0; mix = []; prev = []; mixes.length = 0; unseen = false; order.splice(0, N, ...runners); visit(ctx.station ? 1 : 0); unseen = true;
   }
-  function dispose() { ctx.scene.remove(group); for (const l of list) if (l.rig.c.mesh) { l.rig.c.mesh.geometry.dispose(); l.rig.c.mesh.skeleton && l.rig.c.mesh.skeleton.dispose(); } }
+  function dispose() { gone = true; ctx.scene.remove(group); for (const l of list) if (l.rig.c.mesh) { l.rig.c.mesh.geometry.dispose(); l.rig.c.mesh.skeleton && l.rig.c.mesh.skeleton.dispose(); } }
   setTier(ctx.tier ?? 2); reseed();
   return { update, setTier, reseed, dispose, hitTest, skinPoint, positions, prey, ghost, hurt, visit, group, get mix() { return mix; }, mixes,
     _dbg: { longneck, flyer, runners, list, broken, kit, world, herd, homes: HOMES, dry, ghosts: () => list.filter((l) => l.rig.on && l.gh.on).map((l) => l.who), states: () => ({ ...Object.fromEntries(beasts.filter((l) => l.rig.on).map((l) => [l.who, l.gh.on ? 'ghost' : l.o.state])), longneck: longneck.state, flyer: flyer.gh.on ? 'ghost' : flyer.mode, runners: runners.map((r) => r.state) }) } };

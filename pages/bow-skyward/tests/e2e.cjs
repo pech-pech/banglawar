@@ -213,6 +213,29 @@ async function check(name, fn) {
     } finally { await cx.close(); await cdp.send('Page.setWebLifecycleState', { state: 'active' }); }
   });
 
+  await check('late kinds: without the workers new kinds are built when a visit needs them, and every scene is the same as with all of them ready', async () => {
+    const errs = [], scenes = async (query) => {
+      const cx = await browser.newContext({ viewport: { width: 475, height: 638 }, deviceScaleFactor: 1, serviceWorkers: 'block' }), pg = await cx.newPage(); pg.on('pageerror', (e) => errs.push(e.message));
+      try {
+        await pg.goto(base + '?tier=0&seed=3' + query, { waitUntil: 'load', timeout: 60000 }); await pg.waitForFunction(() => window.__test, null, { timeout: 30000 });
+        return await pg.evaluate(async (KN) => {
+          await window.__test.ready; const c = window.__test.ctx, d = c.api.dinos, list = d._dbg.list, kinds = () => new Set(list.map((l) => l.kind)).size, atReady = kinds(), unbuilt = [], out = [];
+          const shot = () => out.push(d.mix.join() + ' ' + list.filter((l) => l.rig.on).map((l) => [l.who, l.o.a ? [l.o.a.x, l.o.a.y, l.o.a.z, l.o.a.yaw] : '', l.o.state].join()).join(' '));
+          for (const seed of [3, 11]) { c.seed = seed; d.reseed(); for (let v = 0; v < 4; v++) { d.visit(v % 2); unbuilt.push(...d.mix.filter((k) => !list.some((l) => l.kind === k))); shot(); for (let i = 0; i < 20; i++) d.update(1 / 30); shot(); } }
+          for (const t = Date.now(); kinds() < KN && Date.now() - t < 10000;) { d.update(1 / 30); await new Promise((r) => setTimeout(r, 50)); }
+          return { atReady, unbuilt, end: list.map((l) => l.who).join(), out };
+        }, Object.keys(KINDS).length);
+      } finally { await cx.close(); }
+    };
+    await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+    try {
+      const late = await scenes(''), all = await scenes('&bake');
+      assert.strictEqual(all.atReady, Object.keys(KINDS).length); assert.ok(late.atReady < all.atReady, 'nothing was left for later');
+      assert.deepStrictEqual(late.unbuilt, []); assert.strictEqual(late.end, all.end, 'the quiet moments did not build the rest, or in another order');
+      assert.deepStrictEqual(late.out, all.out); assert.deepStrictEqual(errs, []);
+    } finally { await cdp.send('Page.setWebLifecycleState', { state: 'active' }); }
+  });
+
   await check('states: every __test state is reachable at 475x638, HUD hidden behind menu/how/settings', async () => {
     const want = { menu: 'menu', how: 'menu', settings: 'menu', aim: 'aim', draw: 'aim', flight: 'flight', impact: 'impact', 'aim-falls': 'aim', night: 'aim' };
     assert.deepStrictEqual(await ev(() => window.__test.states().sort()), Object.keys(want).sort());
