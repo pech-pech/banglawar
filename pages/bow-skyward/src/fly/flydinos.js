@@ -318,7 +318,7 @@ export async function createHerd(ctx, lay, pose) {
     o.pos.set(o.tx + (c[0] * k + c[2] * s) * S, o.ty + o._lift + c[1] * S, Z0 - (o.d - flown()) + (c[2] * k - c[0] * s) * S);
   }
   function piecesIn(all) {
-    const s = flown(), last = Math.floor((s + VIEW) / PIECE), lim = clamp(Math.round(tw('flyDinos') ?? 3), 1, 6);
+    const s = flown(), last = Math.floor((s + VIEW) / PIECE), lim = clamp(Math.round(tw('flyDinos') ?? 5), 1, 6);
     nextK = Math.max(0, nextK, Math.floor((s - 60) / PIECE));
     while (nextK <= last) { const P = lay.piece(seed, nextK); for (let j = 0; j < P.spawns.length; j++) if ((P.spawns[j].i | 0) < lim) spawn(P.spawns[j], nextK, j, P); nextK++; if (!all) break; }
   }

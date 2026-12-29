@@ -9,6 +9,8 @@ import { createDinos } from '../src/dinos.js';
 import { createCamera, buildRide, aimPose, floorY, clearY, framing, wrap, dirOf } from '../src/camera.js';
 
 const R2D = 180 / Math.PI;
+// the values these checks were written for, whatever the Tweak defaults are
+const OLD = { powerMax: 80, pullMax: 140, preview: 0.9, slowmo: 0.25, targetsUp: 3, dinosUp: 3, shake: 1, dinoFun: 1 }, O = { ...P.DEF, ...OLD };
 const goals = s => [...P.spotTargets(s).map(t => ({ ...t, name: 'spot ' + t.id })), { ...P.beaconDisc(1 - s), name: 'beacon' }];
 
 test('every far spot and both beacons are hit within one thumb stroke', () => {
@@ -19,9 +21,9 @@ test('every far spot and both beacons are hit within one thumb stroke', () => {
     let ok = null, res = null;
     for (const up of [0, 0.35, 0.6, 0.75]) {
       const sol = P.solveShot({ from, to: { ...T.pos, y: T.pos.y + up * T.r }, speed: 80 }); assert.ok(sol, tag + ' no solution');
-      const px = P.pitchToPull(sol.pitch * R2D); maxPull = Math.max(maxPull, px);
+      const px = P.pitchToPull(sol.pitch * R2D, O); maxPull = Math.max(maxPull, px);
     assert.ok(px >= 140 && px <= 260, `${tag} needs ${px.toFixed(0)} px`);
-    const a = P.pullToAim(Math.round(px)); assert.equal(a.power, 1);                     // whole pixels only, like a thumb
+    const a = P.pullToAim(Math.round(px), O); assert.equal(a.power, 1);                     // whole pixels only, like a thumb
       res = P.simulate({ from, yaw: sol.yaw, pitch: a.pitch / R2D, speed: 80, targets: P.spotTargets(s).filter(t => t.id === T.id && T.name !== 'beacon'), beacon: P.beaconDisc(1 - s) });
       if (res.kind === (T.name === 'beacon' ? 'beacon' : 'target')) { ok = up; break; }
     }
@@ -31,15 +33,15 @@ test('every far spot and both beacons are hit within one thumb stroke', () => {
 });
 test('one pixel never jumps over a target', () => {
   for (const s of [0, 1]) for (const T of goals(s)) {
-    const D = Math.hypot(T.pos.x - ISLANDS[s].station.x, T.pos.z - ISLANDS[s].station.z), sol = P.solveShot({ from: P.muzzleOf(s), to: T.pos, speed: 80 }), px = P.pitchToPull(sol.pitch * R2D);
-    const step = (P.pullToAim(px + 1).pitch - P.pullToAim(px).pitch) / R2D * D;
+    const D = Math.hypot(T.pos.x - ISLANDS[s].station.x, T.pos.z - ISLANDS[s].station.z), sol = P.solveShot({ from: P.muzzleOf(s), to: T.pos, speed: 80 }), px = P.pitchToPull(sol.pitch * R2D, O);
+    const step = (P.pullToAim(px + 1, O).pitch - P.pullToAim(px, O).pitch) / R2D * D;
     assert.ok(step < T.r * 0.5, `${s} ${T.name} ${step}`); assert.ok(0.09 / R2D * D < T.r * 0.5);
   }
 });
 test('aim map: monotonic, continuous, limits', () => {
-  let q = P.pullToAim(40);
-  for (let d = 41; d < 500; d++) { const a = P.pullToAim(d); assert.ok(a.pitch >= q.pitch && a.power >= q.power && a.pitch - q.pitch < 0.5); q = a; }
-  assert.equal(P.pullToAim(9999).pitch, 60);
+  let q = P.pullToAim(40, O);
+  for (let d = 41; d < 500; d++) { const a = P.pullToAim(d, O); assert.ok(a.pitch >= q.pitch && a.power >= q.power && a.pitch - q.pitch < 0.5); q = a; }
+  assert.equal(P.pullToAim(9999, O).pitch, 60);
   const g = P.strokeGain(500, 638); assert.ok(P.gearDy(638 - 500 - 10, g) > 190); assert.equal(P.strokeGain(200, 638), 1);
 });
 test('ring score', () => { assert.equal(P.ringScore(0, 1), 10); assert.equal(P.ringScore(0.95, 1), 1); assert.equal(P.ringScore(1, 1), 1); assert.equal(P.ringScore(0.25, 1), 8); });
@@ -82,7 +84,7 @@ function world({ w = 475, h = 638, api = {}, reduced = false } = {}) {
   const L = {}, ev = {}, log = [];
   const el = { clientWidth: w, clientHeight: h, style: {}, addEventListener: (n, f) => { L[n] = f; }, removeEventListener() {}, setPointerCapture() {} };
   const ctx = { renderer: { domElement: el }, camera: new THREE.PerspectiveCamera(60, w / h, 0.15, 1400), time: 0, rt: 0, timeScale: 1, state: 'menu', station: 0, reduced, focus: new THREE.Vector3(),
-    U: { uWind: { value: new THREE.Vector3(9, 0, -9) } }, api,
+    U: { uWind: { value: new THREE.Vector3(9, 0, -9) } }, api, tw: k => OLD[k],
     bus: { on: (n, f) => (ev[n] ||= []).push(f), emit: (n, d) => { if (n !== 'draw' && n !== 'arrowmove') log.push([n, d]); (ev[n] || []).forEach(f => f(d)); } } };
   api.play = P.createPlay(ctx); api.cam = createCamera(ctx); let scale = 1, clock = 1000; const seen = { ndc: [], low: 99, jump: 0 }, last = new THREE.Vector3(); let has = false;
   const step = (n = 1, watch) => { for (let i = 0; i < n; i++) {
@@ -116,7 +118,7 @@ for (const [w, h] of [[475, 638], [344, 882], [816, 568]]) for (const st of [0, 
     W.ctx.api.targets = { list: () => [T].filter(t => t.name !== 'beacon').concat([]) };
     const s = play.solve(T.name === 'beacon' ? 'beacon' : T.id); let need = wrap(play.aim.yaw - s.yaw) * R2D / 0.2;       // look strokes first
     while (Math.abs(need) > 1) { const d = Math.max(-w * 0.4, Math.min(w * 0.4, need)); W.drag(d, 0); W.pt('pointerup', w / 2 + d, 80); need -= d; }
-    const dy = P.pitchToPull(s.pitch * R2D);
+    const dy = P.pitchToPull(s.pitch * R2D, O);
     W.drag(0, Math.round(dy)); W.pt('pointerup', w / 2, 80 + Math.round(dy));
     let bad = 0, n = 0; W.seen.low = 99;
     for (let i = 0; i < 1400 && W.ctx.state === 'flight'; i++) W.step(1, () => { if (W.ctx.state === 'flight') { n++; if (!inShot(W, play.arrow.pos)) bad++; } });
@@ -180,7 +182,7 @@ test('hunt: nearest first, three ghosts open the beacon, ghosts do not count twi
   assert.equal(shoot('beacon'), 'ride'); for (let i = 0; i < 900 && W.ctx.state !== 'aim'; i++) W.step(); assert.equal(W.ctx.station, 1); assert.equal(H.hits, 0); assert.ok(D.L.every(d => !d.ghost));
 });
 test('aim help: a near miss bends in, a clear miss does not, off means off; the sway of the grass never moves the arrow', () => {
-  const run = (off, help) => { const { W, D, shoot } = hunting(); W.ctx.tw = k => (k === 'aimHelp' ? help : undefined); shoot('runner1', off); return D.L.find(d => d.who === 'runner1').ghost; };
+  const run = (off, help) => { const { W, D, shoot } = hunting(); W.ctx.tw = k => (k === 'aimHelp' ? help : OLD[k]); shoot('runner1', off); return D.L.find(d => d.who === 'runner1').ghost; };
   assert.equal(run(2.6, 1), true); assert.equal(run(2.6, 0), false); assert.equal(run(9, 1), false);
 });
 

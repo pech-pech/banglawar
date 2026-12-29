@@ -11,7 +11,7 @@ const seeded = a => () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >
 
 // A tiny world with the engine's clock: rdt = clamped gap x gameSpeed, dt eased by timeScale, play before herd.
 function world(o = {}) {
-  let T = 5000, nid = 1; const seen = [], on = {}, L = {}, tweaks = { gameSpeed: GS, ...o.tw };
+  let T = 5000, nid = 1; const seen = [], on = {}, L = {}, tweaks = { gameSpeed: GS, flySpeed: 18, flySlow: 0.08, flyLane: 25, focusSec: 6, focusCruise: 0.25, ...o.tw }; // the values these checks were written for, whatever the defaults are
   const el = { addEventListener: (n, f) => { L[n] = f; }, removeEventListener: n => { delete L[n]; }, setPointerCapture() {}, style: {}, clientWidth: 475, clientHeight: 638 };
   const camera = new THREE.PerspectiveCamera(62, 475 / 638, 0.1, 1000); camera.position.set(0, 19, FZ + 6.5); camera.updateMatrixWorld();
   const calls = { release: 0, show: 0, hide: 0 }, hidden = new Set();

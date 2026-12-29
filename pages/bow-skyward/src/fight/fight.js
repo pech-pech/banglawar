@@ -16,7 +16,7 @@ export const FIGHT_STATES = ['fight-notice', 'fight-bluff', 'fight-clash', 'figh
 const BEATS = ['notice', 'bluff', 'clash', 'end'], SLOTS = 6;
 const CHECK = 0.25, CALM = 2, NO_ROOM = 3;                // s between two looks for pairs; after a landing; after a pair that had no room (admin default)
 const LATE = 1.5, LATE_FAR = 14;                          // s the clash waits for both to stand right; when a test put them far apart (admin default)
-const LIE = 3, LIMP = 5, RISE = 1.4, HOLD_CAM = 3, HOLD_MAX = 14; // s: loser without a grab lies, limps off; getting up; waits for the camera; waits at all
+const LIE = 3, LIMP = 5, RISE = 1.4, CAM_WAIT = 6, HOLD_MAX = 14; // s: loser without a grab lies, limps off; getting up; waits for a busy camera; waits at all
 // Rivals: when nobody fought for a while, one walks over to another. Seconds of walk, seconds to the next try, m, and a brisk walk in m/s (admin default)
 const MEET = 18, AGAIN = 10, FAR = 45, WALK = { longneck: 0.9, rex: 2.2, spino: 2, horn: 1.9, plate: 1.2, raptor: 2.6, runner: 2.6, flyer: 8 };
 const BEND = [0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6];
@@ -50,14 +50,14 @@ export async function createFight(ctx) {
   const realMoves = await make('moves', () => createMoves(ctx)), realFx = await make('fx', () => createFightFx(ctx)), scene = await make('scene', () => createScene(ctx)), ptero = await make('ptero', () => createPtero(ctx));
   const moves = guarded('moves', realMoves, ['set', 'clear']);
   const fx = guarded('fx', realFx, ['update', 'dust', 'burst', 'ring', 'shadow', 'wind', 'hole', 'glint', 'stars', 'warm', 'reset', 'dispose']); fx.group = realFx?.group;
-  const cam = guarded('scene', scene, ['may', 'begin', 'update', 'end']);
+  const cam = guarded('scene', scene, ['may', 'why', 'begin', 'update', 'end']);
   for (const k of ['on', 't', 'len', 'bars', 'cam']) Object.defineProperty(cam, k, { get: () => { try { return scene?.[k]; } catch (e) { oops('scene.' + k, e); return undefined; } }, enumerable: true });
   // The grab poses both animals too, but only as long as they are taken: an animal that went home keeps its own pose.
   const taken = (f) => f && held.has(f) && !fading(f);
   const grabMoves = { set(f, beat, u, i) { if (taken(f) && f.rig) moves.set(f, beat, u, i); }, clear() {} }; // giving back clears: the grab's own clear would cut the last bit of the pose
 
   // ---------------------------------------------------------------- state
-  const stats = { fights: 0, byPair: {}, winners: {}, sizeWins: 0, grabs: 0, camera: 0, skipped: 0, stopped: 0, meets: 0, meetsLost: 0 };
+  const stats = { fights: 0, byPair: {}, winners: {}, sizeWins: 0, grabs: 0, camera: 0, skipped: 0, stopped: 0, meets: 0, meetsLost: 0, refused: { rest: 0, busy: 0, egg: 0, other: 0 } }; // refused: why a grab went without its camera scene
   const slots = [], list = [], fights = [], fresh = new Set(), fought = new Map(), held = new Map(), rest = new Map(), noRoom = new Map(); // held: fighter -> its host; list: all slots in use, fights: without those that only walk; fresh: goes home without a rest
   for (let i = 0; i < SLOTS; i++) slots.push({ on: false, a: null, b: null, winner: 0, beat: '', i: 0, t: 0, u: 0, late: 0, wait: 0, far: false, plan: null, contacts: [], next: 0, dusted: false, down: false, dizzy: false, head: V(), carried: false, free: false, camera: null, host: null, key: '', bad: 0, limpYaw: 0, way: false });
   const calm = () => ({ side: 0, winner: false, foe: null, contact: 9, byMe: false, n: 0, t: 0, dt: 0 });
@@ -159,8 +159,8 @@ export async function createFight(ctx) {
   const room = (host) => { const m = Math.round(tw('fightMax', 0)); return host.mode === 'hatch' ? 1 : m > 0 ? Math.min(m, SLOTS) : ask(host, 'max') || 1; };
 
   function look(host) { // 4 times per second
-    if (tw('fightOn', 1) < 0.5 || QUIET.has(ctx.state) || T < CALM || lastEnd >= 0 && T - lastEnd < tw('fightGap', 40)) return; const max = room(host); if (list.length >= max) return;
-    const fs = ask(host, 'fighters'), range = tw('fightRange', 6), pause = tw('fightRest', 25); if (!fs) return;
+    if (tw('fightOn', 1) < 0.5 || QUIET.has(ctx.state) || T < CALM || lastEnd >= 0 && T - lastEnd < tw('fightGap', 5)) return; const max = room(host); if (list.length >= max) return;
+    const fs = ask(host, 'fighters'), range = tw('fightRange', 9), pause = tw('fightRest', 12); if (!fs) return;
     const ready = (f) => !held.has(f) && !(T - rest.get(f.who) < pause) && f.free();
     for (let i = 0; i < fs.length; i++) { const a = fs[i]; if (!ready(a)) continue;
       for (let j = i + 1; j < fs.length; j++) { const b = fs[j]; if (!R.inRange(a, b, range) || !R.canFight(a, b) || !ready(b) || !host.may(a, b)) continue;
@@ -177,9 +177,9 @@ export async function createFight(ctx) {
     for (const q of fs) if (q !== f && q !== foe && !!q.air === !!f.air && Math.hypot(q.pos.x - x, q.pos.z - z) < q.body + f.body * 0.7 && Math.hypot(q.pos.x - f.pos.x, q.pos.z - f.pos.z) > q.body + f.body * 0.7) return false; return true;
   }
   function pair(host) { // 4 times per second, while nobody fights
-    const every = tw('fightEvery', 30); if (every <= 0 || list.length || sky?.busy || T < againAt || tw('fightOn', 1) < 0.5 || QUIET.has(ctx.state)) return;
-    if (lastEnd < 0 ? T < every * 0.5 : T - lastEnd < Math.max(every, tw('fightGap', 40))) return; // the first ones after a landing sooner
-    const fs = ask(host, 'fighters'), range = tw('fightRange', 6), pause = tw('fightRest', 25); if (!fs || fs.length < 2) return;
+    const every = tw('fightEvery', 10); if (every <= 0 || list.length || sky?.busy || T < againAt || tw('fightOn', 1) < 0.5 || QUIET.has(ctx.state)) return;
+    if (lastEnd < 0 ? T < every * 0.5 : T - lastEnd < Math.max(every, tw('fightGap', 5))) return; // the first ones after a landing sooner
+    const fs = ask(host, 'fighters'), range = tw('fightRange', 9), pause = tw('fightRest', 12); if (!fs || fs.length < 2) return;
     const r = mulberry32((R.fightSeed(ctx.seed, visitNo() * 8 + (ctx.station | 0), nth) ^ Math.imul(++tries, 0x2c1b3c6d)) >>> 0), S = ctx.camera?.position; let A = null, B = null, best = Infinity; ctx.camera?.updateMatrixWorld();
     for (const a of fs) { if (held.has(a) || T - rest.get(a.who) < pause || !a.free()) continue;
       for (const b of fs) { // a walks, b waits
@@ -193,9 +193,9 @@ export async function createFight(ctx) {
     Object.assign(F, { on: true, a: A, b: B, winner: 0, beat: 'meet', i: 0, t: 0, u: 0, late: 0, wait: 0, far: false, plan: null, contacts: [], next: 0, dusted: true, down: false, carried: false, free: false, camera: null, host, key: pairKey(A.kind, B.kind), bad: 0, limpYaw: A.yaw }); relist(); stats.meets++;
   }
   function meet(F, dt) {
-    const { a, b, host } = F, range = tw('fightRange', 6); F.t += dt; F.u = Math.min(1, F.t / MEET);
+    const { a, b, host } = F, range = tw('fightRange', 9); F.t += dt; F.u = Math.min(1, F.t / MEET);
     if (R.inRange(a, b, range)) { if (!open(a, b, host, null, F)) { noRoom.set(pairKey(a.who, b.who), T); stop(F, false); } return; }
-    if (F.t > MEET || F.late > 1.5 || tw('fightEvery', 30) <= 0 || QUIET.has(ctx.state)) { noRoom.set(pairKey(a.who, b.who), T); stop(F, false); return; }
+    if (F.t > MEET || F.late > 1.5 || tw('fightEvery', 10) <= 0 || QUIET.has(ctx.state)) { noRoom.set(pairKey(a.who, b.who), T); stop(F, false); return; }
     const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, to = Math.atan2(dx, dz); F.wait -= dt;
     if (F.wait <= 0) { F.wait = 0.2; const fs = ask(host, 'fighters') || [], n = a.body * 0.5 + 1.5, m = Math.min(n + 4, Math.hypot(dx, dz) - b.body); let ok = false; // round posts, water and the others: the way that bends least, on the side it has begun
       for (const w of BEND) { const h = to + (F.next < 0 ? -w : w), x = Math.sin(h), z = Math.cos(h); if (clear(a, b, a.pos.x + x * n, a.pos.z + z * n, host, fs) && clear(a, b, a.pos.x + x * m, a.pos.z + z * m, host, fs)) { F.limpYaw = h; if (w) F.next = F.next < 0 ? -Math.sign(w) : Math.sign(w); else F.next = 0; ok = true; break; } }
@@ -248,17 +248,19 @@ export async function createFight(ctx) {
     if (tw('grabOn', 1) < 0.5 || !sky) lie(F); else tryGrab(F);
   }
   const flying = () => sky.busy && sky.beat !== 'away'; // on its way home it can be called back
-  /** Would two kinds that can still meet stay? Else this landing would see no more fights. The long-neck may be bound to its lake, so it does not count. */
+  /** Hunt only. Would two kinds that can still meet stay? Else this landing would see no more fights. The long-neck may be bound to its lake, so it does not count. */
   function rivalsLeft(host, L) {
     let kind = ''; for (const f of ask(host, 'fighters') || []) if (f !== L && !f.air && f.kind !== 'longneck' && f.alive()) { if (kind && f.kind !== kind) return true; kind = f.kind; } return false;
   }
   function tryGrab(F, forced = false) {
-    if (!forced && (ask(F.host, 'mayTake', loserOf(F)) === false || !rivalsLeft(F.host, loserOf(F)))) { lie(F); return; } // this landing cannot spare it: it limps off
+    if (!forced && (ask(F.host, 'mayTake', loserOf(F)) === false || F.host.mode === 'hunt' && !rivalsLeft(F.host, loserOf(F)))) { lie(F); return; } // this landing cannot spare it: it limps off
     if (grabF || flying()) return; const L = loserOf(F), W = winnerOf(F); let ok = false;
-    opt.camera = F.wait > HOLD_CAM ? false : F.camera ?? !!cam.may(); grabF = F; F.carried = false; sceneMine = opt.camera; seenOn = false; grabT = 0; F.beat = 'grab'; starsOff(F);
+    opt.camera = F.camera ?? !!cam.may(); let why = opt.camera || F.camera != null ? '' : cam.why() || 'other';
+    if (!forced && (why === 'busy' || why === 'egg') && F.wait < CAM_WAIT) return; // the rest is over, the camera only busy: it lies a moment longer
+    grabF = F; F.carried = false; sceneMine = opt.camera; seenOn = false; grabT = 0; F.beat = 'grab'; starsOff(F);
     try { ok = sky.start(L, W, proxy, opt) !== false; } catch (e) { oops('skygrab.start', e); }
     sceneMine = !!cam.on || ctx.state === 'grab'; if (!cam.on) sceneOff(); // refused: the thumb was busy
-    if (!F.on) return; if (ok) { stats.grabs++; if (sceneMine) stats.camera++; return; }
+    if (!F.on) return; if (ok) { stats.grabs++; if (opt.camera && !sceneMine) why = 'busy'; if (sceneMine) stats.camera++; else if (why) stats.refused[why]++; return; }
     if (flying()) stopGrab(); else sceneOff(); grabF = null; if (L.drive.carried) away(L);
     if (held.has(L) && !fading(L)) lie(F); else { letGo(W, true); close(F); }
   }
@@ -332,7 +334,7 @@ export async function createFight(ctx) {
   function start(whoA, whoB, o = {}) {
     alone();
     const host = hostNow(), fs = ask(host, 'fighters'); if (!fs) return false; const a = find(fs, whoA), b = a && find(fs, whoB, a); if (!a || !b) return false;
-    R.beatTimes(ctx.tw, times); return !!open(a, b, host, { ...o, far: gap(a, b) > tw('fightRange', 6) });
+    R.beatTimes(ctx.tw, times); return !!open(a, b, host, { ...o, far: gap(a, b) > tw('fightRange', 9) });
   }
   /** The pterosaur takes this one now. The nearest other animal plays the winner. */
   function grab(who, o = {}) {
@@ -363,7 +365,7 @@ export async function createFight(ctx) {
   moved();
   return {
     update, setTier, reset, start, grab, skip, goto, states: () => FIGHT_STATES.slice(), group,
-    report: () => ({ ...stats, byPair: { ...stats.byPair }, winners: { ...stats.winners } }),
+    report: () => ({ ...stats, byPair: { ...stats.byPair }, winners: { ...stats.winners }, refused: { ...stats.refused } }),
     get scene() { return cam.on ? cam : null; }, get list() { return fights; }, get meeting() { for (const F of slots) if (F.on && F.beat === 'meet') return F; return null; },
     dispose() { reset(); dead = true; for (const off of offs) off(); fx.dispose(); for (const o of [sky, ptero, scene, realMoves]) try { o?.dispose?.(); } catch (e) { oops('dispose', e); } group.removeFromParent(); },
   };

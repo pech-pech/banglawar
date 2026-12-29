@@ -417,7 +417,7 @@ const D = 180 / Math.PI;
   });
 
   await check('grow: a shot on a standing dinosaur grows it, no new one', async () => {
-    await fresh({ hatchWalk: 0 });
+    await fresh({ hatchWalk: 0, hatchGrow: 1.35 });
     const first = await loose(await landAim(2));
     assert.strictEqual(first.born.length, 1);
     const who = first.born[0].who;
@@ -461,7 +461,7 @@ const D = 180 / Math.PI;
   });
 
   await check('capstep: a much lower cap fades all of them, a few at a time', async () => {
-    await fresh({ hatchMax: 40 });
+    await fresh({ hatchMax: 40, hatchFade: 0.5 });
     const r = await ev(() => { const c = window.__test.ctx, h = c.api.hatch; h.debug.fill(40); c.step(30, false); const from = h.crowd.items.length; c.config.set('hatchMax', 4);
       let last = from, most = 0, gone = 0;
       for (let i = 0; i < 600; i++) { const was = h.crowd.items.map((o) => o.id); c.step(1, false); const now = new Set(h.crowd.items.map((o) => o.id)); let k = 0; for (const id of was) if (!now.has(id)) { k++; gone++; } most = Math.max(most, k); last = now.size; }

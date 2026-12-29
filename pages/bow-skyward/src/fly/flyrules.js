@@ -1,6 +1,6 @@
 // Skyward fly mode rules (owner PLAY): the Focus bar and the quiet ghost count. Pure, no DOM, no three.
 export const NEED = 0.15;                                                       // Focus needed to start a zoom
-const DEF = { focusOn: 1, focusSec: 6, focusHit: 1.5, focusPerfect: 3, focusCruise: 0.25 };
+const DEF = { focusOn: 1, focusSec: 20, focusHit: 1.5, focusPerfect: 3, focusCruise: 1.2 };
 
 // All times are seconds as the player feels them. A shot that hits gives Focus back, a miss gives nothing.
 export function createRules(tw) {

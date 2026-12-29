@@ -178,7 +178,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
     else if (o.air || o.kind === 'flyer') { if (o.air || o.shown || o.m.go) flock?.step(o, dt, items); } // born on land: birth.js lets the full body run and take off (m.go)
     else if (o.shown) wander?.step(o, dt, items); // a walker waits for its birth to end
     o.idle = o.t; // birth.js eases its full body into this moment of the look round
-    if (o.dying) o.fade -= dt / Math.max(0.05, tw('hatchFade', 0.5)); else if (o.shown) o.fade = Math.min(1, o.fade + dt / SHOW);
+    if (o.dying) o.fade -= dt / Math.max(0.05, tw('hatchFade', 2.2)); else if (o.shown) o.fade = Math.min(1, o.fade + dt / SHOW);
   }
 
   // Which way the ground leans under a walker; asked again only after it has moved.

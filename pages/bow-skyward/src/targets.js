@@ -108,7 +108,7 @@ void main(){ float x=vP.x, y=vP.y; float e=exp(-x*x*7.)-.0009; float st=.55+.45*
 
 export function createTargets(ctx) {
   const U = ctx.U, scene = ctx.scene, NT = TARGET_SPOTS.reduce((n, l) => n + l.length, 0), NB = ISLANDS.length, grp = new THREE.Group(); grp.name = 'targets'; scene.add(grp);
-  const tw = k => { const x = ctx.tw ? ctx.tw(k) : undefined; return x === undefined || x === null ? { targetR: 1, targetsUp: 3, roundTargets: 0 }[k] : x; };
+  const tw = k => { const x = ctx.tw ? ctx.tw(k) : undefined; return x === undefined || x === null ? { targetR: 1, targetsUp: 5, roundTargets: 0 }[k] : x; };
   /* discs */
   const dMat = craftMaterial(ctx, { key: 'disc', side: THREE.DoubleSide, vPars: DISC_VP, vNormal: 'vFace=normal.z; if(iSt.x>0.) objectNormal=skRot(vec3(aPr.xy,.4),(1.-exp(-2.6*iSt.x))*(2.5+4.5*aPr.z))*objectNormal;', vBegin: 'vSt=iSt; transformed=skBreak(transformed);', fPars: 'varying vec4 vSt; varying float vFace; vec3 gPaint=vec3(0.); float gGl=0.,gBr=0.;', fColor: DISC_FC, fEmit: DISC_FE });
   const dep = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide }); dep.onBeforeCompile = s => { s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + DISC_VP).replace('#include <begin_vertex>', '#include <begin_vertex>\nvSt=iSt; vFace=0.; transformed=skBreak(transformed);'); }; dep.customProgramCacheKey = () => 'craft-disc-depth'; 

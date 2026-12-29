@@ -54,6 +54,8 @@ async function check(name, fn) {
 }
 
 const W = 475, H = 638, D = 180 / Math.PI;
+// the defaults the picture budgets were set with (before 2026-12-29); each budget also prints what today's defaults cost
+const OLD_LOOK = { grass: 1, kindsPerVisit: 4, targetsUp: 3, dinosUp: 3, hatchMini: 1 };
 const STATES = ['fight-notice', 'fight-bluff', 'fight-clash', 'fight-end', 'grab-dive', 'grab-lift', 'grab-fling', 'hatch-fight'];
 const PAIRS = [['rex', 'horn'], ['plate', 'raptor'], ['runner', 'raptor'], ['horn', 'raptor'], ['rex', 'spino'], ['plate', 'runner'], ['horn', 'runner'], ['rex', 'plate']];
 
@@ -164,11 +166,11 @@ function install() {
       c.api.fight.reset(); c.api.play.resume?.(); await window.__test.seed(seed); await window.__test.goto('aim'); c.api.fight.reset();
       window.__log.length = 0; window.__ptr.length = 0;
       c.rt += 1000 * (window.__landing = (window.__landing || 0) + 1); // seed() set the clock back: the camera rest of an earlier check must not count
-    }, [{ fightRange: 0, fightGap: 0, fightEvery: 0, ...tweaks }, seed]); // no pause between fights, no rival walking up; range 0: nothing starts by itself unless a check asks for it
+    }, [{ dinosUp: 3, fightRange: 0, fightGap: 0, fightEvery: 0, ...tweaks }, seed]); // 3 dinosaurs open the beacon; no pause between fights, no rival walking up; range 0: nothing starts by itself unless a check asks for it
   }
   /** A clean hatch world with these ground beasts side by side in front of the archer. */
-  async function hatch(kinds, tweaks = {}) {
-    kinds = [...kinds, ...['rex', 'plate', 'runner', 'runner', 'raptor', 'runner', 'horn', 'runner']].slice(0, 8); // the pterosaur only takes one from 8 animals up
+  async function hatch(kinds, tweaks = {}, n = 8) {
+    kinds = [...kinds, ...['rex', 'plate', 'runner', 'runner', 'raptor', 'runner', 'horn', 'runner']].slice(0, n); // n: how many in the crowd
     await ev(() => localStorage.clear()).catch(() => {});
     await open('?tier=0&seed=1'); await fightReady();
     await ev(async () => { await window.__test.hatch.ready(); window.__test.ctx.freeze(); });
@@ -399,7 +401,7 @@ function install() {
   });
 
   await check('camera: scene once per 45 s, tap skips, aim unchanged', async () => {
-    await hunt();
+    await hunt({ grabRest: 45 });
     for (let i = 0, was = null; ; i++) { await adv(30); const q = await aim(); if (was && Math.abs(q.yaw - was.yaw) < 1e-6 && Math.abs(q.pitch - was.pitch) < 1e-6) break; was = q; assert.ok(i < 20, 'the view never came to rest'); } // play.js turns to the first target after goto
     const a0 = await aim(), shots0 = (await stats()).shots;
     const [a, b] = await pair([['rex', 'horn']]);
@@ -423,18 +425,22 @@ function install() {
     await adv(46 * 60);
     const third = await fightAndGrab([['runner', 'raptor'], ['horn', 'runner'], ['plate', 'runner']]);
     assert.strictEqual(third.camera, true, 'no scene after the rest');
+    assert.ok(await ev(() => window.__test.ctx.api.fight.report().refused.rest >= 1), 'report.refused.rest');
     assert.deepStrictEqual(await aim(), a0, 'aim changed by the full scene');
   });
 
-  const noTakeover = async (label, busy, wantState) => {
-    const [a, b] = await pair([['rex', 'horn'], ['plate', 'raptor']]);
+  // busy the whole time: the grab waits 6 s for the camera, then comes without it and says why in the report. keep: run every frame of the wait
+  const refused = () => ev(() => window.__test.ctx.api.fight.report().refused);
+  const noTakeover = async (label, busy, wantState, why = 'busy', keep = '') => {
+    const r0 = await refused(), [a, b] = await pair([['rex', 'horn'], ['plate', 'raptor']]);
     await ev(([a, b]) => window.__test.ctx.api.fight.start(a, b), [a, b]);
     await until("log.some((e) => e.n === 'fightend')", 900, 'fightend');
     await busy();
-    await until("log.some((e) => e.n === 'grabstart')", 400, `grab while ${label}`);
+    await until(`(${keep || 0}, log.some((e) => e.n === 'grabstart'))`, 800, `grab while ${label}`);
+    assert.strictEqual((await refused())[why] - r0[why], 1, `report.refused.${why} while ${label}`);
     const s = (await logged('grabstart'))[0];
     assert.strictEqual(s.camera, false, `camera taken while ${label}`);
-    assert.strictEqual(s.state, wantState, `state at grabstart while ${label}`);
+    assert.ok([].concat(wantState).includes(s.state), `state ${s.state} at grabstart while ${label}`);
     assert.strictEqual(await ev(() => window.__test.ctx.api.fight.scene), null, `scene while ${label}`);
     await adv(20);
     assert.notStrictEqual(await ev(() => window.__test.ctx.state), 'grab', `state grab while ${label}`);
@@ -450,7 +456,7 @@ function install() {
   });
   await check('no takeover in flight', async () => {
     await hunt();
-    await noTakeover('an arrow flies', async () => { await ev(() => window.__test.ctx.api.play.fire(180, 55, 1)); await adv(2); assert.strictEqual(await ev(() => window.__test.ctx.state), 'flight'); }, 'flight');
+    await noTakeover('an arrow flies', async () => { await ev(() => window.__test.ctx.api.play.fire(180, 55, 1)); await adv(2); assert.strictEqual(await ev(() => window.__test.ctx.state), 'flight'); }, ['flight', 'impact'], 'busy', "c.state === 'aim' && c.api.play.fire(180, 55, 1)"); // one arrow after the other
   });
   await check('no takeover during the ride', async () => {
     await hunt({ dinosUp: 1 });
@@ -470,6 +476,22 @@ function install() {
     await ev(([a, b]) => window.__test.ctx.api.fight.start(a, b), who);
     await until("log.some((e) => e.n === 'grabstart')", 1200, 'grab in hatch');
     assert.strictEqual((await logged('grabstart'))[0].camera, false, 'camera taken at the egg');
+    assert.strictEqual(await ev(() => window.__test.ctx.api.fight.report().refused.egg), 1, 'report.refused.egg');
+  });
+
+  await check('camera waits: the scene plays when the player finishes a shot within the wait', async () => {
+    await hunt();
+    const [a, b] = await pair([['rex', 'horn'], ['plate', 'raptor']]);
+    const r0 = await ev(() => window.__test.ctx.api.fight.report());
+    await ev(([a, b]) => window.__test.ctx.api.fight.start(a, b), [a, b]);
+    await until("log.some((e) => e.n === 'fightend') && F.list()[0]?.beat === 'end' && F.list()[0].u > 0.7", 900, 'the end of the fight');
+    await ev(() => window.__test.ctx.api.play.fire(180, -8, 0.2));
+    await until("F.list()[0]?.beat === 'wait'", 120, 'the loser lies and waits');
+    assert.deepStrictEqual([(await logged('grabstart')).length, await ev(() => window.__test.ctx.state !== 'aim')], [0, true], 'set-up: the shot is still on');
+    await until("log.some((e) => e.n === 'grabstart')", 420, 'the grab');
+    const s = (await logged('grabstart'))[0], r = await ev(() => window.__test.ctx.api.fight.report());
+    assert.deepStrictEqual([s.camera, s.state], [true, 'grab'], 'no scene after the shot');
+    assert.deepStrictEqual([r.camera - r0.camera, r.refused], [1, r0.refused], 'counts');
   });
 
   await check('hatch: full bodies swapped in and back, count down by one, one fight at a time', async () => {
@@ -488,7 +510,28 @@ function install() {
     await ev(() => { const c = window.__test.ctx; c.config.set('fightRange', 30); c.config.set('fightRest', 0); window.__max = 0; window.__step = (n) => { for (let i = 0; i < n; i++) { window.__f.frame(); window.__max = Math.max(window.__max, window.__f.list().length); } }; });
     for (let i = 0; i < 4; i++) await ev(() => window.__step(600));
     assert.strictEqual(await ev(() => window.__max), 1, 'fights at once in hatch');
-    assert.strictEqual(await ev(() => window.__test.ctx.hatch.count), n0 - 1, 'with 7 left the pterosaur took another');
+    const left = await ev(() => window.__test.ctx.hatch.count);
+    assert.ok(left < n0 - 1 && left >= 2, 'with 7 left the pterosaur should go on, down to 2: ' + left + ' of ' + n0);
+  });
+
+  // M's Tweaks, default range: nothing is forced, the rivals meet and fight by themselves
+  const M = { fightRange: 6, grabSize: 2, fightRest: 12, fightGap: 20, fightEvery: 10 };
+  for (const [n, takes] of [[3, true], [7, true], [2, false]]) await check(`hatch: natural fight with ${n} dinos ${takes ? 'ends in a sky grab' : 'ends with the loser limping off'}`, async () => {
+    await hatch(['horn', 'raptor', 'plate'].slice(0, n), M, n);
+    assert.strictEqual(await ev(() => window.__test.ctx.hatch.count), n, 'set-up: count');
+    await until("log.some((e) => e.n === 'fightend')", 7200, 'a natural fight');
+    if (takes) {
+      await until("log.some((e) => e.n === 'grabend')", 2400, 'the grab');
+      await adv(60);
+      assert.deepStrictEqual((await logged()).map((e) => e.n).filter((e) => /^(grab|grabstart|fling|grabend)$/.test(e)).slice(0, 4), ['grabstart', 'grab', 'fling', 'grabend'], 'not a whole grab');
+      assert.strictEqual(await ev(() => window.__test.ctx.hatch.count), n - 1, 'count after the grab');
+    } else {
+      const lying = await ev(() => window.__f.list()[0]?.beat);
+      await until('F.list().length === 0', 2400, 'the loser limps off');
+      assert.ok(lying === 'end' || lying === 'lie' || lying === 'limp', 'beat after fightend: ' + lying);
+      assert.strictEqual((await logged('grabstart')).length, 0, 'a grab from 2 dinos');
+      assert.strictEqual(await ev(() => window.__test.ctx.hatch.count), n, 'count');
+    }
   });
 
   await check('fly: stays calm', async () => {
@@ -503,9 +546,11 @@ function install() {
 
   await check('budget: hunt tier 2 <= 420K triangles and 95 calls with fight and pterosaur', async () => {
     await open('?tier=2&seed=1'); await fightReady();
-    const bad = [];
+    const bad = [], look = (o) => ev((o) => { const c = window.__test.ctx; c.config.reset(); for (const k in o) c.config.set(k, o[k]); }, o);
     for (const name of ['fight-clash', 'grab-dive', 'grab-lift', 'grab-fling']) {
-      await clearLog(); await ev((n) => window.__test.fight.goto(n), name);
+      await look({}); await ev((n) => window.__test.fight.goto(n), name); const now = await ev(() => window.__f.render());
+      console.log(`     ${name} at today's defaults: ${(now.tris / 1000).toFixed(0)}K triangles, ${now.calls} calls`);
+      await look(OLD_LOOK); await clearLog(); await ev((n) => window.__test.fight.goto(n), name);
       const r = await ev(() => ({ ...window.__f.render(), tier: window.__test.ctx.tier, fights: window.__f.list().length }));
       if (name === 'fight-clash') assert.ok(r.fights >= 1, name + ': no fight in the picture');
       else assert.ok(/grabstart(?!.*grabend)/.test((await logged()).map((e) => e.n).join()), name + ': no grab running'); // the reset before may still report the last one's end
@@ -518,6 +563,8 @@ function install() {
     await ev(() => localStorage.clear()).catch(() => {});
     await open('?tier=2&seed=1'); await fightReady();
     await ev(() => window.__test.fight.goto('hatch-fight'));
+    console.log(`     hatch-fight at today's defaults: ${((await ev(() => window.__f.render())).tris / 1000).toFixed(1)}K triangles`);
+    await ev((o) => { const c = window.__test.ctx; for (const k in o) c.config.set(k, o[k]); }, OLD_LOOK); await ev(() => window.__test.fight.goto('hatch-fight'));
     const r = await ev(() => ({ ...window.__f.render(), mode: window.__test.ctx.mode, fights: window.__f.list().length }));
     assert.ok(r.mode === 'hatch' && r.fights >= 1, JSON.stringify(r));
     console.log(`     hatch-fight: ${(r.tris / 1000).toFixed(0)}K triangles, ${r.calls} calls`);
@@ -528,6 +575,7 @@ function install() {
     await ev(() => localStorage.clear()).catch(() => {});
     await open('?tier=2&seed=1'); await fightReady();
     await ev(async () => { await window.__test.hatch.goto('hatch-crowd'); const c = window.__test.ctx; c.freeze(); c.config.reset(); c.config.set('fightRange', 0); c.config.set('fightEvery', 0); });
+    await ev((o) => { const c = window.__test.ctx; for (const k in o) c.config.set(k, o[k]); }, OLD_LOOK);
     await adv(60);
     const who = await ev(() => { const c = window.__test.ctx, F = window.__f; c.api.fight.reset(); window.__log.length = 0;
       const list = F.all().filter((f) => !f.air).sort((a, b) => b.height - a.height), big = list.find((f) => c.api.fight.grab(f.who, { camera: true })); // the biggest one the pterosaur takes

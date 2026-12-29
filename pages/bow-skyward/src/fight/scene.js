@@ -74,15 +74,17 @@ export function createScene(ctx) {
       || Math.min(spot.y + spot.z * v, tip.y + tip.z * v) > rv || Math.min(-spot.y + spot.z * v, -tip.y + tip.z * v) > rv;
   }
 
-  function may() {
+  /** Why no scene may start now: null (it may), 'rest' (grabRest), 'egg' (waits for a tap: never take that away), 'busy' (passes by itself) or 'other'. */
+  function why() {
     const A = api();
-    if (on || ctx.reduced || ctx.paused || ctx.state !== 'aim' || (ctx.mode !== 'hunt' && ctx.mode !== 'hatch') || !A.play?.still || A.ui?.screen) return false;
-    if (ctx.mode === 'hatch' && !A.hatch?.armed) return false;                   // an egg waits for a tap: never take that away
-    if (typeof document !== 'undefined' && document.hidden) return false;
+    if (on || ctx.reduced || (ctx.mode !== 'hunt' && ctx.mode !== 'hatch')) return 'other';
     if (ctx.rt < beganAt) beganAt = -1e9;                                         // the clock was set back (new seed)
-    if (ctx.rt - beganAt < tw('grabRest', 45)) return false;
-    const c = lens(), h = homePose().pos; return Math.hypot(c.x - h.x, c.y - h.y, c.z - h.z) < 1.5; // the lens is still on its way somewhere: not now
+    if (ctx.rt - beganAt < tw('grabRest', 20)) return 'rest';
+    if (ctx.mode === 'hatch' && !A.hatch?.armed) return 'egg';
+    if (ctx.paused || ctx.state !== 'aim' || !A.play?.still || A.ui?.screen || (typeof document !== 'undefined' && document.hidden)) return 'busy';
+    const c = lens(), h = homePose().pos; return Math.hypot(c.x - h.x, c.y - h.y, c.z - h.z) < 1.5 ? null : 'busy'; // the lens is still on its way somewhere: not now
   }
+  const may = () => why() === null;
   function begin(info) {
     if (on || ctx.reduced || !api().play?.pauseFor?.('grab')) return false;
     const c = lens();
@@ -195,7 +197,7 @@ export function createScene(ctx) {
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', hidden);
 
   return {
-    may, begin, update, end, cam,
+    may, why, begin, update, end, cam,
     get on() { return on; }, get t() { return t; }, get len() { return len; },
     get bars() { return on ? smooth(0, 0.35, real) : 1 - smooth(0, 0.35, ctx.rt - endedAt); },
     dispose() { end(true); for (const f of off) f?.(); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', hidden); },

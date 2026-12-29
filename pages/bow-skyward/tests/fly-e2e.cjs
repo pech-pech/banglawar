@@ -76,6 +76,7 @@ const SIZES = [[344, 882], [475, 638], [624, 912], [704, 783], [816, 568]];
       for (const n of ['release', 'cancel', 'ghost', 'dinohurt', 'miss', 'flybullet', 'flygrade', 'flyfocus', 'flyring', 'flysteer', 'draw']) {
         c.bus.on(n, (e) => log.push({ n, who: e && e.who, kind: e && e.kind, grade: e && e.grade, ms: e && e.ms, on: e && e.on, empty: e && e.empty }));
       }
+      for (const [k, v] of [['flySpeed', 18], ['flySlow', 0.08], ['flyLane', 25], ['focusSec', 6], ['focusCruise', 0.25]]) c.config.set(k, v); // the values these checks were written for
       window.__ptr = [];
       for (const n of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(n, (e) => window.__ptr.push(n), true);
       // Game frames without drawing.

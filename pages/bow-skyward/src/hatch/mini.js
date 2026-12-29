@@ -175,7 +175,7 @@ export function createMini(ctx, bodies) {
     const g = body.c.mesh.geometry;
     if (!g.boundingBox) g.computeBoundingBox();
     const b = g.boundingBox, flyer = body.kind === 'flyer';
-    scale = baby.size * (ctx.tw?.('hatchMini') ?? 1) / Math.max(0.1, flyer ? body.height : b.max.y - b.min.y);
+    scale = baby.size * (ctx.tw?.('hatchMini') ?? 0.7) / Math.max(0.1, flyer ? body.height : b.max.y - b.min.y);
     long = flyer ? 3 * scale : (b.max.z - b.min.z) * scale;
     tall = (flyer ? body.height : b.max.y - b.min.y) * scale;
   }
