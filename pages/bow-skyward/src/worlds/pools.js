@@ -351,18 +351,19 @@ void main(){
   vec3 body = mix(vec3(0.004, 0.035, 0.11), vec3(0.02, 0.14, 0.27), smoothstep(0.45, 0.85, cloudy)) * light;
   // cracks that go down into the ice: the same line at four depths makes a standing sheet
   float cr = 0.0, cdeep = 0.0, px = dist * 0.0009;
-  float mask = smoothstep(0.34, 0.62, texture2D(uNoise, p * 0.013 + 0.7).b);
-  vec2 cw = (n1.rg - 0.5) * 1.6;
+  float mask = smoothstep(0.40, 0.70, texture2D(uNoise, p * 0.013 + 0.7).b);
+  float farK = smoothstep(18.0, 60.0, dist); mask *= 1.0 - 0.6 * farK; // seen from high and far: only a few long cracks, never a net
+  vec2 cw = (n1.rg - 0.5) * 1.6 + (texture2D(uNoise, p * 0.006 + 0.13).rg - 0.5) * 8.0; // the big warp stretches some cells and squeezes others
   float layers = uQ > 1.5 ? 3.0 : uQ > 0.5 ? 2.0 : 1.0;
   for (float i = 0.0; i < 3.0; i++) {
     if (i >= layers) break;
     float z = i / max(layers - 1.0, 1.0) * 0.75;
-    float e = texture2D(uNoise, (p + cw + par * z) * 0.0115).a;
-    float l = 1.0 - smoothstep(0.004 + px * 0.4, 0.016 + px * 1.4, e);
+    float e = texture2D(uNoise, (p + cw + par * z) * 0.0072).a;
+    float l = 1.0 - smoothstep(0.003 + px * 0.2, 0.011 + px * 0.6, e);
     if (i < 0.5) cr = l; else cdeep = max(cdeep, l * (1.0 - z));
   }
   float hair = 0.0;
-  if (uQ > 1.5) hair = (1.0 - smoothstep(0.004, 0.022 + px, texture2D(uNoise, (p.yx + cw) * 0.047 + 0.19).a)) * smoothstep(0.55, 0.75, n1.b) * 0.5;
+  if (uQ > 1.5) hair = (1.0 - smoothstep(0.004, 0.022 + px, texture2D(uNoise, (p.yx + cw) * 0.047 + 0.19).a)) * smoothstep(0.55, 0.75, n1.b) * 0.5 * (1.0 - smoothstep(10.0, 30.0, dist));
   vec3 ice = vec3(0.55, 0.78, 0.92) * light;
   body = mix(body, ice * 0.55, cdeep * mask);
   // trapped bubbles, stacked and seen with depth
@@ -377,7 +378,7 @@ void main(){
   col = mix(col, ice * 1.05, clamp(cr * mask * 0.85 + hair, 0.0, 1.0));
   // sun and moon glance
   vec3 H = normalize(V + uSunDir); float nh = max(dot(N, H), 0.0);
-  col += uSunCol * smoothstep(-0.02, 0.08, uSunDir.y) * (pow(nh, 1400.0) * 3.0 + pow(nh, 120.0) * 0.06);
+  col += min(uSunCol * smoothstep(-0.02, 0.08, uSunDir.y) * (pow(nh, 1400.0) * 0.6 + pow(nh, 120.0) * 0.025), vec3(0.9)); // a glint, never a white pillar
   // arrows: star cracks
   for (int i = 0; i < ${HITS}; i++) {
     vec4 h = uHit4[i]; float age = uTime - h.z; vec2 d = p - h.xy; float l = length(d);

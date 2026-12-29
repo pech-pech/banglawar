@@ -204,7 +204,7 @@ in vec4 iB; // way it is breathed out, size
 ${COMMON}
 void main(){
   float k = float(gl_InstanceID), r1 = h11(k * 3.7 + 1.), r2 = h11(k * 9.1 + 2.), lag = mod(k, ${PER}.) * .09;
-  float t = uT - iA.w - lag, life = 1.5 + .8 * r1;
+  float t = uT - iA.w - lag, life = 2.2 + .8 * r1;
   if (t < 0. || t > life) { gl_Position = GONE; return; }
   float n = t / life, s = iB.w, go = (1. - exp(-2.6 * t)) / 2.6;
   vec3 p = iA.xyz + iB.xyz * go * (1.5 + .9 * r2) * s + uWind * .25 * t * n + vec3(r1 - .5, r2 * .6, h11(k) - .5) * .22 * s * n;
@@ -215,8 +215,10 @@ void main(){
   mv.xy += rot(r2 * 6.283 + t * (r1 - .5)) * position.xy * s * (.07 + .3 * sqrt(n));
   gl_Position = projectionMatrix * mv;
   float back = pow(max(dot(normalize(p - cameraPosition), uSunDir), 0.), 4.);
-  float a = smoothstep(0., .1, n) * pow(1. - n, 1.3) * .6 * smoothstep(.8, 2.4, dist);
-  finish(skyLight() * .65 + uSunCol * (.17 + .2 * back) + .08, a, 0., p);
+  float a = smoothstep(0., .1, n) * pow(1. - n, 1.1) * .85 * smoothstep(.8, 2.4, dist);
+  vec3 lit = skyLight() * .65 + uSunCol * (.17 + .2 * back) + .08;
+  float top = smoothstep(-.75, .55, (rot(r2 * 6.283 + t * (r1 - .5)) * position.xy).y); // screen up, whatever way the sprite is turned
+  finish(mix(lit * vec3(.34, .43, .62), lit, top), a, 0., p);
 }`;
 
 const FS = /* glsl */`
@@ -323,7 +325,7 @@ export function createAir(ctx) {
     if (typeof dir === 'number') { dx = Math.sin(dir); dz = Math.cos(dir); } else if (dir) { const l = Math.hypot(dir.x, dir.y || 0, dir.z) || 1; dx = dir.x / l; dy = (dir.y || 0) / l; dz = dir.z / l; }
     const born = ctx.time;
     for (let j = 0; j < PER; j++) { const o = (slot * PER + j) * 4; bA[o] = x; bA[o + 1] = y; bA[o + 2] = z; bA[o + 3] = born; bB[o] = dx; bB[o + 1] = dy; bB[o + 2] = dz; bB[o + 3] = size; }
-    slot = (slot + 1) % SLOTS; aliveTo = born + 3; aA.needsUpdate = aB.needsUpdate = true;
+    slot = (slot + 1) % SLOTS; aliveTo = born + 3.5; aA.needsUpdate = aB.needsUpdate = true;
   }
   function drop() { for (let i = 0; i < SLOTS * PER; i++) bA[i * 4 + 3] = -1e6; aliveTo = 0; aA.needsUpdate = true; }
 
@@ -336,8 +338,8 @@ export function createAir(ctx) {
       const o = living[i]; if (o.ghost) continue;
       let due = next.get(o.who); if (due === undefined) { next.set(o.who, t + br() * 3); continue; }
       if (t < due) continue;
-      next.set(o.who, t + 3 + br() * 2.5);
-      const h = HEAD[o.kind] || HEAD.runner, s = h[2];
+      next.set(o.who, t + 2 + br() * 1.5);
+      const h = HEAD[o.kind] || HEAD.runner, s = h[2], big = s * 2.5; // the puff reads at 15..30 m; s still places the mouth
       let row = null; if (rows) for (let j = 0; j < rows.length; j++) if (rows[j].who === o.who) { row = rows[j]; break; }
       const bone = row?.rig?.B?.head;
       let x, y, z, dx, dz;
@@ -345,7 +347,7 @@ export function createAir(ctx) {
       else { dx = c.x - o.pos.x; dz = c.z - o.pos.z; x = o.pos.x; y = o.pos.y + h[0]; z = o.pos.z; } // admin default: no head to read, it looks at the archer
       const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
       const out = bone ? s * 0.55 : h[1]; dirV.x = dx; dirV.y = -0.12; dirV.z = dz;
-      puff(x + dx * out, y - 0.12 * s, z + dz * out, dirV, s);
+      puff(x + dx * out, y - 0.12 * s, z + dz * out, dirV, big);
     }
     if (t >= archerNext) {
       archerNext = t + 3.6 + br() * 1.4;

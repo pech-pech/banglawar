@@ -102,15 +102,15 @@ export function props() {
   let carry = 0, seed = 1;
   for (let i = 1; i < SP.length; i++) {
     const a = SP[i - 1], b = SP[i], ux = (b[0] - a[0]) * K, uz = (b[1] - a[1]) * K, len = Math.hypot(ux, uz), dx = ux / len, dz = uz / len;
-    for (; carry < len; carry += 6.4) {
-      const t = carry / len, x = a[0] * K + ux * t + (r() - 0.5) * 2, z = a[1] * K + uz * t + (r() - 0.5) * 2, y = at(x, z);
+    for (; carry < len; carry += 4 + 9 * r() * r() + 2 * r()) {
+      const t = carry / len, x = a[0] * K + ux * t + (r() - 0.5) * 3.5, z = a[1] * K + uz * t + (r() - 0.5) * 3.5, y = at(x, z);
       seed++;
       if (y === null) continue;
-      const big = seed % 2 === 0, h = (big ? 7.5 : 4) * (0.75 + 0.6 * r()) * smooth(5, 22, y), wide = h * 0.2;
-      if (h < 1.2 || !free(x, z, 6)) continue;
-      spike(W, V(x, y - 1.2, z), V(-dx * 0.55 + (r() - 0.5) * 0.3, 1, -dz * 0.55 + (r() - 0.5) * 0.3), h + 1.2, wide * 1.7, wide * 0.8, 5, ROCK, ROCK2, seed, 0.8);
-      // two short side teeth
-      if (big) for (const s of [-1, 1]) { const sx = x - dz * s * 5, sz = z + dx * s * 5, sy = at(sx, sz); if (sy !== null && free(sx, sz, 5)) spike(W, V(sx, sy - 0.8, sz), V(-dz * s * 0.7, 1, dx * s * 0.7), h * 0.45 + 0.8, wide, wide * 0.6, 4, ROCK, ROCK2, seed * 3 + s, 0.7); }
+      const big = r() < 0.45, h = (big ? 5.6 : 2.9) * (0.6 + 0.85 * r()) * smooth(5, 22, y), wide = h * 0.37;
+      if (h < 1 || !free(x, z, 6)) continue;
+      spike(W, V(x, y - 1.2, z), V(-dx * 0.55 + (r() - 0.5) * 0.55, 1, -dz * 0.55 + (r() - 0.5) * 0.55), h + 1.2, wide * 1.7, wide * 0.85, 5, ROCK, ROCK2, seed, 1);
+      // short side teeth, now and then on one side only
+      if (big) for (const s of [-1, 1]) { if (r() < 0.4) continue; const off = 4 + 3 * r(), sx = x - dz * s * off, sz = z + dx * s * off, sy = at(sx, sz); if (sy !== null && free(sx, sz, 5)) spike(W, V(sx, sy - 0.8, sz), V(-dz * s * 0.7, 1, dx * s * 0.7), h * (0.3 + 0.3 * r()) + 0.8, wide, wide * 0.65, 4, ROCK, ROCK2, seed * 3 + s, 0.95); }
     }
     carry -= len;
   }
@@ -133,15 +133,19 @@ export function props() {
 
   // 3. ribs of blue ice: a row of curved blades standing out of the snow
   const ribRow = (cx, cz, dirx, dirz, n, size) => {
+    const q0 = mulberry32((cx * 31 + cz * 17 + 9001) | 0);
+    let d = 0;
     for (let k = 0; k < n; k++) {
-      const x = (cx + dirx * k * 3.6) * K, z = (cz + dirz * k * 3.6) * K, y = at(x, z);
+      d += k ? 2.2 + 5.6 * q0() * q0() : 0;
+      const off = (q0() - 0.5) * 3, x = (cx + dirx * d - dirz * off) * K, z = (cz + dirz * d + dirx * off) * K, y = at(x, z);
+      const h = size * (0.5 + 1.1 * q0() * q0()), lean = h * (0.45 + 0.7 * q0()), turn = (q0() - 0.5) * 1.1, foot = size * 0.13 + h * 0.06, curl = 2.1 + 0.6 * q0();
       if (y === null || !free(x, z, 3)) continue;
-      const h = size * (0.55 + 0.45 * Math.sin(Math.PI * (k + 0.7) / (n + 0.4))), lean = h * 0.62, nx = -dirz, nz = dirx, pts = [], rad = [];
-      for (let q = 0; q <= 7; q++) { const u = q / 7; pts.push(V(x + nx * lean * u * u, y - 0.6 + h * Math.sin(u * 1.9), z + nz * lean * u * u)); rad.push(size * 0.1 * (1 - u) + 0.05); }
-      tube(W, pts, rad, 5, (u) => mix(ICE_LO, ICE_HI, smooth(0, 0.9, u)));
+      const nx = -dirz * Math.cos(turn) - dirx * Math.sin(turn), nz = dirx * Math.cos(turn) - dirz * Math.sin(turn), pts = [], rad = [];
+      for (let q = 0; q <= 7; q++) { const u = q / 7; pts.push(V(x + nx * lean * u * u, y - 0.6 + h * Math.sin(u * curl), z + nz * lean * u * u)); rad.push(foot * (1 - u) ** 1.5 + 0.04); }
+      tube(W, pts, rad, 5, (u) => mix(ICE_LO, ICE_HI, smooth(0.1, 1, u)));
     }
   };
-  ribRow(-70, -2, 0.2, 1, 7, 5); ribRow(76, -12, -0.15, 1, 8, 6.5); ribRow(-8, -44, 1, -0.25, 6, 4.5); ribRow(12, 30, 0.35, 1, 6, 4); ribRow(-92, 30, 0.5, 0.85, 7, 7);
+  ribRow(76, -12, -0.15, 1, 7, 5.5); ribRow(-8, -44, 1, -0.25, 4, 3.6); ribRow(-92, 30, 0.5, 0.85, 6, 5.5);
 
   // 4. ice spire crowns: far landmarks and frames
   const spires = [[-95, 58, 13], [-101, 6, 10], [96, 16, 14], [70, 44, 10], [62, 88, 12], [-16, 96, 9], [88, -18, 9], [-92, -38, 11], [6, -52, 6], [-30, -55, 5]];
@@ -214,22 +218,22 @@ function fossil(W, x, y, z, s, seed) {
 }
 
 // ---------------- plants ----------------
-const BARK = [0.07, 0.048, 0.04], BARK2 = [0.12, 0.09, 0.075], NEEDLE_LO = [0.008, 0.035, 0.06], NEEDLE = [0.025, 0.115, 0.17], NEEDLE_HI = [0.07, 0.24, 0.3], BOUGH_SNOW = [0.72, 0.8, 0.94];
+const BARK = [0.07, 0.048, 0.04], BARK2 = [0.12, 0.09, 0.075], NEEDLE_LO = [0.006, 0.028, 0.072], NEEDLE = [0.016, 0.095, 0.23], NEEDLE_HI = [0.04, 0.19, 0.39], BOUGH_SNOW = [0.72, 0.8, 0.94];
 
 /** one skirt of boughs: a ragged cone with snow lying on it and a dark underside */
 function skirt(W, cx, y, cz, rad, rise, n, seed, H, full, squash = 1) {
   const r = mulberry32(seed * 131 + 7), top = V(cx, y + rise, cz), under = V(cx, y + rise * 0.16, cz), bt = (p) => Math.min(1, 0.1 + 0.75 * (p.y / H) + 0.25 * (Math.hypot(p.x - cx, p.z - cz) / (rad || 1)));
   const turn = r() * TAU;
   const out = Array.from({ length: n }, (_, i) => { const a = turn + (i / n) * TAU, q = (i % 2 ? 0.62 : 1) * (0.86 + 0.28 * r()); return V(cx + Math.cos(a) * rad * q, y + (i % 2 ? rise * 0.14 : -rise * 0.1) + (r() - 0.5) * rise * 0.1, cz + Math.sin(a) * rad * q * squash); });
-  const mid = full ? out.map((p, i) => V(lerp(cx, p.x, 0.54), y + rise * (i % 2 ? 0.46 : 0.54), lerp(cz, p.z, 0.54))) : null;
+  const mid = full ? out.map((p, i) => V(lerp(cx, p.x, 0.42), y + rise * (i % 2 ? 0.57 : 0.63), lerp(cz, p.z, 0.42))) : null;
   const tri = (a, b, c, ca, cb, cc) => W.tri(a, b, c, ca, cb, cc, bt(a), bt(b), bt(c));
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n, tipI = i % 2 ? NEEDLE : NEEDLE_HI, tipJ = j % 2 ? NEEDLE : NEEDLE_HI;
     if (full) {
-      tri(top, mid[j], mid[i], BOUGH_SNOW, BOUGH_SNOW, BOUGH_SNOW);
-      const sI = i % 2 ? mix(NEEDLE, BOUGH_SNOW, 0.45) : BOUGH_SNOW, sJ = j % 2 ? mix(NEEDLE, BOUGH_SNOW, 0.45) : BOUGH_SNOW;
-      tri(mid[i], mid[j], out[j], sI, sJ, tipJ); tri(mid[i], out[j], out[i], sI, tipJ, tipI);
-    } else tri(top, out[j], out[i], BOUGH_SNOW, mix(tipJ, BOUGH_SNOW, 0.25), mix(tipI, BOUGH_SNOW, 0.25));
+      const sI = i % 2 ? mix(NEEDLE, BOUGH_SNOW, 0.22) : BOUGH_SNOW, sJ = j % 2 ? mix(NEEDLE, BOUGH_SNOW, 0.22) : BOUGH_SNOW;
+      tri(top, mid[j], mid[i], BOUGH_SNOW, sJ, sI);
+      tri(mid[i], mid[j], out[j], mix(sI, NEEDLE, 0.45), mix(sJ, NEEDLE, 0.45), tipJ); tri(mid[i], out[j], out[i], mix(sI, NEEDLE, 0.45), tipJ, tipI);
+    } else tri(top, out[j], out[i], BOUGH_SNOW, tipJ, tipI);
     tri(under, out[i], out[j], NEEDLE_LO, NEEDLE, NEEDLE);
   }
 }

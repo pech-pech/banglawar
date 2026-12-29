@@ -160,7 +160,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .sk-weapon { position: absolute; right: max(12px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 66px); width: 60px; height: 60px; display: grid; place-items: center; padding: 0; overflow: hidden;
   border-radius: 50%; border: 1.5px solid var(--gold); background: rgba(26, 27, 58, 0.62); pointer-events: auto; cursor: pointer; }
 .sk-weapon img { width: 46px; height: 46px; object-fit: contain; }
-.sk-weapon span { font-size: 10.5px; line-height: 1.15; text-align: center; }
+.sk-weapon span { font-size: 12px; line-height: 1.15; text-align: center; }
 .sk-picking .sk-left, .sk-picking .sk-hint, .sk-picking .sk-beacon { display: none; }
 .sk-gear { position: relative; z-index: 3; } /* stays in reach beside the drawer */
 .sk-veil { z-index: 4; }
@@ -179,7 +179,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .sk-weapons { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
 .sk-weapons button { height: 56px; min-width: 0; display: grid; place-items: center; border-radius: 14px; background: rgba(255, 255, 255, 0.07); }
 .sk-weapons img { width: 50px; height: 50px; object-fit: contain; }
-.sk-weapons span { font-size: 11px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
+.sk-weapons span { font-size: 12px; line-height: 1.15; text-align: center; overflow-wrap: anywhere; }
 .sk-looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sk-looks button { min-height: 76px; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 4px 8px 4px 4px; border-radius: 16px; background: rgba(255, 255, 255, 0.07); font-size: 14px; line-height: 1.2; text-align: left; }
 .sk-looks img { flex: none; width: 66px; height: 66px; object-fit: contain; }

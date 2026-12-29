@@ -470,22 +470,23 @@ export async function createBigFlora(ctx) {
       for (let i = 0; i < K0.n; i++) { const d = K0.dist[i]; if (d < N) continue; const u = d / F; if (u < 1.5) hist[Math.floor(u * BINS / 1.5)] += K0.lite.tris; }
     }
     const sqL = squeeze(CAP_LITE[tier]);
-    // 2: hand every plant to its ring(s); in a hand-over both draw it, with complementary dither
+    // 2: hand every plant to its ring(s). Hand-over: the old shape stays solid while the new one dithers in, only then does it dither out (no holes although the two silhouettes differ)
     if (card) card.n = 0;
     for (const K0 of kinds) {
       const D = K0.data, full = K0.full, lite = K0.lite;
       full.n = 0; if (lite) lite.n = 0;
       const N = Math.max(4, (lite ? K0.near : (K0.near + K0.far) * 0.5) * DF) * sqF, F = lite ? Math.max(N * 1.3 + 3, K0.far * DF * sqL) : N;
-      const bn = Math.max(1.5, N * 0.14), bf = Math.max(2.5, F * 0.12), end = Math.max(F + 25, K0.tall * 150 * DF);
+      const bn = 2, bf = 3, end = Math.max(F + 25, K0.tall * 150 * DF);
       for (let i = 0, q = 0; i < K0.n; i++, q += STRIDE) {
         const d = K0.dist[i]; if (d < 0 || d > end) continue;
         const yaw = D[q + 4], tint = D[q + 5], ph = D[q + 7];
         const t1 = lite ? clamp((d - N + bn / 2) / bn, 0, 1) : 0, t2 = clamp((d - F + bf / 2) / bf, 0, 1);
+        const out1 = clamp(2 * t1 - 1, 0, 1), out2 = clamp(2 * t2 - 1, 0, 1); // share of the leaving shape that is cut away
         if (lite) {
-          if (t1 < 1) put(full, D, q, yaw, tint, ph, t1);
-          if (t1 > 0 && t2 < 1) put(lite, D, q, yaw, tint, ph, t1 < 1 ? -t1 : t2);
-        } else if (t2 < 1) put(full, D, q, yaw, tint, ph, t2);
-        if (t2 > 0) { const t3 = clamp((d - end + 12) / 12, 0, 1); if (t3 < 1) put(card, D, q, K0.k, tint, tint < 0.5 ? -1 : 1, t2 < 1 ? -t2 : t3); }
+          if (out1 < 1) put(full, D, q, yaw, tint, ph, out1);
+          if (t1 > 0 && out2 < 1) put(lite, D, q, yaw, tint, ph, t1 < 0.5 ? -2 * t1 : out2); // negative = share of the arriving shape that shows
+        } else if (out2 < 1) put(full, D, q, yaw, tint, ph, out2);
+        if (t2 > 0) { const t3 = clamp((d - end + 12) / 12, 0, 1); if (t3 < 1) put(card, D, q, K0.k, tint, tint < 0.5 ? -1 : 1, t2 < 0.5 ? -2 * t2 : t3); }
       }
       show(full); if (lite) show(lite);
     }

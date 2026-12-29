@@ -457,7 +457,9 @@ function groundMaterial(ctx) {
     vec3 col = mix(soil, cover, sand);
     vec3 dn = vec3(ry.x - .5, 0., ry.y - .5) * detail * mix(mix(.34, .25, snowK), .14, sand);
     dn.xz += iWDir * cos(wx * 3.1 + nl.a * 9. + nz.r * 5. + sin(wz * .33) * 2.) * .2 * ripK * sand;
-    dn.xz += ((full ? texture2D(iNoise, vWP.xz * .031).ga : nl.ga) - .5) * mix(.14, .5, snowK);            // soft drifts and dunes
+    ${SNOWY
+      ? `dn.xz += ((full ? vec2(texture2D(iNoise, vWP.xz * .031).g, texture2D(iNoise, mat2(.8, .6, -.6, .8) * vWP.xz * .0097 + .31).g) : nl.rg) - .5) * .34; // no worley channel (.a) on open snow: it reads as honeycomb from above`
+      : `dn.xz += ((full ? texture2D(iNoise, vWP.xz * .031).ga : nl.ga) - .5) * .14;`}            // soft drifts and dunes
     float gW = smoothstep(.42, .80, vMix.x + (nz.r - .5) * .5) * (1. - rockK);
     float gu = full ? iGustAt(vWP.xz) : 0.;
     if (gW > .004) {
