@@ -395,7 +395,7 @@ export function createEgg(ctx) {
     if (s.still > 0) { rz += Math.sin(s.roll * 1.7) * 0.34 * s.still; lift += Math.abs(Math.sin(s.roll * 1.7)) * 0.05 * s.still; yawAdd += Math.sin(s.roll * 0.85) * 0.5 * s.still; }
 
     if (s.state === 'drop') {
-      const D = Math.max(0.05, tw('hatchDrop', 0.6)), k = s.t / D;
+      const D = Math.max(0.05, tw('hatchDrop', 0.8)), k = s.t / D;
       if (k < 1) {
         lift += 2.3 * (1 - k * k); sy = 1 + 0.16 * k; sx = 1 - 0.07 * k; yawAdd += (1 - k) * (1 - k) * 5; shade = 0.15 + 0.45 * k * k;
         trailAcc += dt;

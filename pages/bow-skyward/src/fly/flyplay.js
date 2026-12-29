@@ -9,7 +9,7 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), smooth = k => k * k * (3
 const wrap = a => a - TAU * Math.round(a / TAU);
 export const DRAW_AT = 24, DRAW_FULL = 110, SHOOT_AT = 0.35, STEER_FULL = 90, TAP_PX = 12, TAP_MS = 350, FLICK_MS = 180;
 const LEAN = 18 * Math.PI / 180, PASS = 5, FAR = 470, OVER = 0.3, HOLD_HURT = 0.6, HOLD_GHOST = 0.95, HOLD_MISS = 0.25;
-const DEF = { flySpeed: 18, flySlow: 0.08, flyArrowSlow: 0.4, flyZoomSec: 0.45, flyBackSec: 0.6, ringSec: 1.1, ringPerfect: 90, ringGood: 200, flyLane: 25, flyTap: 44, bigHits: 3, gameSpeed: 0.85 };
+const DEF = { flySpeed: 12, flySlow: 0.13, flyArrowSlow: 0.4, flyZoomSec: 0.45, flyBackSec: 0.6, ringSec: 1.1, ringPerfect: 90, ringGood: 200, flyLane: 8, flyTap: 44, bigHits: 3, gameSpeed: 1.05 };
 
 // The ring: wide at t = 0, tight at half a breath, then again every breath. It lingers a little at both ends.
 export const ringAt = (t, breath) => (t <= 0 ? 1 : 0.5 + 0.5 * Math.cos(TAU * t / breath));

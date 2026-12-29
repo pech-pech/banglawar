@@ -121,7 +121,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
     step(f, b, 0); b.c.root.visible = false; // this frame the crowd has drawn it already; the next update shows the full body instead
     return true;
   }
-  const strollOf = (it) => Math.min((pose.STRIDE[it.kind] || it.h * 0.8) * it.sc * clamp(1 / Math.sqrt(it.h), 0.3, 0.65), 2.2) * (ctx.tw?.('hatchWalk') ?? 1); // m/s at walk 1, as wander.js
+  const strollOf = (it) => Math.min((pose.STRIDE[it.kind] || it.h * 0.8) * it.sc * clamp(1 / Math.sqrt(it.h), 0.3, 0.65), 2.2) * (ctx.tw?.('hatchWalk') ?? 1.3); // m/s at walk 1, as wander.js
 
   // Every bone as it was last drawn: the way back starts there, whatever the fight had added.
   function leave(f) {
@@ -215,7 +215,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
     mode: 'hatch',
     fighters() { list.length = 0; for (const it of crowd.items) if (it.shown && !it.dying) list.push(handle(it)); if (handles.size > list.length + 40) for (const [id, f] of handles) if (f.item.id !== id && !f.b) handles.delete(id); return list; },
     may(a, b) { return active.length === 0 && a.free() && b.free() && openPair(a, b) && !!pick(a) && !!pick(b, a); },
-    mayTake() { let n = 0; for (const it of crowd.items) if (it.shown && !it.dying) n++; return n >= 8; }, // a small crowd is not emptied: the loser limps off
+    mayTake() { let n = 0; for (const it of crowd.items) if (it.shown && !it.dying) n++; return n >= (ctx.tw?.('grabMin') ?? 3); }, // loser included. A smaller crowd is not emptied: the loser limps off
     begin(a, b) { const y = begin(a) && begin(b); if (!y) { cut(a); cut(b); return false; } stats.fights++; at.set((a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2, (a.pos.z + b.pos.z) / 2); crowd.glance(at); return true; }, // the others look up
     end: wrapHost((f) => { if (!f.b) return; if (!ok(f)) release(f); else if (f.b.held && f.drive.carried && f.item.y - (groundY(f.item.x, f.item.z) ?? -1e9) > 3) host.gone(f); else leave(f); }), // let go in the clouds: there is no way back to the grass
     startle: wrapHost((f, pos) => { if (f.b?.on || f.item.id !== f.id || f.item.air) return; crowd.glance(pos || f.pos, f.item); }),

@@ -125,7 +125,7 @@ export function createWander(ctx) {
     item.t += dt;
     if (item.shown === false) return; // the birth show stands on the same spot: do not move before the swap
     const x = item.x, z = item.z, r = radius(item), sc = item.sc > 0 ? item.sc : 1;
-    const h = item.h || HEIGHT[item.kind] || 2, tweak = ctx.tw ? ctx.tw('hatchWalk') : undefined, pace = tweak === undefined ? 1 : tweak;
+    const h = item.h || HEIGHT[item.kind] || 2, tweak = ctx.tw ? ctx.tw('hatchWalk') : undefined, pace = tweak === undefined ? 1.3 : tweak;
     const stride = (STRIDE[item.kind] || h * 0.8) * sc;
     const vmax = Math.min(stride * clamp(1 / Math.sqrt(h), 0.3, 0.65), 2.2) * pace * (m.hu || (m.hu = 1)); // m/s at walk 1: a stroll, giants too
     const here = cost(item, x, z), ring = ctx.hatchClear, haste = ring && ring.on && m.state === FLEE && !item.dying ? HURRY : 1;

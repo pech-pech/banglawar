@@ -41,7 +41,7 @@ export async function createDinos(ctx) {
   // Every voice goes through here, so the herd knows how long it has been quiet.
   const say = (who, call, pos, big = false) => { const p = pay[payI = (payI + 1) % 24]; p.who = who; p.kind = kindOf(who); p.call = call; p.pos.copy(pos); p.big = big; p.water = false; world.quiet = 0; ctx.bus.emit('dinocall', p); };
   const chat = (who, call, pos) => { if (world.quiet > 2.4) say(who, call, pos); }; // small talk waits for a quiet moment
-  const fun = () => tw('dinoFun', 1);
+  const fun = () => tw('dinoFun', 1.8);
   const world = { t: 0, arrow: V(), arrowOn: false, arrowT: 99, spot: V(), spotT: 99, archer: V(), view: V(), riding: false, quiet: 0, nextCall: 3, arena: [], shy: V(), shyOn: false }; // arena: middles of the fights that run, shy: what the flyer keeps clear of while the pterosaur works
   // ---- one home per island: where the herd stands, what it must stay clear of
   const trees = ctx.api?.flora?.trees || [];
@@ -625,7 +625,7 @@ export async function createDinos(ctx) {
   // Everybody alive again, the mix of this landing on island st. Same seed, same visit: same scene. During a ride the two big ones fade back to life where they are.
   function visit(st) {
     const soft = world.riding; home = HOMES[st | 0]; if (unseen && visits) visits--; else prev = mix; // reseed() and then a landing before any frame: that landing is the first one
-    for (const l of list) letGo(l); world.arena.length = 0; world.shyOn = grabs = false; unseen = false; sinceVisit = 0; count = Math.round(tw('kindsPerVisit', 4)); visits++;
+    for (const l of list) letGo(l); world.arena.length = 0; world.shyOn = grabs = false; unseen = false; sinceVisit = 0; count = Math.round(tw('kindsPerVisit', 6)); visits++;
     world.quiet = 0; world.nextCall = 3; if (!soft) { Object.assign(world, { t: 0, arrowOn: false, arrowT: 99, spotT: 99 }); odd = 0; for (const l of list) { l.rig.lid = 0; l.rig.blinkT = 1; } }
     do { mix = pick(); for (const go of streams) go(); if (soft) { longneck.revive(); if (flyer.rig.on) flyer.revive(); } else { longneck.reset(); longneck.rig.c.root.position.set(longneck.a.x, longneck.a.y, longneck.a.z); longneck.rig.c.root.rotation.set(0, longneck.a.yaw, 0); rest(rowOf.longneck); rest(rowOf.flyer); flyer.reset(); } } while (!cast(() => true)); // fail() takes a kind out, so this ends
     rowOf.longneck.taken = rowOf.flyer.taken = 0; const fl = rowOf.flyer; if (!soft) setOn(fl, isOn('flyer')); else if (isOn('flyer') && !fl.rig.on) { flyer.reset(); setOn(fl, true); }
@@ -638,7 +638,7 @@ export async function createDinos(ctx) {
   }
   // The Tweak changed or a kind broke: a new pick for this landing. Who stays is left alone, ghosts too.
   function repick() {
-    const was = mix; count = Math.round(tw('kindsPerVisit', 4)); do { mix = pick(); } while (!cast((k) => !was.includes(k)));
+    const was = mix; count = Math.round(tw('kindsPerVisit', 6)); do { mix = pick(); } while (!cast((k) => !was.includes(k)));
     const fl = rowOf.flyer; if (isOn('flyer') && !was.includes('flyer') && !world.riding) { flyer.reset(); fl.taken = 0; setOn(fl, true); }
     note(); stage(!world.riding); if (!pose((k) => !was.includes(k))) return repick(); group.updateMatrixWorld(true); detail();
   }
@@ -693,9 +693,9 @@ export async function createDinos(ctx) {
       if (!landNeck && (p.kind === 'longneck' || q.kind === 'longneck')) { const o = p.kind === 'longneck' ? q : p; if (o.kind !== 'spino' || !inWater(p) || !inWater(q)) return false; }
       return a.free() && b.free() && openPair(a, b);
     },
-    mayTake(f) { // the pterosaur may have it only if enough living prey stays for the hits this landing still asks for, and never fewer than 2
+    mayTake(f) { // the pterosaur may have it only if enough living prey stays for the hits this landing still asks for, never fewer than 2, and grabMin were there with it
       let n = 0; for (const l of list) if (l !== f.item && live(l) && !l.gh.on && !l.held && (l.kind !== 'longneck' || home.ln)) n++;
-      return n >= Math.max(2, ctx.api.hunt?.left ?? 3);
+      return n >= Math.max(2, ctx.api.hunt?.left ?? 3, (ctx.tw?.('grabMin') ?? 3) - 1);
     },
     begin(a, b) { for (const f of [a, b]) { const l = f.item; l.fade = false; clearDrive(f.drive); f.drive.on = true; l.x0 = f.pos.x; l.z0 = f.pos.z; } setFoe(a.item, b.item); setFoe(b.item, a.item); },
     end(f) { // steering goes back to the animal. Also called when somebody else has already ended it (a hit, a new landing)
@@ -765,7 +765,7 @@ export async function createDinos(ctx) {
   }
   function update(dt) {
     if (waiting.size) quietly();
-    unseen = false; sinceVisit++; cutNow = camWas.distanceToSquared(ctx.camera.position) > 625; camWas.copy(ctx.camera.position); if (Math.round(tw('kindsPerVisit', 4)) !== count) repick(); stage(cutNow); // 25 m in one frame = a camera cut, not a ride
+    unseen = false; sinceVisit++; cutNow = camWas.distanceToSquared(ctx.camera.position) > 625; camWas.copy(ctx.camera.position); if (Math.round(tw('kindsPerVisit', 6)) !== count) repick(); stage(cutNow); // 25 m in one frame = a camera cut, not a ride
     // dt already carries slow motion; long steps are split so springs and feet stay exact
     const k = tw('dinoSpeed', 1), D2 = Math.min(dt, 0.05) * k; if (!(D2 > 1e-6)) return; const n = Math.min(5, Math.ceil(D2 / 0.034)); for (let i = 0; i < n; i++) tick(D2 / n);
     detail();

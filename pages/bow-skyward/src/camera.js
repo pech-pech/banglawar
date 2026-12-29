@@ -34,16 +34,19 @@ export function clearY(x, y, z, m = CAM_CLEAR) {
   return d >= 2 * m ? y : d <= 0 ? f + m : f + m + d * d / (4 * m);
 }
 
-// ---------- framing, by aspect
+// ---------- framing, by aspect. `wide` = Tweak fovWide, degrees added to every framed lens (the rig keeps it current)
+let wide = 10;
+export const setWide = v => { wide = Number.isFinite(v) ? clamp(v, -10, 30) : 10; };
 export function framing(aspect) {
   const land = smooth(0.8, 1.3, aspect);
   const narrow = 1 - smooth(0.4, 0.72, aspect);
-  return { fov: lerp(62, 48, land), dist: 3.4 + 1.3 * narrow, up: 0.9 + 0.1 * narrow, tilt: lerp(-4, -2.5, land), side: lerp(0.5, 0.46, land) };
+  return { fov: lerp(62, 48, land) + wide, dist: 3.4 + 1.3 * narrow, up: 0.9 + 0.1 * narrow, tilt: lerp(-4, -2.5, land), side: lerp(0.5, 0.46, land) };
 }
 export function aimPose(station, yaw, pitch, power, aspect, out = { pos: {} }) {
   const F = framing(aspect), st = ISLANDS[station].station;
   const fov = F.fov - 10 * power, th = Math.tan(fov * D2R / 2) * aspect;
-  const right = Math.min(1.35, F.side * th * F.dist);            // keeps the archer in the left third at any aspect
+  const k = Math.max(1, Math.tan(F.fov * D2R / 2) / Math.tan((F.fov - wide) * D2R / 2));
+  const right = Math.min(1.35 * k, F.side * th * F.dist);        // keeps the archer in the left third at any aspect (the cap widens with the lens)
   const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
   out.pos.x = st.x + fx * -F.dist - fz * right;
   out.pos.z = st.z + fz * -F.dist + fx * right;
@@ -145,6 +148,8 @@ export function buildRide(to, start, dir) {
 export function createCamera(ctx) {
   const cam = ctx.camera;
   const tw = (k, d) => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : d; };
+  const lens = () => setWide(ctx.tw?.('fovWide'));
+  lens();
   let mode = 'menu', data = {}, fresh = true, first = true, t = 0, w = 8, lastRt = null;
   const cur = { x: 0, y: 40, z: 100, yaw: 0, pitch: 0, roll: 0, fov: 55 };           // clean pose, no shake
   const vel = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
@@ -331,6 +336,7 @@ export function createCamera(ctx) {
     if (!(rdt > 0)) rdt = dt / Math.max(0.05, ctx.timeScale || 1);
     lastRt = Number.isFinite(rt) ? rt : lastRt;
     rdt = clamp(rdt, 1e-4, 0.05); t += rdt;
+    lens();
 
     (MODES[mode] || MODES.aim)(rdt);
     if (move) orbit(rdt); else rig(rdt);
@@ -378,7 +384,7 @@ export function createCamera(ctx) {
       const amp = 0.0032 * hold;
       sy = amp * (Math.sin(q * 0.83) + 0.5 * Math.sin(q * 1.91 + 1.3)); sp = amp * 0.8 * (Math.sin(q * 1.07 + 2) + 0.45 * Math.sin(q * 2.3)); sr = amp * 0.7 * Math.sin(q * 0.61 + 4);
       if (trauma > 0.001) {
-        shPhase += rdt; const k = trauma * trauma * 0.055 * tw('shake', 1), s = shPhase * 38;
+        shPhase += rdt; const k = trauma * trauma * 0.055 * tw('shake', 1.9), s = shPhase * 38;
         sy += k * (Math.sin(s) + 0.6 * Math.sin(s * 1.73 + 1)); sp += k * (Math.sin(s * 1.21 + 2) + 0.6 * Math.sin(s * 2.1)); sr += k * 0.8 * Math.sin(s * 0.87 + 3);
       }
     }
@@ -414,6 +420,7 @@ export function createCamera(ctx) {
     // modes: menu | aim | pick | flight {baseVel} | impact {pos, normal, r, kind} | ride | grab. data.cut = hard cut
     set(m, d = {}) {
       if (!MODES[m]) m = 'aim';
+      lens();
       const from = mode; mode = m; data = d; fresh = true; t = 0; w = d.omega || (m === 'impact' && d.big ? 11 : OMEGA[m]); // a big one is back in the picture while it still flashes
       move = null; homing = m === 'aim' && from === 'grab' && !d.cut;
       if (homing && !d.omega) w = 3;                                          // glides home

@@ -3,7 +3,7 @@ import { ISLANDS, clamp, nextStation } from './layout.js';
 
 export function createHunt(ctx) {
   const tw = (k, d) => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : d; };
-  const need = () => Math.max(1, Math.round(tw('dinosUp', 3)));
+  const need = () => Math.max(1, Math.round(tw('dinosUp', 4)));
   const out = { kind: 'dino', id: null, who: null, pos: null, r: 1, left: 0, prey: null, hp: 0, max: 1 };
   let hits = 0, cur = null, hurt = null; // hurt: the big one we have started on
   const prey = () => ctx.api.dinos?.prey?.() || [];

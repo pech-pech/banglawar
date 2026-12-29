@@ -55,6 +55,8 @@ async function check(name, fn) {
 
   /* ---------- helpers ---------- */
   const ev = (fn, arg) => page.evaluate(fn, arg);
+  // a check written for another default sets it itself; __test.ctx.config.reset() at its end puts the defaults back
+  const tweak = (o) => ev((o) => { for (const k in o) window.__test.ctx.config.set(k, o[k]); }, o), untweak = () => ev(() => window.__test.ctx.config.reset());
   async function open(query) {
     await page.goto(base + query + '&bake', { waitUntil: 'load', timeout: 90000 });
     await page.waitForFunction(() => window.__test, null, { timeout: 30000 });
@@ -264,6 +266,7 @@ async function check(name, fn) {
   await page.setViewportSize({ width: 344, height: 500 });
 
   await check('touch: drag down fires one arrow and it resolves in the live loop', async () => {
+    await tweak({ pullMax: 140 });
     await toAim();
     const a = await snap();
     await drag(172, 210, 0, 130, 'touchEnd', async () => { const s = await snap(); assert.ok(s.drawing && s.power > 0.7, 'not drawing before lift: ' + JSON.stringify(s)); });
@@ -275,6 +278,7 @@ async function check(name, fn) {
     await ev(() => window.__test.ctx.freeze());
     assert.strictEqual(await count('hit') + await count('miss') + await count('beacon') + await count('dinotouch'), 1, 'arrow did not resolve exactly once');
     assert.strictEqual((await snap()).shots, a.shots + 1);
+    await untweak();
   });
 
   await check('touch: a drag under 40 px fires nothing', async () => {
@@ -316,7 +320,7 @@ async function check(name, fn) {
   });
 
   await check('goal: pointer and view go dinosaur by dinosaur, the beacon rises only after three; both islands, and again after coming back', async () => {
-    await open('?tier=0&seed=1'); await toAim();
+    await open('?tier=0&seed=1'); await toAim(); await tweak({ dinosUp: 3, kindsPerVisit: 4, dinoFun: 1 });
     for (let i = 0; i < 12; i++) {
       await adv(190); const k = i % 4;
       // the view turns once, then the player aims: the flyer keeps circling and may fly off or become the nearest later, so then the turn itself is judged
@@ -329,9 +333,11 @@ async function check(name, fn) {
       assert.ok(await shootGoal(), `missed ${g.id}`); if ((await snap()).state === 'ride') await ev(() => window.__test.ctx.api.play.skip());
     }
     assert.strictEqual((await snap()).rides, 3); assert.strictEqual(await count('beaconopen'), 3);
+    await untweak();
   });
 
   await check('beacon: hit starts the ride and flips the station; a tap skips the next ride', async () => {
+    await tweak({ dinosUp: 3, kindsPerVisit: 4, dinoFun: 1 });
     const openUp = async () => { for (let i = 0; i < 3; i++) { await adv(200); assert.ok(await shootGoal(), 'ghost ' + i); } await adv(260); await ev(() => { window.__log.length = 0; window.__ptr.length = 0; }); };
     await toAim(); assert.strictEqual((await snap()).station, 0);
     assert.ok(await fireAt('beacon'), 'no solution'); await until("c.state !== 'flight'", 900, 'arrow lands'); assert.notStrictEqual((await snap()).state, 'ride', 'closed beacon took the arrow');
@@ -347,12 +353,15 @@ async function check(name, fn) {
     await tap(172, 250);
     const s = await snap();
     assert.strictEqual(s.state, 'aim', 'tap did not skip'); assert.strictEqual(s.station, 0); assert.strictEqual(await count('rideend'), 1);
+    await untweak();
   });
 
   await check('pace: the live game runs at 85% speed', async () => {
+    await tweak({ gameSpeed: 0.85 });
     await toAim();
     const k = await ev(() => new Promise((done) => { window.__test.run(); let last = 0; const out = []; const f = (t) => { if (last && out.push(window.__test.ctx.rdt / Math.min(0.05, (t - last) / 1000)) > 6) return done(out.slice(2)); last = t; requestAnimationFrame(f); }; requestAnimationFrame(f); }));
     assert.ok(k.every((x) => Math.abs(x - 0.85) < 0.01), 'speed ' + k.map((x) => x.toFixed(3)));
+    await untweak();
   });
 
   await check('tweaks: DEV badge, preset save/load, copy and apply preset code', async () => {

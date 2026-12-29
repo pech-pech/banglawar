@@ -12,11 +12,11 @@ const tanHalf = (fov) => Math.tan(fov * D2R / 2);
 
 /** Chase pose behind the rider. s = { speed, vx, lean, camX, camY }: camX/camY = the lagging follow point. */
 export function chasePose(x, y, aspect, s, out) {
-  const speed = s?.speed ?? 18, vx = s?.vx ?? 0, lean = s?.lean ?? 0;
+  const speed = s?.speed ?? 18, vx = s?.vx ?? 0, lean = s?.lean ?? 0, wide = s?.wide ?? 10; // wide = Tweak fovWide
   const far = clamp(0.5 / aspect, 1, 1.3);                  // narrow phones: a step back so the cloud fits
   out.x = s?.camX ?? x; out.y = (s?.camY ?? y) + 2.9 * far; out.z = FLY_Z + 6.5 * far;
   out.yaw = 0; out.pitch = -5 * D2R; out.roll = -clamp(lean, -0.5, 0.5) * 0.12;
-  out.fov = FLY_FOV + 4 * clamp((speed - 18) / 14, 0, 1) + 1.2 * clamp(Math.abs(vx) / 12, 0, 1);
+  out.fov = FLY_FOV + wide + 4 * clamp((speed - 18) / 14, 0, 1) + 1.2 * clamp(Math.abs(vx) / 12, 0, 1);
   out.dist = 6.5 * far;
   return out;
 }
@@ -101,7 +101,7 @@ export function createFlyCam(ctx) {
     if (snap) { st.camX = x; st.camY = y; }
     const room = 0.45 * 6.5 * tanHalf(FLY_FOV) * Math.max(aspect, 0.5);
     st.camX = clamp(lerp(st.camX, x, 1 - Math.exp(-h * 5)), x - room, x + room); st.camY = lerp(st.camY, y, 1 - Math.exp(-h * 3));
-    st.speed = F.speed ?? 18; st.vx = F.vx || 0; st.lean = ctx.reduced ? 0 : F.lean || 0;
+    st.wide = clamp(tw('fovWide', 10), -10, 30); st.speed = F.speed ?? 18; st.vx = F.vx || 0; st.lean = ctx.reduced ? 0 : F.lean || 0;
     chasePose(x, y, aspect, st, chase);
 
     const t = F.target, want = BULLET[phase] && (t || id != null) ? 1 : 0;
@@ -140,7 +140,7 @@ export function createFlyCam(ctx) {
 
     let sy = 0, sp = 0;
     if (trauma > 0.001) {
-      shT += h * 38; const a = trauma * trauma * 0.04 * tw('shake', 1) * tanHalf(cur.fov) / tanHalf(FLY_FOV);
+      shT += h * 38; const a = trauma * trauma * 0.04 * tw('shake', 1.9) * tanHalf(cur.fov) / tanHalf(FLY_FOV);
       sy = a * (Math.sin(shT) + 0.6 * Math.sin(shT * 1.73 + 1)); sp = a * (Math.sin(shT * 1.21 + 2) + 0.6 * Math.sin(shT * 2.1));
       trauma = Math.max(0, trauma - h * 1.7);
     }

@@ -147,7 +147,7 @@ const none = (bad) => { const l = tidy(bad); assert.ok(!l.length, l.slice(0, 10)
     await ev(() => localStorage.clear()).catch(() => {});
 
     await check('hunt and ride: dinosaurs in view at all three spots, hits open the beacon, 0>1>2>0 flies and lands', async () => {
-      await open(`?world=${W}&tier=0&seed=1`); await toAim();
+      await open(`?world=${W}&tier=0&seed=1`); await ev(() => { const c = window.__test.ctx; c.config.set('dinosUp', 3); c.config.set('kindsPerVisit', 4); }); await toAim(); // the herd these spots were checked with
       const bad = [], note = [];
       for (let k = 0; k < 3; k++) {
         await adv(200);
