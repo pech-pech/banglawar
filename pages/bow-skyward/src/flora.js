@@ -1,7 +1,7 @@
 // Skyward plants (maker I): endless wrapped grass + flowers, trees, vines, ferns, mushrooms, bell plants.
 import * as THREE from '../vendor/three.module.js';
 import { take } from './bake.js';
-import { TAU, clamp, lerp, smooth, mulberry32, noise2, ISLANDS, ISLETS, LAKE, HERD_STAGE, TARGET_SPOTS, rimR, edgeT, groundY } from './layout.js';
+import { TAU, clamp, lerp, smooth, mulberry32, noise2, ISLANDS, ISLETS, LAKE, HERD_STAGE, TARGET_SPOTS, rimR, edgeT, groundY, BIG } from './layout.js';
 import { isleMaterial, treeSpots, isletY, RUINS, pathDist, riverQ, lakeD, blocksSight } from './terrain.js';
 
 const F32 = (a, n) => new THREE.Float32BufferAttribute(a, n);
@@ -331,6 +331,7 @@ function cullable(g, names, ball) { // ball(src arrays, i, out4) = bounding sphe
 
 /* ---------- module ---------- */
 export async function createFlora(ctx) {
+  if (BIG) return (await import('./worlds/bigflora.js')).createBigFlora(ctx); // the three big lands grow their own plants
   const pause = () => new Promise(r => setTimeout(r, 0)), group = new THREE.Group(); group.name = 'flora';
   const tw = k => { const v = ctx.tw?.(k); return Number.isFinite(v) ? v : 1; };
   const mesh = (g, m, o = {}) => { const s = new THREE.Mesh(g, m); s.frustumCulled = false; s.matrixAutoUpdate = false; s.receiveShadow = o.recv !== false; s.castShadow = !!o.cast; group.add(s); return s; };

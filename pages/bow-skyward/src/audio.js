@@ -1,6 +1,6 @@
 // Skyward audio: everything is synthesised here (WebAudio), driven by ctx + bus events. No THREE, no assets.
 // Not heard by ear: levels and timbres are checked by numbers only, until M listens.
-import { mulberry32, clamp, lerp, smooth, FALLS, rimZ } from './layout.js';
+import { mulberry32, clamp, lerp, smooth, FALLS, rimZ, BIG, WORLD, POOLS } from './layout.js';
 import { kindOf as baseName } from './kinds.js';
 
 export const VOICE_CAP = 20;          // beds + one-shots
@@ -361,7 +361,9 @@ export function createAudio(ctx, opts = {}) {
     const v = voice(2, 1, g * soft, p, 0.2);
     if (!v) return;
     const t = v.t;
-    if (s === 'cloud') puff(v, t, 'lowpass', 900, 200, 0.5, 0.12, 0.35, 0.6, pink);
+    if (s === 'lava') { puff(v, t, 'highpass', 5200, 2400, 0.6, 0.02, 0.4, 0.7); puff(v, t, 'lowpass', 700, 180, 0.7, 0.004, 0.35, 0.25, pink); tone(v, 'sine', 120, 50, t, 0.004, 0.3, 0.2); } // flare and hiss
+    else if (s === 'ice') { tone(v, 'triangle', 1500, 1100, t, 0.001, 0.25, 0.07); tone(v, 'sine', 320, 190, t, 0.002, 0.35, 0.12); puff(v, t + 0.01, 'bandpass', 4200, 3600, 3, 0.001, 0.4, 0.03); puff(v, t + 0.06, 'bandpass', 6000, 5200, 4, 0.001, 0.22, 0.02); } // knock and chip
+    else if (s === 'cloud') puff(v, t, 'lowpass', 900, 200, 0.5, 0.12, 0.35, 0.6, pink);
     else if (s === 'rock') { tone(v, 'triangle', 900, 520, t, 0.002, 0.22, 0.09); puff(v, t, 'highpass', 2200, 3000, 0.8, 0.002, 0.3, 0.1); }
     else { tone(v, 'sine', 130, 55, t, 0.004, 0.45, 0.18); puff(v, t, 'lowpass', 1400, 300, 0.7, 0.004, 0.3, 0.2); }
   }
@@ -702,16 +704,42 @@ export function createAudio(ctx, opts = {}) {
     const night = clamp(num(U.uNight?.value), 0, 1), dusk = clamp(num(U.uDusk?.value), 0, 1);
     const g = at(fallsPos, 22);
     const away = flying(); // the hunt islands are far behind: no falls, no insects
-    setParam(beds.falls.g.gain, away ? 0 : 0.012 + 0.3 * g * g + 0.05 * g, t, 0.2);
-    setParam(beds.falls.f.frequency, 500 + 4200 * g, t, 0.2);
-    setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
-    setParam(beds.bug.g.gain, away ? 0 : 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
+    if (BIG) landBed(t, away);
+    else {
+      setParam(beds.falls.g.gain, away ? 0 : 0.012 + 0.3 * g * g + 0.05 * g, t, 0.2);
+      setParam(beds.falls.f.frequency, 500 + 4200 * g, t, 0.2);
+      setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
+    }
+    setParam(beds.bug.g.gain, away || WORLD.id === 'frost' ? 0 : 0.016 * smooth(0.2, 0.85, Math.max(night, dusk * 0.6)), t, 0.8);
     const b = bulletK();
     setParam(music.frequency, lerp(lerp(4600, 1700, night), 600, b), t, b > 0 ? 0.15 : 1);
     if (moveT < t - 0.12) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) setParam(g.gain, 0, t, 0.06);
     if (opts.quiet) for (const g of [beds.falls.g, beds.bug.g]) { g.gain.cancelScheduledValues(t); g.gain.value = 0; }
   }
   const fallsPos = { x: FALLS.x, y: FALLS.topY - 8, z: rimZ() };
+
+  // The new lands have no falls: the same noise bed is a quiet wind, a river hush by the gorge and a low rumble by lava.
+  const spot = { x: 0, y: 0, z: 0 }, best = { x: 0, y: 0, z: 0 };
+  function nearPool(kind) { // metres from the lens to the nearest pool of this kind; `best` = that place
+    const e = ctx.camera?.matrixWorld?.elements; let m = 1e9;
+    if (!e) return m;
+    const look = (x, z, y, r) => { const dx = e[12] - x, dz = e[14] - z, d = Math.hypot(Math.max(0, Math.hypot(dx, dz) - r), e[13] - y); if (d < m) { m = d; best.x = x; best.y = y; best.z = z; } };
+    for (const p of POOLS) {
+      if (p.kind !== kind) continue;
+      if (!p.pts) { look(p.x, p.z, p.y, p.r); continue; }
+      for (let i = 1; i < p.pts.length; i++) { const a = p.pts[i - 1], b = p.pts[i], ux = b[0] - a[0], uz = b[1] - a[1], k = clamp(((e[12] - a[0]) * ux + (e[14] - a[1]) * uz) / (ux * ux + uz * uz || 1), 0, 1); look(a[0] + ux * k, a[1] + uz * k, p.y, lerp(a[2], b[2], k)); }
+    }
+    return m;
+  }
+  function landBed(t, away) {
+    const river = 1 - smooth(5, 55, nearPool('river')); spot.x = best.x; spot.y = best.y; spot.z = best.z;
+    const lava = 1 - smooth(5, 60, nearPool('lava'));
+    if (lava > river) { spot.x = best.x; spot.y = best.y; spot.z = best.z; }
+    if (river > 0 || lava > 0) at(spot, 22); else pan = 0;
+    setParam(beds.falls.g.gain, away ? 0 : 0.014 + 0.012 * clamp(num(ctx.U?.uGust?.value), 0, 1) + 0.06 * river + 0.4 * lava, t, 0.3);
+    setParam(beds.falls.f.frequency, lerp(lerp(420, 2100, river), 130, lava), t, 0.3);
+    setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
+  }
 
   function update() {
     if (!live() || !beds) return;

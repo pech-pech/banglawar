@@ -1,6 +1,7 @@
 // Boot and test hooks (owner: E engine).
 import * as THREE from '../vendor/three.module.js';
 import * as bake from './bake.js';
+import { BIG, ISLANDS } from './layout.js';
 import { createEngine, fatal, STATES } from './engine.js';
 
 // [api name, file (written out in full: the packer must see it), create function, load bar label]. Order = build order.
@@ -31,8 +32,30 @@ const failed = [], timing = {};
 const fail = (name, e) => { failed.push(name); console.error(`[skyward] ${name} failed`, e); };
 
 let E = null, ctx = null, readyOk;
-const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => STATES.slice(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing, fly: { ready: () => T.ready.then(() => ctx.startFly()), goto: (n) => gotoMode('fly', n), states: () => FLY_STATES.slice() },
+const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => states(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing, fly: { ready: () => T.ready.then(() => ctx.startFly()), goto: (n) => gotoMode('fly', n), states: () => FLY_STATES.slice() },
   hatch: { ready: () => T.ready.then(() => ctx.startHatch()), goto: (n) => gotoMode('hatch', n), states: () => HATCH_STATES.slice() } };
+
+const states = () => (ISLANDS.length > 2 ? [...STATES, 'spot3'] : STATES.slice()); // spot3: aim view of the third archer spot
+
+/* Extras of the big worlds, built after the game is ready so they cost the start nothing. */
+let extrasDone; const extras = new Promise((r) => { extrasDone = r; });
+async function buildExtras(make) {
+  if (!BIG || query.has('only')) return;
+  try { // the dinosaurs' favourite places wander over the land (worlds/roam.js), moving with the terrain like the air does
+    const roam = ctx.api.roam = (await import('./worlds/roam.js')).createRoam(ctx), ground = ctx.api.terrain;
+    if (ground?.update) { const go = ground.update; ground.update = (dt) => { go.call(ground, dt); try { roam.update(dt); } catch (e) { if (!roam.failed) console.error('[skyward] roaming stopped', roam.failed = e); } }; }
+  } catch (e) { console.error('[skyward] no roaming', e); }
+  const file = import('./worlds/air.js'); file.catch(() => {});
+  await file.catch(() => {}); // wait for the download first: nothing else may run while the module is owner-tagged
+  await make('air', file, 'createAir');
+  const air = ctx.api.air, land = ctx.api.terrain; if (!air) return;
+  air.setTier?.(ctx.tier);
+  // air sleeps and leaves the scene with the land (fly mode): its things are listed with the terrain's, and it moves when the terrain moves
+  ctx.owned.terrain = [...(ctx.owned.terrain || []), ...ctx.owned.air];
+  if (!land?.update || !air.update) return;
+  const move = land.update; let bad = 0;
+  land.update = (dt) => { move.call(land, dt); if (bad < 60) { try { air.update(dt); bad = 0; } catch (e) { if (++bad === 60) console.error('[skyward] air stopped', e); } } };
+}
 
 /** Screen refresh time in ms from a few empty frames, before anything heavy runs. */
 function refreshMs(count = 14) {
@@ -96,6 +119,7 @@ async function boot() {
   if (!document.hidden) E.start();
   ctx.stats.load = { ms: Math.round(performance.now()), ...bake.stats, parts: timing };
   readyOk(true);
+  try { await buildExtras(make); if (ctx.api.air && !ctx.stats.software) await E.warm(); } finally { extrasDone(); }
   if (query.has('fly')) ctx.startFly().catch(() => {}); // dev help: ?fly goes straight to the cloud
   else if (query.has('hatch')) ctx.startHatch().catch(() => {}); // dev help: ?hatch goes straight to the egg
 }
@@ -127,6 +151,7 @@ function leaveMode() { if (ctx.mode === 'fly' || ctx.mode === 'hatch') ctx.api[c
 /** Menu buttons Fly and Hatch. First time: load bar, then the game. Later: at once. */
 async function startMode(name) {
   const M = MODES[name];
+  await extras;
   if (ctx.mode === name && !M.load) return;
   if (ctx.mode !== name) leaveMode();
   if (!ctx.api[name] || M.load) {
@@ -163,8 +188,8 @@ async function seed(n) {
 
 /** Every state ends frozen on its picture. __test.run() lets time flow again. */
 async function goto(name) {
-  await T.ready;
-  if (!STATES.includes(name)) throw new Error('unknown state ' + name);
+  await T.ready; await extras;
+  if (!states().includes(name)) throw new Error('unknown state ' + name);
   leaveMode();
   E.freeze(); ctx.timeScale = ctx.timeScaleNow = 1;
   if (name === 'menu' || name === 'how' || name === 'settings') {
@@ -176,8 +201,8 @@ async function goto(name) {
   for (const k of ['targets', 'dinos', 'hunt']) ctx.api[k]?.reseed?.(ctx.seed); // every state starts from the same clean world
   ctx.U.uHit.value.w = 99;
   ctx.setDay(name === 'night' ? 0.92 : falls ? 0.22 : 0.12);
-  toPlay(falls ? 1 : 0);
-  if (p?.goto) { p.goto(name === 'night' ? 'aim' : name); }
+  toPlay(falls ? 1 : name === 'spot3' ? 2 : 0);
+  if (p?.goto && name !== 'spot3') { p.goto(name === 'night' ? 'aim' : name); } // play.goto knows the first two spots only
   E.step({ flight: 55, impact: 26, draw: 30 }[name] ?? 40);
 }
 boot().catch((e) => { console.error('[skyward] start failed', e); fatal(ctx, 'Skyward could not start. Tap Reload to try again.'); });

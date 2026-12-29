@@ -1,5 +1,5 @@
 // Skyward hatch rules (owner RULES). Pure data and maths: no three, no DOM, runs in node.
-import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, clamp, smooth, mulberry32, noise2, edgeT, groundY, islandAt, rimZ } from './../layout.js';
+import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, clamp, smooth, mulberry32, noise2, edgeT, groundY, islandAt, rimZ, BIG, poolAt, noGo, inArch } from './../layout.js';
 
 export const KINDS8 = ['longneck', 'runner', 'flyer', 'horn', 'plate', 'rex', 'raptor', 'spino'];
 const art = (base, mark, glow, marks, call, born) => ({ base, mark, glow, marks, call, born });
@@ -49,9 +49,18 @@ export const KEEP_STATION = 5, KEEP_BEACON = 4;
 const LIP = rimZ();
 const inRiver = (x, z) => z > RIVER.z0 - 4 && Math.abs(x - RIVER.x) < RIVER.half + 1.4;
 export function waterDepth(x, z, g = groundY(x, z)) { // same water as play.solidAt
+  if (BIG) { const p = g == null ? null : poolAt(x, z); return p && p.kind !== 'ice' ? 99 : 0; } // ice carries; river and lava are no place to land
   const I = islandAt(x, z); if (!I || I.id !== 1 || g == null) return 0;
   if (g < LAKE.y && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r) return LAKE.y - g;
   return g < FALLS.topY && inRiver(x, z) ? FALLS.topY - g : 0;
+}
+// New lands: room for a whole body, not only its middle point: no drop beside it, no arch foot through it.
+const AROUND = Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4), Math.sin(i * Math.PI / 4)]);
+export function cramped(x, z, g = groundY(x, z)) {
+  if (g === null) return true;
+  for (const [c, s] of AROUND) { const h = groundY(x + c * 1.8, z + s * 1.8); if (h === null || g - h > 1.2) return true; } // a ledge within reach of its feet
+  for (let k = -1; k < 8; k += 2) { const px = k < 0 ? x : x + AROUND[k][0] * 1.5, pz = k < 0 ? z : z + AROUND[k][1] * 1.5; if (inArch(px, g + 0.6, pz) || inArch(px, g + 1.8, pz) || inArch(px, g + 3, pz)) return true; }
+  return false;
 }
 /** flat-ish top of a small floating rock (same maths as terrain.isletY, which node cannot load) */
 export function isletTop(i, x, z) { const I = ISLETS[i], d = Math.hypot(x - I.x, z - I.z) / I.r; return I.y + 0.35 * noise2(x * 0.3 + 5, z * 0.3) * smooth(0.12, 0.5, d) - 1.6 * smooth(0.6, 1.1, d) ** 2; }
@@ -59,8 +68,8 @@ export function isletTop(i, x, z) { const I = ISLETS[i], d = Math.hypot(x - I.x,
 const miss = pos => ({ land: false, x: pos.x, y: pos.y, z: pos.z, islet: -1, wade: false });
 function fits(I, x, z, knee, rim) {
   if (islandAt(x, z) !== I || edgeT(I, x, z) > rim) return false;
-  if (Math.hypot(x - I.station.x, z - I.station.z) < KEEP_STATION || Math.hypot(x - I.beacon.x, z - I.beacon.z) < KEEP_BEACON) return false;
-  return waterDepth(x, z) <= knee;
+  for (const S of ISLANDS) if (S.land === I.land && (Math.hypot(x - S.station.x, z - S.station.z) < KEEP_STATION || Math.hypot(x - S.beacon.x, z - S.beacon.z) < KEEP_BEACON)) return false; // every spot and beacon on this land
+  return waterDepth(x, z) <= knee && !(BIG && (noGo(x, z) || cramped(x, z)));
 }
 // The nearest point to (x, z) that fits: rings of 0.5 m, the first hit on a ring, then slid back towards the start.
 function nearest(I, x, z, knee, rim) {
@@ -78,12 +87,12 @@ function nearest(I, x, z, knee, rim) {
 }
 const TOP = 1.0; // a hit this far under the top surface came from the side or from below
 export function landing(surface, pos, kind) {
-  if (surface !== 'ground' && surface !== 'water' && surface !== 'rock') return miss(pos);
+  if (surface !== 'ground' && surface !== 'water' && surface !== 'rock' && surface !== 'ice' && surface !== 'lava') return miss(pos);
   const I = islandAt(pos.x, pos.z);
   if (I) {
     const g = groundY(pos.x, pos.z), wet = surface === 'water';
-    if (g - pos.y > TOP || (wet && pos.z > LIP)) return miss(pos); // cliff, underside, the falls
-    const p = nearest(I, pos.x, pos.z, KNEE[kind] ?? 0.4, surface === 'ground' ? 0.93 : 0.92); // admin default: never on the sagging lip
+    if (g - pos.y > TOP || (wet && !BIG && pos.z > LIP)) return miss(pos); // cliff, underside, the falls
+    const p = nearest(I, pos.x, pos.z, KNEE[kind] ?? 0.4, surface === 'ground' || surface === 'ice' ? 0.93 : 0.92); // admin default: never on the sagging lip
     if (!p) return miss(pos);
     const y = groundY(p.x, p.z);
     return { land: true, x: p.x, y, z: p.z, islet: -1, wade: waterDepth(p.x, p.z, y) > 0.05 };

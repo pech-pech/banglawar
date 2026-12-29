@@ -4,7 +4,7 @@
 // full-screen quad that writes true depth, so isles, rocks and dinosaurs cut into it correctly.
 // Tiers only change target size and step count, so the cheap version looks the same, just softer.
 import * as THREE from '../vendor/three.module.js';
-import { CLOUD_Y, ISLANDS, mulberry32, smooth } from './layout.js';
+import { CLOUD_Y, LANDS, WORLD, BIG, mulberry32, smooth } from './layout.js';
 import { ATMOS_GLSL, atmosUniforms } from './atmos.js';
 import { skyNoise, skyState } from './sky.js';
 
@@ -14,7 +14,17 @@ const STEPS  = [34,    44,    56,    76];
 const MAX_PX = [22e3,  45e3,  90e3,  240e3];
 const PUFFS  = [6,     10,    16,    22];
 
-const [I0, I1] = ISLANDS;
+// standing cloud banks far out, [x, z, rx, rz, strength]: they frame the view from every archer spot, looking -z and +z
+const BANKS = {
+  sky: [[-640, -1750, 330, 420, 1], [800, -1700, 300, 400, 0.8], [-700, 1500, 360, 400, 0.9], [620, 1650, 340, 400, 1]],
+  redrock: [[-720, -1700, 330, 400, 1], [760, -1850, 260, 420, 0.9], [-560, 1550, 380, 380, 1], [700, 1350, 320, 420, 1]],
+  ember: [[-600, -1650, 360, 420, 1], [820, -1550, 320, 380, 1], [-760, 1450, 340, 400, 0.9], [480, 1700, 420, 420, 1]],
+  frost: [[-800, -1800, 340, 420, 0.8], [720, -1650, 280, 380, 0.7], [-520, 1650, 340, 400, 0.8], [760, 1500, 300, 400, 0.9]],
+}[WORLD.id];
+const F = (v) => v.toFixed(1);
+const bankGLSL = BANKS.map(([x, z, rx, rz], i) => `k${i} = (p - vec2(${F(x)}, ${F(z)})) / vec2(${F(rx)}, ${F(rz)})`);
+const bankSum = BANKS.map((b, i) => `${b[4] === 1 ? '' : b[4] + ' * '}exp(-dot(k${i}, k${i}))`).join(' + ');
+const shade = LANDS.map((I) => `isleShade(p, L, vec3(${F(I.c[0])}, ${F(I.c[1] - 8)}, ${F(I.c[2])}), ${F(I.R)})`).join(' * ');
 const FLY_Z = -2000; // the rider frame (CONTRACT-FLY.md)
 const FS_VERT = /* glsl */`out vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
 
@@ -31,6 +41,7 @@ uniform float uPix, uNight, uDusk, uBig;
 uniform vec2 uHome; // what the skyline is measured from
 uniform float uHunt; // 1: the landing isles' cloud banks and shadows; 0 in fly mode
 uniform int uSteps;
+${BIG ? 'uniform vec3 uUnder, uCloudSun;' : ''}
 ${ATMOS_GLSL}
 const float TOP = ${(CLOUD_Y + 28).toFixed(1)};
 const mat2 ROT = mat2(0.809, 0.588, -0.588, 0.809);
@@ -49,10 +60,10 @@ float H(vec2 p, float foot, bool fine){
   if (tw > 0.0) {
     vec4 c = textureLod(tN, ROT * q / 5200.0 + 0.23, max(lb - 4.3, 0.0));
     float m = smoothstep(0.50, 0.80, c.g);
-    // four standing cloud banks frame the view from both stations
-    vec2 k0 = (p - vec2(-640.0, -1750.0)) / vec2(330.0, 420.0), k1 = (p - vec2(800.0, -1700.0)) / vec2(300.0, 400.0);
-    vec2 k2 = (p - vec2(-700.0, 1500.0)) / vec2(360.0, 400.0), k3 = (p - vec2(620.0, 1650.0)) / vec2(340.0, 400.0);
-    float bank = exp(-dot(k0, k0)) + 0.8 * exp(-dot(k1, k1)) + 0.9 * exp(-dot(k2, k2)) + exp(-dot(k3, k3));
+    // four standing cloud banks frame the view from the stations
+    vec2 ${bankGLSL[0]}, ${bankGLSL[1]};
+    vec2 ${bankGLSL[2]}, ${bankGLSL[3]};
+    float bank = ${bankSum};
     bank *= uHunt;
     m = max(m, min(bank * 1.25, 1.0) * (0.55 + 0.45 * a.r));
     h += tw * m * (170.0 + 330.0 * c.r) * (0.62 + 0.38 * a.r) + tw * (a.r - 0.6) * 46.0 * m;
@@ -82,7 +93,7 @@ vec3 light(vec3 p, vec3 dir, float t, float foot){
     s *= 2.35;
   }
   sh = mix(0.10, 1.0, sh);
-  sh *= mix(1.0, isleShade(p, L, vec3(${I0.c[0].toFixed(1)}, ${(I0.c[1] - 8).toFixed(1)}, ${I0.c[2].toFixed(1)}), ${I0.R.toFixed(1)}) * isleShade(p, L, vec3(${I1.c[0].toFixed(1)}, ${(I1.c[1] - 8).toFixed(1)}, ${I1.c[2].toFixed(1)}), ${I1.R.toFixed(1)}), uHunt);
+  sh *= mix(1.0, ${shade}, uHunt);
   float mu = dot(dir, L);
   float dif = clamp(dot(n, L) * 0.62 + 0.38, 0.0, 1.0);
   // looking into the light, the thin crests glow: silver lining
@@ -92,7 +103,11 @@ vec3 light(vec3 p, vec3 dir, float t, float foot){
   vec3 amb = mix(cLo, cHi, clamp(ao * (0.35 + 0.65 * n.y), 0.0, 1.0)) * (0.62 + 0.38 * ao);
   amb += uSkyGlow * 0.10 * max(mu, 0.0) * ao;
   vec3 sun = uSunCol * (0.180 * dif * (0.34 + 0.66 * ao) + lining) * sh;
-  return amb + sun;
+  ${BIG ? `// the land's own light on the sea close by: strongest down in the folds
+  float near = exp(-dot(p.xz, p.xz) / ${F((LANDS[0].R * 2.4) ** 2)});
+  amb += uUnder * near * (1.25 - ao);
+  sun *= uCloudSun;
+  ` : ''}return amb + sun;
 }
 void main(){
   vec4 v = uInvProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
@@ -173,6 +188,7 @@ void main(){
 const PUFF_V = /* glsl */`
 attribute vec4 aP; attribute vec4 aS; // xyz, size | seed, squash, speed, alpha
 uniform vec2 uPuff, uScroll, uWrap; uniform float uTime; // uScroll, uWrap: fly mode (all puffs at true speed, window round the rider); zero in hunt
+${BIG ? 'uniform float uKeep; // radius of the big land while hunting, 0 in fly mode' : ''}
 varying vec2 vQ; varying vec4 vS; varying vec3 vW; varying float vFade; varying vec3 vR; varying vec3 vUp;
 void main(){
   vec3 c = aP.xyz;
@@ -190,6 +206,7 @@ void main(){
   vW = c + (vR * position.x + vUp * position.y * aS.y) * 2.0 * aP.w;
   float d = distance(c, cameraPosition);
   vFade = edge * aS.w * smoothstep(aP.w * 0.9, aP.w * 2.4, d);
+  ${BIG ? '// over a big land no low puff: it would cut through the ground. They gather round the rim instead\n  if (uKeep > 0.0 && c.y < 46.0) vFade *= smoothstep(uKeep + aP.w * 0.4, uKeep + aP.w * 1.6, length(c.xz));' : ''}
   gl_Position = projectionMatrix * viewMatrix * vec4(vW, 1.0);
   if (vFade < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }`;
@@ -229,7 +246,7 @@ export function createClouds(ctx) {
 
   const mU = Object.assign(atmosUniforms(ctx), {
     tN: { value: noise }, uInvProj: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() },
-    uDrift: { value: new THREE.Vector2(120, 40) }, uDrift2: { value: new THREE.Vector2() }, uHome: { value: new THREE.Vector2(5, -110) }, uHunt: { value: 1 }, uPix: { value: 0.005 }, uSteps: { value: 56 }, uBig: { value: 2500 },
+    uDrift: { value: new THREE.Vector2(120, 40) }, uDrift2: { value: new THREE.Vector2() }, uUnder: skyState.under, uCloudSun: skyState.cloudSun, uHome: { value: new THREE.Vector2(5, -110) }, uHunt: { value: 1 }, uPix: { value: 0.005 }, uSteps: { value: 56 }, uBig: { value: 2500 },
     cHi: skyState.hi, cLo: skyState.lo,
   });
   const march = new THREE.ShaderMaterial({ name: 'CloudMarch', glslVersion: THREE.GLSL3, uniforms: mU, vertexShader: FS_VERT, fragmentShader: MARCH, depthTest: false, depthWrite: false, blending: THREE.NoBlending, toneMapped: false });
@@ -254,7 +271,7 @@ export function createClouds(ctx) {
   const pg = new THREE.InstancedBufferGeometry(); const pl = new THREE.PlaneGeometry(1, 1);
   pg.index = pl.index; pg.setAttribute('position', pl.attributes.position); pg.setAttribute('uv', pl.attributes.uv);
   pg.setAttribute('aP', new THREE.InstancedBufferAttribute(aP, 4)); pg.setAttribute('aS', new THREE.InstancedBufferAttribute(aS, 4));
-  const pU = Object.assign(atmosUniforms(ctx), { tN: { value: noise }, uPuff: { value: new THREE.Vector2() }, uScroll: { value: new THREE.Vector2() }, uWrap: { value: new THREE.Vector2() }, cHi: skyState.hi, cLo: skyState.lo });
+  const pU = Object.assign(atmosUniforms(ctx), { tN: { value: noise }, uPuff: { value: new THREE.Vector2() }, uScroll: { value: new THREE.Vector2() }, uWrap: { value: new THREE.Vector2() }, uKeep: { value: 0 }, cHi: skyState.hi, cLo: skyState.lo });
   const puffs = new THREE.Mesh(pg, new THREE.ShaderMaterial({ name: 'CloudPuffs', uniforms: pU, vertexShader: PUFF_V, fragmentShader: PUFF_F, transparent: true, depthWrite: false, toneMapped: false }));
   puffs.frustumCulled = false; puffs.renderOrder = 1; puffs.name = 'cloudPuffs'; scene.add(puffs);
 
@@ -294,6 +311,7 @@ export function createClouds(ctx) {
   function update(dt) {
     const w = ctx.U.uWind.value, d = mU.uDrift.value, flying = ctx.mode === 'fly' && !!ctx.fly;
     fly(flying);
+    if (BIG) pU.uKeep.value = flying ? 0 : LANDS[0].R * 1.08;
     if (flying) { // uDrift is in metres (the shader reads the noise at p + uDrift), so -s moves the sea toward +z exactly as fast as the isles
       const s = ctx.fly.s || 0;
       d.y = 40 - s; pU.uScroll.value.y = s % 620; // 620 = the puffs' wrap length, so this never jumps

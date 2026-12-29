@@ -63,7 +63,7 @@ function giant(kit, C) {
     set('look', (3 + R() * 4) * (1 + night) * (1 - 0.4 * anger)); eye = R() < 0.5 ? 1 : 0;
   };
   const place = () => {
-    const h = kit.home(); wet = !!(C.wade && h.id === 1); if (wet) kit.spot(who, R, a, C.pad); else level(a); arcRR = 20;
+    const h = kit.home(); wet = !!(C.wade && h.lake); if (wet) kit.spot(who, R, a, C.pad); else level(a); arcRR = 20;
     if (wet) { const p = clamp(arcP(a.x, a.z), ARC.p0 + 0.2, ARC.p1 - 0.2); arcRR = clamp(arcR(a.x, a.z), ARC.r0, ARC.r1); a.x = LAKE.x + Math.sin(p) * arcRR; a.z = LAKE.z - Math.cos(p) * arcRR; arcDir = R() < 0.5 ? 1 : -1; a.yaw = Math.atan2(arcDir * Math.cos(p), arcDir * Math.sin(p)); }
     else a.yaw = Math.atan2(h.st.x - a.x, h.st.z - a.z) + (R() < 0.5 ? 1 : -1) * (1.3 + R() * 0.4); // side on: the whole outline reads
     a.y = groundY(a.x, a.z) ?? 0; a.yawRate = a.speed = a.hop = 0; goal.set(a.x, 0, a.z); legs.reset(a);

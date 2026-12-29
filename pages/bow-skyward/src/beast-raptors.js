@@ -104,7 +104,7 @@ export function createRaptors(kit) {
         for (const q of list) if (q !== this && q.gh.on && q.rig.on) { const dx = g.x - q.gh.x, dz = g.z - q.gh.z, d = Math.hypot(dx, dz) || 1; if (d < 3.6) { const w = 0.35 * e * dt * (3.6 - d) / d; g.x += dx * w; g.z += dz * w; } }
         a.x = g.x + e * (1.6 * Math.sin(tt * 0.27) + 0.5 * Math.sin(tt * 0.58 + 1)); a.z = g.z + e * (1.1 * Math.cos(tt * 0.23) + 0.4 * Math.sin(tt * 0.5));
         for (const q of h.posts) if (q.hard) { const dx = a.x - q.x, dz = a.z - q.z, d = Math.hypot(dx, dz) || 1, r0 = q.hard + 1.3 * s; if (d < r0) { a.x += dx / d * (r0 - d); a.z += dz / d * (r0 - d); } }
-        let gy = groundY(a.x, a.z) ?? a.y; if (h.id && gy < LAKE.y) gy = LAKE.y; a.y = damp(a.y, gy, a.y < gy ? 6 : 2.5, dt);
+        let gy = groundY(a.x, a.z) ?? a.y; if (h.lake && gy < LAKE.y) gy = LAKE.y; a.y = damp(a.y, gy, a.y < gy ? 6 : 2.5, dt);
         spring(g.lift, 0.74 + 0.14 * Math.sin(tt * 0.95), 3.4, 0.42, dt); spring(g.sq, 0, 13, 0.28, dt); spring(g.lean, 0, 5, 0.4, dt); g.gig = damp(g.gig, 0, 1.1, dt); g.cry = damp(g.cry, 0, 1.2, dt);
         const ba = Math.atan2(p.x - a.x, p.z - a.z); a.yawRate = damp(a.yawRate, clamp(wrap(ba + g.dir * (1.25 + 0.5 * Math.sin(tt * 0.19)) - a.yaw) * 0.45, -0.55, 0.55) * e, 2, dt); a.yaw += a.yawRate * dt;
         if (g.flip >= 0) { g.flip += dt / 3.2; if (g.flip >= 1) g.flip = -1; } else if ((g.nextFlip -= dt) < 0) { g.nextFlip = 11 + R() * 14; g.flip = 0; }

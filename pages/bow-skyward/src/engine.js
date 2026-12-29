@@ -1,5 +1,5 @@
 // Engine spine (owner: E). No static three import, so node tests can load the pure parts.
-import { clamp, noise2, mulberry32, ISLANDS, TAU } from './layout.js';
+import { clamp, noise2, mulberry32, ISLANDS, TAU, BIG, WORLD } from './layout.js';
 import * as config from './config.js';
 
 /* ------------------------------------------------------------------ pure: quality governor */
@@ -124,10 +124,10 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
   const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(gpu);
 
   const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), C = (r, g, b) => new THREE.Color().setRGB(r, g, b), U = (value) => ({ value });
-  const st = clamp(Math.round(num('station', 0)), 0, 1), s0 = ISLANDS[st].station;
+  const st = clamp(Math.round(num('station', 0)), 0, ISLANDS.length - 1), s0 = ISLANDS[st].station, ahead = Math.cos(s0.yaw) > 0 ? 1 : -1; // 1: the archer looks -Z
   const bus = createBus();
   const camera = new THREE.PerspectiveCamera(55, 1, 0.15, 1400);
-  camera.position.set(s0.x + (st ? -1 : 1), s0.y + 2.4, s0.z + (st ? -3.4 : 3.4)); camera.rotation.set(0, s0.yaw, 0);
+  camera.position.set(s0.x + ahead, s0.y + 2.4, s0.z + ahead * 3.4); camera.rotation.set(0, s0.yaw, 0);
 
   const sun = V3(0.22, 0.24, -0.95).normalize();
   const ctx = {
@@ -140,7 +140,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
       uSkyTop: U(C(0.12, 0.27, 0.6)), uSkyHor: U(C(0.95, 0.6, 0.38)), uSkyGlow: U(C(1.5, 0.8, 0.35)), uFogCol: U(C(0.5, 0.52, 0.68)), uFogDen: U(0.0022),
       uNight: U(0), uDusk: U(0), uHit: U(new THREE.Vector4(0, -999, 0, 99)),
     },
-    focus: V3(s0.x, s0.y + 1, s0.z + (st ? 12 : -12)), state: 'menu', mode: 'hunt', owned: {}, station: st, api: {},
+    focus: V3(s0.x, s0.y + 1, s0.z - ahead * 12), state: 'menu', mode: 'hunt', owned: {}, station: st, api: {},
     timeScale: 1, timeScaleNow: 1, day: 0, dayAuto: !still, paused: false, size: { w: 1, h: 1, pr: 1 },
     stats: { fps: 0, p95: 0, calls: 0, tris: 0, tier: 2, pr: 1, gpu, software },
   };
@@ -274,6 +274,9 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
     for (const k in api) call(k, 'setTier', ctx.tier);
     call('post', 'setSize', size.w, size.h, size.pr);
     last = 0; tellDay(true);
+    if (BIG && !still && !query.has('day')) { // a new land starts at its own hour, unless the player has fixed the time
+      const was = dayP; import('./sky.js').then((m) => { const W = m['WORLD_DAY'], d = typeof W === 'number' ? W : W?.[WORLD.id]; if (ctx.dayAuto && dayP - was < 0.01 && Number.isFinite(d)) ctx.setDay(d); }).catch(() => {});
+    }
   }
   /** Build all shaders before the first frame, in the colour space post.js renders in. Never blocks longer than maxMs. */
   async function warm(maxMs = 6000) {
