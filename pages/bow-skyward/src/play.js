@@ -1,6 +1,6 @@
 // Skyward play (owner P): one-thumb input, arrow flight, hits, slow motion, ride. Pure maths first (no DOM, no three).
 // Aim angles are radians everywhere (archer.setAim, play.aim): absolute world yaw, 0 = -Z, positive = left; pitch up positive.
-import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, CLOUD_Y, TARGET_SPOTS, clamp, lerp, smooth, edgeT, groundY, islandAt } from './layout.js';
+import { ISLANDS, ISLETS, LAKE, RIVER, FALLS, CLOUD_Y, TARGET_SPOTS, clamp, lerp, smooth, edgeT, groundY, islandAt, BIG, POOLS, poolAt, inArch, nextStation, prevStation } from './layout.js';
 import { buildRide, dirOf, wrap } from './camera.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
@@ -45,13 +45,19 @@ export function discHit(a, b, c, n, r) {
 }
 export const ringScore = (dist, r) => clamp(10 - Math.floor(dist / r * 10), 1, 10);
 
-// Is this point inside something solid or wet? -> 'ground' | 'rock' | 'water' | 'cloud' | null
+const POOL_TOP = POOLS.reduce((m, p) => Math.max(m, p.y), -1e9);
+const stationOf = (i) => clamp(i | 0, 0, ISLANDS.length - 1);
+// Is this point inside something solid or wet? -> 'ground' | 'rock' | 'water' | 'ice' | 'lava' | 'cloud' | null
 export function solidAt(x, y, z) {
   if (y < CLOUD_Y) return 'cloud';
+  if (BIG && inArch(x, y, z)) return 'rock';
   const I = islandAt(x, z);
   if (I) {
     const g = groundY(x, z);
-    if (I.id === 1 && g != null) {
+    if (BIG && y < POOL_TOP && g != null) { // river, ice and lava of the new lands
+      const p = poolAt(x, z); if (p && y < p.y && y > p.y - 8 && g <= p.y + 0.05) return p.kind === 'river' ? 'water' : p.kind;
+    }
+    if (!BIG && I.id === 1 && g != null) {
       if (y < LAKE.y && g < LAKE.y && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r) return 'water';
       if (y < FALLS.topY && g < FALLS.topY && z > RIVER.z0 - 4 && Math.abs(x - RIVER.x) < RIVER.half + 1.4) return 'water';
     }
@@ -74,7 +80,7 @@ export function spotTargets(station, scale = 1) {
   return TARGET_SPOTS[station].map((s, id) => { const x = st.x - s.x, z = st.z - s.z, l = Math.hypot(x, z); return { id, pos: { x: s.x, y: s.cy, z: s.z }, r: s.r * scale, active: true, normal: { x: x / l, y: 0, z: z / l } }; });
 }
 export function beaconDisc(i) {
-  const I = ISLANDS[i], st = ISLANDS[1 - i].station, x = st.x - I.beacon.x, z = st.z - I.beacon.z, l = Math.hypot(x, z);
+  const I = ISLANDS[i], st = ISLANDS[prevStation(i)].station, x = st.x - I.beacon.x, z = st.z - I.beacon.z, l = Math.hypot(x, z);
   return { pos: { x: I.beacon.x, y: I.beacon.cy, z: I.beacon.z }, r: BEACON_R, normal: { x: x / l, y: 0, z: z / l } };
 }
 export const muzzleOf = station => { const s = ISLANDS[station].station; return { x: s.x, y: s.y + MUZZLE_UP, z: s.z }; };
@@ -136,7 +142,7 @@ export function createPlay(ctx) {
   const isOpen = () => (api().hunt ? api().hunt.open : true);                   // the beacon waits for enough ghosts
   const prey = () => api().dinos?.prey?.() || [];
   function beacon() {
-    const i = 1 - ctx.station, b = beaconDisc(i), q = api().targets?.beacon?.(i);
+    const i = nextStation(ctx.station), b = beaconDisc(i), q = api().targets?.beacon?.(i);
     if (q?.pos && Number.isFinite(q.pos.x)) b.pos = q.pos; b.r = Math.max(BEACON_R, q?.r || 0); return b;
   }
   let fallback = [];
@@ -250,7 +256,7 @@ export function createPlay(ctx) {
       ctx.bus?.emit?.('hit', { pos, score: ev.score, kind: 'target', id: ev.T.id, dist, bull });
       return;
     }
-    if (ev.kind === 'beacon') { shot.res = 'beacon'; stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist); stats.rides++; startRide(1 - ctx.station, pos, dir); return; }
+    if (ev.kind === 'beacon') { shot.res = 'beacon'; stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist); stats.rides++; startRide(nextStation(ctx.station), pos, dir); return; }
     if (ev.kind === 'dino' && H()) {                                            // a standing one: it grows, nothing is hurt
       shot.res = 'dino'; shot.who = ev.who; shot.dist = +dist.toFixed(1); A.archer?.setArrow?.(arrow.pos, sv, false);
       stats.streak++; stats.bestStreak = Math.max(stats.bestStreak, stats.streak); stats.longest = Math.max(stats.longest, dist);
@@ -275,7 +281,7 @@ export function createPlay(ctx) {
       ctx.bus?.emit?.('miss', { pos, surface: ev.surface });
       return;
     }
-    const solid = ev.surface === 'ground' || ev.surface === 'rock';
+    const solid = ev.surface === 'ground' || ev.surface === 'rock' || ev.surface === 'ice';
     if (solid) A.archer?.stick?.(pos, dir);
     A.archer?.setArrow?.(arrow.pos, sv, false);
     impact(0.8, 0); camImpact({ pos: { x: pos.x, y: pos.y, z: pos.z }, normal: n, r: ev.surface === 'cloud' ? 2.2 : 1.1, kind: ev.surface });
@@ -312,7 +318,7 @@ export function createPlay(ctx) {
   function updateRide(rdt) {
     ride.t += rdt;
     if (ride.fade) { if (ride.t >= 0.42) endRide(true); return; }
-    const sec = Math.max(1, tw('rideSec')); ride.u = Math.min(1, ride.t / sec);
+    const sec = Math.max(1, tw('rideSec')) * (BIG ? clamp(ride.path.sAt(1) / 380, 1, 1.4) : 1); ride.u = Math.min(1, ride.t / sec);
     const s1 = ride.path.sAt(ride.u), sp = (s1 - ride.s) / rdt; ride.s = s1;
     ride.path.at(s1, arrow.pos); ride.path.tan(s1, arrow.vel); arrow.vel.multiplyScalar(Math.max(8, sp));
     if (ride.u > 0.35) swap();                                                  // old and new stations are both out of view here
@@ -496,7 +502,7 @@ export function createPlay(ctx) {
   }
   function start(i) {
     if (ctx.station == null) ctx.station = 0;
-    const s = i === 0 || i === 1 ? i : ctx.station; if (s !== placed) toStation(s); else if (state === 'aim') return;
+    const s = Number.isInteger(i) && i >= 0 && i < ISLANDS.length ? i : ctx.station; if (s !== placed) toStation(s); else if (state === 'aim') return;
     toAim(false);
   }
 
@@ -528,7 +534,7 @@ export function createPlay(ctx) {
 
   ctx.bus?.on?.('dinohurt', () => { felt = 'hurt'; stats.hurts++; });           // hunt says it took the hit and stayed
   ctx.bus?.on?.('ui', e => { if (e?.name === 'play') start(); else if (e?.name === 'menu') toMenu(); });
-  toStation(ctx.station === 1 ? 1 : 0);
+  toStation(stationOf(ctx.station));
   if (ctx.state === 'aim') toAim(true); else toMenu(true);
 
   return {
@@ -537,7 +543,7 @@ export function createPlay(ctx) {
     pauseFor, resume,
     predict, start, menu: () => toMenu(), skip, goto, solve,
     fire: (yawDeg, pitchDeg, power = 1) => { if (state !== 'aim') toAim(true); fire(yawDeg * D2R, pitchDeg * D2R, clamp(power, 0.05, 1)); },
-    setStation(i) { toStation(i ? 1 : 0); if (state !== 'menu') toAim(true); },
+    setStation(i) { toStation(stationOf(i)); if (state !== 'menu') toAim(true); },
     resetStats() { for (const k in stats) stats[k] = 0; shots.length = 0; },
     update, setTier() {},
     dispose() {

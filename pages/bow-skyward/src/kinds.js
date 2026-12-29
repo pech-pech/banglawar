@@ -1,5 +1,5 @@
 // Which dinosaurs show up. Pure data and maths (no three, runs in node). Owner: lead.
-import { mulberry32 } from './layout.js';
+import { mulberry32, WORLD, K } from './layout.js';
 
 // n = how many animals of the kind (n0 on the lowest quality). big = needs tw('bigHits') hits. fresh = new in slice 4. only = lives on that island only.
 export const KINDS = {
@@ -18,7 +18,7 @@ export const MIN_PREY = 4; // living animals to shoot on every landing, at every
 
 /** The mix of one landing. Same input, same answer. o = { seed, play (how often the game was opened), visit (0 = first landing), station, count (Tweak kindsPerVisit), last (kinds of the landing before) } */
 export function pickKinds({ seed = 1, play = 0, visit = 0, station = 0, count = 4, last = [] }) {
-  const r = mulberry32((Math.imul(seed | 0, 73856093) ^ Math.imul(play + 1, 19349663) ^ Math.imul(visit + 1, 83492791) ^ (station ? 0x5bd1e995 : 0)) >>> 0); r(); r();
+  const r = mulberry32((Math.imul(seed | 0, 73856093) ^ Math.imul(play + 1, 19349663) ^ Math.imul(visit + 1, 83492791) ^ (station ? 0x5bd1e995 * station : 0)) >>> 0); r(); r();
   const pool = Object.keys(KINDS).filter((k) => KINDS[k].only === undefined || KINDS[k].only === station), bag = pool.slice();
   for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
   const n = Math.min(pool.length, Math.max(2, Math.round(count)));
@@ -36,12 +36,13 @@ export function pickKinds({ seed = 1, play = 0, visit = 0, station = 0, count = 
   return out;
 }
 
-// Where each kind likes to stand: [x, z, r] per island. The animal looks for a fair place close to it (kit.spot).
+// Where each kind likes to stand: [x, z, r] per spot. A new world brings its own table (land size 1); the one below is Sky Meadows. The animal looks for a fair place close to it (kit.spot).
 // Island 1, left to right as the archer (who looks along +z) sees the lawn: rex, plate, raptors, horn. The tall ones stay off the line to the other beacon (x about 2 there) and off the middle of the lake view.
-export const SPOTS = {
+const MEADOWS = {
   horn: [[13, -4, 6], [-9, -236, 5]],
   plate: [[-13, -8, 6], [16, -236, 5]],
   rex: [[4, -20, 10], [28, -237, 7]],
   spino: [[22, -8, 9], [10, -223, 9]], // island 1: in the lake, near shore
   raptor: [[-13, 6, 6], [1, -236, 5]],
 };
+export const SPOTS = WORLD.kinds ? Object.fromEntries(Object.entries(WORLD.kinds).map(([k, l]) => [k, l.map(([x, z, r]) => [x * K, z * K, r * K])])) : MEADOWS;

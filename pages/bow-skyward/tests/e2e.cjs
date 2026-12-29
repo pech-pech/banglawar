@@ -174,7 +174,7 @@ async function check(name, fn) {
       let keys = await ask(s.getAllKeys());
       if (drop) for (const k of keys) if (k.endsWith('/' + drop)) await ask(s.delete(k));
       keys = await ask(s.getAllKeys()); db.close();
-      return keys.map((k) => k.split('/')[1]);
+      return keys.map((k) => k.split('/').pop());
     }, drop);
     const filled = async (pg) => { for (let t = Date.now(); (await store(pg)).length !== PARTS; await pg.waitForTimeout(200)) assert.ok(Date.now() - t < 10000, 'store not filled: ' + (await store(pg)).length); };
     await cdp.send('Page.setWebLifecycleState', { state: 'frozen' }); // the main page's game would fight for the 4 cores
@@ -188,7 +188,7 @@ async function check(name, fn) {
         const db = await openStore(), s = db.transaction('parts').objectStore('parts');
         const ask = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
         const [names, values] = await Promise.all([ask(s.getAllKeys()), ask(s.getAll())]); db.close();
-        const saved = new Map(names.map((n, i) => [n.split('/')[1], values[i]]));
+        const saved = new Map(names.map((n, i) => [n.split('/').pop(), values[i]]));
         const same = (a, b, at) => {
           if (a === null || typeof a !== 'object') return Object.is(a, b) ? null : `${at}: ${a} / ${b}`;
           if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) return at + ': class';

@@ -1,7 +1,8 @@
 // Screens, HUD and settings. Plain DOM over the canvas; only reads the game through ctx.
 import * as config from './config.js';
 import * as save from './save.js';
-import { ISLANDS } from './layout.js';
+import { ISLANDS, WORLD, WORLDS, BIG, K } from './layout.js';
+import { savePick, LAND_K } from './worlds/pick.js';
 import { labelOf } from './kinds.js';
 
 const S = save.data;
@@ -14,6 +15,27 @@ const DRAWING = `<svg class="sk-gesture" viewBox="0 0 200 150" role="img" aria-l
   <g class="sk-g-target"><circle cx="175" cy="45" r="11"/><circle cx="175" cy="45" r="4"/></g>
   <path class="sk-g-path" d="M100 62 V128 M90 116 L100 130 L110 116"/>
   <g class="sk-g-finger"><circle cx="100" cy="62" r="17"/><circle cx="100" cy="62" r="7"/></g></svg>`;
+
+// the little pictures on the world cards, drawn here in code (no files)
+const scene = (id, top, low, body) => `<svg viewBox="0 8 120 44" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false"><defs><linearGradient id="wg-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${low}"/></linearGradient></defs><rect width="120" height="56" fill="url(#wg-${id})"/>${body}</svg>`;
+const ART = {
+  sky: scene('sky', '#3F6FC4', '#F7C58A', '<circle cx="97" cy="14" r="7" fill="#FFF0C2"/>'
+    + '<path d="M12 26h42l-8 9-7 12-6-8-9 4-6-10z" fill="#6B4A5A"/><path d="M10 27q22-13 46 0l-2 3H12z" fill="#7FB45A"/><path d="M43 29v27" stroke="#E8F6FF" stroke-width="3"/>'
+    + '<path d="M68 33h34l-7 7-8 10-8-7-7-2z" fill="#5C4560"/><path d="M66 34q18-11 38 0l-2 2H68z" fill="#93C266"/><path d="M26 22l4-10 4 10zM84 28l3-8 3 8z" fill="#2F6B4A"/>'
+    + '<path d="M0 52q12-8 26-2 14-8 30 0 18-9 34 0 16-7 30-1v7H0z" fill="#FFF4EA" opacity=".85"/>'),
+  redrock: scene('redrock', '#7C4A86', '#FFC36B', '<circle cx="60" cy="25" r="9" fill="#FFE9B0"/>'
+    + '<path d="M0 31h16l5-6h22l5 9 4 22H0z" fill="#B4492F"/><path d="M68 56l4-24 7-3 3-9h20l4 11h14v25z" fill="#8F3328"/>'
+    + '<path d="M0 37h49M0 45h50M71 38h49M69 47h51" stroke="#E98A4C" stroke-width="2" opacity=".8"/><path d="M50 56q6-12 10-16l4 6-1 10z" fill="#4FA3B8"/>'
+    + '<path d="M22 27C24 11 40 11 42 27h-5c-1-9-9-9-10 0z" fill="#9C3D2B"/><path d="M106 31V15M106 24h-5v-6M106 21h5v-6" stroke="#2F5A3C" stroke-width="3.5" stroke-linecap="round" fill="none"/>'),
+  ember: scene('ember', '#221338', '#D4563C', '<path d="M54 13q-9-7 2-11M66 12q10-5 2-12" stroke="#C9A9C0" stroke-width="4" stroke-linecap="round" fill="none" opacity=".55"/>'
+    + '<path d="M14 56l33-38h26l33 38z" fill="#2A1822"/><ellipse cx="60" cy="18.5" rx="13" ry="3.6" fill="#FFB23E"/>'
+    + '<path d="M55 19l-3 11 5 8-6 18M67 20l6 12-3 9 7 15" stroke="#FF7A2E" stroke-width="2.2" fill="none"/>'
+    + '<path d="M0 47q20-6 34 1t30 1q26-9 56 0v7H0z" fill="#120D16"/><path d="M13 49q-5-9-10-9 8-3 10 9 1-13 8-13-6 4-8 13 5-7 11-6-8 1-11 6zM100 49q-4-8-9-8 7-3 9 8 2-11 8-11-5 4-8 11z" fill="#E2503F"/>'),
+  frost: scene('frost', '#0B1538', '#35608C', '<path d="M-4 20C20 2 40 30 66 12s40-6 58-10" stroke="#57F0B4" stroke-width="6" fill="none" opacity=".6"/><path d="M-4 28C24 12 46 36 74 20s34-4 50-9" stroke="#8C7CF0" stroke-width="4" fill="none" opacity=".55"/>'
+    + '<path d="M0 46l24-24 14 14 18-20 26 30 14-14 24 22v2H0z" fill="#9DBBDD"/><path d="M24 22l8 8-5-1-4 4-5-3zM56 16l10 12-7-2-5 4-5-4z" fill="#F4FBFF"/>'
+    + '<path d="M0 45q30-7 62 2t58-3v12H0z" fill="#E3F1FB"/><path d="M76 49c1-19 22-19 24 0h-6c-1-10-11-10-12 0z" fill="#8FD3EE"/>'
+    + '<path d="M16 50l6-18 6 18zM29 51l5-13 5 13z" fill="#1F5C78"/>'),
+};
 
 function el(tag, attrs, ...kids) {
   const n = document.createElement(tag);
@@ -39,18 +61,34 @@ export function createUI(ctx) {
   const TWEAKS = config.TWEAKS || [];
   const tw = (k) => (ctx.tw ? ctx.tw(k) : config.get?.(k));
   const changed = () => ({ ...(config.diff?.() || {}) });
+  // World and land size act on Load world only. Their live values are always the running world; the choice waits here.
+  const running = () => ({ worldPick: WORLDS.indexOf(WORLD), landSize: K });
+  let pending = running();
+  const pinWorld = () => { const r = running(); for (const k in r) config.set?.(k, r[k]); };
+  const presetValues = () => { // what a preset or a code holds: the live tweaks, and the chosen world and land size
+    const d = changed();
+    delete d.worldPick; delete d.landSize;
+    if (pending.worldPick !== 0 || pending.worldPick !== running().worldPick) d.worldPick = pending.worldPick;
+    if (pending.landSize !== 1) d.landSize = pending.landSize;
+    return d;
+  };
   const emit = (name, data) => ctx.bus?.emit(name, data);
   const applyValues = (obj) => { // presets and codes hold non-default values only: reset first
     config.reset?.();
+    pending = running();
     let n = 0;
     for (const d of TWEAKS) {
       const v = obj[d.key];
-      if (typeof v === 'number' && Number.isFinite(v)) { config.set?.(d.key, Math.min(d.max, Math.max(d.min, v))); n++; }
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const c = Math.min(d.max, Math.max(d.min, v));
+      if (d.key in pending) pending[d.key] = d.key === 'worldPick' ? Math.round(c) : Math.round(c * 100) / 100; else config.set?.(d.key, c);
+      n++;
     }
+    pinWorld();
     keepTweaks();
     return n;
   };
-  const keepTweaks = () => { S.tweaks = changed(); save.persist(); };
+  const keepTweaks = () => { const d = changed(); delete d.worldPick; delete d.landSize; S.tweaks = d; save.persist(); };
   applyValues(S.tweaks);
   config.onChange?.(() => { keepTweaks(); refreshBadges(); });
 
@@ -102,7 +140,7 @@ export function createUI(ctx) {
   const dev = el('span', { class: 'sk-dev', text: 'DEV', hidden: true });
   const fps = el('span', { class: 'sk-fps', hidden: true });
   const gear = el('button', { type: 'button', class: 'sk-gear', 'aria-label': 'Settings', html: GEAR, onclick: () => show('settings') });
-  const hint = el('div', { class: 'sk-hint', hidden: true }, el('div', { html: DRAWING }), el('b', { text: 'Drag down, then let go' }), el('span', { text: 'Slide back up to cancel' }));
+  const hint = el('div', { class: 'sk-hint' + (WORLD.id === 'frost' ? ' sk-on-snow' : ''), hidden: true }, el('div', { html: DRAWING }), el('b', { text: 'Drag down, then let go' }), el('span', { text: 'Slide back up to cancel' }));
   const beaconArrow = el('span', { class: 'sk-beacon-arrow', html: icon('<path d="M12 3l8 16-8-4.5L4 19z"/>') });
   const beaconText = el('span', { class: 'sk-beacon-text' });
   const beacon = el('div', { class: 'sk-beacon', hidden: true }, beaconArrow, beaconText);
@@ -111,6 +149,44 @@ export function createUI(ctx) {
       el('div', { class: 'sk-left' }, huntChip, last),
       el('div', { class: 'sk-right' }, fps, dev, gear)),
     hint, beacon);
+
+  /* ---------- another world: keep the pick, say where we go, load the page again ---------- */
+  let travelling = false;
+  let keptLand = LAND_K; // the saved land size; Sky Meadows runs at 1 whatever it is
+  function travel(w, land) {
+    travelling = true;
+    clearTimeout(fadeTimer);
+    veil.replaceChildren(el('b', { text: w.name }), el('span', { text: 'Loading world' }));
+    veil.setAttribute('role', 'status');
+    veil.style.transitionDuration = '0.25s';
+    veil.classList.add('sk-dark', 'sk-travel');
+    setTimeout(() => {
+      const u = new URL(location.href);
+      u.searchParams.delete('world'); u.searchParams.delete('land');
+      let kept = false;
+      try { kept = JSON.parse(localStorage.getItem('bow-skyward-world'))?.id === w.id; } catch { /* no store */ }
+      if (!kept) { u.searchParams.set('world', w.id); if (land != null && land !== 1) u.searchParams.set('land', land); } // private mode: the address carries it
+      history.replaceState(history.state, '', u);
+      location.reload();
+    }, 450);
+  }
+  function pickWorld(w) {
+    if (travelling || w === WORLD) return;
+    savePick(w.id, keptLand);
+    travel(w, keptLand);
+  }
+  function loadWorld() { // the Load world button of the tweak menu
+    const w = WORLDS[pending.worldPick] || WORLD, land = pending.landSize;
+    if (travelling) return true;
+    keptLand = land;
+    if (w === WORLD && (!BIG || land === K)) { savePick(w.id, land); return false; }
+    savePick(w.id, land);
+    travel(w, land);
+    return true;
+  }
+  const worldCards = () => el('div', { class: 'sk-worlds', role: 'group', 'aria-label': 'World' }, WORLDS.map((w) =>
+    el('button', { type: 'button', id: 'sk-world-' + w.id, class: 'sk-world', 'aria-pressed': String(w === WORLD), 'aria-label': `${w.name}. ${w.line}`, onclick: () => pickWorld(w) },
+      el('span', { class: 'sk-wpic', html: ART[w.id] }), el('b', { text: w.name }), el('small', { text: w.line }))));
 
   /* ---------- weapon picker (look only: aim and flight never read it) ---------- */
   const armory = () => ctx.api?.armory;
@@ -378,6 +454,8 @@ export function createUI(ctx) {
     return el('div', { class: 'sk-menu' },
       el('header', null, el('h1', { class: 'sk-title', text: 'Skyward' }), el('p', { class: 'sk-sub', text: 'A bow above the clouds' })),
       el('nav', null,
+        worldCards(),
+        el('p', { class: 'sk-flynote', text: 'Hunt and Hatch use this world. Fly has its own islands.' }),
         modeRow(),
         el('div', { class: 'sk-pair' }, btn('How to play', 'sk-howbtn', () => show('how')), btn('Settings', 'sk-setbtn', () => show('settings'))),
         buildStamp()));
@@ -392,7 +470,7 @@ export function createUI(ctx) {
         el('li', { text: 'Drag down, then let go to let fly.' + (big > 1 ? ` The two biggest need ${big} hits.` : '') }),
         el('li', { text: 'Swipe left or right to look around.' }),
         el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one. Big ones fight when they meet.' }),
-        el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
+        el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to ' + (BIG ? 'the next spot.' : 'the other island.') })),
       // one block for both, so the wide two column layout in ui.css keeps one place for the extra modes
       el('section', { style: 'display: flex; flex-direction: column; gap: inherit' },
         el('h3', { text: 'Fly' }),
@@ -425,6 +503,8 @@ export function createUI(ctx) {
   function slider(id, label, min, max, step, value, fn) {
     return el('input', { type: 'range', id, min, max, step, value, 'aria-label': label, oninput: (e) => fn(+e.target.value) });
   }
+
+  const moveNote = () => { const r = running(); return pending.worldPick !== r.worldPick || pending.landSize !== r.landSize ? '. Press Load world to change the world.' : ''; };
 
   function renderSettings(note, keepName) {
     const old = overlay.querySelector('.sk-settings');
@@ -463,7 +543,23 @@ export function createUI(ctx) {
       S.dayAuto = v; S.day = +dayInput.value; save.persist(); applyDay();
     });
 
+    const waits = (d) => { // world and land size: chosen here, used by Load world
+      const world = d.key === 'worldPick';
+      const val = el('b');
+      const input = slider('tw-' + d.key, d.label, d.min, d.max, world ? 1 : 0.05, pending[d.key], (v) => { pending[d.key] = v; label(); });
+      const label = () => {
+        const v = pending[d.key], words = world ? WORLDS[v].name : String(v);
+        val.textContent = words;
+        input.setAttribute('aria-valuetext', words);
+        val.classList.toggle('sk-mod', v !== running()[d.key]);
+      };
+      label();
+      const reset = btn('Reset', 'rs-' + d.key, () => { pending[d.key] = world ? running().worldPick : d.def; input.value = pending[d.key]; label(); }, 'sk-small');
+      reset.setAttribute('aria-label', 'Reset ' + d.label);
+      return el('div', { class: 'sk-row' }, el('label', { for: 'tw-' + d.key }, el('span', { text: d.label }), val), el('div', null, input, reset));
+    };
     const row = (d) => {
+      if (d.key === 'worldPick' || d.key === 'landSize') return waits(d);
       if (d.min === 0 && d.max === 1 && d.step === 1) { // on/off values read better as a switch
         const sw = toggle(d.label, 'tw-' + d.key, !!tw(d.key), (v) => { config.set?.(d.key, +v); keepTweaks(); refreshBadges(); });
         const back = btn('Reset', 'rs-' + d.key, () => { config.set?.(d.key, d.def); keepTweaks(); sw.setAttribute('aria-checked', String(!!d.def)); refreshBadges(); }, 'sk-small');
@@ -492,31 +588,37 @@ export function createUI(ctx) {
     const paste = el('textarea', { id: 'sk-paste', class: 'sk-field', rows: 2, placeholder: 'Paste preset code', 'aria-label': 'Paste preset code' });
     const presets = Object.keys(S.presets).map((n) => el('div', { class: 'sk-preset' },
       el('span', { text: n }),
-      btn('Load', null, () => { applyValues(S.presets[n] || {}); renderSettings('Loaded ' + n); }, 'sk-small'),
+      btn('Load', null, () => { applyValues(S.presets[n] || {}); renderSettings('Loaded ' + n + moveNote()); }, 'sk-small'),
       btn('Delete', null, () => { delete S.presets[n]; save.persist(); renderSettings('Deleted ' + n); }, 'sk-small')));
 
     const tweaks = el('details', { class: 'sk-tweaks', ontoggle: (e) => { tweaksOpen = e.target.open; } },
       el('summary', { id: 'sk-tweaksbtn', text: 'Tweak menu' }),
-      [...groups].map(([g, list]) => [el('h4', { text: String(g || 'Game') }), list.map(row)]),
-      btn('Reset all', 'sk-resetall', () => { config.reset?.(); keepTweaks(); renderSettings('All tweaks reset'); }),
+      [...groups].map(([g, list]) => [el('h4', { text: String(g || 'Game') }), list.map(row), g === 'World' && [
+        el('p', { class: 'sk-note', text: 'World and land size change when you press Load world. The page loads again.' }),
+        btn('Load world', 'sk-loadworld', () => { if (!loadWorld()) renderSettings('That world is already loaded.'); })]]),
+      btn('Reset all', 'sk-resetall', () => {
+        config.reset?.(); pending = running(); pinWorld(); pending.landSize = 1; keepTweaks();
+        if (!BIG) savePick(WORLD.id, keptLand = 1); // no big land runs: forget a saved size at once
+        renderSettings(BIG && K !== 1 ? 'All tweaks reset. Press Load world to set the land size back.' : 'All tweaks reset');
+      }),
       el('h4', { text: 'Presets' }),
       name,
       btn('Save preset', 'sk-psave', () => {
         const n = name.value.trim();
         if (!n || n === '__proto__') { renderSettings('Type a preset name first'); return; }
-        S.presets[n] = changed();
+        S.presets[n] = presetValues();
         save.persist();
         renderSettings('Saved ' + n, n);
       }),
       presets,
-      btn('Copy preset code', 'sk-pcopy', () => copy(JSON.stringify(changed()))),
+      btn('Copy preset code', 'sk-pcopy', () => copy(JSON.stringify(presetValues()))),
       paste,
       btn('Apply code', 'sk-papply', () => {
         let obj = null;
         try { obj = JSON.parse(paste.value); } catch { /* not a code */ }
         if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { msg.textContent = 'That is not a preset code.'; msg.scrollIntoView({ block: 'nearest' }); return; }
         const count = applyValues(obj);
-        renderSettings('Applied ' + count + (count === 1 ? ' value' : ' values'));
+        renderSettings('Applied ' + count + (count === 1 ? ' value' : ' values') + moveNote());
       }));
     tweaks.open = tweaksOpen;
 
@@ -548,6 +650,7 @@ export function createUI(ctx) {
     const p = ctx.api?.play;
     const played = typeof p?.stats === 'function' ? p.stats() : p?.stats;
     return JSON.stringify({
+      world: WORLD.name, landSize: K, spot: ctx.station | 0,
       game: 'bow-skyward', mode: ctx.mode || 'hunt', fly: ctx.api?.fly?.report?.(), hatch: ctx.api?.hatch?.report?.(), build: window.PGS_BUILD || null, seed: ctx.seed ?? null,
       weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
@@ -661,6 +764,7 @@ export function createUI(ctx) {
       while (pops.childElementCount > 6) pops.firstChild.remove();
     },
     fade(onOff, sec = 0.4) {
+      if (travelling) return; // the veil of the world change stays
       clearTimeout(fadeTimer);
       veil.style.transitionDuration = sec + 's';
       veil.classList.toggle('sk-dark', !!onOff);

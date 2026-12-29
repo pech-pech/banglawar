@@ -20,11 +20,17 @@ export const TWEAKS = [
   T('dinoHit', 'Dinosaur hit size', 'Hunt', 0.6, 2.5, 0.1, 1.3),
   T('aimHelp', 'Aim help (metres)', 'Hunt', 0, 4, 0.25, 1), // the arrow bends to a live dinosaur this close to its path
   T('dinoSpeed', 'Dinosaur speed', 'Hunt', 0, 3, 0.1, 1),
+  T('roaming', 'Roaming (new worlds)', 'Hunt', 0, 2, 0.1, 1),   // how much the herd wanders the land (worlds/roam.js)
   T('dinoFun', 'Dinosaur tricks', 'Hunt', 0, 2, 0.1, 1),    // how often they do something special
   T('roundTargets', 'Round targets (0 off, 1 bonus, 2 count)', 'Hunt', 0, 2, 1, 0),
   T('targetR', 'Round target size', 'Hunt', 0.5, 2, 0.1, 1),
   T('targetsUp', 'Round targets lit', 'Hunt', 1, 9, 1, 3),
   T('dayMin', 'Day length (minutes)', 'World', 0.5, 20, 0.5, 5),
+  T('plantAmount', 'Plant amount (new worlds)', 'World', 0, 1.5, 0.05, 1),
+  T('drawFar', 'Draw distance (new worlds)', 'World', 0.5, 1.5, 0.05, 1),
+  // These two wait for the Load world button: the live value is always the world that runs (ui.js pins it)
+  T('worldPick', 'World', 'World', 0, 3, 1, 0),
+  T('landSize', 'Land size (new worlds)', 'World', 0.8, 1.25, 0.01, 1),
   T('bloom', 'Glow', 'Look', 0, 2, 0.1, 1),
   T('rays', 'Sun rays', 'Look', 0, 2, 0.1, 1),
   T('grass', 'Grass amount', 'Look', 0, 1.5, 0.1, 1),
@@ -107,8 +113,8 @@ export function set(key, v) {
 }
 /** reset('key') one value, reset() all. */
 export function reset(key) { if (key == null) for (const t of TWEAKS) set(t.key, t.def); else if (BY.has(key)) set(key, BY.get(key).def); }
-/** Only the values that differ from default. */
-export function diff() { const d = {}; for (const t of TWEAKS) if (values[t.key] !== t.def) d[t.key] = values[t.key]; return d; }
+/** Only the values that differ from default. The picked world is not a tuning (no DEV badge for it): listed only when all. */
+export function diff(all) { const d = {}; for (const t of TWEAKS) if (values[t.key] !== t.def && (all || t.key !== 'worldPick')) d[t.key] = values[t.key]; return d; }
 /** Apply a preset or diff object: listed keys set, all others back to default. */
 export function apply(obj) { for (const t of TWEAKS) set(t.key, obj && obj[t.key] != null ? obj[t.key] : t.def); }
 /** fn(key, value). Returns an unsubscribe function. */

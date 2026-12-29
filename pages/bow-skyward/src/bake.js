@@ -4,10 +4,19 @@
 // The store name holds a fingerprint of the files that make the shapes: change one and everything is built again. Nothing to bump by hand.
 // ?nobake turns all of it off (used by the tests to compare).
 import * as THREE from '../vendor/three.module.js';
+import { WORLD, BIG, K } from './layout.js';
 
-export const FILES = ['layout', 'atmos', 'terrain', 'flora', 'sculpt', 'shapekit', 'dinoshapes', 'shape-horn', 'shape-plate', 'shape-rex', 'shape-spino', 'shape-raptor', 'bake', 'bake-jobs'];
+export const FILES = ['layout', 'worlds/num', 'worlds/pick', 'worlds/sky', 'worlds/redrock', 'worlds/ember', 'worlds/frost', 'worlds/land', 'worlds/bigflora', 'worlds/redrock-art', 'worlds/ember-art', 'worlds/frost-art',
+  'atmos', 'terrain', 'flora', 'sculpt', 'shapekit', 'dinoshapes', 'shape-horn', 'shape-plate', 'shape-rex', 'shape-spino', 'shape-raptor', 'bake', 'bake-jobs'];
+// Dinosaurs (and the noise pictures of the ground) are the same in every world: saved once. The rest belongs to the world that runs (and its land size).
+const SHARED = ['longneck', 'spino', 'rex', 'isleTex', 'pebble', 'flyer', 'runner', 'raptor', 'horn', 'plate'];
+const LAND = BIG // names: LAND_KEYS of worlds/land.js, FLORA_KEYS of worlds/bigflora.js (both loaded only where the job runs)
+  ? ['land:ground', 'land:under', 'land:small', 'land:far', 'land:props', 'land:arch', 'flora:plants', 'flora:spread', 'flora:gmap']
+  : ['isle0hi', 'isle0uHi', 'isle0lo', 'isle0uLo', 'isle1hi', 'isle1uHi', 'isle1lo', 'isle1uLo', 'small', 'far', 'ruins', 'map0', 'map1', 'leaf', 'trees'];
 // in the order the game asks for them; the longneck takes longest, so one worker starts on it at once
-export const KEYS = ['longneck', 'spino', 'rex', 'isleTex', 'isle0hi', 'isle0uHi', 'isle0lo', 'isle0uLo', 'isle1hi', 'isle1uHi', 'isle1lo', 'isle1uLo', 'small', 'far', 'ruins', 'map0', 'map1', 'leaf', 'trees', 'pebble', 'flyer', 'runner', 'raptor', 'horn', 'plate'];
+export const KEYS = ['longneck', 'spino', 'rex', 'isleTex', ...LAND, 'pebble', 'flyer', 'runner', 'raptor', 'horn', 'plate'];
+const HOME = K === 1 ? WORLD.id : `${WORLD.id}@${K}`; // this world's folder in the store
+const storeName = (ver, key) => `${ver}/${SHARED.includes(key) ? '_' : HOME}/${key}`;
 const DB = 'skyward-world', STORE = 'parts';
 export const stats = { stored: 0, workers: 0, here: 0 };
 
@@ -47,22 +56,29 @@ export function unpack(o, seen = new Map()) {
 const ask = (r) => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = r.onblocked = () => no(r.error || new Error('store busy')); });
 const soon = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('store too slow')), ms))]);
 export function openStore() { const r = indexedDB.open(DB, 1); r.onupgradeneeded = () => r.result.createObjectStore(STORE); return ask(r); }
-async function readAll(ver) {
-  const db = await openStore(), s = db.transaction(STORE).objectStore(STORE), span = IDBKeyRange.bound(ver + '/', ver + '/~');
-  const [k, v] = await Promise.all([ask(s.getAllKeys(span)), ask(s.getAll(span))]); db.close();
-  return new Map(k.map((n, i) => [n.slice(ver.length + 1), v[i]]));
+async function readAll(ver) { // only the shared parts and those of this world
+  const db = await openStore(), s = db.transaction(STORE).objectStore(STORE);
+  const found = await Promise.all(['_', HOME].map(async (dir) => {
+    const at = `${ver}/${dir}/`, span = IDBKeyRange.bound(at, at + '~');
+    const [k, v] = await Promise.all([ask(s.getAllKeys(span)), ask(s.getAll(span))]);
+    return k.map((n, i) => [n.slice(at.length), v[i]]);
+  }));
+  db.close();
+  return new Map(found.flat());
 }
 export async function write(ver, key, data) {
   const db = await openStore();
-  try { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(data, ver + '/' + key); await new Promise((yes, no) => { t.oncomplete = yes; t.onerror = t.onabort = () => no(t.error); }); } finally { db.close(); }
+  try { const t = db.transaction(STORE, 'readwrite'); t.objectStore(STORE).put(data, storeName(ver, key)); await new Promise((yes, no) => { t.oncomplete = yes; t.onerror = t.onabort = () => no(t.error); }); } finally { db.close(); }
 }
-async function dropOld(ver) { // shapes of earlier game versions
+// Shapes of earlier game versions and of this world's other land sizes go. Other worlds stay, at any size.
+const stale = (name, ver) => { const [v, dir = ''] = name.split('/'); return v !== ver || (dir !== HOME && dir.split('@')[0] === WORLD.id); };
+async function dropOld(ver) {
   const db = await openStore();
-  try { const s = db.transaction(STORE, 'readwrite').objectStore(STORE); for (const k of await ask(s.getAllKeys())) if (!String(k).startsWith(ver + '/')) s.delete(k); } finally { db.close(); }
+  try { const s = db.transaction(STORE, 'readwrite').objectStore(STORE); for (const k of await ask(s.getAllKeys())) if (stale(String(k), ver)) s.delete(k); } finally { db.close(); }
 }
 async function fingerprint() {
   if (typeof __WORLD_HASH__ === 'string') return __WORLD_HASH__; // packed build (tools/bundle_game.mjs): worked out there, no files to fetch
-  const parts = await Promise.all(FILES.map(async (f) => { const r = await fetch(new URL(`./${f}.js`, import.meta.url)); if (!r.ok) throw new Error(f + ' ' + r.status); return r.text(); }));
+  const parts = await Promise.all(FILES.map(async (f) => { const r = await fetch(new URL(`./${f}.js`, import.meta.url)); if (!r.ok && !(r.status === 404 && f.startsWith('worlds/'))) throw new Error(f + ' ' + r.status); return r.ok ? r.text() : ''; })); // a world file not written yet counts as empty
   let a = 2166136261, b = 5381; const s = THREE.REVISION + parts.join('\n');
   for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; }
   return (a >>> 0).toString(36) + (b >>> 0).toString(36);
@@ -88,12 +104,12 @@ async function run() {
   let live = n;
   for (let i = 0; i < n; i++) {
     const at = new URL('./bake-worker.js', import.meta.url); at.search = new URL(import.meta.url).search; // same ?v= as the game file
-    const w = new Worker(at, { type: 'module' }); let job = null, guard = 0;
+    const w = new Worker(at, { type: 'module', name: `${WORLD.id}@${K}` }); let job = null, guard = 0; // the name says which world to build (bake-name.js)
     const end = () => { clearTimeout(guard); w.terminate(); };
     const next = () => { clearTimeout(guard); job = todo.shift(); if (!job) return w.postMessage({ done: true }); guard = setTimeout(bad, 12000); w.postMessage({ key: job, ver }); };
     const bad = (e) => { console.warn('[skyward] worker stopped', job, e?.message || e || 'too slow'); end(); if (job) slot(job).r(undefined); job = null; if (!--live) todo.splice(0).forEach((k) => slot(k).r(undefined)); };
     w.onerror = bad;
-    w.onmessage = ({ data }) => { if (data.over) return end(); if (data.ready) return next(); if (data.bad) return bad(data.bad); stats.workers++; slot(data.key).r(data.data); next(); };
+    w.onmessage = ({ data }) => { if (data.over) return end(); if (data.ready) return next(); if (data.bad) return bad(data.bad); if (data.data === undefined) console.warn('[skyward] building here:', data.why); else stats.workers++; slot(data.key).r(data.data); next(); };
     guard = setTimeout(bad, 10000);
   }
 }

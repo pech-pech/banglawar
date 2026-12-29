@@ -1,7 +1,7 @@
 // Hatch mode: builds the parts, runs the egg flow, enters, leaves, one update per frame (owner: SPINE). Loaded by main.js only when the player asks for it.
 // It runs INSIDE the hunt engine (same land, archer, camera, play.js). The world starts empty, every shot puts a dinosaur in it. See CONTRACT-HATCH.md.
 import * as THREE from '../../vendor/three.module.js';
-import { CLOUD_Y, ISLANDS, groundY, mulberry32, smooth } from '../layout.js';
+import { CLOUD_Y, ISLANDS, groundY, mulberry32, smooth, BIG, ARCHES, HOMES } from '../layout.js';
 import { RUINS, treeSpots } from '../terrain.js';
 import { aimPose } from '../camera.js';
 import { DRAW_PX, pullToAim, solveShot } from '../play.js';
@@ -33,7 +33,10 @@ export async function createHatch(ctx, onProgress = () => {}) {
   const mods = {}, wait = Object.fromEntries(Object.entries(FILES).map(([k, f]) => { const p = f(); p.catch(() => {}); return [k, p]; }));
   for (const k in wait) { try { mods[k] = await wait[k]; } catch (e) { failed.push(k); oops(k + ' file', e); } }
   const rules = mods.rules; if (!rules) throw new Error('hatch mode cannot run without rules');
-  const blocks = safe('trees', () => [...treeSpots().map((t) => ({ x: t.x, z: t.z, r: 0.9 * (t.s || 1) })), ...RUINS.map((q) => ({ x: q.x, z: q.z, r: 2.8 * (q.s || 1) }))]) || []; // what walkers go round
+  const blocks = safe('trees', () => BIG ? [ // the new lands: their own trees and big things, and the feet of the arches
+    ...(api.flora?.trees || []).filter((t) => !(t.islet >= 0)).map((t) => ({ x: t.x, z: t.z, r: Math.max(0.6, (t.r || 0.4) * (t.s || 1)) })), ...(api.terrain?.ruins || []).map((q) => ({ x: q.x, z: q.z, r: q.r || 2.8 * (q.s || 1) })),
+    ...ARCHES.flat().filter((b) => b[1] - b[3] < (groundY(b[0], b[2]) ?? -999) + 2.5).map((b) => ({ x: b[0], z: b[2], r: b[3] })),
+  ] : [...treeSpots().map((t) => ({ x: t.x, z: t.z, r: 0.9 * (t.s || 1) })), ...RUINS.map((q) => ({ x: q.x, z: q.z, r: 2.8 * (q.s || 1) }))]) || []; // what walkers go round
   ctx.hatchBlocks = blocks;
   const capNow = () => rules.capFor(ctx.tier, tw('hatchMax'));
   let crowdKinds = null; // len and mid of each body, for the landing picture
@@ -250,9 +253,9 @@ export async function createHatch(ctx, onProgress = () => {}) {
   function fill(n, seed = ctx.seed) {
     const r = mulberry32(seed ^ 0x4a7c);
     for (let i = 0; i < n; i++) {
-      const kind = rules.eggKind(seed, i), I = ISLANDS[i % 5 === 4 ? 1 : 0]; let x, z, k = 0;
-      do { const a = r() * Math.PI * 2, q = Math.sqrt(r()) * 0.8 * I.R; x = I.c[0] + Math.cos(a) * q; z = I.c[2] + Math.sin(a) * q; } while (Math.hypot(x - I.station.x, z - I.station.z) < 18 && ++k < 20); // not right in front of the lens
-      if (r() < 0.25) spawn(kind, r() * 60 - 30, 18 + r() * 14, -10 - r() * 70, true); else spawn(kind, x, 0, z);
+      const n = BIG ? i % ISLANDS.length : i % 5 === 4 ? 1 : 0, kind = rules.eggKind(seed, i), I = ISLANDS[n], h = HOMES[n]; let x, z, k = 0; // the new lands: round each spot in turn
+      do { const a = r() * Math.PI * 2, q = Math.sqrt(r()) * (BIG ? h.reach * 0.7 : 0.8 * I.R); x = (BIG ? h.px : I.c[0]) + Math.cos(a) * q; z = (BIG ? h.pz : I.c[2]) + Math.sin(a) * q; } while (Math.hypot(x - I.station.x, z - I.station.z) < 18 && ++k < 20); // not right in front of the lens
+      if (r() < 0.25) { const fx = r() * 60 - 30, fy = 18 + r() * 14, fz = -10 - r() * 70; spawn(kind, fx, BIG ? Math.max(fy, (groundY(fx, fz) ?? 0) + 12) : fy, fz, true); } else spawn(kind, x, 0, z);
     }
   }
   async function go(name) {
