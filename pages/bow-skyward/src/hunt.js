@@ -32,7 +32,8 @@ export function createHunt(ctx) {
       out.left = left(); const S = ISLANDS[ctx.station | 0].station;
       if (out.left) {
         let best = null, bd = 1e9;
-        for (const q of prey()) if (!q.ghost) {
+        const F = ctx.api.dinos?.fightHost?.fighters?.(); // one in the pterosaur's claws is not a goal (flung away it leaves prey() and counts for nothing)
+        for (const q of prey()) if (!q.ghost && !F?.some((f) => f.who === q.who && f.drive?.carried)) {
           if (q.who === hurt) { best = q; break; }
           const x = q.pos.x - S.x, y = q.pos.y - S.y - 1.5, z = q.pos.z - S.z, f = Math.hypot(x, z) || 1, side = (-Math.sin(S.yaw) * x - Math.cos(S.yaw) * z) / f; // 1 = straight ahead
           const d = Math.hypot(f, y) * (q.who === cur ? 0.75 : 1) * (side < 0.35 || y > f * 0.6 ? 5 : 1); if (d < bd) { bd = d; best = q; }

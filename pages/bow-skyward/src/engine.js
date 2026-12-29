@@ -108,7 +108,7 @@ const logged = new Set();
 function logOnce(key, e) { const k = key + '|' + (e && e.message); if (logged.has(k)) return; logged.add(k); console.error('[skyward] ' + key + ' failed', e); }
 
 /* ------------------------------------------------------------------ engine (browser) */
-const ORDER = ['play', 'cam', 'sky', 'clouds', 'terrain', 'flora', 'water', 'targets', 'archer', 'dinos', 'hatch', 'fx', 'audio', 'ui'];
+const ORDER = ['play', 'cam', 'sky', 'clouds', 'terrain', 'flora', 'water', 'targets', 'archer', 'dinos', 'hatch', 'fight', 'fx', 'audio', 'ui'];
 const FLY_ORDER = ['fly', 'sky', 'clouds', 'fx', 'audio', 'ui']; // fly.update runs all parts of fly mode and the archer
 export const STATES = ['menu', 'how', 'settings', 'aim', 'draw', 'flight', 'impact', 'aim-falls', 'night'];
 
@@ -199,7 +199,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
   }
   function update(name, dt) {
     const m = api[name]; if (!m || !m.update || fails[name] > 60) return;
-    try { m.update(dt); fails[name] = 0; } catch (e) { logOnce(name + '.update', e); if ((fails[name] = (fails[name] || 0) + 1) > 60) console.error('[skyward] ' + name + ' stopped after 60 bad frames'); }
+    try { m.update(dt); fails[name] = 0; } catch (e) { logOnce(name + '.update', e); if ((fails[name] = (fails[name] || 0) + 1) > 60) { console.error('[skyward] ' + name + ' stopped after 60 bad frames'); if (name === 'fight') call('fight', 'reset'); } } // beasts and camera are given back
   }
 
   /* ---- day */
@@ -252,7 +252,7 @@ export function createEngine(THREE, canvas, query = new URLSearchParams(location
     if (manual || ctx.paused || lost) return;
     if (gap > 0) {
       fpsMs += (Math.min(gap, 1000) - fpsMs) * 0.05;
-      const changed = gov.frame(gap, ctx.state === 'flight' || ctx.state === 'impact' || ctx.state === 'ride' || (ctx.mode === 'fly' && ctx.fly.bullet > 0.02));
+      const changed = gov.frame(gap, ctx.state === 'flight' || ctx.state === 'impact' || ctx.state === 'ride' || ctx.state === 'grab' || (ctx.mode === 'fly' && ctx.fly.bullet > 0.02));
       stats.fps = Math.round(10000 / (gov.median && gov.n ? gov.median : fpsMs)) / 10; stats.p95 = Math.round(gov.p95 * 10) / 10;
       if (changed) applyQuality();
     }

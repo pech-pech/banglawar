@@ -17,7 +17,7 @@ const hz = (midi) => 440 * 2 ** ((midi - 69) / 12);
 const PENTA = [62, 64, 66, 69, 71, 74, 76, 78, 81, 83, 86];
 const DAY_CHORDS = [[50, 57, 64, 66], [47, 54, 62, 69], [43, 50, 59, 66], [45, 52, 59, 64]];
 const NIGHT_CHORDS = [[47, 54, 57, 62], [43, 50, 54, 59], [40, 47, 54, 57], [42, 49, 52, 57]];
-const DENSITY = { menu: 0.6, aim: 0.34, draw: 0.14, flight: 0.08, impact: 0.2, ride: 0.55 };
+const DENSITY = { menu: 0.6, aim: 0.34, draw: 0.14, flight: 0.08, impact: 0.2, ride: 0.55, grab: 0.05 };
 
 // Soft ceiling: linear to 0.6, never above 0.88 whatever comes in.
 function ceilingCurve() {
@@ -445,7 +445,7 @@ export function createAudio(ctx, opts = {}) {
     if (!n) for (let i = 0; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) & 1023;
     return n ? 2 ** (SEMI[h % 8] / 12) : 1 + ((h % 7) - 3) * 0.01;
   }
-  const kindOf = (d) => { const w = String(d.kind || d.who || '').toLowerCase(), b = baseName(w); return Object.hasOwn(MAIN, b) ? b : w.includes('long') ? 'longneck' : w.includes('fly') || w.includes('ptero') ? 'flyer' : 'runner'; };
+  const kindOf = (d) => { const w = String(d.kind || d.who || '').toLowerCase(), b = baseName(w); if (b === 'ptero') return b; /* the grabber has its own two cries */ return Object.hasOwn(MAIN, b) ? b : w.includes('long') ? 'longneck' : w.includes('fly') || w.includes('ptero') ? 'flyer' : 'runner'; };
   const PENT = [62, 64, 66, 69, 71];
   const pent = (deg) => PENT[((deg % 5) + 5) % 5] + 12 * Math.floor(deg / 5); // D major pentatonic without end
   // One breath of an animal: pitch line `pts` [[0..1, Hz], ...] through resonances `forms` [[from, to, q, level], ...].
@@ -565,6 +565,16 @@ export function createAudio(ctx, opts = {}) {
     },
   };
   Object.assign(CALLS, NEW_CALLS);
+  // the sky grabber: a torn, two-note shriek that echoes, and a long high cry when it leaves. Distance makes it far or near.
+  const shriek = (v, t, k, len, pts, level) => {
+    const F = [[1500, 2300, 3, 1], [3100, 2700, 5, 0.55]];
+    cry(v, t, len, line(k, ...pts), F, level, { a: 0.03, trem: 47, tremEnd: 0.6, breath: 0.8, vib: [31, 0.05], hold: 0.6 });
+    cry(v, t, len * 0.9, line(k * 0.502, ...pts), F, level * 0.45, { type: 'square', a: 0.06, hold: 0.5 });
+  };
+  CALLS.ptero = {
+    screech: [1.7, 1, 0.9, 90, 0.75, (v, t, k) => { shriek(v, t, k, 0.45, [[0, 760], [0.35, 1500], [1, 1150]], 0.8); shriek(v, t + 0.5, k, 1.05, [[0, 1250], [0.18, 1720], [0.7, 1280], [1, 620]], 0.95); }, 4],
+    proud: [2.6, 0.9, 1.5, 110, 0.85, (v, t, k) => { shriek(v, t, k, 0.3, [[0, 700], [0.5, 1000], [1, 920]], 0.6); shriek(v, t + 0.34, k, 0.3, [[0, 930], [0.5, 1320], [1, 1200]], 0.7); shriek(v, t + 0.7, k, 1.8, [[0, 1100], [0.2, 1680], [0.6, 1600], [1, 940]], 0.95); }, 4],
+  };
   const GHOST_K = { runner: 1.3, longneck: 0.68, flyer: 1, horn: 0.8, plate: 0.72, rex: 0.55, raptor: 1.5, spino: 0.62 }; // small = high
   function dinoCall(d) {
     const kind = kindOf(d), spooky = d.call === 'wail' || d.call === 'giggle', set = CALLS[spooky ? 'ghost' : kind], c = Object.hasOwn(set, d.call) ? set[d.call] : null, vol = dinoVol();
@@ -578,6 +588,7 @@ export function createAudio(ctx, opts = {}) {
     const v = voice(pri, dur, level * vol * (0.2 + 0.8 * g) * (d.big ? 1.25 : 1), p, echo);
     if (!v) return;
     v.dino = String(d.who);
+    last['call' + d.who] = t; drop((x) => x.cue === v.dino, 0.03); // the beast's own call replaces the one the fight scene had ready
     fn(v, v.t, voiceOf(d.who) * (spooky ? GHOST_K[kind] : 1) * (d.big ? 0.94 : 1));
   }
   // cry of a hurt animal: [seconds, level, fn]
@@ -741,8 +752,10 @@ export function createAudio(ctx, opts = {}) {
     setParam(beds.falls.p.pan, pan * 0.7, t, 0.1);
   }
 
-  function update() {
+  function update(dt) {
     if (!live() || !beds) return;
+    if (cues.length && flying()) cues = [];
+    if (cues.length) sceneStep(clamp(num(dt), 0, 0.1));
     const t = ac.currentTime, night = clamp(num(ctx.U?.uNight?.value), 0, 1);
     if (ctx.state) state = ctx.state;
     if (touch) { const d = touch; touch = null; touchSound(d); }
@@ -989,6 +1002,135 @@ export function createAudio(ctx, opts = {}) {
   on('hatchborn', (d) => { moveT = -1; if (!tooSoon('hborn', 0.1)) born(d); });
   on('hatchgrow', (d) => { moveT = -1; if (!tooSoon('hgrow', 0.1)) grow(d); });
 
+  // ---------------------------------------------------------------- fights and the sky grab
+  // Cries here are stand-ins: a 'dinocall' of the same animal, before or after, wins. Scene cues count game time, so slow time stretches them too.
+  const CHALLENGE = { runner: 'bark', longneck: 'snort', flyer: 'caw', horn: 'snort', plate: 'rumble', rex: 'growl', raptor: 'hiss', spino: 'hiss' };
+  const VICTORY = { runner: 'bark', longneck: 'song', flyer: 'caw', horn: 'bellow', plate: 'rumble', rex: 'roar', raptor: 'screech', spino: 'bellow' };
+  const nameOf = (x) => String((x && typeof x === 'object' ? x.who : x) ?? '');
+  const sec = (key, d) => { const n = ctx.tw?.(key); return n > 0 ? n : d; };
+  const sceneRate = () => (ctx.mode === 'hunt' ? sec('dinoSpeed', 1) : 1);
+  const realSec = (s) => s / clamp(num(ctx.timeScaleNow ?? ctx.timeScale, 1) * sceneRate(), 0.2, 3); // scene seconds -> heard seconds
+  let cues = []; // {left: scene seconds, fn}
+  const later = (left, fn) => cues.push({ left, fn });
+  function drop(pred, tc) {
+    if (!ac) return;
+    for (let i = voices.length - 1; i >= 0; i--) if (pred(voices[i])) { kill(voices[i], ac.currentTime, tc); voices.splice(i, 1); }
+  }
+  function sceneStep(dt) {
+    for (let i = cues.length - 1; i >= 0; i--) if ((cues[i].left -= dt * sceneRate()) <= 0) { const c = cues[i]; cues.splice(i, 1); c.fn(); }
+  }
+  // one animal's own voice, `wait` seconds from now
+  function sceneCry(who, kind, table, pos, wait, level, k = 1) {
+    const w = nameOf(who), kd = kindOf({ kind, who: w }), c = CALLS[kd]?.[table[kd]], vol = dinoVol();
+    if (!c || vol <= 0 || ac.currentTime - (last['call' + w] ?? -9) < 0.8) return;
+    const [dur, lvl, , ref, echo, fn] = c, g = at(pos, ref), v = voice(3, dur + wait, lvl * level * vol * (0.3 + 0.7 * g), pan, echo);
+    if (!v) return;
+    v.cue = v.dino = w;
+    fn(v, v.t + wait, voiceOf(w) * k);
+  }
+  // body against body, then what the blow was made with
+  function clash(d) {
+    const big = clamp(num(d.big, 0.5), 0, 1), g = at(d.pos, 45), p = pan;
+    if (tooSoon('clash', 0.09)) return;
+    const v = voice(3, 0.8, (0.4 + 0.6 * g) * dinoVol(), p, 0.2);
+    if (!v) return;
+    const t = v.t, f = lerp(130, 62, big) * rr(0.94, 1.06), how = String(d.kind || '').toLowerCase();
+    thud(v, t, f, 0.8 + 0.25 * big);
+    puff(v, t, 'lowpass', lerp(900, 420, big), 110, 0.7, 0.004, 0.4, 0.16 + 0.2 * big, pink);
+    if (/horn|head|butt|shove|charge|lock|neck|stomp/.test(how)) for (const [dt, m] of [[0, 1], [0.075, 0.86]]) { tone(v, 'triangle', 760 * m, 620 * m, t + dt, 0.001, 0.42 * m, 0.05); tone(v, 'triangle', 1230 * m, 1020 * m, t + dt, 0.001, 0.2 * m, 0.03); }
+    else if (/tail|spike|plate|swing|sweep|buffet|wing|flyer|long/.test(how)) { puff(v, t, 'bandpass', 420, 1500, 1.6, 0.04, 0.5, 0.18); tone(v, 'triangle', 980, 700, t + 0.04, 0.001, 0.22, 0.04); }
+    else { puff(v, t, 'bandpass', 3400, 1100, 2.2, 0.012, 0.6, 0.11); puff(v, t + 0.055, 'bandpass', 2900, 900, 2.2, 0.01, 0.4, 0.1); if (/bite|snap|lunge|rex|spino/.test(how)) tone(v, 'square', 520, 190, t + 0.02, 0.001, 0.14, 0.04); }
+  }
+  // wing beat: a sub push for the belly, its octaves so a phone still says it, and the air it moves
+  function wingbeat(d) {
+    const load = clamp(num(d.load), 0, 1), size = clamp(num(d.big, 1), 0, 1), g = at(d.pos, 70), p = pan;
+    if (tooSoon('wingbeat', 0.22)) return;
+    const v = voice(3, 0.9, (0.35 + 0.65 * g) * (0.8 + 0.2 * load) * dinoVol(), p * 0.6, 0.2);
+    if (!v) return;
+    v.scene = true;
+    const t = v.t;
+    tone(v, 'sine', 58 - 8 * size, 28, t, 0.07, 0.6 + 0.1 * load, 0.45);
+    tone(v, 'triangle', 128, 62, t, 0.06, 0.26 + 0.1 * load, 0.3);
+    puff(v, t, 'lowpass', 180, 620 + 260 * load, 0.9, 0.13, 0.75, 0.3, pink);
+    puff(v, t + 0.06, 'bandpass', 700, 300, 0.8, 0.08, 0.16, 0.22);
+  }
+  function dive(len) {
+    const v = voice(4, len + 0.5, 0.85 * dinoVol(), 0, 0.3);
+    if (!v) return;
+    v.scene = true;
+    const t = v.t;
+    puff(v, t, 'bandpass', 220, 2900, 1.3, len * 0.9, 0.95, 0.3);
+    puff(v, t, 'lowpass', 120, 900, 0.8, len, 0.55, 0.35, pink);
+    tone(v, 'sine', 240, 980, t, len * 0.95, 0.09, 0.15); // the thin whistle of folded wings
+  }
+  function grabbed(d) {
+    cues.length = 0; // a skipped or early grab: nothing from the approach may follow it
+    const g = at(d.pos, 55), p = pan, vol = dinoVol(), w = nameOf(d.who);
+    const v = voice(4, 0.8, 0.5 + 0.5 * g, p * 0.6, 0.2);
+    if (v) { v.scene = true; thud(v, v.t, 66, 1.2); puff(v, v.t, 'lowpass', 1300, 140, 0.7, 0.004, 0.55, 0.4, pink); puff(v, v.t + 0.02, 'bandpass', 2600, 1200, 2, 0.002, 0.35, 0.07); }
+    const y = vol > 0 && voice(4, 0.85, 0.75 * vol * (0.4 + 0.6 * g), p, 0.35);
+    if (!y) return;
+    const kd = kindOf({ who: w }), k = voiceOf(w) * ({ runner: 1.15, raptor: 1.3, flyer: 1.1, horn: 0.62, plate: 0.55, rex: 0.45, spino: 0.5, longneck: 0.4 }[kd] ?? 1);
+    drop((x) => x !== y && x.dino === w, 0.03);
+    y.dino = y.cue = w; y.scene = true; // its own cry of this moment replaces the yelp
+    cry(y, y.t + 0.09, 0.42, line(k, [0, 620], [0.22, 1480], [0.55, 1150], [1, 520]), [[1000, 1800, 3, 1], [2600, 2200, 5, 0.5]], 0.9, { a: 0.012, breath: 0.5, vib: [23, 0.05], hold: 0.5 });
+  }
+  // let go: the cry falls in pitch and fades for as long as the body flies
+  function fling(d) {
+    const g = at(d.pos, 60), p = pan, vol = dinoVol(), w = nameOf(d.who), len = clamp(realSec(sec('tFling', 1.5) * sec('grabPace', 1)), 0.8, 4);
+    const s = voice(3, 0.7, 0.6, p, 0.2);
+    if (s) { s.scene = true; puff(s, s.t, 'bandpass', 500, 2200, 1.2, 0.09, 0.8, 0.45); tone(s, 'sine', 90, 45, s.t, 0.01, 0.3, 0.3); }
+    const v = vol > 0 && voice(4, len + 0.4, 0.8 * vol * (0.45 + 0.55 * g), p, 0.6);
+    if (v) {
+      const kd = kindOf({ who: w }), k = voiceOf(w) * ({ horn: 0.65, plate: 0.6, rex: 0.5, spino: 0.55, longneck: 0.45, raptor: 1.2 }[kd] ?? 1);
+      v.scene = true; v.dino = w;
+      cry(v, v.t + 0.05, len, line(k, [0, 1150], [0.12, 1350], [0.5, 800], [1, 300]), [[1300, 500, 2, 1], [2500, 900, 4, 0.4]], 0.85, { a: 0.04, vib: [8, 0.06], breath: 0.4, hold: 0.15 });
+    }
+  }
+  function poof(d) {
+    const g = at(d.pos, 160), p = pan, v = voice(3, 1.6, 0.5 + 0.5 * g, p * 0.7, 0.55);
+    if (!v) return;
+    const t = v.t;
+    puff(v, t, 'lowpass', 1300, 180, 0.6, 0.05, 0.8, 0.75, pink);
+    tone(v, 'sine', 150, 62, t, 0.02, 0.22, 0.3);
+    [93, 98].forEach((m, i) => tone(v, 'sine', hz(m), hz(m), t + 0.35 + i * 0.09, 0.004, 0.07 - i * 0.02, 0.5)); // the glint
+  }
+  // the pterosaur's cries are its own 'dinocall'; this only speaks if that never came // admin default
+  function ensurePtero(call, level) { // no place given: the level stands for the distance
+    if (ac.currentTime - (last.callptero ?? -9) < 2.5) return;
+    const vol = dinoVol(), [dur, lvl, , , echo, fn] = CALLS.ptero[call], v = vol > 0 && voice(4, dur, lvl * vol * level, 0, echo);
+    if (!v) return;
+    v.cue = v.dino = 'ptero'; v.scene = true;
+    fn(v, v.t, 1);
+  }
+  const fighting = (fn) => (d) => { if (!flying()) fn(d); };
+  on('fightstart', fighting((d) => {
+    if (tooSoon('fstart', 0.3)) return;
+    sceneCry(d.a, d.a?.kind, CHALLENGE, d.pos, 0.05, 1);
+    sceneCry(d.b, d.b?.kind, CHALLENGE, d.pos, 0.6, 0.95, 1.06);
+  }));
+  on('fightclash', fighting(clash));
+  on('fightend', fighting((d) => {
+    const g = at(d.pos, 45), p = pan;
+    if (tooSoon('fend', 0.3)) return;
+    const v = voice(3, 1.3, (0.4 + 0.6 * g) * dinoVol(), p, 0.2); // the loser goes down
+    if (v) { thud(v, v.t + 0.35, 58, 1); puff(v, v.t + 0.36, 'lowpass', 900, 130, 0.6, 0.02, 0.45, 0.55, pink); }
+    sceneCry(d.winner, d.kindW, VICTORY, d.pos, 0.3, 1.15);
+  }));
+  let prey = ''; // the one the pterosaur is after: hit before the grab, it breaks off and the approach goes quiet
+  for (const n of ['dinohurt', 'ghost', 'hatchgrow']) on(n, (d) => { if (nameOf(d.who) === prey) cues = []; });
+  on('grabstart', fighting((d) => {
+    cues = []; prey = nameOf(d.who);
+    const pace = sec('grabPace', 1), omen = sec('tDown', 0.8) * pace, start = omen + sec('tOmen', 0.8) * pace;
+    later(omen + 0.2, () => ensurePtero('screech', 0.4));
+    later(start, () => dive(clamp(realSec(sec('tDive', 1.2) * pace), 0.5, 4)));
+  }));
+  on('grab', fighting(grabbed));
+  on('wingbeat', fighting(wingbeat));
+  on('fling', fighting((d) => { fling(d); later((sec('tFling', 1.5) + 0.3) * sec('grabPace', 1), () => ensurePtero('proud', 0.65)); }));
+  on('cloudpoof', fighting(poof));
+  on('grabend', (d) => { if (d.skipped) { cues = []; drop((x) => x.scene, 0.05); } });
+
   // ---------------------------------------------------------------- life cycle
   // Creates the context on the first gesture; safe to call any time.
   function resume() {
@@ -1004,7 +1146,7 @@ export function createAudio(ctx, opts = {}) {
     if (!ac) return;
     const t = ac.currentTime;
     for (const v of voices) kill(v, t);
-    voices.length = 0; ride = null; touch = null; stats.voices = BEDS; moveT = -1;
+    voices.length = 0; cues = []; ride = null; touch = null; stats.voices = BEDS; moveT = -1;
     if (beds) for (const g of [beds.whoosh.g, beds.fly.air, beds.fly.whis, beds.fly.hum]) g.gain.setValueAtTime(0, t);
     if (flyBeds) for (const g of [flyBeds.wind.g, flyBeds.ring.g, flyBeds.ring.top]) { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(0, t); }
     ringWas = false;

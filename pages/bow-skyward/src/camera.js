@@ -155,6 +155,7 @@ export function createCamera(ctx) {
   const A = { pos: {} }, v1 = {}, v2 = {}, v3 = {}, v3a = {};
   let trauma = 0, swing = 0, bank = 0, cPitch = 0, side = 1, shPhase = 0;
   let move = null;                                                                 // timed orbit between aim and pick
+  let homing = false, far = 1;                                                              // on the way back from a grab scene: keep out of trees like in every other shot
   let punch = 1;                                                                   // seconds since a hatch birth: a short push in
 
   const aspect = () => (cam.aspect > 0.05 ? cam.aspect : 1);
@@ -267,8 +268,14 @@ export function createCamera(ctx) {
       }
     },
   };
+  // The sky grab scene (src/fight/scene.js) works out its own soft path; this only shows it.
+  MODES.grab = () => {
+    const c = ctx.api?.fight?.scene?.cam; if (!c) return MODES.aim();
+    for (const k of ['x', 'y', 'z']) { D.pos[k] = c.pos[k]; D.look[k] = c.look[k]; }
+    D.useLook = true; D.roll = 0; D.fov = c.fov;
+  };
   // return from impact is a pull-back, long trips ease slower
-  const OMEGA = { menu: 2.2, aim: 6.5, flight: 8.5, impact: 6, ride: 3.2, pick: 6.5 };
+  const OMEGA = { menu: 2.2, aim: 6.5, flight: 8.5, impact: 6, ride: 3.2, pick: 6.5, grab: 6 };
 
   // Soft bodies the lens must not enter: tree crowns (flora.trees {x,y,z,s,kind}) and dinosaurs. The push is low-passed,
   // so racing past a crown is a nudge, never a pop, while a resting camera always ends up outside.
@@ -340,7 +347,11 @@ export function createCamera(ctx) {
       }
     } else for (const c of ['x', 'y', 'z']) decay(c, rdt, dec);
     for (const c of ['x', 'y', 'z']) p[c] = D.pos[c] + off[c];
-    if (mode !== 'aim' && mode !== 'menu' && mode !== 'pick') avoid(p, rdt, cut);
+    if (homing) {                                                              // a long way home goes in a low arc, over hills and crowns
+      const l = Math.hypot(off.x, off.y, off.z); if (fresh) far = l;
+      if (l < 1.5) homing = false; else p.y += 4 * clamp(l / far, 0, 1) * (1 - clamp(l / far, 0, 1)) * Math.min(14, 0.15 * far);
+    }
+    if ((mode !== 'aim' && mode !== 'menu' && mode !== 'pick') || homing) avoid(p, rdt, cut);
     else for (const c of ['x', 'y', 'z']) { push[c] *= cut ? 0 : Math.exp(-rdt * 7); p[c] += push[c]; }
     p.y = clearY(p.x, p.y, p.z);
 
@@ -356,7 +367,7 @@ export function createCamera(ctx) {
     if (!cut) { for (const c of ['x', 'y', 'z']) vel[c] = (p[c] - cur[c]) / rdt; vel.yaw = wrap(yaw - cur.yaw) / rdt; vel.pitch = (pitch - cur.pitch) / rdt; }
     else for (const c in vel) vel[c] = 0;
     cur.x = p.x; cur.y = p.y; cur.z = p.z; cur.yaw = wrap(yaw); cur.pitch = pitch; cur.roll = D.roll + off.roll;
-    cur.fov = cut ? D.fov : lerp(cur.fov, D.fov, 1 - Math.exp(-rdt * (mode === 'aim' ? 14 : 5)));
+    cur.fov = cut ? D.fov : lerp(cur.fov, D.fov, 1 - Math.exp(-rdt * (homing ? 3 : mode === 'aim' ? 14 : 5)));
     first = false;
   }
   function present(rt, rdt) {
@@ -389,17 +400,23 @@ export function createCamera(ctx) {
   ctx.bus?.on?.('hatchgrow', () => { punch = 0; });
   ctx.bus?.on?.('release', e => shake(0.12 + 0.2 * (e?.power || 0)));
   ctx.bus?.on?.('miss', e => { if (e?.surface !== 'cloud') shake(0.22); });
+  // only the scene itself shakes: a clash in the grass never moves the aim
+  const jolt = (k, e) => { if (mode === 'grab') shake(k * clamp(1 - dist(e?.pos) / 90, 0, 1)); };
+  ctx.bus?.on?.('grab', e => jolt(0.3 + 0.35 * (e?.big || 0), e));
+  ctx.bus?.on?.('wingbeat', e => jolt(0.16 * (e?.big || 0), e));
+  ctx.bus?.on?.('cloudpoof', e => jolt(0.3, e));
   ctx.bus?.on?.('step', e => { if (e?.big) shake(0.2 * clamp(1 - dist(e.pos) / 45, 0, 1)); });
   ctx.bus?.on?.('roar', e => { if (e?.big) shake(0.35 * clamp(1 - dist(e?.pos) / 160, 0, 1)); });
 
   return {
     get mode() { return mode; },
     pose: cur,
-    // modes: menu | aim | pick | flight {baseVel} | impact {pos, normal, r, kind} | ride. data.cut = hard cut
+    // modes: menu | aim | pick | flight {baseVel} | impact {pos, normal, r, kind} | ride | grab. data.cut = hard cut
     set(m, d = {}) {
       if (!MODES[m]) m = 'aim';
       const from = mode; mode = m; data = d; fresh = true; t = 0; w = d.omega || (m === 'impact' && d.big ? 11 : OMEGA[m]); // a big one is back in the picture while it still flashes
-      move = null;
+      move = null; homing = m === 'aim' && from === 'grab' && !d.cut;
+      if (homing && !d.omega) w = 3;                                          // glides home
       if ((m === 'pick' && from === 'aim') || (m === 'aim' && from === 'pick')) {
         const st = ISLANDS[ctx.station || 0].station;
         if (ctx.reduced) data = { ...d, cut: true };                             // reduced motion: straight cut
@@ -422,6 +439,7 @@ export function createCamera(ctx) {
       }
     },
     shake,
+    sight: losClear,                                                               // clear air between two points in metres, below 0 = hidden by land or a crown
     update,
     setTier() {},
   };

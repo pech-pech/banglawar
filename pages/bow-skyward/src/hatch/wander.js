@@ -6,6 +6,7 @@ import { STRIDE } from '../fly/flypose.js'; // the packer bundles it into hatch.
 
 const IDLE = 0, WALK = 1, LOOK = 2, FLEE = 3; // FLEE: standing somewhere forbidden (grown, born there), walking out
 const HOME = 12, RIM = 0.93, STEEP = 0.75, ISLET_IN = 0.55, OFF = 1e9;
+const HURRY = 2.3;                       // a walk out of a fight's ring: times the stroll // admin default
 const HEIGHT = { longneck: 9, runner: 1.8, horn: 3, plate: 4, rex: 5, raptor: 1.8, spino: 5, flyer: 3 }; // only if item.h is missing
 
 const wrap = (a) => a - TAU * Math.floor((a + Math.PI) / TAU);
@@ -30,12 +31,18 @@ function tight(x, z) {
   return (seen[k] || (seen[k] = cramped((i - 320) / 2, (j - 320) / 2) ? 2 : 1)) === 2;
 }
 
+/** Big lands: may a walk go from here to there, also in a hurry? 2 = noGo, 1 = cramped, 0 = fine: only who stands in such a place already may cross more of it. */
+const rough = (x, z) => (!BIG ? 0 : noGo(x, z) ? 2 : tight(x, z) ? 1 : 0);
+const passes = (x0, z0, x, z) => { const b = rough(x, z); return b === 0 || b <= rough(x0, z0); };
+function openWay(x0, z0, x, z) { if (!BIG) return true; const n = Math.ceil(Math.hypot(x - x0, z - z0)); for (let i = 1; i <= n; i++) if (!passes(x0, z0, x0 + (x - x0) * i / n, z0 + (z - z0) * i / n)) return false; return true; }
+
 export function createWander(ctx) {
   let seed = 0x77a1;
   /** 0 = a fine place to stand, else how far from fine; OFF = no ground there */
   function cost(it, x, z) {
-    const m = it.m, blocks = ctx.hatchBlocks;
+    const m = it.m, blocks = ctx.hatchBlocks, ring = ctx.hatchClear;
     let c = 0;
+    if (ring && ring.on && m.islet < 0) { const d = Math.hypot(x - ring.x, z - ring.z), r = ring.r + radius(it) * 0.6; if (d < r) c += r - d; } // hatchfight.js: room round a fight
     if (blocks) for (let i = 0; i < blocks.length; i++) { const b = blocks[i], d = Math.hypot(x - b.x, z - b.z); if (d < b.r) c += b.r - d; }
     if (m.islet >= 0) { const I = ISLETS[m.islet], d = Math.hypot(x - I.x, z - I.z); return d > I.r * ISLET_IN ? c + d - I.r * ISLET_IN : c; }
     const I = islandAt(x, z); if (!I) return OFF;
@@ -73,9 +80,13 @@ export function createWander(ctx) {
   function flee(it) {
     const m = it.m; m.state = FLEE; m.timer = 2;
     if (m.islet >= 0) { m.gx = ISLETS[m.islet].x; m.gz = ISLETS[m.islet].z; return; }
-    for (let d = 1.5; d < 60; d *= 1.4) for (let k = 0; k < 16; k++) {
-      const a = it.yaw + k * TAU / 16, x = it.x + Math.sin(a) * d, z = it.z + Math.cos(a) * d;
-      if (cost(it, x, z) === 0) { m.gx = x; m.gz = z; return; }
+    const ring = ctx.hatchClear, wide = ring && ring.on ? Math.hypot(it.x - ring.x, it.z - ring.z) : 0, inRing = wide > 0 && wide < ring.r + radius(it) * 0.6;
+    const a0 = inRing ? Math.atan2(it.x - ring.x, it.z - ring.z) : it.yaw;
+    for (let any = BIG ? 0 : 1; any < 2; any++) for (let d = 1.5; d < 60; d *= 1.4) for (let k = 0; k < 16; k++) { // big lands: first a spot with a clear straight way, else the nearest
+      const a = a0 + (inRing ? (k & 1 ? -1 : 1) * ((k + 1) >> 1) : k) * TAU / 16; // out of a fight: straight away from it first, never across it
+      if (inRing && k > 10 && d < wide * 2) continue;
+      const x = it.x + Math.sin(a) * d, z = it.z + Math.cos(a) * d;
+      if (cost(it, x, z) === 0 && (any || openWay(it.x, it.z, x, z))) { m.gx = x; m.gz = z; return; }
     }
     const I = islandAt(it.x, it.z) || ISLANDS[0]; m.gx = I.c[0]; m.gz = I.c[2];
   }
@@ -103,7 +114,7 @@ export function createWander(ctx) {
     if (!(item.t >= 0)) item.t = 0;
     item.walk = 0; item.pitch = 0; item.roll = 0; item.y = height(item, item.x, item.z);
     m.rng = mulberry32(seed = (seed + 0x9E37) | 0);
-    m.wr = 0; m.gx = item.x; m.gz = item.z; m.lx = 0; m.lz = 0;
+    m.wr = 0; m.hu = 1; m.gx = item.x; m.gz = item.z; m.lx = 0; m.lz = 0;
     rest(item, 1.5, 3);
   }
 
@@ -116,8 +127,9 @@ export function createWander(ctx) {
     const x = item.x, z = item.z, r = radius(item), sc = item.sc > 0 ? item.sc : 1;
     const h = item.h || HEIGHT[item.kind] || 2, tweak = ctx.tw ? ctx.tw('hatchWalk') : undefined, pace = tweak === undefined ? 1 : tweak;
     const stride = (STRIDE[item.kind] || h * 0.8) * sc;
-    const vmax = Math.min(stride * clamp(1 / Math.sqrt(h), 0.3, 0.65), 2.2) * pace; // m/s at walk 1: a stroll, giants too
-    const here = cost(item, x, z);
+    const vmax = Math.min(stride * clamp(1 / Math.sqrt(h), 0.3, 0.65), 2.2) * pace * (m.hu || (m.hu = 1)); // m/s at walk 1: a stroll, giants too
+    const here = cost(item, x, z), ring = ctx.hatchClear, haste = ring && ring.on && m.state === FLEE && !item.dying ? HURRY : 1;
+    if (haste !== m.hu) { m.hu += (haste - m.hu) * Math.min(1, dt * 3); if (Math.abs(haste - m.hu) < 0.01) m.hu = haste; }
     m.timer -= dt;
     if (item.dying) { if (m.state !== IDLE) m.state = IDLE; m.timer = 9; }
     else if (here > 0 && m.state !== FLEE) flee(item);
@@ -135,7 +147,7 @@ export function createWander(ctx) {
       if (m.state === WALK && d < near) rest(item, 2, 5);
       else if (d > 0.05) {
         err = wrap(Math.atan2(dx, dz) - item.yaw);
-        const top = clamp(2.4 / Math.sqrt(h), 0.6, 1.5);
+        const top = clamp(2.4 / Math.sqrt(h), 0.6, 1.5) * (0.4 + 0.6 * m.hu);
         turn = clamp(err * 1.6, -top, top);
         if (m.state !== LOOK && Math.abs(err) < 1.4) want = clamp(d / 2, 0.35, 1) * Math.max(0.3, Math.cos(err));
       }
@@ -149,14 +161,15 @@ export function createWander(ctx) {
       if (cost(item, x + s * look, z + c * look) > 0) { want = 0; brake = 2.5; if (m.state === WALK && Math.abs(err) < 0.5) rest(item, 1, 2); }
     }
     let walk = item.walk > 0 ? item.walk : 0;
-    walk += clamp(want - walk, -brake * dt, 0.9 * dt);
+    walk += clamp(want - walk, -brake * dt, 0.9 * m.hu * dt);
 
     let nx = x, nz = z, moved = vmax * walk * dt;
     if (moved > 0) {
       nx = x + s * moved; nz = z + c * moved;
+      if (BIG && m.state === FLEE && m.islet < 0 && !passes(x, z, nx, nz)) { if (passes(x, z, nx, z)) nz = z; else if (passes(x, z, x, nz)) nx = x; } // along the edge of hot rock or a gorge
       const next = cost(item, nx, nz);
-      // fleeing may cross bad ground, never over the edge
-      const ok = m.state === FLEE ? next < OFF && (m.islet >= 0 || next <= here || edgeT(islandAt(nx, nz), nx, nz) <= RIM) : next === 0;
+      // fleeing may cross bad ground, never over the edge, and in the big lands not into a forbidden place from outside
+      const ok = (m.state !== FLEE || m.islet >= 0 || passes(x, z, nx, nz)) && (m.state === FLEE ? next < OFF && (m.islet >= 0 || next <= here || edgeT(islandAt(nx, nz), nx, nz) <= RIM) : next === 0);
       if (!ok) { nx = x; nz = z; moved = 0; walk = Math.max(0, walk - 3 * dt); if (m.state === WALK && Math.abs(err) < 0.5) rest(item, 0.8, 1.5); }
     }
     item.walk = walk;
@@ -180,7 +193,7 @@ export function createWander(ctx) {
       if (p > 0) {
         const k = Math.min(p, 0.7) / p * dt, qx = nx + px * k, qz = nz + pz * k;
         const q = cost(item, qx, qz);
-        if (q === 0 || (m.state === FLEE && q <= here)) { nx = qx; nz = qz; }
+        if (q === 0 || (m.state === FLEE && q <= here && (m.islet >= 0 || passes(nx, nz, qx, qz)))) { nx = qx; nz = qz; }
       }
     }
 

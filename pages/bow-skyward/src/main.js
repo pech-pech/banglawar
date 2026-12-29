@@ -24,6 +24,7 @@ const MODULES = [
 ];
 const FLY_STATES = ['fly-cruise', 'fly-zoom', 'fly-ring', 'fly-flight', 'fly-ghost', 'fly-dusk', 'fly-night'];
 const HATCH_STATES = ['hatch-egg', 'hatch-crack', 'hatch-mini', 'hatch-aim', 'hatch-born', 'hatch-flyer', 'hatch-grow', 'hatch-crowd', 'hatch-night'];
+const FIGHT_STATES = ['fight-notice', 'fight-bluff', 'fight-clash', 'fight-end', 'grab-dive', 'grab-lift', 'grab-fling', 'hatch-fight'];
 const query = new URLSearchParams(location.search);
 const only = query.get('only'); // admin default, dev help: ?only=sky,terrain builds just those (ui always loads)
 const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(f, 0)); setTimeout(f, 60); });
@@ -33,7 +34,8 @@ const fail = (name, e) => { failed.push(name); console.error(`[skyward] ${name} 
 
 let E = null, ctx = null, readyOk;
 const T = window.__test = { ready: new Promise((r) => { readyOk = r; }), states: () => states(), goto, seed, step: (n = 1) => E && E.step(n), run: () => E && E.run(), ctx: null, failed, timing, fly: { ready: () => T.ready.then(() => ctx.startFly()), goto: (n) => gotoMode('fly', n), states: () => FLY_STATES.slice() },
-  hatch: { ready: () => T.ready.then(() => ctx.startHatch()), goto: (n) => gotoMode('hatch', n), states: () => HATCH_STATES.slice() } };
+  hatch: { ready: () => T.ready.then(() => ctx.startHatch()), goto: (n) => gotoMode('hatch', n), states: () => HATCH_STATES.slice() },
+  fight: { ready: () => T.ready.then(loadFight), start: (a, b, o) => T.fight.ready().then((f) => f.start(a, b, o)), grab: (who, o) => T.fight.ready().then((f) => f.grab(who, o)), goto: gotoFight, states: () => FIGHT_STATES.slice() } };
 
 const states = () => (ISLANDS.length > 2 ? [...STATES, 'spot3'] : STATES.slice()); // spot3: aim view of the third archer spot
 
@@ -122,6 +124,7 @@ async function boot() {
   try { await buildExtras(make); if (ctx.api.air && !ctx.stats.software) await E.warm(); } finally { extrasDone(); }
   if (query.has('fly')) ctx.startFly().catch(() => {}); // dev help: ?fly goes straight to the cloud
   else if (query.has('hatch')) ctx.startHatch().catch(() => {}); // dev help: ?hatch goes straight to the egg
+  (query.has('fight') ? loadFight() : quietFight()).catch(() => {}); // dev help: ?fight does not wait for a quiet moment
 }
 
 /* ------------------------------------------------------------------ fly and hatch mode: their code is fetched, run and built only when asked for */
@@ -132,28 +135,29 @@ const MODES = {
   fly: { create: 'createFly', label: 'Calling your cloud', load: null, file: () => (typeof __WORLD_HASH__ === 'string' ? import('./flyshare.js').then(() => lazyFile('./fly.js')) : import('./fly/fly.js')) },
   hatch: { create: 'createHatch', label: 'Warming the eggs', load: null, file: () => (typeof __WORLD_HASH__ === 'string' ? import('./hatchshare.js').then(() => lazyFile('./hatch.js')) : import('./hatch/hatch.js')) },
 };
+// One late build at a time: each one reads bus.owner and the list of scene children while it runs.
+let building = Promise.resolve();
+const alone = (fn) => { const p = building.then(fn); building = p.catch(() => {}); return p; };
 async function loadMode(name) {
   const M = MODES[name], ui = ctx.api.ui, t0 = performance.now(), bar = (k, label) => { try { ui?.progress?.(Math.min(0.98, k), label); } catch (e) { console.error(e); } }; // 1 would open the menu
   try { ui?.loading?.(true, M.label); } catch (e) { console.error(e); }
   ctx.pause(true); bar(0.02, M.label);
   try {
     const mod = await withLimit(M.file(), 30000, name + ' download');
-    ctx.bus.owner = name;
-    ctx.api[name] = await withLimit(mod[M.create](ctx, bar), 90000, name);
-    ctx.bus.owner = null;
+    await alone(async () => { ctx.bus.owner = name; try { ctx.api[name] = await withLimit(mod[M.create](ctx, bar), 90000, name); } finally { ctx.bus.owner = null; } });
     ctx.api[name].enter(undefined, true); bar(0.9, 'Almost there');
     if (!ctx.stats.software) { await ctx.api[name].warm(); E.step(1); E.run(); }
     timing[name] = ctx.stats[name + 'Load'] = Math.round(performance.now() - t0);
     ctx.api[name].enter();
-  } finally { ctx.bus.owner = null; ctx.pause(false); try { ui?.loading?.(false); } catch (e) { console.error(e); } }
+  } finally { ctx.pause(false); try { ui?.loading?.(false); } catch (e) { console.error(e); } }
 }
-function leaveMode() { if (ctx.mode === 'fly' || ctx.mode === 'hatch') ctx.api[ctx.mode].leave(); }
+function leaveMode() { fightHome(); if (ctx.mode === 'fly' || ctx.mode === 'hatch') ctx.api[ctx.mode].leave(); }
 /** Menu buttons Fly and Hatch. First time: load bar, then the game. Later: at once. */
 async function startMode(name) {
   const M = MODES[name];
   await extras;
   if (ctx.mode === name && !M.load) return;
-  if (ctx.mode !== name) leaveMode();
+  if (ctx.mode !== name) leaveMode(); else fightHome();
   if (!ctx.api[name] || M.load) {
     try { await (M.load ||= loadMode(name)); } catch (e) {
       M.load = null; fail(name, e); if (ctx.api[name]) { try { ctx.api[name].leave(); } catch (x) { console.error(x); } ctx.api[name] = undefined; }
@@ -164,6 +168,42 @@ async function startMode(name) {
   ctx.api.ui?.hide?.();
 }
 async function gotoMode(name, state) { await T.ready; if (ctx.mode !== name) await startMode(name); return ctx.api[name].goto(state); }
+
+/* ------------------------------------------------------------------ dinosaur fights: fetched after the game is ready, no load bar. Without them the game runs on */
+const fightFile = () => (typeof __WORLD_HASH__ === 'string' ? import('./fightshare.js').then(() => lazyFile('./fight.js')) : import('./fight/fight.js'));
+const fightHome = () => { try { ctx.api.fight?.reset?.(); } catch (e) { console.error('[skyward] fight.reset failed', e); } };
+let fightLoad = null;
+function loadFight() {
+  return fightLoad ||= (async () => {
+    const t0 = performance.now();
+    try {
+      const mod = await withLimit(fightFile(), 30000, 'fight download');
+      await alone(async () => {
+        ctx.bus.owner = 'fight';
+        try { const f = await withLimit(mod.createFight(ctx), 45000, 'fight'); if (!f) throw new Error('createFight gave nothing'); f.setTier?.(ctx.tier); ctx.api.fight = f; } finally { ctx.bus.owner = null; }
+      });
+      timing.fight = ctx.stats.fightLoad = Math.round(performance.now() - t0);
+      return ctx.api.fight;
+    } catch (e) { fail('fight', e); throw e; }
+  })();
+}
+/** Waits until nobody pulls, no arrow flies and the main thread rests. Frozen (tests step by hand): never by itself, ask with __test.fight.ready(). */
+async function quietFight() {
+  const idle = () => new Promise((r) => { if (window.requestIdleCallback) requestIdleCallback(r, { timeout: 3000 }); else setTimeout(r, 300); });
+  const busy = () => ctx.frozen || ctx.paused || document.hidden || ctx.mode === 'fly' || ctx.tw('fightOn') < 0.5 || ctx.api.play?.drawing || !(ctx.state === 'menu' || ctx.state === 'aim');
+  await frame(); await frame(); await idle();
+  while (busy()) { await new Promise((r) => setTimeout(r, 500)); await idle(); }
+  return loadFight();
+}
+/** Ends frozen on its picture. Hatch fights stand in a grown crowd, all others on a clean Hunt landing. */
+async function gotoFight(name) {
+  if (!FIGHT_STATES.includes(name)) throw new Error('unknown state ' + name);
+  const f = await T.fight.ready();
+  if (name === 'hatch-fight') { await gotoMode('hatch', 'hatch-crowd'); E.step(60, false); } // a second more: just born ones do not fight yet
+  else { await goto('aim'); for (let i = 0; i < 300 && ctx.api.play?.still === false; i++) E.step(1, false); } // the grab camera starts only from a view at rest
+  if (await f.goto(name) === false) throw new Error('no fight for ' + name);
+  E.step(1);
+}
 
 /** Only when sky.js is missing: plain gradient colour and two lights, so the rest can be seen. */
 function fallbackSky() {
@@ -184,6 +224,7 @@ function toPlay(station = ctx.station) {
 async function seed(n) {
   ctx.seed = Math.trunc(n) >>> 0; ctx.time = 0; ctx.rt = 0; ctx.U.uHit.value.w = 99;
   for (const k in ctx.api) { try { ctx.api[k].reseed?.(ctx.seed); } catch (e) { console.error(e); } }
+  fightHome();
 }
 
 /** Every state ends frozen on its picture. __test.run() lets time flow again. */

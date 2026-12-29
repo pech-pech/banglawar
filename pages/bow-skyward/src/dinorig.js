@@ -1,7 +1,8 @@
-// Skyward dinosaur body kit (cut out of dinos.js, unchanged): springs, the bone rig, the foot planner with leg IK, small helpers.
+// Skyward dinosaur body kit (cut out of dinos.js): springs, the bone rig, the foot planner with leg IK, small helpers.
 // Used by dinos.js and every beast-*.js. The scratch vectors t1..t6, q1..q3 are shared: never keep one across a call.
 import * as THREE from '../vendor/three.module.js';
 import { TAU, clamp, lerp, smooth, groundY } from './layout.js';
+import { undrive, applyDrive, lowerHips, unhang, mend } from './drive.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const damp = (x, to, rate, dt) => to + (x - to) * Math.exp(-rate * dt);
@@ -35,6 +36,7 @@ class Rig {
     this.breathKids = [];
     if (this.B.chest) for (const k of this.B.chest.children) if (k.isBone) this.breathKids.push(k);
     this.lid = 0; this.blinkT = 1; this.glowBoost = 0; this.pulseT = -1; this.pulseDur = 1; this.pulseN = 0;
+    this.drive = null; // set by the animal (makeDrive): how a fight steers it, see drive.js
   }
   // Reads the real mesh so feet and snout touch things whatever the sculptor changes.
   probe() {
@@ -83,7 +85,8 @@ class Rig {
 // Foot planner + analytic two-bone IK. A planted foot is a fixed world point, so it cannot slide.
 class Legs {
   constructor(rig, names, offs, cfg) {
-    this.rig = rig; this.cfg = cfg; this.phase = 0; this.duty = 0.6; this.freq = 0; this.moving = false; this.air = false; this.drop = 0; this.onStep = null;
+    this.rig = rig; this.cfg = cfg; this.phase = 0; this.duty = 0.6; this.freq = 0; this.moving = false; this.air = false; this.drop = 0; this.onStep = null; this.a = null; this.sunk = 0;
+    this.arm = names.reduce((q, n) => q + Math.hypot(rig.rest[n + 'Ft'].x, rig.rest[n + 'Ft'].z), 0) / names.length; // how far the feet stand from the turning point
     this.L = names.map((n, i) => {
       const r = rig.rest, h = r[n + 'Up'], k = r[n + 'Lo'], a = r[n + 'Ft'], ex = rig.extent[n + 'Ft'];
       const up = k.clone().sub(h), lo = a.clone().sub(k), ha = a.clone().sub(h).normalize();
@@ -95,30 +98,37 @@ class Legs {
       const basis = (d) => { const u = d.clone().normalize(), hn = hinge.clone().addScaledVector(u, -hinge.dot(u)).normalize(), w = V().crossVectors(u, hn); return new THREE.Matrix4().makeBasis(u, hn, w).transpose(); };
       return { n, up: rig.B[n + 'Up'], lo: rig.B[n + 'Lo'], ft: rig.B[n + 'Ft'], a: up.length(), b: lo.length(), pole, mu: basis(up), ml: basis(lo),
         hx: a.x * (cfg.narrow || 1), hz: a.z + (cfg.hz || 0), sole: a.y - (ex ? Math.min(ex.minY, a.y) : 0), toe: ex ? Math.max(0.02, ex.maxZ - a.z) : a.y * 0.8, off: offs[i],
-        swing: false, u: 0, dur: 0.3, pos: V(), from: V(), to: V(), yaw: 0, yaw0: 0, lift: 0, pitch: 0, nrm: V(0, 1, 0), hold: false, hy: 0, hzo: 0, hp: 0, hop: 0, ankle: V(), reach: 0 };
+        swing: false, u: 0, dur: 0.3, pos: V(), from: V(), to: V(), yaw: 0, yaw0: 0, yaw2: 0, lift: 0, pitch: 0, nrm: V(0, 1, 0), slope: V(0, 1, 0), hold: false, hy: 0, hzo: 0, hp: 0, hop: 0, driven: false, bear: 1, ankle: V(), reach: 0 };
     });
   }
   home(l, x, z, yaw, out) { const s = this.rig.s, c = Math.cos(yaw), n = Math.sin(yaw); out.x = x + s * (l.hx * c + l.hz * n); out.z = z + s * (l.hz * c - l.hx * n); return out; }
   ground(o, fallback) { const y = groundY(o.x, o.z); o.y = y === null ? fallback : y; return o; }
   normal(p, out) { const e = 0.3 * this.rig.s + 0.1, a = groundY(p.x + e, p.z) ?? p.y, b = groundY(p.x - e, p.z) ?? p.y, c = groundY(p.x, p.z + e) ?? p.y, d = groundY(p.x, p.z - e) ?? p.y; return out.set(b - a, 2 * e, d - c).normalize().lerp(UP, 0.25).normalize(); }
-  reset(a) { for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, l.pos); this.ground(l.pos, a.y); this.normal(l.pos, l.nrm); l.yaw = a.yaw; l.swing = l.hold = false; l.lift = l.pitch = 0; } }
+  reset(a) { this.a = a; this.sunk = 0; for (const l of this.L) { l.driven = false; l.bear = 1; this.home(l, a.x, a.z, a.yaw, l.pos); this.ground(l.pos, a.y); this.normal(l.pos, l.nrm); l.slope.copy(l.nrm); l.yaw = a.yaw; l.swing = l.hold = false; l.lift = l.pitch = 0; } }
   begin(l, dur) { l.swing = true; l.u = 0; l.dur = dur; l.from.copy(l.pos); l.yaw0 = l.yaw; }
   // a = {x,y,z,yaw,yawRate,speed}
   update(dt, a) {
-    const c = this.cfg, s = this.rig.s, v = a.speed / Math.sqrt(s), vabs = a.speed;
+    const c = this.cfg, s = this.rig.s, D = this.rig.drive, on = D && D.on, sx = on ? D.sx : 0, sz = on ? D.sz : 0, hx = Math.sin(a.yaw), hz = Math.cos(a.yaw); this.a = a;
+    undrive(this.rig); if (unhang(this.rig)) { a.y = groundY(a.x, a.z) ?? a.y; this.reset(a); } // put down again: the feet go under the body
+    for (const l of this.L) { // a foot the fight lifts
+      const q = D && D.k > 0.02 && D.lift[l.n], up = q ? q[0] * D.k : 0, fw = q ? q[1] * D.k : 0;
+      if (Math.abs(up) > 0.01 || Math.abs(fw) > 0.02) { l.hold = l.driven = true; l.hy = Math.max(0, up) * s; l.hzo = fw * s; l.hp = 0.5 * smooth(0, 0.4 * (l.a + l.b), up); } else if (l.driven) l.hold = l.driven = false;
+    }
+    const wx = hx * a.speed + sx, wz = hz * a.speed + sz, vabs = Math.hypot(wx, wz), v = vabs / Math.sqrt(s), fx = vabs > 1e-3 ? wx / vabs : hx, fz = vabs > 1e-3 ? wz / vabs : hz; // the way the body really moves: also backwards and sideways
+    const spin = Math.abs(a.yawRate) * (1 - smooth(0.3, 1.5, v)), spinning = spin * this.arm * s > c.vMin * 1.2 && spin > 0.12; // turning on the spot is walking too
     const stride = (c.stride0 + c.stride1 * v) * s; this.duty = lerp(c.dutyWalk, c.dutyRun, smooth(c.vWalk, c.vRun, v));
-    this.freq = vabs / stride;
-    const was = this.moving; this.moving = vabs > c.vMin;
+    this.freq = Math.max(vabs / stride, spinning ? Math.min(spin / 0.95, 3.4 / Math.sqrt(s)) : 0);
+    const was = this.moving; this.moving = vabs > c.vMin || spinning;
     if (this.moving && !was) { // first step: the foot left furthest behind goes first
-      let best = 0, bz = 1e9; const fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
+      let best = 0, bz = 1e9;
       this.L.forEach((l, i) => { this.home(l, a.x, a.z, a.yaw, t1); const d = (l.pos.x - t1.x) * fx + (l.pos.z - t1.z) * fz; if (d < bz && !l.swing) { bz = d; best = i; } });
       this.phase = this.duty - this.L[best].off + 0.001; this.phase -= Math.floor(this.phase);
     }
     if (this.moving) { this.phase += this.freq * dt; this.phase -= Math.floor(this.phase); }
     let swinging = 0; for (const l of this.L) if (l.swing) swinging++;
-    const stance = this.moving ? this.duty / this.freq : 0, fx = Math.sin(a.yaw), fz = Math.cos(a.yaw);
+    const stance = this.moving ? this.duty / this.freq * Math.max(smooth(c.vMin, c.vMin * 3, vabs), spinning ? smooth(0.12, 0.35, spin) : 0) : 0; // steps get short before a stop, so the last foot does not change its mind in the air
     if (this.air) { // both feet leave the ground and tuck under the body
-      for (const l of this.L) { const lead = (l.off ? -0.34 : 0.3) * s * Math.min(1, a.speed / 3); this.home(l, a.x + fx * lead, a.z + fz * lead, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 16, dt); l.pos.z = damp(l.pos.z, t1.z, 16, dt); this.ground(l.pos, a.y); l.hop = a.hop; l.lift = damp(l.lift, a.hop + (l.off ? 0.3 : 0.24) * s * smooth(0.02, 0.2, a.hop), 24, dt); l.pitch = damp(l.pitch, l.off ? 1.0 : 0.35, 12, dt); l.yaw = a.yaw; l.swing = false; }
+      for (const l of this.L) { const lead = (l.off ? -0.34 : 0.3) * s * Math.min(1, a.speed / 3); this.home(l, a.x + hx * lead, a.z + hz * lead, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 16, dt); l.pos.z = damp(l.pos.z, t1.z, 16, dt); this.ground(l.pos, a.y); l.hop = a.hop; l.lift = damp(l.lift, a.hop + (l.off ? 0.3 : 0.24) * s * smooth(0.02, 0.2, a.hop), 24, dt); l.pitch = damp(l.pitch, l.off ? 1.0 : 0.35, 12, dt); l.yaw = a.yaw; l.swing = false; }
       return;
     }
     if (!this.moving && !swinging) { // standing: one tidy step at a time when a foot is off its mark
@@ -126,15 +136,16 @@ class Legs {
       if (w) this.begin(w, c.settleDur * Math.sqrt(s));
     }
     for (const l of this.L) {
+      l.nrm.lerp(l.hold ? UP : l.slope, 1 - Math.exp(-18 * dt)).normalize();
       if (l.hold) { // a lifted foot under direct control: hy up, hzo forward, hp roll
-        this.home(l, a.x + fx * l.hzo, a.z + fz * l.hzo, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 14, dt); l.pos.z = damp(l.pos.z, t1.z, 14, dt); this.ground(l.pos, a.y); l.lift = damp(l.lift, l.hy, 18, dt); l.pitch = damp(l.pitch, l.hp, 14, dt); l.yaw = a.yaw; l.swing = false; continue;
+        this.home(l, a.x + hx * l.hzo, a.z + hz * l.hzo, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 14, dt); l.pos.z = damp(l.pos.z, t1.z, 14, dt); this.ground(l.pos, a.y); l.lift = damp(l.lift, l.hy, 18, dt); l.pitch = damp(l.pitch, l.hp, 14, dt); l.yaw = a.yaw; l.swing = false; continue;
       }
       if (!l.swing) {
         l.lift = Math.max(0, l.lift - 6 * dt * s); if (l.lift > 0.001) l.pitch = damp(l.pitch, 0, 20, dt);
         const f = (this.phase + l.off) % 1;
         if (this.moving) {
           this.home(l, a.x, a.z, a.yaw, t1); const back = (t1.x - l.pos.x) * fx + (t1.z - l.pos.z) * fz, off = Math.hypot(t1.x - l.pos.x, t1.z - l.pos.z);
-          l.pitch = damp(l.pitch, c.toeOff * smooth(0.5, 1, f / this.duty) * clamp(back / (0.3 * stride), 0, 1), 18, dt); // heel peels off while the toe stays
+          l.pitch = damp(l.pitch, (a.speed < 0 ? 0.35 : 1) * c.toeOff * smooth(0.5, 1, f / this.duty) * clamp(back / (0.3 * stride), 0, 1), 18, dt); // heel peels off while the toe stays
           const late = off > stride * this.duty * 0.5 + c.over * s && swinging < c.maxSwing;
           if (f >= this.duty && f < 0.97 || late || l.reach > 1.05 && back > 0) { this.begin(l, Math.min(c.maxDur, (1 - this.duty) / this.freq)); swinging++; }
         } else l.pitch = damp(l.pitch, 0, 8, dt);
@@ -142,12 +153,12 @@ class Legs {
       if (l.swing) {
         if (this.moving) l.dur = Math.min(l.dur, Math.max(0.12, (1 - this.duty) / this.freq * 1.15));
         l.u = Math.min(1, l.u + dt / l.dur);
-        const rem = (1 - l.u) * l.dur + stance * (c.ahead || 0.5), y2 = a.yaw + a.yawRate * rem * 0.7;
-        if (l.u < 0.9 || !l.to.y) { this.home(l, a.x + Math.sin(y2) * vabs * rem, a.z + Math.cos(y2) * vabs * rem, y2, l.to); this.ground(l.to, l.from.y); }
-        const e = l.u * l.u * (3 - 2 * l.u), hi = (c.lift0 + c.lift1 * v) * s * Math.sin(Math.PI * Math.pow(l.u, 0.8));
-        l.pos.lerpVectors(l.from, l.to, e); l.yaw = l.yaw0 + wrap(y2 - l.yaw0) * e; l.lift = hi; l.nrm.lerp(UP, Math.min(1, dt * 12)).normalize();
+        const rem = (1 - l.u) * l.dur + stance * (c.ahead || 0.5);
+        if (l.u < 0.9 || !l.to.y) { const y2 = l.yaw2 = a.yaw + a.yawRate * rem * 0.7; this.home(l, a.x + (Math.sin(y2) * a.speed + sx) * rem, a.z + (Math.cos(y2) * a.speed + sz) * rem, y2, l.to); this.ground(l.to, l.from.y); }
+        const e = l.u * l.u * (3 - 2 * l.u), hi = (c.lift0 + c.lift1 * v) * s * Math.sin(Math.PI * Math.pow(l.u, 0.8)) * smooth(-0.02, 0.22, l.u);
+        l.pos.lerpVectors(l.from, l.to, e); l.yaw = l.yaw0 + wrap(l.yaw2 - l.yaw0) * e; l.lift = hi; if (l.u < 0.6) l.slope.copy(UP); else if (l.slope.y === 1) this.normal(l.to, l.slope); // the sole turns to the ground it will meet before it lands
         l.pitch = damp(l.pitch, l.u < 0.45 ? c.curl * (0.35 + 0.65 * Math.min(1, v / c.vRun)) : l.u < 0.9 ? -c.reachUp : 0, 16, dt);
-        if (l.u >= 1) { l.swing = false; l.lift = 0; l.pitch = Math.min(0, l.pitch); l.pos.copy(l.to); this.normal(l.pos, l.nrm); if (this.onStep) this.onStep(l, a); }
+        if (l.u >= 1) { l.swing = false; l.lift = 0; l.pos.copy(l.to); this.normal(l.pos, l.slope); if (this.onStep) this.onStep(l, a); }
       }
     }
   }
@@ -158,13 +169,25 @@ class Legs {
     const s = this.rig.s, cy = Math.cos(p), sy = Math.sin(p), y = l.sole * cy + l.toe * Math.max(0, sy), z = l.toe + l.sole * sy - l.toe * (p > 0 ? cy : 1);
     q1.setFromUnitVectors(UP, l.nrm); out.set(Math.sin(l.yaw) * z * s, y * s, Math.cos(l.yaw) * z * s).applyQuaternion(q1); out.add(l.pos); out.y += l.lift; return out;
   }
+  // A strong pose may pull the hips or shoulders further up than the planted feet allow: the body comes down by just that much, the feet stay.
+  gap(l) { return l.driven || l.swing || l.hold || this.air ? -9 : l.bear * (this.ankle(l, Math.min(l.pitch + 0.25, this.cfg.maxRoll), t2).distanceTo(t1.setFromMatrixPosition(l.up.matrixWorld)) - (l.a + l.b) * this.rig.s * 0.99); } // metres a planted foot is out of reach
+  far() { let m = -9; for (const l of this.L) m = Math.max(m, this.gap(l)); return m; }
+  kneel(dt) {
+    const s = this.rig.s;
+    for (const l of this.L) l.bear = l.driven || l.hold ? 0 : Math.min(1, l.bear + dt * 5); // a foot that was lifted takes the weight over little by little
+    const top = 0.45 * (this.L[0].a + this.L[0].b) * s; if (this.sunk > 0.001) lowerHips(this.rig, this.sunk / s); let m = this.far();
+    if (m > 0) for (let k = 0; k < 4 && m > 0.002; k++) { const q = Math.min(m * 1.2, top - this.sunk); if (q <= 0) break; this.sunk += q; lowerHips(this.rig, q / s); m = this.far(); } else this.sunk = Math.max(0, damp(this.sunk, Math.max(0, this.sunk + m), 6, dt));
+    if (m > 0.003 && Math.abs(this.rig.B.hips.rotation.z) < 0.6) for (const l of this.L) if (this.gap(l) > 0.003) this.begin(l, this.cfg.settleDur * Math.sqrt(s) * 0.7); // still too far: that foot lets go and lands anew, it never drags. Not when it lies on its side
+  }
   solve(dt, yaw) { // call after the body pose is set and matrices are updated
-    const s = this.rig.s; let need = 0;
+    const s = this.rig.s, D = this.rig.drive; let need = 0; if (D) { mend(this.rig, dt, false); if (D.k > 0) applyDrive(this.rig, D); if (!this.air) this.kneel(dt); }
     for (const l of this.L) {
       const p = t1.setFromMatrixPosition(l.up.matrixWorld), a = l.a * s, b = l.b * s, max = (a + b) * 0.995; let pit = l.pitch, T = this.ankle(l, pit, t2);
-      let d = T.distanceTo(p); for (let i = 0; i < 6 && d > max && pit < this.cfg.maxRoll; i++) { pit += 0.13; T = this.ankle(l, pit, t2); d = T.distanceTo(p); }
-      if ((l.swing || l.hold || this.air) && d < this.cfg.minLen * (a + b)) { T.sub(p).multiplyScalar(this.cfg.minLen * (a + b) / Math.max(d, 1e-4)).add(p); d = this.cfg.minLen * (a + b); } // a lifted leg folds only so far, else the knee climbs over the back
-      l.reach = d / max; need = Math.max(need, d - max); l.ankle.copy(T);
+      let d = T.distanceTo(p); if (d > max && pit < this.cfg.maxRoll) { // too far: the heel comes up, exactly as much as the leg needs (never in jumps)
+        let lo = pit, hi = pit, best = pit, near = d; for (let i = 0; i < 6 && near > max && hi < this.cfg.maxRoll; i++) { lo = hi; hi += 0.13; const q = this.ankle(l, hi, t2).distanceTo(p); if (q < near) { near = q; best = hi; } }
+        if (near <= max) { for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; if (this.ankle(l, m, t2).distanceTo(p) > max) lo = m; else hi = m; } best = hi; } pit = best; T = this.ankle(l, pit, t2); d = T.distanceTo(p); }
+      if ((l.swing || l.hold || l.driven || this.air) && d < this.cfg.minLen * (a + b)) { const m = this.cfg.minLen * (l.driven ? 0.6 : 1) * (a + b), h2 = (T.x - p.x) ** 2 + (T.z - p.z) ** 2; T.y = Math.max(Math.min(T.y, p.y - Math.sqrt(Math.max(0, m * m - h2))), Math.min(T.y, l.pos.y + l.sole * s)); d = T.distanceTo(p); } // a lifted leg folds only so far, else the knee climbs over the back
+      l.reach = d / max; if (!l.driven) need = Math.max(need, d - max); l.ankle.copy(T);
       const n = t3.copy(T).sub(p).multiplyScalar(1 / Math.max(d, 1e-5)); d = clamp(d, Math.abs(a - b) * 1.05 + 0.01, max);
       q2.setFromAxisAngle(UP, yaw); const w = t4.copy(l.pole).applyQuaternion(q2); w.addScaledVector(n, -w.dot(n)).normalize();
       const ca = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1), sa = Math.sqrt(1 - ca * ca), h = t5.crossVectors(n, w).normalize();
@@ -177,6 +200,7 @@ class Legs {
       q1.setFromUnitVectors(UP, l.nrm); q2.setFromAxisAngle(UP, l.yaw); q1.multiply(q2); q2.setFromAxisAngle(XA, pit); q1.multiply(q2);
       l.ft.quaternion.copy(q3).invert().multiply(q1);
     }
+    if (D) mend(this.rig, dt, true);
     this.drop = damp(this.drop, this.drop + need * 1.0 - (need > 0 ? 0 : this.drop), need > 0 ? 14 : 1.5, dt);
     this.drop = clamp(this.drop, 0, 0.35 * (this.L[0].a + this.L[0].b) * s);
   }
