@@ -140,6 +140,9 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .sk-hint b { font-weight: 300; font-size: 21px; letter-spacing: 0.04em; margin-top: 8px; }
 .sk-hint span { font-size: 14px; }
 .sk-hint .sk-gesture { width: 160px; }
+.sk-on-snow b, .sk-on-snow span { padding: 1px 10px; border-radius: 12px; background: rgba(26, 27, 58, 0.62); text-shadow: none; }
+.sk-on-snow b { font-weight: 400; font-size: 19px; letter-spacing: 0.02em; }
+.sk-on-snow .sk-gesture { filter: drop-shadow(0 0 2px rgba(26, 27, 58, 0.95)) drop-shadow(0 0 5px rgba(26, 27, 58, 0.6)); }
 .sk-beacon { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; white-space: nowrap; font-size: 14px; color: var(--gold2); }
 .sk-beacon-text { padding: 1px 10px; border-radius: 12px; background: rgba(26, 27, 58, 0.62); color: var(--ink); text-shadow: none; }
 .sk-beacon-arrow { display: block; filter: drop-shadow(0 0 2px rgba(40, 16, 44, 0.9)) drop-shadow(0 0 7px rgba(214, 120, 40, 0.9)); }

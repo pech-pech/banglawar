@@ -138,7 +138,7 @@ export function createUI(ctx) {
   const dev = el('span', { class: 'sk-dev', text: 'DEV', hidden: true });
   const fps = el('span', { class: 'sk-fps', hidden: true });
   const gear = el('button', { type: 'button', class: 'sk-gear', 'aria-label': 'Settings', html: GEAR, onclick: () => show('settings') });
-  const hint = el('div', { class: 'sk-hint', hidden: true }, el('div', { html: DRAWING }), el('b', { text: 'Drag down, then let go' }), el('span', { text: 'Slide back up to cancel' }));
+  const hint = el('div', { class: 'sk-hint' + (WORLD.id === 'frost' ? ' sk-on-snow' : ''), hidden: true }, el('div', { html: DRAWING }), el('b', { text: 'Drag down, then let go' }), el('span', { text: 'Slide back up to cancel' }));
   const beaconArrow = el('span', { class: 'sk-beacon-arrow', html: icon('<path d="M12 3l8 16-8-4.5L4 19z"/>') });
   const beaconText = el('span', { class: 'sk-beacon-text' });
   const beacon = el('div', { class: 'sk-beacon', hidden: true }, beaconArrow, beaconText);

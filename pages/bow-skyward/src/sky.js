@@ -418,7 +418,7 @@ export function createSky(ctx) {
   key.castShadow = true; // stays on at every tier: switching it would recompile every lit material
   const sh = key.shadow, HALF = 52, DIST = 190;
   Object.assign(sh.camera, { left: -HALF, right: HALF, top: HALF, bottom: -HALF, near: 10, far: 380 });
-  sh.camera.updateProjectionMatrix(); sh.mapSize.set(1024, 1024); sh.bias = -0.0004; sh.normalBias = 0.12; sh.radius = 1.6;
+  sh.camera.updateProjectionMatrix(); sh.mapSize.set(1024, 1024); sh.bias = -0.0004; sh.normalBias = 0.12; sh.radius = BIG ? 0.9 : 1.6; // plain snow and sand show the dots of a wide soft edge
   scene.add(hemi, key, key.target);
   if (renderer) { renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; }
 

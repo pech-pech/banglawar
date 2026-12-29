@@ -53,7 +53,16 @@ async function examine(spec) {
   };
 
   if (BIG) {
-    await guard('one land about 120 m, 3 spots, facing 0 or PI', () => {
+    if (id === 'ember') await guard('trunks keep off the stages and out of the crater', async () => { // bigflora.js asks place() in land-size-1 metres
+    const { plants } = await import('../src/worlds/ember-art.js'), solid = plants.filter((p) => p.r > 0), c = WORLD.crater || { x: 24, z: 8 };
+    ok(solid.length > 0, 'no plant with a trunk');
+    for (const p of solid) for (let i = 0; i < n; i++) for (let f = 2; f < 44; f += 3) for (let sd = -15; sd <= 15; sd += 3) {
+      const dir = Math.cos(S(i).yaw) > 0 ? -1 : 1, x = S(i).x + sd, z = S(i).z + f * dir;
+      ok(!(p.place(x / K, z / K) > 0), `${p.name} may grow on the stage of spot ${i} at ${at(x, z)}`);
+    }
+    for (const p of solid) for (let a = 0; a < 6.28; a += 0.2) for (let r = 0; r < 33; r += 4) ok(!(p.place(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r) > 0), `${p.name} may grow in the crater, ${r} m from its middle`);
+  });
+  await guard('one land about 120 m, 3 spots, facing 0 or PI', () => {
       ok(n === 3, `${n} spots`); ok(LANDS.length === 1, `${LANDS.length} lands (stations must share one c array)`);
       ok(Math.abs(ISLANDS[0].R - 120 * K) < 1e-6, `R ${ISLANDS[0].R}, want ${120 * K}`);
       ok(ISLANDS[0].depth >= 70 && ISLANDS[0].depth <= 95, `depth ${ISLANDS[0].depth}`);

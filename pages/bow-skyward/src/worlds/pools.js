@@ -56,7 +56,7 @@ const missing = (src) => DECL.filter(([, n]) => !new RegExp('uniform[^;]*\\b' + 
 const vHead = `precision highp float;
 ${missing('')}
 attribute vec4 aD; attribute vec4 aF; varying vec4 vD; varying vec4 vF; varying vec3 vP;
-uniform vec4 uHit4[${HITS}];
+uniform vec4 uHit4[${HITS}]; uniform float uHitY[${HITS}];
 `;
 const fHead = `precision highp float;
 ${ATMOS_GLSL}
@@ -90,7 +90,7 @@ const HIT_V = `
     float on = step(0.0, age) * step(age, 1.2) * step(0.01, h.w);
     vec3 cr = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]) + 1e-5);
     float grow = smoothstep(0.0, 0.22, age) * (1.0 - 0.6 * smoothstep(0.35, 1.2, age));
-    p = vec3(h.x, p.y, h.y) + (cr * aF.x * (0.7 + age * 0.9) + vec3(0.0, aF.y * 2.4 * grow, 0.0)) * h.w * on;
+    p = vec3(h.x, uHitY[i], h.y) + (cr * aF.x * (0.7 + age * 0.9) + vec3(0.0, aF.y * 2.4 * grow, 0.0)) * h.w * on;
     vD = vec4(aF.x * 2.0, aF.y, age, aD.w);`;
 const RIVER_V = vHead + `
 void main(){
@@ -378,7 +378,8 @@ void main(){
   col = mix(col, ice * 1.05, clamp(cr * mask * 0.85 + hair, 0.0, 1.0));
   // sun and moon glance
   vec3 H = normalize(V + uSunDir); float nh = max(dot(N, H), 0.0);
-  col += min(uSunCol * smoothstep(-0.02, 0.08, uSunDir.y) * (pow(nh, 1400.0) * 0.6 + pow(nh, 120.0) * 0.025), vec3(0.9)); // a glint, never a white pillar
+  float gl = smoothstep(0.50, 0.68, texture2D(uNoise, p * vec2(0.09, 0.31)).b * 0.6 + texture2D(uNoise, p.yx * vec2(0.83, 0.27) + 0.37).g * 0.4); // broken into flat short sparkles, never a white pillar
+  col += min(uSunCol * smoothstep(-0.02, 0.08, uSunDir.y) * (pow(nh, 1400.0) * 0.6 * gl + pow(nh, 120.0) * 0.02), vec3(0.42));
   // arrows: star cracks
   for (int i = 0; i < ${HITS}; i++) {
     vec4 h = uHit4[i]; float age = uTime - h.z; vec2 d = p - h.xy; float l = length(d);
@@ -502,8 +503,6 @@ function buildRiver(rivers) {
     }
   }
   flareQuads(M, 0, 3);
-  // a flare quad takes the height of the first river
-  for (let i = M.n - HITS * 4; i < M.n; i++) M.P[i * 3 + 1] = rivers[0].y;
   return { geo: M.geo(), lips };
 }
 /** rings of a disc as shares of its radius; vertices only where the pool can be seen */
@@ -553,8 +552,8 @@ export function createPools(ctx, pools = POOLS) {
   const { renderer, scene, U } = ctx;
   const group = new THREE.Group(); group.name = 'water'; group.matrixAutoUpdate = false; scene.add(group);
   const noise = makeNoiseTex(); noise.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const hitV = Array.from({ length: HITS }, () => new THREE.Vector4(0, 0, -99, 0)), uQ = { value: 2 };
-  const base = () => { const u = { ...atmosUniforms(ctx), uNoise: { value: noise }, uQ, uHit4: { value: hitV } }; for (const [, n] of DECL) if (U[n]) u[n] = U[n]; return u; };
+  const hitV = Array.from({ length: HITS }, () => new THREE.Vector4(0, 0, -99, 0)), hitY = new Array(HITS).fill(0), uQ = { value: 2 };
+  const base = () => { const u = { ...atmosUniforms(ctx), uNoise: { value: noise }, uQ, uHit4: { value: hitV }, uHitY: { value: hitY } }; for (const [, n] of DECL) if (U[n]) u[n] = U[n]; return u; };
   const textures = [noise];
   const add = (name, geo, vs, fs, extra = {}, o = {}) => {
     const m = new THREE.ShaderMaterial({ vertexShader: vs, fragmentShader: fs, uniforms: { ...base(), ...extra }, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation, ...o });
@@ -581,15 +580,15 @@ export function createPools(ctx, pools = POOLS) {
   // --- things that hit: ripple (river), flare (lava), star crack (ice)
   let hitI = 0, lastX = 0, lastZ = 0, lastT = -9;
   const under = (x, z) => { for (const p of pools) if (p.pts ? ribbonQ(p, x, z) < 1.05 : Math.hypot(x - p.x, z - p.z) < p.r) return p; return null; };
-  function mark(x, z, amp) {
+  function mark(x, z, amp, y) { // y = height of the water that was hit
     const t = U.uTime.value; if (Math.abs(t - lastT) < 0.15 && Math.abs(x - lastX) + Math.abs(z - lastZ) < 1) return;
-    lastX = x; lastZ = z; lastT = t; hitV[hitI].set(x, z, t, amp); hitI = (hitI + 1) % HITS;
+    lastX = x; lastZ = z; lastT = t; hitV[hitI].set(x, z, t, amp); hitY[hitI] = y + 0.05; hitI = (hitI + 1) % HITS;
   }
-  function ripple(x, z, amp = 0.5) { const p = under(x, z); if (p && p.kind !== 'ice') mark(x, z, amp); }
+  function ripple(x, z, amp = 0.5) { const p = under(x, z); if (p && p.kind !== 'ice') mark(x, z, amp, p.y); }
   const near = (pos, p) => Math.abs(pos.y - p.y) < 6; // the arrow stops on the bed under the surface
   const offs = [
     ctx.bus?.on('splash', (e) => e?.pos && ripple(e.pos.x, e.pos.z, e.big ? 1.1 : 0.6)),
-    ctx.bus?.on('miss', (e) => { if (!e?.pos || e.surface === 'cloud') return; const p = under(e.pos.x, e.pos.z); if (p && near(e.pos, p)) mark(e.pos.x, e.pos.z, 1); }),
+    ctx.bus?.on('miss', (e) => { if (!e?.pos || e.surface === 'cloud') return; const p = under(e.pos.x, e.pos.z); if (p && near(e.pos, p)) mark(e.pos.x, e.pos.z, 1, p.y); }),
   ];
 
   // --- tier 3: the animals stand in the ice (dino-only mirror, as water.js does at tier 2)

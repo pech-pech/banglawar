@@ -259,15 +259,16 @@ function charTree(lite) {
   return G.geo();
 }
 
-/* ---------- where each plant grows (x, z in world metres): 0..1 ---------- */
+/* ---------- where each plant grows (x, z in land-size-1 metres, as bigflora.js asks): 0..1 ---------- */
 const C = D.crater;
-const dC = (x, z) => Math.hypot(x / K - C.x, z / K - C.z);
+const dC = (x, z) => Math.hypot(x - C.x, z - C.z);
 /** 1 on an archer's herd stage (12..46 m in front, 17 m to each side): trunks keep off it. */
 function stage(x, z) {
+  x *= K; z *= K; // the stations are in world metres
   for (const I of ISLANDS) { const s = I.station, f = (z - s.z) * (Math.cos(s.yaw) > 0 ? -1 : 1), side = Math.abs(x - s.x); if (f > -4 && f < 46 && side < 17) return 1; }
   return 0;
 }
-const patch = (x, z, k, o) => noise2(x / K * k + o, z / K * k - o * 1.7);
+const patch = (x, z, k, o) => noise2(x * k + o, z * k - o * 1.7);
 export const plants = [
   { name: 'treefern', geo: () => treeFern(false), lite: () => treeFern(true), card: { h: 4.4, w: 4.6 }, count: 130, near: 34, far: 85, sway: 0.45, shadow: true, scale: [0.75, 1.45], r: 0.4,
     place: (x, z) => (stage(x, z) || dC(x, z) < 52 ? 0 : smooth(0.05, 0.45, patch(x, z, 0.045, 3))) },
@@ -278,5 +279,5 @@ export const plants = [
   { name: 'glassbush', geo: () => glassBush(false), lite: () => glassBush(true), card: { h: 1.1, w: 1.8 }, count: 280, near: 26, far: 70, sway: 0.12, shadow: true, scale: [0.6, 1.5], r: 0,
     place: (x, z) => (dC(x, z) < 34 ? 0 : (stage(x, z) ? 0.12 : 1) * (dC(x, z) < 52 ? 0.8 : smooth(0, 0.45, -patch(x, z, 0.055, 4)))) },
   { name: 'chartree', geo: () => charTree(false), lite: () => charTree(true), card: { h: 4.5, w: 3.4 }, count: 60, near: 36, far: 100, sway: 0.2, shadow: true, scale: [0.8, 1.5], r: 0.35,
-    place: (x, z) => { const d = dC(x, z); if (stage(x, z) || d < 34) return 0; const vents = smooth(34, 14, Math.hypot(x / K + 68, z / K - 2)); return clamp(Math.max(vents, smooth(60, 45, d)) * smooth(-0.1, 0.4, patch(x, z, 0.09, 31)), 0, 1); } },
+    place: (x, z) => { const d = dC(x, z); if (stage(x, z) || d < 34) return 0; const vents = smooth(34, 14, Math.hypot(x + 68, z - 2)); return clamp(Math.max(vents, smooth(60, 45, d)) * smooth(-0.1, 0.4, patch(x, z, 0.09, 31)), 0, 1); } },
 ];
