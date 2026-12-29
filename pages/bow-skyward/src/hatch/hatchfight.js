@@ -89,6 +89,25 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
     u.glow.value.copy(it.glow); u.paint.value.w = u.mark.value.z = 0; u.ink.value.copy(u.ink0);
     if (P) { const c = u.ink.value.set(P.base); u.paint.value.set(c.r, c.g, c.b, 0.9); u.ink.value.set(P.mark); u.mark.value.x = KINDS.indexOf(it.paint); u.mark.value.z = 1; }
   }
+  /* ---- room for the show: wander.js keeps the walkers out of the ring, flock.js the flyers away from the points */
+  const room = ctx.hatchClear = { on: false, x: 0, z: 0, r: 9.5, n: 0, pts: [0, 1].map(() => ({ x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, ok: false })) }; // r: metres, plus body // admin default
+  let grabT = 0, roomT = 0, big = null, over = false; // over: the grab is done, the winner walks off among the others
+  ctx.bus?.on?.('grabstart', () => { if (active.length) { grabT = 30; roomT = 0; } }); ctx.bus?.on?.('grabend', () => { grabT = 0; over = active.length > 0; }); // 30 s: should the end never come
+  function shun(p, x, y, z, dt) { const k = p.ok && dt > 0 ? 1 / dt : 0; p.vx = clamp((x - p.x) * k, -40, 40); p.vy = clamp((y - p.y) * k, -40, 40); p.vz = clamp((z - p.z) * k, -40, 40); p.x = x; p.y = y; p.z = z; p.ok = true; }
+  function clearing(dt) {
+    if (over || (!active.length && !(grabT > 0))) { if (!active.length) over = false; if (room.on || room.n) { room.on = false; room.n = 0; room.pts[0].ok = room.pts[1].ok = false; } roomT = 0; return; }
+    if ((roomT -= dt) <= 0) { // the middle of those still at it on the ground; once the loser is up the place it lay on stays free
+      roomT = 0.4; let n = 0, x = 0, z = 0; for (let i = 0; i < active.length; i++) { const f = active[i]; if (!f.b?.on || f.b.held || f.air) continue; n++; x += f.item.x; z += f.item.z; }
+      for (let i = 0; i < active.length; i++) if (active[i].b?.held) n = 0;
+      if (n) { room.x = x / n; room.z = z / n; room.on = true; } else if (!(grabT > 0)) room.on = false;
+    }
+    if (!(grabT > 0) && !room.on) { room.n = 0; room.pts[0].ok = room.pts[1].ok = false; return; } // the sky clears from the first second too: once the big one dives it is too late to turn away
+    if (grabT > 0) grabT -= dt; let held = null; for (let i = 0; i < active.length; i++) if (active[i].b?.held) held = active[i].item;
+    if (held) shun(room.pts[0], held.x, held.y, held.z, dt); else if (!room.pts[0].ok || !(grabT > 0)) shun(room.pts[0], room.x, (groundY(room.x, room.z) ?? 0) + 12, room.z, 0); else room.pts[0].vx = room.pts[0].vy = room.pts[0].vz = 0; // before the claws close: the air above the place
+    room.n = 1; if (!big) big = ctx.scene?.getObjectByName?.('ptero') || null;
+    if (big?.visible && big.children[0]) { const p = big.children[0].position; shun(room.pts[1], p.x, p.y, p.z, dt); room.n = 2; } else room.pts[1].ok = false;
+  }
+
   function begin(f) {
     const it = f.item; if (f.b || !it || it.id !== f.id) return false;
     const look = it.kind === 'raptor' ? clamp(it.look | 0, 0, RAPTOR_LOOKS.length - 1) : 0, b = pool.find((x) => !x.user && x.kind === it.kind && x.look === look); if (!b) return false;
@@ -210,6 +229,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
   const cut = (f) => { if (f?.b) release(f); };
 
   function update(dt) {
+    clearing(dt || 0);
     for (let i = active.length - 1; i >= 0; i--) {
       const f = active[i], b = f.b, it = f.item;
       if (!ok(f)) { release(f); continue; } // cap, slow frames or a clean world took the animal: the crowd copy fades out in its place
@@ -218,7 +238,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
       b.c.root.visible = it.shown; if (b.full !== b.wasFull) b.c.setLight(!(b.wasFull = b.full), true);
     }
   }
-  function reset() { while (active.length) { const f = active[active.length - 1], it = f.item; if (ok(f) && f.b.on) leave(f); if (it.id === f.id && !it.air) it.y = groundY(it.x, it.z) ?? it.y; release(f); } list.length = 0; for (const [id, f] of handles) if (f.item.id !== id) handles.delete(id); }
+  function reset() { grabT = 0; while (active.length) { const f = active[active.length - 1], it = f.item; if (ok(f) && f.b.on) leave(f); if (it.id === f.id && !it.air) it.y = groundY(it.x, it.z) ?? it.y; release(f); } list.length = 0; for (const [id, f] of handles) if (f.item.id !== id) handles.delete(id); clearing(0); }
 
   return { group, host, update, reset, report: () => ({ ...stats, now: active.length }), active, pool };
 }

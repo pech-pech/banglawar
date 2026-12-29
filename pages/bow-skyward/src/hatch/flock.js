@@ -6,6 +6,7 @@ import { TAU, clamp, mulberry32, groundY, rimR, ISLANDS, ISLETS } from '../layou
 const PI = Math.PI;
 const RA = ISLANDS.map((I) => I.R * 1.18 + 6);              // horizontal keep-out round the hanging rock
 export const STAND = 4, RUN = 1;                            // on land: seconds stood (once stepped), then the take-off run
+const SHY = 58;                                             // metres: from here a flyer turns away from a pterosaur at work // admin default
 const frac = (v) => v - Math.floor(v);
 const wrap = (a) => a - TAU * Math.round(a / TAU);
 
@@ -136,6 +137,16 @@ export function createFlock(ctx) {
         if (miss < rk + 3) yawd = o + side * (PI - Math.asin(Math.min(1, (rk + 5) / u)));
         if (y > L.y - 1.2 * L.r) gd = Math.max(gd, 0.55); else if (y > L.y - 2.3 * L.r - 3) gd = Math.min(gd, -0.35);
       }
+    }
+
+    // a pterosaur at work (hatchfight.js): nobody within 20 m of it or of the loser, so turn off early, from where both will be soon
+    const shy = ctx?.hatchClear;
+    if (shy && shy.n > 0 && !under) for (let k = 0; k < shy.n; k++) {
+      const p = shy.pts[k], v = Math.cos(m.g) * m.v, rx = x - p.x, ry = y - p.y, rz = z - p.z, sx = hx * v - p.vx, sy = Math.sin(m.g) * m.v - p.vy, sz = hz * v - p.vz;
+      const T = clamp(-(rx * sx + ry * sy + rz * sz) / (sx * sx + sy * sy + sz * sz + 0.01), 0, 4), ax = rx + sx * T, ay = ry + sy * T, az = rz + sz * T, q = Math.min(Math.hypot(ax, ay, az), Math.hypot(rx, ry, rz) - 6);
+      if (q > SHY) continue;
+      const w = clamp((SHY - q) / 20, 0, 1), away = Math.hypot(ax, az) > 1 ? Math.atan2(ax, az) : Math.atan2(rx, rz);
+      yawd = item.yaw + wrap(yawd - item.yaw) * (1 - w) + wrap(away - item.yaw) * w; gd += ((ay >= 0 ? 0.5 : -0.15) - gd) * w; vd = Math.max(vd, 8 + 22 * w);
     }
 
     // the big islands come last, they win: straight out from under, or slide past a cliff ahead while low

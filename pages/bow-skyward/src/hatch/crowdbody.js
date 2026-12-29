@@ -31,7 +31,7 @@ const ART = Object.fromEntries(Object.entries(RULES).map(([k, a]) => [k, [a.base
 const SHAPES = { longneck: LONGNECK, runner: RUNNER, flyer: FLYER, horn: HORN, plate: PLATE, rex: REX, spino: SPINO, raptor: RAPTOR };
 const KIND = Object.keys(ART);
 const LOOKS_TALL = { flyer: 2.7 }; // seen height / modelH (beating wings)
-const WALK = 12, STAND = 4, FRAMES = WALK + STAND, TURN_STEPS = 8, TEXW = 256, NEAR_TRIS = 4600, FAR_TRIS = 1500;
+const WALK = 12, STAND = 4, FRAMES = WALK + STAND, TURN_STEPS = 8, TEXW = 256, NEAR_TRIS = 4600, FAR_TRIS = 1400;
 
 /* ---------------------------------------------------------------- fewer triangles: half-edge collapse with quadrics, keeps the points themselves */
 function simplify(P, N, tag, src, target) {

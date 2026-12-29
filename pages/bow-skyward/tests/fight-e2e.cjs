@@ -95,14 +95,15 @@ function install() {
     const feet = legs.flatMap((g, s) => (g ? g.L.map((q) => ({ q, s, legs: g, was: false, heel: A.pos.clone(), toe: A.pos.clone(), drift: 0 })) : []));
     const h = A.pos.clone(), t = A.pos.clone(), out = { beats: [], beatT: {}, gaps: [], minGap: 1e9, slide: 0, feet: feet.length, ground: [A, B].filter((f) => !f.air).length, drawn: undefined, frames: 0 };
     const i0 = log.length; c.api.fight.start(wa, wb); let seen = i0;
+    const pairOf = (p, q) => (p === wa && q === wb) || (p === wb && q === wa), mine = (q) => pairOf(q.a, q.b) || pairOf(q.winner, q.loser); // a second, natural fight may run beside it
     for (let n = 0; n < 900; n++) {
       F.frame(); out.frames = n + 1;
-      const e = c.api.fight.list[0];
+      const e = c.api.fight.list.find((q) => q.a && q.b && pairOf(q.a.who, q.b.who));
       if (e) {
         const beat = e.beat; if (beat !== undefined) { if (out.beats[out.beats.length - 1] !== beat) out.beats.push(beat); out.beatT[beat] = (out.beatT[beat] || 0) + 1 / 60; }
         if (out.drawn === undefined && e.winner !== undefined && e.winner !== null && beat === 'notice') out.drawn = typeof e.winner === 'number' ? nm([e.a, e.b][e.winner]) : nm(e.winner);
         out.minGap = Math.min(out.minGap, Math.hypot(A.pos.x - B.pos.x, A.air && B.air ? A.pos.y - B.pos.y : 0, A.pos.z - B.pos.z) - A.body - B.body);
-        const done = log.slice(i0).find((q) => q.n === 'fightend');
+        const done = log.slice(i0).find((q) => q.n === 'fightend' && mine(q));
         for (const k of feet) {
           if (done && done.loser === (k.s ? wb : wa)) continue; // going down is no slide
           const q = k.q, down = !q.swing && !q.hold && !k.legs.air && q.lift < 0.02 && !(k.s ? B : A).drive.carried;
@@ -111,10 +112,10 @@ function install() {
           k.was = down; k.heel.copy(h); k.toe.copy(t);
         }
       }
-      for (; seen < log.length; seen++) if (log[seen].n === 'fightclash') out.gaps.push(F.gap(A, B));
-      if (log.slice(i0).some((q) => q.n === 'fightend') && !(e && ['notice', 'bluff', 'clash', 'end'].includes(e.beat))) break;
+      for (; seen < log.length; seen++) if (log[seen].n === 'fightclash' && mine(log[seen])) out.gaps.push(F.gap(A, B));
+      if (log.slice(i0).some((q) => q.n === 'fightend' && mine(q)) && !(e && ['notice', 'bluff', 'clash', 'end'].includes(e.beat))) break;
     }
-    out.events = log.slice(i0); return out;
+    out.events = log.slice(i0).filter(mine); return out;
   };
 }
 
@@ -381,7 +382,7 @@ function install() {
     const loser = (await logged('fightend'))[0].loser;
     await adv(2.5 * 60);
     assert.ok(await ev((w) => window.__test.ctx.api.dinos._dbg.list.find((l) => l.who === w).o.drive.on, loser), 'the loser is up before its 3 s');
-    await adv(9 * 60);
+    await adv(12 * 60);
     assert.strictEqual((await logged('grabstart')).length, 0, 'the pterosaur took one the hunt needs');
     assert.strictEqual((await living()).length, 3, 'living');
     assert.strictEqual(await ev(() => window.__f.list().length), 0, 'the fight never ended');
@@ -521,6 +522,30 @@ function install() {
     assert.ok(r.mode === 'hatch' && r.fights >= 1, JSON.stringify(r));
     console.log(`     hatch-fight: ${(r.tris / 1000).toFixed(0)}K triangles, ${r.calls} calls`);
     assert.ok(r.tris <= 383000, r.tris + ' triangles');
+  });
+
+  await check('budget: hatch with 40 animals, a whole sky grab with camera, <= 383K triangles and 80 calls', async () => {
+    await ev(() => localStorage.clear()).catch(() => {});
+    await open('?tier=2&seed=1'); await fightReady();
+    await ev(async () => { await window.__test.hatch.goto('hatch-crowd'); const c = window.__test.ctx; c.freeze(); c.config.reset(); c.config.set('fightRange', 0); c.config.set('fightEvery', 0); });
+    await adv(60);
+    const who = await ev(() => { const c = window.__test.ctx, F = window.__f; c.api.fight.reset(); window.__log.length = 0;
+      const list = F.all().filter((f) => !f.air).sort((a, b) => b.height - a.height), big = list.find((f) => c.api.fight.grab(f.who, { camera: true })); // the biggest one the pterosaur takes
+      return { n: c.hatch.count, who: big?.who, ok: !!big, tried: list.slice(0, 4).map((f) => f.who) }; });
+    assert.ok(who.n >= 40, 'only ' + who.n + ' animals in the crowd');
+    assert.ok(who.ok, 'no grab started for any of ' + who.tried);
+    const max = { tris: 0, calls: 0, at: '', n: 0, scene: 0 };
+    for (let i = 0; i < 110; i++) { // every 1/6 s until the grab is over
+      const r = await ev(() => { window.__f.adv(9); const c = window.__test.ctx; return { ...window.__f.render(), tier: c.tier, scene: !!c.api.fight.scene, last: window.__log.filter((e) => /^(grab|grabstart|fling|grabend)$/.test(e.n)).pop()?.n }; });
+      assert.strictEqual(r.tier, 2, 'tier');
+      max.n++; if (r.scene) max.scene++; if (r.tris > max.tris) { max.tris = r.tris; max.at = r.last; } max.calls = Math.max(max.calls, r.calls);
+      if (r.last === 'grabend') break;
+    }
+    const order = (await logged()).map((e) => e.n).filter((n) => /^(grab|grabstart|fling|grabend)$/.test(n));
+    console.log(`     ${who.n} animals, ${who.who}: max ${(max.tris / 1000).toFixed(1)}K triangles (after ${max.at}), max ${max.calls} calls, ${max.n} pictures, ${max.scene} with the camera scene`);
+    assert.deepStrictEqual(order, ['grabstart', 'grab', 'fling', 'grabend'], 'not a whole grab: ' + order.join(','));
+    assert.ok((await logged('grabstart'))[0].camera && max.scene > 10, 'no camera scene');
+    assert.ok(max.tris <= 383000 && max.calls <= 80, `${max.tris} triangles, ${max.calls} calls`);
   });
 
   await check('frequency: natural fights in 5 minutes of a normal landing', async () => {

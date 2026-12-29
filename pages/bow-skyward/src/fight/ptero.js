@@ -32,6 +32,24 @@ function freeLegs(geo, bones) {
   return { I, W };
 }
 
+// Hatch is short of triangles with a full crowd. The same vertices with each sail cut on a coarser grid (nu x nv cells); `bare` keeps only the body and the sails: all a shadow needs.
+function thin(geo, index, nu, nv, bare) {
+  const A = geo.attributes.skAux, to = new Int32Array(A.count), best = new Map(), keys = new Array(A.count), out = [];
+  for (let i = 0, grid = 0; i < A.count; i++) {
+    to[i] = i; if (A.getX(i) !== 1) continue;
+    const u = A.getY(i), v = A.getZ(i); if (u === 0 && v === 0) grid++;
+    const a = Math.round(u * nu), b = Math.round(v * nv), off = Math.abs(u * nu - a) + Math.abs(v * nv - b), key = keys[i] = grid * 10000 + a * 100 + b, has = best.get(key);
+    if (!has || off < has[1]) best.set(key, [i, off]);
+  }
+  keys.forEach((k, i) => { to[i] = best.get(k)[0]; });
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+    if (bare && A.getX(a) === 0 && (A.getY(a) !== 0 || A.getZ(a) !== 0)) continue; // wing and toe tubes
+    const x = to[a], y = to[b], z = to[c]; if (x !== y && y !== z && z !== x) out.push(x, y, z);
+  }
+  return new THREE.BufferAttribute(new Uint32Array(out), 1);
+}
+
 export async function createPtero(ctx) {
   const c = makeCreature(SHAPE, ctx, { look: LOOK, tint: TINT }), B = c.bones, mesh = c.mesh;
   c.eyes.material.color.setRGB(1, 0.3, 0.06);
@@ -40,6 +58,9 @@ export async function createPtero(ctx) {
   c.setLight(true); const loIndex = mesh.geometry.index; c.setLight(false); const src = mesh.geometry, { I, W } = freeLegs(src, FLYER.bones);
   const twin = (index) => { const g = new THREE.BufferGeometry(); for (const k in src.attributes) g.setAttribute(k, src.attributes[k]); g.setAttribute('skinIndex', I); g.setAttribute('skinWeight', W); g.setIndex(index); g.boundingSphere = src.boundingSphere; g.boundingBox = src.boundingBox; return g; };
   const full = twin(src.index), light = twin(loIndex); mesh.geometry = full;
+  const mid = twin(thin(src, src.index, 22, 5)), shade = thin(src, loIndex, 8, 2, true), casts = mesh.onBeforeShadow, cast = mesh.onAfterShadow; let kept = null;
+  mesh.onBeforeShadow = (...a) => { if (ctx.mode !== 'hatch') return casts(...a); const g = a[4]; kept = g.index; g.setIndex(shade); };
+  mesh.onAfterShadow = (...a) => { if (!kept) return cast(...a); a[4].setIndex(kept); kept = null; };
 
   // wingspan as built
   const P = src.attributes.position; let x0 = 0, x1 = 0; for (let i = 0; i < P.count; i++) { const x = P.getX(i); if (x < x0) x0 = x; else if (x > x1) x1 = x; }
@@ -87,7 +108,7 @@ export async function createPtero(ctx) {
   function lod() {
     const cam = ctx.camera; if (!cam) return;
     const d = cam.position.distanceTo(root.position), edge = baseSpan * size * 4.5, f = d > edge * (far ? 0.92 : 1.05);
-    if (f === far) return; far = f; mesh.geometry = f ? light : full; c.eyes.visible = !f;
+    const hatch = ctx.mode === 'hatch'; far = f; mesh.geometry = f ? light : hatch ? mid : full; c.eyes.visible = !f && !hatch; // the eyes are two pixels there
   }
 
   const api = {

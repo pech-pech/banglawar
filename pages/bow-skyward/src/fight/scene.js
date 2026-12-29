@@ -55,6 +55,25 @@ export function createScene(ctx) {
     }
   }
 
+  // The archer is never culled (skinned), and costs 26K triangles with its shadow. While the lens is away over the clouds it is not drawn.
+  // Done with draw layer 0, not with `visible`: whatever the archer itself switches on or off stays as it is. Loose arrows lie elsewhere: not touched.
+  const crew = [], spot = new V3(), tip = new V3(); let away = false;
+  function muster() {
+    crew.length = 0; const A = api().archer, add = (o) => { if (o.isMesh && !o.isInstancedMesh && o !== A.arrow && o.layers.isEnabled(0)) crew.push(o); };
+    if (A?.root) { A.root.traverse(add); for (const o of ctx.owned?.archer || []) if (o !== A.root) add(o); } // the cape and the string hang in the world
+  }
+  function show(yes) { if (away !== yes) return; away = !yes; for (let i = 0; i < crew.length; i++) if (yes) crew[i].layers.enable(0); else crew[i].layers.disable(0); }
+  // Body with bow = a ball of 3.5 m; its shadow = a ball at the far end of it. Both beyond the same edge of the picture = nothing of it can be seen.
+  function unseen() {
+    const c = ctx.camera, st = LAY.ISLANDS[ctx.station || 0].station, sun = ctx.U?.uSunDir?.value, R = 3.5; if (!crew.length || !sun) return false;
+    const flat = Math.hypot(sun.x, sun.z) || 1, far = 4 * flat / Math.max(sun.y, 0.15);   // sky.js never puts the light lower than 9 degrees
+    spot.set(st.x, st.y + 1.2, st.z); tip.copy(spot); tip.x -= sun.x / flat * far; tip.z -= sun.z / flat * far;
+    c.updateMatrixWorld(); spot.applyMatrix4(c.matrixWorldInverse); tip.applyMatrix4(c.matrixWorldInverse);
+    const v = Math.tan(c.fov * D2R / 2), h = v * aspect(), rv = R * Math.hypot(1, v), rh = R * Math.hypot(1, h);
+    return Math.min(spot.z, tip.z) > R || Math.min(spot.x + spot.z * h, tip.x + tip.z * h) > rh || Math.min(-spot.x + spot.z * h, -tip.x + tip.z * h) > rh
+      || Math.min(spot.y + spot.z * v, tip.y + tip.z * v) > rv || Math.min(-spot.y + spot.z * v, -tip.y + tip.z * v) > rv;
+  }
+
   function may() {
     const A = api();
     if (on || ctx.reduced || ctx.paused || ctx.state !== 'aim' || (ctx.mode !== 'hunt' && ctx.mode !== 'hatch') || !A.play?.still || A.ui?.screen) return false;
@@ -74,11 +93,11 @@ export function createScene(ctx) {
     read(info); pick(cam.pos); go.copy(cam.pos); was.copy(L); run.set(0, 0, 0);
     ctx.timeScale = tw('grabSlow', 0.7);
     bars = typeof document !== 'undefined' ? document.getElementById('sk-bars') : null; bars?.classList.add('on');
-    api().cam?.set?.('grab', {});
+    muster(); api().cam?.set?.('grab', {});
     return true;
   }
   // Puts away what belongs to the scene, and leaves alone a state that somebody else has already set.
-  function quit() { if (!on) return false; on = false; endedAt = ctx.rt; ctx.timeScale = 1; bars?.classList.remove('on', 'tip'); return true; }
+  function quit() { if (!on) return false; on = false; show(true); endedAt = ctx.rt; ctx.timeScale = 1; bars?.classList.remove('on', 'tip'); return true; }
   function end(skipped) { if (quit() && ctx.state === 'grab') {
     const h = homePose().pos, d = Math.hypot(cam.pos.x - h.x, cam.pos.y - h.y, cam.pos.z - h.z);
     api().play?.resume?.({ omega: clamp(180 / (d + 1), 1.9, skipped ? 4.5 : 3) }); // a long way home takes a little longer
@@ -163,6 +182,7 @@ export function createScene(ctx) {
     dirOf(yaw, pitch, dir); const d = clamp(S[m].p.distanceTo(cam.pos), 8, 200);   // look point as far off as the body: a nudge of the lens keeps it in place
     cam.look.set(cam.pos.x + dir.x * d, cam.pos.y + dir.y * d, cam.pos.z + dir.z * d); cam.fov = fov;
 
+    show(!unseen());                                                              // the camera of this very picture is already in place: nothing comes late
     ctx.focus?.lerp(ground ? L : W, 1 - Math.exp(-h * 3));                        // shadows and grass stay on the ground scene; play.js brings it home
   }
 

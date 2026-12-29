@@ -10,7 +10,7 @@ import { clamp, mulberry32, groundY } from '../layout.js';
 import { atmos } from '../atmos.js';
 import { get as tweak } from '../config.js';
 
-const CAP = 80, FADING = 8, ALL = CAP + FADING, NEAR_MAX = [2, 4, 6, 6], TRI_MAX = [30000, 60000, 88000, 110000], FRAME_MAX = 372000; // the whole picture at quality 2 (limit 383K)
+const CAP = 80, FADING = 8, ALL = CAP + FADING, NEAR_MAX = [2, 4, 6, 6], TRI_MAX = [30000, 60000, 88000, 110000], FRAME_MAX = 372000, PTERO = 15000; // the whole picture at quality 2 (limit 383K); the pterosaur with its shadow
 const SHOW = 0.25, GROW = 0.8;
 
 /* 3 balls per body, fitted once to the mesh (area weighted k-means): body, neck and head, tail; for a flyer body and two wings. */
@@ -215,10 +215,13 @@ export async function createCrowd(ctx, baked, deps = {}) {
     seen[nSeen++] = o;
   }
   // What the rest of the last picture (land, archer, pterosaur, dust) left for the crowd at quality 2. Less at once, more only by a good step: no body flickers between near and far.
-  let spare = 1e9;
+  // While the pterosaur works its triangles are set aside from the first frame on and nothing is given back until the lens is home: no body changes its mesh in the close pictures.
+  let spare = 1e9, shot = -1, grab = 0;
+  ctx.bus?.on?.('grabstart', () => { if (grab <= 0 && spare < 1e9) spare -= PTERO; grab = 30; }); ctx.bus?.on?.('grabend', () => { grab = Math.min(grab, 1.5); }); // 30 s: should the end never come
   function roomNow() {
-    const all = ctx.stats?.tris || 0, max = TRI_MAX[tier] ?? TRI_MAX[2]; if (tier !== 2 || all <= stats.tris) return max;
-    const left = FRAME_MAX - (all - stats.tris); if (left < spare || left > spare + 9000) spare = left; return Math.min(max, spare);
+    const max = TRI_MAX[tier] ?? TRI_MAX[2], all = ctx.stats?.tris || 0, n = ctx.renderer?.info?.render?.frame ?? 0; if (tier !== 2) { spare = 1e9; return max; }
+    if (n !== shot && all > stats.tris) { shot = n; const left = FRAME_MAX - (all - stats.tris); if (left < spare || (grab <= 0 && left > spare + 9000)) spare = left; } // only right after a picture do both numbers belong together
+    return Math.min(max, spare);
   }
   function draw() {
     const cam = ctx.camera, H = ctx.size?.h || globalThis.innerHeight || 720; let f = 1;
@@ -227,7 +230,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
     // the biggest on the screen get the near body, as far as the triangle room goes
     let room = roomNow(), nNear = 0;
     for (let i = 0; i < nSeen; i++) { const b = seen[i].body; room -= b ? b.tris[0] : seen[i]._k.trisFar; }
-    for (let i = 0; i < nSeen; i++) { const o = seen[i], b = o.body; if (!b) continue; b.full = tier > 0 && o._px > (b.full ? 110 : 140) && b.tris[1] - b.tris[0] <= room; if (b.full) room -= b.tris[1] - b.tris[0]; } // a fight comes first
+    for (let i = 0; i < nSeen; i++) { const o = seen[i], b = o.body; if (!b) continue; b.full = tier > 0 && (tier > 2 || grab <= 0) && o._px > (b.full ? 110 : 140) && b.tris[1] - b.tris[0] <= room; if (b.full) room -= b.tris[1] - b.tris[0]; } // a fight comes first. In a grab the lens flies over the widest view of the land (356K without the crowd): light from its first frame, while the lens is still at home, so nothing changes on the way
     for (let n = 0, max = NEAR_MAX[tier] ?? 6; n < max; n++) {
       let best = null, px = tier < 1 ? 110 : 60;
       for (let i = 0; i < nSeen; i++) { const o = seen[i]; if (!o._near && !o.body && o._px > px && o._k.trisNear - o._k.trisFar <= room) { best = o; px = o._px; } }
@@ -248,6 +251,7 @@ export async function createCrowd(ctx, baked, deps = {}) {
     for (let i = 0; i < list.length; i++) { flush(list[i].near, list[i].trisNear); flush(list[i].far, list[i].trisFar); }
   }
   function update(dt) {
+    if (grab > 0) grab -= dt || 0;
     for (let i = 0; i < items.length; i++) step(items[i], dt || 0);
     for (let i = fading.length - 1; i >= 0; i--) { const o = fading[i]; step(o, dt || 0); if (o.fade <= 0) free(remove(fading, i)); }
     draw();
