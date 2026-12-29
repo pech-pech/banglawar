@@ -248,8 +248,12 @@ export async function createFight(ctx) {
     if (tw('grabOn', 1) < 0.5 || !sky) lie(F); else tryGrab(F);
   }
   const flying = () => sky.busy && sky.beat !== 'away'; // on its way home it can be called back
+  /** Would two kinds that can still meet stay? Else this landing would see no more fights. The long-neck may be bound to its lake, so it does not count. */
+  function rivalsLeft(host, L) {
+    let kind = ''; for (const f of ask(host, 'fighters') || []) if (f !== L && !f.air && f.kind !== 'longneck' && f.alive()) { if (kind && f.kind !== kind) return true; kind = f.kind; } return false;
+  }
   function tryGrab(F, forced = false) {
-    if (!forced && ask(F.host, 'mayTake', loserOf(F)) === false) { lie(F); return; } // this landing cannot spare it: it limps off
+    if (!forced && (ask(F.host, 'mayTake', loserOf(F)) === false || !rivalsLeft(F.host, loserOf(F)))) { lie(F); return; } // this landing cannot spare it: it limps off
     if (grabF || flying()) return; const L = loserOf(F), W = winnerOf(F); let ok = false;
     opt.camera = F.wait > HOLD_CAM ? false : F.camera ?? !!cam.may(); grabF = F; F.carried = false; sceneMine = opt.camera; seenOn = false; grabT = 0; F.beat = 'grab'; starsOff(F);
     try { ok = sky.start(L, W, proxy, opt) !== false; } catch (e) { oops('skygrab.start', e); }

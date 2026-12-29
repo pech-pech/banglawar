@@ -5,9 +5,10 @@
 // Both swaps are blends inside the full body: it starts in the crowd's own pose and ends in it, so the change of mesh falls on two equal pictures.
 import * as THREE from '../../vendor/three.module.js';
 import * as LAY from '../layout.js';
+import { cramped } from './rules.js';
 import { makeCreature, prepareCreatures } from '../sculpt.js';
 import { Rig, Legs, damp, wrap, lookAngles } from '../dinorig.js';
-import { makeDrive, clearDrive, applyDrive, undrive, unhang, mend, forget, hang } from '../drive.js';
+import { makeDrive, clearDrive, applyDrive, undrive, unhang, mend, forget, hang, openSky, openPair, onWay } from '../drive.js';
 import { LONGNECK, RUNNER, FLYER } from '../dinoshapes.js';
 import { HORN } from '../shape-horn.js';
 import { PLATE } from '../shape-plate.js';
@@ -15,7 +16,7 @@ import { REX } from '../shape-rex.js';
 import { SPINO } from '../shape-spino.js';
 import { RAPTOR, RAPTOR_LOOKS } from '../shape-raptor.js';
 
-const { clamp, smooth, groundY, islandAt, edgeT, mulberry32, ISLANDS } = LAY;
+const { clamp, smooth, groundY, islandAt, edgeT, mulberry32, ISLANDS, BIG, noGo } = LAY;
 const SHAPES = { longneck: LONGNECK, runner: RUNNER, flyer: FLYER, horn: HORN, plate: PLATE, rex: REX, spino: SPINO, raptor: RAPTOR };
 const IN = 0.3, BACK = 0.45, WAIT = 1.5; // seconds: crowd pose -> planted feet, last pose -> crowd pose, rest of the walk afterwards
 // How each build walks (parts of the hip height H): long-neck and small ones as in dinos.js and beast-raptors.js, giants beast-hunters.js, quads beast-quads.js.
@@ -137,6 +138,11 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
   }
 
   /* ---- one step of a full body */
+  /** The walkers' own test (wander.js): never over the rim, in the big lands not onto lava, into water, a gorge, a steep wall or an arch foot. Who stands in such a place may still walk out. */
+  function may(a, x, z) {
+    const I = islandAt(x, z); if (!I || edgeT(I, x, z) >= 0.96) return false;
+    return !BIG || ((!noGo(x, z) || noGo(a.x, a.z)) && (!cramped(x, z) || cramped(a.x, a.z)));
+  }
   function step(f, b, dt) {
     const it = f.item, d = f.drive, rig = b.rig, c = b.c, root = c.root, B = c.bones, a = b.a, sc = it.sc, kind = b.kind, air = !!it.air, build = BUILD[kind] || 'air', still = 1 - (air ? it.walk : b.walk);
     b.t += dt; rig.s = sc; root.scale.setScalar(sc);
@@ -155,7 +161,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
         const wish = Number.isFinite(d.y) ? d.y : d.gaze > 0 ? d.look.y - 0.7 * f.height : a.y; // admin default: no height in the drive, so it closes in on the height of the foe
         b.vy = damp(b.vy, clamp((wish - a.y) * 1.2, -4, 4), 4, dt); a.x = nx; a.z = nz; a.y += b.vy * dt;
         const over = groundY(a.x, a.z); if (over !== null && a.y < over + f.height + 2 && a.y > over - 12) a.y = damp(a.y, over + f.height + 2, 5, dt);
-      } else { const I = islandAt(nx, nz); if (I && edgeT(I, nx, nz) < 0.96) { a.x = nx; a.z = nz; } else b.v = b.sx = b.sz = 0; }
+      } else if (may(a, nx, nz)) { a.x = nx; a.z = nz; } else if (BIG && may(a, nx, a.z)) a.x = nx; else if (BIG && may(a, a.x, nz)) a.z = nz; else b.v = b.sx = b.sz = 0; // big lands: along the edge of hot rock or a gorge, not into it
       if (dt > 0) f.vel.set((a.x - x0) / dt, (a.y - y0) / dt, (a.z - z0) / dt);
       it.x = a.x; it.z = a.z; it.yaw = a.yaw;
     } else { a.x = it.x; a.z = it.z; a.y = it.y; a.yaw = it.yaw; } // on the way back wander and flock walk again
@@ -208,7 +214,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
   const host = {
     mode: 'hatch',
     fighters() { list.length = 0; for (const it of crowd.items) if (it.shown && !it.dying) list.push(handle(it)); if (handles.size > list.length + 40) for (const [id, f] of handles) if (f.item.id !== id && !f.b) handles.delete(id); return list; },
-    may(a, b) { return active.length === 0 && a.free() && b.free() && !!pick(a) && !!pick(b, a); },
+    may(a, b) { return active.length === 0 && a.free() && b.free() && openPair(a, b) && !!pick(a) && !!pick(b, a); },
     mayTake() { let n = 0; for (const it of crowd.items) if (it.shown && !it.dying) n++; return n >= 8; }, // a small crowd is not emptied: the loser limps off
     begin(a, b) { const y = begin(a) && begin(b); if (!y) { cut(a); cut(b); return false; } stats.fights++; at.set((a.pos.x + b.pos.x) / 2, (a.pos.y + b.pos.y) / 2, (a.pos.z + b.pos.z) / 2); crowd.glance(at); return true; }, // the others look up
     end: wrapHost((f) => { if (!f.b) return; if (!ok(f)) release(f); else if (f.b.held && f.drive.carried && f.item.y - (groundY(f.item.x, f.item.z) ?? -1e9) > 3) host.gone(f); else leave(f); }), // let go in the clouds: there is no way back to the grass
@@ -217,7 +223,7 @@ export async function createHatchFight(ctx, { crowd, bodies = null, pose, rules 
     gone: wrapHost((f) => { release(f); if (f.item.id === f.id) { stats.gone++; handles.delete(f.id); remove(f.id); } }),
     stand(x, z, f) {
       if (f?.air) return true;
-      const r = Math.min(3, f?.body || 1), I = islandAt(x, z); if (!I || edgeT(I, x, z) > 0.93 - Math.min(0.06, r / I.R) || LAY.noGo?.(x, z)) return false;
+      const r = Math.min(3, f?.body || 1), I = islandAt(x, z); if (!I || edgeT(I, x, z) > 0.93 - Math.min(0.06, r / I.R) || noGo(x, z) || (BIG && cramped(x, z)) || (!openSky(x, z, f?.body) && !(f?.b && onWay(f, active.find((o) => o !== f))))) return false;
       const y = groundY(x, z); if (y === null || Math.max(0, (LAY.waterAt?.(x, z) ?? -1e9) - y) > (rules.KNEE?.[f?.kind] ?? 0.4) * (f?.scale || 1)) return false;
       for (const S of ISLANDS) if (Math.hypot(x - S.station.x, z - S.station.z) < 5 + r || Math.hypot(x - S.beacon.x, z - S.beacon.z) < 3.5 + r) return false;
       for (const w of ctx.hatchBlocks || []) if (Math.hypot(x - w.x, z - w.z) < w.r + r * 0.4) return false;

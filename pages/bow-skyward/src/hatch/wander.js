@@ -31,6 +31,11 @@ function tight(x, z) {
   return (seen[k] || (seen[k] = cramped((i - 320) / 2, (j - 320) / 2) ? 2 : 1)) === 2;
 }
 
+/** Big lands: may a walk go from here to there, also in a hurry? 2 = noGo, 1 = cramped, 0 = fine: only who stands in such a place already may cross more of it. */
+const rough = (x, z) => (!BIG ? 0 : noGo(x, z) ? 2 : tight(x, z) ? 1 : 0);
+const passes = (x0, z0, x, z) => { const b = rough(x, z); return b === 0 || b <= rough(x0, z0); };
+function openWay(x0, z0, x, z) { if (!BIG) return true; const n = Math.ceil(Math.hypot(x - x0, z - z0)); for (let i = 1; i <= n; i++) if (!passes(x0, z0, x0 + (x - x0) * i / n, z0 + (z - z0) * i / n)) return false; return true; }
+
 export function createWander(ctx) {
   let seed = 0x77a1;
   /** 0 = a fine place to stand, else how far from fine; OFF = no ground there */
@@ -77,11 +82,11 @@ export function createWander(ctx) {
     if (m.islet >= 0) { m.gx = ISLETS[m.islet].x; m.gz = ISLETS[m.islet].z; return; }
     const ring = ctx.hatchClear, wide = ring && ring.on ? Math.hypot(it.x - ring.x, it.z - ring.z) : 0, inRing = wide > 0 && wide < ring.r + radius(it) * 0.6;
     const a0 = inRing ? Math.atan2(it.x - ring.x, it.z - ring.z) : it.yaw;
-    for (let d = 1.5; d < 60; d *= 1.4) for (let k = 0; k < 16; k++) {
+    for (let any = BIG ? 0 : 1; any < 2; any++) for (let d = 1.5; d < 60; d *= 1.4) for (let k = 0; k < 16; k++) { // big lands: first a spot with a clear straight way, else the nearest
       const a = a0 + (inRing ? (k & 1 ? -1 : 1) * ((k + 1) >> 1) : k) * TAU / 16; // out of a fight: straight away from it first, never across it
       if (inRing && k > 10 && d < wide * 2) continue;
       const x = it.x + Math.sin(a) * d, z = it.z + Math.cos(a) * d;
-      if (cost(it, x, z) === 0) { m.gx = x; m.gz = z; return; }
+      if (cost(it, x, z) === 0 && (any || openWay(it.x, it.z, x, z))) { m.gx = x; m.gz = z; return; }
     }
     const I = islandAt(it.x, it.z) || ISLANDS[0]; m.gx = I.c[0]; m.gz = I.c[2];
   }
@@ -161,9 +166,10 @@ export function createWander(ctx) {
     let nx = x, nz = z, moved = vmax * walk * dt;
     if (moved > 0) {
       nx = x + s * moved; nz = z + c * moved;
+      if (BIG && m.state === FLEE && m.islet < 0 && !passes(x, z, nx, nz)) { if (passes(x, z, nx, z)) nz = z; else if (passes(x, z, x, nz)) nx = x; } // along the edge of hot rock or a gorge
       const next = cost(item, nx, nz);
-      // fleeing may cross bad ground, never over the edge
-      const ok = m.state === FLEE ? next < OFF && (m.islet >= 0 || next <= here || edgeT(islandAt(nx, nz), nx, nz) <= RIM) : next === 0;
+      // fleeing may cross bad ground, never over the edge, and in the big lands not into a forbidden place from outside
+      const ok = (m.state !== FLEE || m.islet >= 0 || passes(x, z, nx, nz)) && (m.state === FLEE ? next < OFF && (m.islet >= 0 || next <= here || edgeT(islandAt(nx, nz), nx, nz) <= RIM) : next === 0);
       if (!ok) { nx = x; nz = z; moved = 0; walk = Math.max(0, walk - 3 * dt); if (m.state === WALK && Math.abs(err) < 0.5) rest(item, 0.8, 1.5); }
     }
     item.walk = walk;
@@ -187,7 +193,7 @@ export function createWander(ctx) {
       if (p > 0) {
         const k = Math.min(p, 0.7) / p * dt, qx = nx + px * k, qz = nz + pz * k;
         const q = cost(item, qx, qz);
-        if (q === 0 || (m.state === FLEE && q <= here)) { nx = qx; nz = qz; }
+        if (q === 0 || (m.state === FLEE && q <= here && (m.islet >= 0 || passes(nx, nz, qx, qz)))) { nx = qx; nz = qz; }
       }
     }
 

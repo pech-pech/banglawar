@@ -2,9 +2,33 @@
 // The animal keeps its step (feet, springs, breath, blink); applyDrive lays the fight's pose on top, right before the leg IK, and undrive takes it off again
 // before the next step writes its own pose. So the animal's springs and soft() never see the added pose, and a bone it does not write cannot pile it up.
 import * as THREE from '../vendor/three.module.js';
+import { ARCHES, groundY } from './layout.js';
 
 // y: flyers only, the wanted height of the body centre (world metres, undefined = keep the height).
 const V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+
+// Room for a fight: no stone arch overhead or right beside, or the pterosaur would pull the loser through it. The same balls as inArch() of layout.js, as a cylinder.
+const HEAD = 14, SIDE = 3; // metres free above the ground, and round the body // admin default
+/** true: an animal of this body radius may fight at (x, z). y: only for one in the air. Always true in a world without arches. */
+export function openSky(x, z, body = 1, y = groundY(x, z) ?? 0) {
+  const r = body + SIDE;
+  for (const A of ARCHES) for (const b of A) {
+    const dx = x - b[0], dz = z - b[2], R = r + b[3], d2 = dx * dx + dz * dz; if (d2 >= R * R) continue;
+    const dy = Math.max(0, y - b[1], b[1] - y - HEAD); if (dy >= b[3]) continue;
+    const w = r + Math.sqrt(b[3] * b[3] - dy * dy); if (d2 < w * w) return false;
+  }
+  return true;
+}
+/** The same for two that may fight, and for the ground between them. Still far apart: a walks up to b, so only where b stands counts (the way there asks openSky step by step). */
+export function openPair(a, b) {
+  if (!ARCHES.length) return true;
+  const p = a.pos, q = b.pos; if (!openSky(q.x, q.z, b.body, b.air ? q.y : undefined)) return false;
+  if (Math.hypot(p.x - q.x, p.z - q.z) > a.body + b.body + 8) return true;
+  return openSky(p.x, p.z, a.body, a.air ? p.y : undefined) && openSky((p.x + q.x) / 2, (p.z + q.z) / 2, Math.max(a.body, b.body), a.air ? (p.y + q.y) / 2 : undefined);
+}
+
+/** Still on the walk up to the other: then it may pass under stone, the fight itself starts only in the open. */
+export const onWay = (a, b) => !!b && Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z) > a.body + b.body + 6.5; // a bit over fightRange
 
 export const makeDrive = () => ({
   on: false, v: 0, turn: 0, sx: 0, sz: 0, look: V(), gaze: 0,

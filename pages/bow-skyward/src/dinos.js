@@ -18,7 +18,7 @@ import { RAPTOR } from './shape-raptor.js';
 import { KINDS, MIN_PREY, SPOTS, kindOf, pickKinds } from './kinds.js';
 
 import { V, damp, wrap, hump, UP, XA, sp, spring, Rig, Legs, headPos, lookAngles, LA, dangle, makeGhost, HIT, t1, t2, t3, t4, t5, t6, q1, q2, q3 } from './dinorig.js';
-import { makeDrive, clearDrive, applyDrive, undrive, hang, unhang, mend, forget, keepPose } from './drive.js';
+import { makeDrive, clearDrive, applyDrive, undrive, hang, unhang, mend, forget, keepPose, openSky, openPair, onWay } from './drive.js';
 
 // Fetched at once, awaited later. A file that does not load costs its own kinds, never the old three.
 const later = (p) => { p.catch(() => {}); return p; };
@@ -55,7 +55,7 @@ export async function createDinos(ctx) {
   const front = (h, z) => (z - h.st.z) * h.f; // metres in front of the archer
   const dry = (h, x, z) => { if (edgeT(h.I, x, z) > h.rim || noGo(x, z)) return false; if (!h.lake) return true; return Math.hypot(x - LAKE.x, z - LAKE.z) > LAKE.r + 0.4 && groundY(x, z) > LAKE.y + 0.05; };
   const fair = (h, x, z, pad = 0.6) => { if (front(h, z) < 11 || !dry(h, x, z)) return false; for (const p of h.posts) if (Math.hypot(x - p.x, z - p.z) < p.r + pad) return false; return true; }; // a good place to stand
-  const roam = (x, z, r) => (home0.lake ? Math.hypot(x - LAKE.x, z - LAKE.z) < r : Math.hypot(x - LONGNECK_HOME.x, z - LONGNECK_HOME.z) < r && !noGo(x, z)), home0 = HOMES.find((h) => h.ln); // where the long-neck may go
+  const roam = (x, z, r) => (home0.lake ? Math.hypot(x - LAKE.x, z - LAKE.z) < r : Math.hypot(x - LONGNECK_HOME.x, z - LONGNECK_HOME.z) < r && !noGo(x, z)), home0 = HOMES.find((h) => h.ln), landNeck = !home0.lake; // where the long-neck may go. landNeck: a world without the lake, there it lives on dry ground and fights like the other big ones
   const archerPos = () => { const st = ISLANDS[ctx.station | 0].station; return world.archer.set(st.x, st.y + 1.6, st.z); };
 
   const list = []; // everybody: {who, kind, i (number in its kind), o (the animal), rig, gh, body, taken (hits so far), node (what is shown or hidden), sp (hit balls), chest}
@@ -144,11 +144,12 @@ export async function createDinos(ctx) {
         if (state === 'swish') { if (!said && st > 0.7) { said = true; say('longneck', 'swish', tailTip(t2), true); } tailSp -= dt; if (tailSp < 0 && swish > 0.6) { tailSp = 0.75; tailTip(t2); if (t2.y < LAKE.y + 1.4) { t2.y = LAKE.y; emit('splash', 'longneck', t2, false, true); } } }
         if (state === 'snort' && !said && st > 0.5) { said = true; say('longneck', 'snort', headPos(rig, t2), true); t2.set(a.x, LAKE.y, a.z); if (a.y < LAKE.y) emit('splash', 'longneck', t2, false, true); }
         // ---- walk
-        const dx = goal.x - a.x, dz = goal.z - a.z, d = Math.hypot(dx, dz); walking = state === 'walk' && roarT < 0 && d > 1.2 && !on; if (state === 'walk' && !walking && roarT < 0) T = Math.min(T, 0.2);
+        const x0 = a.x, z0 = a.z, dx = goal.x - a.x, dz = goal.z - a.z, d = Math.hypot(dx, dz); walking = state === 'walk' && roarT < 0 && d > 1.2 && !on; if (state === 'walk' && !walking && roarT < 0) T = Math.min(T, 0.2);
         const want = walking ? wrap(Math.atan2(dx, dz) - a.yaw) : 0;
         a.yawRate = damp(a.yawRate, on ? clamp(dr.turn, -0.45, 0.45) : walking ? clamp(want * 0.35, -0.17, 0.17) : 0, on ? 3 : 1.4, dt); a.yaw += a.yawRate * dt;
         a.speed = damp(a.speed, on ? clamp(dr.v, -1, 1.7) : walking ? smooth(0.15, 1.3, st) * 1.05 * smooth(2.2, 0.5, Math.abs(want)) * smooth(0.6, 4, d) + 0.05 : 0, on ? 2.2 : 0.9, dt); if (Math.abs(a.speed) < 0.02 && !walking) a.speed = 0; if (on) { a.x += dr.sx * dt; a.z += dr.sz * dt; }
         a.x += Math.sin(a.yaw) * a.speed * dt; a.z += Math.cos(a.yaw) * a.speed * dt;
+        if (landNeck && on && !dry(home0, a.x, a.z) && dry(home0, x0, z0)) { a.x = x0; a.z = z0; a.speed = 0; } // a fight never pushes it onto hot rock, into a gorge or over the rim
         const went = legs.moving; if (walking && st - dt < 0.02) { crouch.v -= 0.3; } legs.update(dt, a); if (went && !legs.moving) { crouch.v -= 0.35; heave.v -= 0.2; } // gathers itself before the first step, sinks in after the last
         // ---- body rides on the feet: height, slope, weight shift to the loaded side
         const L = legs.L, back = (L[0].pos.y + L[2].pos.y) / 2, front = (L[1].pos.y + L[3].pos.y) / 2, len = Math.abs(L[1].hz - L[0].hz) || 5;
@@ -689,8 +690,8 @@ export async function createDinos(ctx) {
     fighters() { ring.length = 0; for (const l of list) if (l.o.drive && live(l) && !l.gh.on && (l.kind !== 'longneck' || home.ln)) ring.push(l.fighter || (l.fighter = fighter(l))); return ring; },
     may(a, b) {
       const p = a.item, q = b.item; if (world.riding) return false;
-      if (p.kind === 'longneck' || q.kind === 'longneck') { const o = p.kind === 'longneck' ? q : p; if (o.kind !== 'spino' || !inWater(p) || !inWater(q)) return false; }
-      return a.free() && b.free();
+      if (!landNeck && (p.kind === 'longneck' || q.kind === 'longneck')) { const o = p.kind === 'longneck' ? q : p; if (o.kind !== 'spino' || !inWater(p) || !inWater(q)) return false; }
+      return a.free() && b.free() && openPair(a, b);
     },
     mayTake(f) { // the pterosaur may have it only if enough living prey stays for the hits this landing still asks for, and never fewer than 2
       let n = 0; for (const l of list) if (l !== f.item && live(l) && !l.gh.on && !l.held && (l.kind !== 'longneck' || home.ln)) n++;
@@ -706,7 +707,7 @@ export async function createDinos(ctx) {
     startle(f, pos) { const o = f.item.o; if (f.drive.on) this.end(f); if (!f.alive()) return; if (o.startle) o.startle(pos, 0.05); else if (o.notice) o.notice(0.1); else o.glance?.(0.1); },
     carry(f) { f.item.held = true; onSet++; },
     gone(f) { const l = f.item; setFoe(l, null); l.held = l.fade = false; l.flung = true; setOn(l, false); clearDrive(f.drive); forget(l.rig); onSet++; }, // out of this landing. visit() brings it back
-    stand(x, z, f) { const k = f.item.kind; return k === 'longneck' ? !!home.lake && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r - 1 : wades(k) ? inLake(x, z) : f.air || fair(home, x, z, Math.min(1.2, f.body * 0.4)); },
+    stand(x, z, f) { const k = f.item.kind; return k === 'longneck' && !landNeck ? !!home.lake && Math.hypot(x - LAKE.x, z - LAKE.z) < LAKE.r - 1 : wades(k) ? inLake(x, z) : f.air || (fair(home, x, z, Math.min(1.2, f.body * 0.4)) && (openSky(x, z, f.body) || onWay(f, rowOf[f.item.foe]?.fighter))); },
     max: () => (tierNow >= 2 ? 2 : 1),
   };
   // The others look up when two of them fight, and once more at the end; the small ones run when the big shadow comes down.
@@ -715,7 +716,7 @@ export async function createDinos(ctx) {
   let roomT = 0, grabs = false; on('grabstart', () => { grabs = true; }); on('grabend', () => { grabs = false; }); const spotOut = V();
   const wayOut = (l, c) => { const a = l.o.a, y0 = Math.atan2(a.x - c.x, a.z - c.z), far = 10.5 + l.body; for (let k = 0; k < 15; k++) { const y = y0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35; spotOut.set(c.x + Math.sin(y) * far, 0, c.z + Math.cos(y) * far); if (good(l.kind, spotOut.x, spotOut.z, 0.3)) return spotOut; } return null; };
   function clearRing(c, first) {
-    for (const l of list) { if (!l.o.a || !l.rig.on || l.gh.on || l.foe || l.held || l.kind === 'longneck') continue; const a = l.o.a, d = Math.hypot(a.x - c.x, a.z - c.z), small = l.kind === 'runner' || l.kind === 'raptor';
+    for (const l of list) { if (!l.o.a || !l.rig.on || l.gh.on || l.foe || l.held || (l.kind === 'longneck' && !landNeck)) continue; const a = l.o.a, d = Math.hypot(a.x - c.x, a.z - c.z), small = l.kind === 'runner' || l.kind === 'raptor';
       if (d > (small ? 8 : 9 + l.body) || HURRY[l.o.state]) continue;
       if (small && (first || d < 7)) { l.o.startle(c, first ? 0.05 + d * 0.02 : 0); continue; }
       if (!small && !first && l.o.state === 'walk' && l.out2 > world.t) continue; const p = wayOut(l, c); if (p) { l.out2 = world.t + 4; l.o.force('walk', 7, p.x, p.z); } }

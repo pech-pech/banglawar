@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as THREE from '../vendor/three.module.js';
-import * as LAY from '../src/layout.js';
-import { makeDrive } from '../src/drive.js';
-import { buildPath, createSkyGrab } from '../src/fight/skygrab.js';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+if (process.env.GRAB_WORLD) globalThis.__SKY_WORLD = process.env.GRAB_WORLD; // before layout.js: one world per process
+const THREE = await import('../vendor/three.module.js'), LAY = await import('../src/layout.js'), { makeDrive, openSky } = await import('../src/drive.js'), { buildPath, searchPath, seekOn, createSkyGrab } = await import('../src/fight/skygrab.js'), { SPOTS } = await import('../src/kinds.js');
 
-const { mulberry32, groundY, rimR, CLOUD_Y, ISLETS } = LAY, lands = LAY.LANDS || LAY.ISLANDS;
+const { mulberry32, TAU, groundY, rimR, CLOUD_Y, ISLETS } = LAY, lands = LAY.LANDS || LAY.ISLANDS;
 // back height (hang), length
 const KINDS = { runner: [1.35, 2.6], raptor: [1.3, 3], horn: [2.6, 6], plate: [3.2, 7.5], rex: [4.2, 11], spino: [3.8, 13], longneck: [6, 18], flyer: [1.1, 5] };
 const WATER = (x, z) => LAY.waterAt?.(x, z) ?? (!LAY.waterAt && Math.hypot(x - LAY.LAKE.x, z - LAY.LAKE.z) < LAY.LAKE.r ? LAY.LAKE.y : null);
@@ -137,6 +137,11 @@ test('the same grab a second time in one session flies the same way', () => {
   assert.notEqual(p, q); for (let t = 0; t < p.len; t += 0.2) assert.equal(p.at(t, a).distanceTo(q.at(t, b)), 0);
 });
 
+test('the way does not depend on the frame rate', () => {
+  const fly = (dt) => { const s = setup('rex'); s.G.start(s.L, s.W, s.host); for (let i = 0; i < 900 && s.G.beat !== 'dive'; i++) s.G.update(dt(i)); return s.G.path; }, p = fly(() => 1 / 60), a = V(), b = V();
+  for (const dt of [() => 1 / 30, () => 0.1, (i) => (i % 3 ? 1 / 144 : 1 / 24)]) { const q = fly(dt); for (let t = 0; t < p.len; t += 0.3) assert.equal(p.at(t, a).distanceTo(q.at(t, b)), 0); }
+});
+
 test('abort: leaves empty before the claws close, refuses after', () => {
   let left = 0, refused = 0;
   for (let n = 0; n < 260; n += 9) {
@@ -148,4 +153,52 @@ test('abort: leaves empty before the claws close, refuses after', () => {
   assert.ok(left > 8 && refused > 5);
   const s = setup('raptor'); s.G.start(s.L, s.W, s.host); for (let i = 0; i < 100; i++) s.tick(); s.drive.on = false; for (let i = 0; i < 1200 && s.G.busy; i++) s.tick(); // an arrow took it: notices by itself
   assert.equal(names(s, 'grab'), 0); assert.ok(!s.G.busy);
+});
+
+
+// ---- every world, every spot, every kind: the hanging body as big as it is, frame by frame, against the stone and the ground
+const LONGEST = 12.5; // s from start to end of the longest grab in the first world before far carries were capped
+function flight(kind, x, z, yaw, station) {
+  const [hang, len] = KINDS[kind], girth = Math.min(2.2, Math.max(0.05, len * 0.08)), drive = makeDrive(), node = new THREE.Object3D(), bone = new THREE.Object3D(); node.add(bone); bone.position.set(0, hang * 0.4, 0.1); drive.on = true;
+  node.position.set(x, groundY(x, z), z); node.rotation.y = yaw; node.updateMatrixWorld(true);
+  const L = { who: kind + '0', kind, drive, body: len * 0.2, height: hang * 1.4, len, scale: 1, pos: node.position.clone(), yaw, root: node, rig: { B: { spine2: bone }, s: 1, rest: { spine2: { y: hang - girth } }, extent: { spine2: { maxX: girth / 0.7 } } }, bone: (n, o) => (n === 'spine2' ? o.setFromMatrixPosition(bone.matrixWorld) : null) };
+  const bird = { pos: V(), quat: new THREE.Quaternion(), span: span(len), set(o) { bird.pos.copy(o.pos); bird.quat.copy(o.quat); }, pose(p) { bird.p = { ...p }; }, claw: (o) => o.set(0, -2, -1.3 + 1.8 * Math.min(1, bird.p.claws / 0.65)).applyQuaternion(bird.quat).add(bird.pos) };
+  const G = createSkyGrab({ seed: 1, station, bus: { emit() {} } }, { ptero: bird }), a = V(), r = { stone: 0, under: 0, bird: 0, time: 0, first: '' }; let held = 0; G.start(L, null, { carry() {}, gone() {}, end() { drive.on = false; } });
+  for (let i = 0; i < 1500 && G.busy && G.beat !== 'away'; i++) {
+    G.update(1 / 60); r.time += 1 / 60; if (G.beat !== 'down' && LAY.inArch(bird.pos.x, bird.pos.y, bird.pos.z)) r.bird++; if (!drive.carried) continue;
+    held += 1 / 60; bone.position.y = hang * 0.4 + (hang * 0.6 - girth) * Math.min(1, held / 0.35); // it lay flat, now it hangs with its legs down
+    node.position.copy(drive.pos); node.quaternion.copy(drive.quat); node.updateMatrixWorld(true); const e = G.path.t, t = held + e.clamp, up = t > e.lift + 0.35 * (e.release - e.lift); let hit = false, low = false;
+    for (const [y, l] of [[0, 0], [0.03, 0.2], [0.03, -0.2], [0.5, 0], [0.5, 0.3], [0.5, -0.3], [0.85, 0.5], [0.85, 0.25], [0.85, 0], [0.85, -0.25], [0.85, -0.5]]) {
+      a.set(0, y * hang, l * len).applyQuaternion(node.quaternion).add(node.position); if (node.scale.x > 0.9 && LAY.inArch(a.x, a.y, a.z)) hit = true;
+      const g = groundY(a.x, a.z); if (g !== null && a.y > g - 8 && a.y < g - (up ? 0 : 0.3) && (up || !y && !l)) low = true; // while it rises only the feet are asked: the tail lay on the slope before
+    }
+    if (hit) r.stone++; if (low) r.under++; if ((hit || low) && !r.first) r.first = `${G.beat} ${G.u.toFixed(2)} at ${node.position.toArray().map((v) => v.toFixed(0))}`;
+  } return r;
+}
+// where the hosts let two fight (openSky in drive.js): there 0 is asked for. Under stone nobody is taken; those starts are flown too, but only counted
+if (process.env.GRAB_WORLD) test('body clear of stone and ground', () => {
+  const R = mulberry32(5), w = process.env.GRAB_WORLD, bad = [], n = { free: 0, under: 0, stuck: 0, longest: 0 };
+  const go = (kind, x, z, yaw, s) => { const r = flight(kind, x, z, yaw, s), under = !openSky(x, z, KINDS[kind][1] * 0.2); n.longest = Math.max(n.longest, r.time); n[under ? 'under' : 'free']++; if (r.stone + r.under + r.bird) { if (under) n.stuck++; else bad.push(`${w} spot ${s} ${kind} ${x.toFixed(1)},${z.toFixed(1)} stone ${r.stone} ground ${r.under} bird ${r.bird}: ${r.first}`); } };
+  LAY.ISLANDS.forEach((I, s) => { for (const kind of ['runner', 'raptor', 'horn', 'plate', 'rex', 'spino', 'longneck']) {
+    const at = Object.values(SPOTS).map((l) => l[s]).filter((m) => m && groundY(m[0], m[1]) !== null).map((m) => [m[0], m[1]]);
+    for (let i = 0, k = 0; i < 8 && k < 900; k++) { const a = R() * TAU, q = Math.sqrt(R()) * I.R * 0.9, x = I.c[0] + Math.cos(a) * q, z = I.c[2] + Math.sin(a) * q; if (groundY(x, z) === null || LAY.noGo?.(x, z) || Math.hypot(x - I.station.x, z - I.station.z) < 13) continue; at.push([x, z]); i++; }
+    for (const [x, z] of at) go(kind, x, z, R() * TAU, s);
+  } });
+  // where it was seen: Ember 3 times through an arch, Frost once with the feet under the ground
+  for (const [k, x, z, s] of { ember: [['rex', -58.1, 25.9, 0], ['rex', -69, -12.7, 2], ['spino', -52.4, -20.2, 2]], frost: [['rex', -71.9, -18.2, 2]] }[w] || []) for (let i = 0; i < 24; i++) { const b = i * 0.7, q = i % 4 * 1.3, X = x + Math.sin(b) * q, Z = z + Math.cos(b) * q; if (groundY(X, Z) !== null) go(k, X, Z, i, s); }
+  console.log(`  ${w}: ${n.free} grabs clear, ${n.under} where no fight may be (${n.stuck} of them touch stone), longest ${n.longest.toFixed(1)} s`);
+  // the search in slices: the same way as in one go, no slice long. Every search 3 times, the quickest of each slice: what the machine does beside it does not count
+  let worst = 0, most = 0, clean = 0; const Q = mulberry32(8), a = V(), b = V(), many = 60;
+  for (let i = 0, k = 0; i < many && k < 5000; k++) {
+    const I = LAY.ISLANDS[i % LAY.ISLANDS.length], [hang, len] = Object.values(KINDS)[i % 7], g = Q() * TAU, q = Math.sqrt(Q()) * I.R * 0.88, x = I.c[0] + Math.cos(g) * q, z = I.c[2] + Math.sin(g) * q; if (groundY(x, z) === null || !openSky(x, z, len * 0.2) || LAY.noGo?.(x, z) || Math.hypot(x - I.station.x, z - I.station.z) < 13) continue; i++;
+    const P = { x, y: Math.max(groundY(x, z) + hang * 0.6, (WATER(x, z) ?? -99) + 0.4), z, yaw: g, hang, len, span: span(len) }, ms = []; let p;
+    for (let k = 0; k < 3; k++) { const G = searchPath(P, I.station, [], i); for (let j = 0; ; j++) { const t0 = performance.now(), r = seekOn(G), t = performance.now() - t0; ms[j] = Math.min(ms[j] ?? 99, t); if (r.done) { p = r.value; break; } } }
+    if (i > 10) worst = Math.max(worst, ...ms); most = Math.max(most, ms.length); if (!p.bad) clean++; const o = buildPath(P, I.station, [], i); for (let t = 0; t < p.len; t += 0.5) assert.equal(p.at(t, a).distanceTo(o.at(t, b)), 0, 'slices find another way');
+  }
+  console.log(`  ${w}: search in slices, grabs clear of trouble ${clean} of ${many}, at most ${most} slices, longest slice ${worst.toFixed(1)} ms`); assert.ok(most <= 125 && clean >= many * 0.95); assert.ok(worst < 8, 'a slice of ' + worst + ' ms'); // 4 wanted, twice that for a busy machine
+  assert.deepEqual(bad, []); assert.ok(n.free > 100); assert.ok(n.longest < LONGEST, 'a grab of ' + n.longest);
+});
+else for (const w of ['sky', 'redrock', 'ember', 'frost']) test('all spots of ' + w + ': the body never goes through an arch or the ground', () => {
+  const env = { ...process.env, GRAB_WORLD: w }; delete env.NODE_TEST_CONTEXT;
+  const r = spawnSync(process.execPath, ['--test-name-pattern=body clear', fileURLToPath(import.meta.url)], { env, encoding: 'utf8' }); console.log((r.stdout.match(/^.*grabs clear.*$/mg) || []).join('\n')); assert.equal(r.status, 0, r.stdout.slice(0, 3000) + r.stderr.slice(0, 1000));
 });
