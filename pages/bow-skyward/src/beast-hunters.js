@@ -5,6 +5,7 @@ import { TAU, clamp, lerp, smooth, groundY, LAKE } from './layout.js';
 import { REX } from './shape-rex.js';
 import { SPINO } from './shape-spino.js';
 import { V, damp, wrap, hump, sp, spring, Legs, headPos, lookAngles, LA, dangle, makeGhost, HIT, t2, t3 } from './dinorig.js';
+import { makeDrive, clearDrive, forget, hang, keepPose } from './drive.js';
 
 const four = () => [sp(), sp(), sp(), sp()];
 // The near shore of the lake as an arc round its middle: p = angle (0 towards the archer), rr = distance from the middle. 19..22 m keeps the water at the thigh, off the belly.
@@ -21,14 +22,18 @@ function giant(kit, C) {
   const base = new Float32Array(chain.length), GR = C.reach;
   const pit = four(), yaw = four(), tY = four(), tP = four(), jaw = sp(), hP = sp(), hR = sp(), sway = sp(), heave = sp(), crouch = sp(), roll = sp(), tip = sp(), shX = sp(), shZ = sp(), twist = sp();
   const all = [...pit, ...yaw, ...tY, ...tP, jaw, hP, hR, sway, heave, crouch, roll, tip, shX, shZ, twist];
-  const goal = V(), gaze = V(), noise = V(), dir = { x: 0, z: 0 }, gz = { y: 0, p: 0 }, push = { x: 0, z: 0 };
+  const goal = V(), gaze = V(), noise = V(), under = V(), dir = { x: 0, z: 0 }, gz = { y: 0, p: 0 }, push = { x: 0, z: 0 };
   let state = 'look', T = 4, st = 0, said = 0, low = 0, delay = 0, follow = 9, alarm = 0, eye = 0, eyeT = 5, foot = 0, stuck = 0, gait = 0, slope = 0, growl = 0, shiver = 0, wet = false, arcDir = 1, arcRR = 20, moved = false;
+  let mute = 0, drove = false, going = false, fire = 0; // mute: 0..1 the own trick fading out under a fight; fire: the fight glow
+  const r0 = [0.84, 0.84], drive = rig.drive = makeDrive(); // r0: how far each leg was stretched when it last stood
+  const E = new Float32Array(9); // the acts' envelopes as the body plays them: never faster than 5 a second, so a cut act eases out instead of popping
+  const ease = (i, to, dt) => (E[i] = clamp(to, E[i] - 5 * dt, E[i] + 5 * dt));
   let roarT = -1, roarV = 1, roared = false, hurtT = -1, hits = 0, anger = 0, flash = 0, side = 1, rate = 1, breathPh = 0, yelp = 0;
 
   legs.onStep = (l) => { const w = wet && l.pos.y < LAKE.y - 0.05; heave.v -= C.thud * (1 + 0.5 * anger); hP.v += 0.25; t3.copy(l.pos); if (w) t3.y = LAKE.y; kit.emit('step', who, t3, true, w); if (w && hurtT >= 0) kit.emit('splash', who, t3, true, true); };
   const set = (n, t) => { state = n; st = 0; T = t; said = 0; };
   const tricky = () => state in C.tricks;
-  const calm = () => !gh.on && hurtT < 0 && roarT < 0 && !tricky();
+  const calm = () => !drive.on && !gh.on && hurtT < 0 && roarT < 0 && !tricky();
   const cry = (call) => kit.say(who, call, headPos(rig, t2), true);
   const splash = (big) => { headPos(rig, t2); if (state !== 'dip') { t2.x = a.x; t2.z = a.z; } else { t2.x += Math.sin(a.yaw) * C.snout; t2.z += Math.cos(a.yaw) * C.snout; } t2.y = LAKE.y; kit.emit('splash', who, t2, big, true); };
   const roar = (at, v, vol) => { roarT = at; roarV = v; roared = false; growl = 0; rig.startPulse(0.95 / v, 3, 0.8 + vol); };
@@ -70,9 +75,10 @@ function giant(kit, C) {
   };
 
   const me = {
-    who, kind: who, rig, a, legs, gh, r: C.r, body: C.body, SPH: C.SPH.filter((q) => B[q[0]]), CHEST: 0, calm,
+    who, kind: who, rig, drive, a, legs, gh, r: C.r, body: C.body, SPH: C.SPH.filter((q) => B[q[0]]), CHEST: 0, calm,
     get state() { return gh.on ? 'ghost' : hurtT >= 0 ? 'hurt' : roarT >= 0 ? 'roar' : state; }, get hits() { return hits; }, get wet() { return wet; },
     reset() {
+      clearDrive(drive); forget(rig); mute = fire = 0; drove = going = false; r0[0] = r0[1] = 0.84; E.fill(0);
       for (const q of all) q.x = q.v = 0; gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.setFlash?.(0); rig.c.root.scale.setScalar(s); rig.pulseT = -1; rig.glowBoost = rig.lid = 0; rig.blinkT = 1;
       roarT = hurtT = -1; hits = anger = flash = yelp = low = delay = alarm = eye = stuck = gait = slope = growl = shiver = gz.y = gz.p = push.x = push.z = breathPh = 0; follow = 9; eyeT = 4; rate = 1; side = 1; foot = 0;
       for (const l of legs.L) { l.hold = l.swing = false; l.u = l.reach = 0; l.to.set(0, 0, 0); } legs.phase = legs.drop = 0; legs.moving = legs.air = false; legs.cfg.settle = 0.3; legs.cfg.settleDur = 0.85;
@@ -80,7 +86,7 @@ function giant(kit, C) {
     },
     // Hit, not beaten. left = hits still needed.
     hurt(pos, left = 1) {
-      if (gh.on) return; hits++; anger = clamp(hits / (hits + Math.max(0, left)), 0, 1); rate = 0.9 + 0.55 * anger;
+      if (gh.on) return; clearDrive(drive); hits++; anger = clamp(hits / (hits + Math.max(0, left)), 0, 1); rate = 0.9 + 0.55 * anger;
       let dx = a.x - pos.x, dz = a.z - pos.z, d = Math.hypot(dx, dz); if (d < 0.05) { dx = -Math.sin(a.yaw); dz = -Math.cos(a.yaw); d = 1; } dx /= d; dz /= d;
       const lx = dx * Math.cos(a.yaw) - dz * Math.sin(a.yaw), lz = dx * Math.sin(a.yaw) + dz * Math.cos(a.yaw), k = 0.85 + 0.45 * anger; // the push in body axes: +x = to its left
       side = lx >= 0 ? 1 : -1; push.x = dx * 2.7 * k; push.z = dz * 2.7 * k; a.speed *= 0.3;
@@ -91,7 +97,7 @@ function giant(kit, C) {
       rig.c.setFlash?.(1); rig.startPulse(0.6 / rate, 2 + hits, 1 + 1.6 * anger); set('look', 9); if (wet) splash(true);
     },
     ghost() {
-      if (gh.on) return false; Object.assign(gh, { on: true, back: false, t: 0, x: a.x, z: a.z, y: a.y, ph: R() * TAU, dir: R() < 0.5 ? -1 : 1, flip: -1, nextCall: 9 + R() * 8, cry: 0, gig: 0 });
+      if (gh.on) return false; clearDrive(drive); keepPose(rig); mute = fire = 0; drove = false; Object.assign(gh, { on: true, back: false, t: 0, x: a.x, z: a.z, y: a.y, ph: R() * TAU, dir: R() < 0.5 ? -1 : 1, flip: -1, nextCall: 9 + R() * 8, cry: 0, gig: 0 });
       gh.lift.x = 0; gh.lift.v = 1.5; gh.sq.x = 0; gh.sq.v = 3; gh.lean.x = 0; gh.lean.v = -2; a.speed = a.yawRate = a.hop = push.x = push.z = 0; roarT = hurtT = -1; flash = yelp = growl = 0; rig.c.setFlash?.(0);
       for (const l of legs.L) l.hold = l.swing = false; rig.startPulse(0.9, 3, 1.2); if (wet) splash(true); return true;
     },
@@ -114,20 +120,26 @@ function giant(kit, C) {
       rig.skin(dt, R, 0.22);
     },
     // Too big to be scared: it turns its head to the noise and grumbles; close by, it stamps or roars.
-    startle(p, d = 0) { if (gh.on || hurtT >= 0) return; const near = Math.hypot(p.x - a.x, p.z - a.z); noise.copy(p); delay = d; alarm = d + 3.2; if (roarT >= 0) return; crouch.v -= 0.5; const q = R(); if (near < 14 && calm()) { trick(C.warn[q < 0.5 ? 0 : 1]); st = -d; T += d; } else { if (state !== 'walk') { set('look', 3.5 + d); eye = 0; } } },
-    glance(d = 0) { if (gh.on) return; delay = d; follow = 0; if (state === C.nose && st < 1) set('look', 3); },
-    touch() { if (gh.on) return; rig.startPulse(1.2, 2, 0.8); eye = 1; eyeT = 5; if (calm()) set('look', 5); },
+    startle(p, d = 0) { if (drive.on || gh.on || hurtT >= 0) return; const near = Math.hypot(p.x - a.x, p.z - a.z); noise.copy(p); delay = d; alarm = d + 3.2; if (roarT >= 0) return; crouch.v -= 0.5; const q = R(); if (near < 14 && calm()) { trick(C.warn[q < 0.5 ? 0 : 1]); st = -d; T += d; } else { if (state !== 'walk') { set('look', 3.5 + d); eye = 0; } } },
+    glance(d = 0) { if (drive.on || gh.on) return; delay = d; follow = 0; if (state === C.nose && st < 1) set('look', 3); },
+    touch() { if (drive.on || gh.on) return; rig.startPulse(1.2, 2, 0.8); eye = 1; eyeT = 5; if (calm()) set('look', 5); },
     voice(n) { if (!calm() || state === 'walk' && T < 1) return false; const w = C.voices[n] ? n : C.say[R() * C.say.length | 0], tr = C.voices[w]; if (state === 'walk' && tr !== 'growl' && tr !== 'hiss') { growl = 1; cry(C.grumble); return true; } trick(tr); return true; },
     force(n, t, x, z) { if (n === 'ghost') return void me.ghost(); if (n === 'hurt') { t2.set(a.x + Math.cos(a.yaw), a.y + hipH, a.z - Math.sin(a.yaw)); return void me.hurt(t2, t || 1); } hurtT = roarT = -1; for (const l of legs.L) l.hold = false; if (C.tricks[n]) { trick(n); if (t) T = t; return; } set(n, t || 8); if (x !== undefined) goal.set(x, 0, z); else if (n === 'walk') wander(); },
     step(dt, t) {
       if (gh.on) { me.float(dt, t); return; }
+      const d = drive, on = d.on;
+      if (d.carried) { hang(rig, legs, d, dt, t); push.x = push.z = 0; return; }
+      // a fight takes over: a walk ends at once, a trick or roar fades out in 0.3 s, then the brain waits; given back, it just looks
+      mute = on ? Math.min(1, mute + dt / 0.3) : Math.max(0, mute - dt / 0.3); const live = 1 - smooth(0, 1, mute);
+      if (on) { if (state === 'walk' || mute >= 1 && (tricky() || roarT >= 0)) { set('look', 2); roarT = -1; } alarm = delay = 0; } else if (drove) set('look', 2);
+      drove = on; fire = damp(fire, on ? 1 : 0, 3, dt);
       const h = kit.home(), still = a.speed < 0.03 && legs.settled(), planted = state === 'stomp' || state === 'scratch';
       delay -= dt; alarm -= dt; follow += dt; T -= dt; if (!(planted && st <= 0.01 && !still)) st += dt; else T += dt; // a foot trick waits until both feet are down
       // ---- the hit: flash out, catch steps, then the cry
       if (flash > 0) { flash = Math.max(0, flash - dt / 0.45); rig.c.setFlash?.(flash * flash * (3 - 2 * flash)); }
       if (hurtT >= 0) { const o = hurtT; hurtT += dt * rate; if (o < 0.16 && hurtT >= 0.16) roar(0, rate, anger * 1.4); if (hurtT > 0.6 && roarT < 0) { hurtT = -1; if (hits > 1 && !wet && C.tricks.stomp && R() < 0.7) trick('stomp'); else wander(); } } // walks it off, never at the archer
-      const stagger = hurtT >= 0 ? hump(0, 0.02, 0.75, 1.2, hurtT) : 0; legs.cfg.minLen = planted ? 0.68 : 0.84; /* a heavy walk swings the leg long and low, only the foot tricks fold it up */ legs.cfg.settle = planted && st > 0.1 ? 9 : lerp(0.3, 0.17, stagger); legs.cfg.settleDur = lerp(0.85, 0.4, stagger);
-      if (T < 0 && hurtT < 0 && roarT < 0) next();
+      const stagger = hurtT >= 0 ? hump(0, 0.02, 0.75, 1.2, hurtT) : 0; legs.cfg.settle = planted && st > 0.1 ? 9 : lerp(0.3, 0.17, stagger); legs.cfg.settleDur = lerp(0.85, 0.4, stagger);
+      if (!on && T < 0 && hurtT < 0 && roarT < 0) next();
       // ---- walk
       let vT = 0, turn = 0;
       if (state === 'walk' && hurtT < 0 && roarT < 0) {
@@ -140,38 +152,53 @@ function giant(kit, C) {
         } else kit.steer(me, dir, C.pad);
         const w = wrap(Math.atan2(dir.x, dir.z) - a.yaw); turn = clamp(w * 0.7, -0.36, 0.36) * (1 + 0.3 * anger); vT = C.speed * (1 + 0.4 * anger) * smooth(0.3, 3.5, d) * Math.max(0.24, smooth(1.7, 0.4, Math.abs(w))) + 0.12;
         if (d < 1.3 || stuck > 2.5) { T = Math.min(T, 0); vT = 0; stuck = 0; }
+        if (st < 0.4 && a.speed < 0.05) vT = turn = 0; // gathers itself first: see the push-off below
       }
-      a.yawRate = damp(a.yawRate, turn, 1.7, dt); a.yaw += a.yawRate * dt; a.speed = damp(a.speed, vT, hurtT >= 0 ? 6 : vT > a.speed ? 1 : 1.6, dt); if (a.speed < 0.03 && !vT) a.speed = 0;
-      const pk = Math.exp(-3.1 * dt); push.x *= pk; push.z *= pk; const nx = a.x + (Math.sin(a.yaw) * a.speed + push.x) * dt, nz = a.z + (Math.cos(a.yaw) * a.speed + push.z) * dt;
+      if (on) { turn = clamp(d.turn, -2, 2); vT = clamp(d.v, -1, 1.6 * 1.4 * C.speed); }
+      a.yawRate = damp(a.yawRate, turn, on ? 3 : 1.7, dt); a.yaw += a.yawRate * dt; a.speed = damp(a.speed, vT, hurtT >= 0 ? 6 : on ? 2.6 : vT > a.speed ? 1 : 1.6, dt); if (Math.abs(a.speed) < 0.03 && !vT) a.speed = 0; // admin default: brisker in a fight
+      const pk = Math.exp(-3.1 * dt); push.x *= pk; push.z *= pk; const px = push.x + (on ? d.sx : 0), pz = push.z + (on ? d.sz : 0), nx = a.x + (Math.sin(a.yaw) * a.speed + px) * dt, nz = a.z + (Math.cos(a.yaw) * a.speed + pz) * dt;
       if (okay(nx, nz) || !okay(a.x, a.z) && edgeSafe(h, a, nx, nz)) { a.x = nx; a.z = nz; } else { a.speed *= Math.exp(-6 * dt); push.x = push.z = 0; if (state === 'walk') { stuck += dt * 2; a.yaw += clamp(wrap(Math.atan2((wet ? LAKE.x + Math.sin(arcP(a.x, a.z)) * 20.4 : h.px) - a.x, (wet ? LAKE.z - Math.cos(arcP(a.x, a.z)) * 20.4 : h.pz) - a.z) - a.yaw), -1, 1) * 0.35 * dt; } }
       // ---- one foot under direct control: stomp and scratch
-      for (let i = 0; i < 2; i++) { const l = legs.L[i], on = planted && i === foot && st > 0.55 && hurtT < 0 && (state === 'stomp' ? st < 1.65 : T > 0.7); if (on !== l.hold) { l.hold = on; if (on) l.hy = l.hzo = l.hp = 0; }
-        if (on && state === 'stomp') { const u = hump(0.55, 1.25, 1.55, 1.68, st); l.hy = 0.34 * hipH * u * s; l.hzo = 0.12 * hipH * u * s; l.hp = 0.3 * u; }
-        else if (on) { const w = (st - 0.55) * 4.4; l.hzo = (0.05 - 0.2 * Math.cos(w)) * hipH * 0.7 * s * -1; l.hy = (0.03 + 0.12 * Math.max(0, Math.sin(w + Math.PI))) * hipH * s; l.hp = 0.3 + 0.3 * Math.sin(w); if (Math.floor(w / TAU) > Math.floor((w - 4.4 * dt) / TAU)) kit.say(who, 'dig', l.pos, false); } }
-      if (state === 'stomp' && said < 1 && st > 1.8) { said = 1; heave.v -= 2.4; crouch.v -= 1.2; hP.v += 1; t2.copy(legs.L[foot].pos); kit.say(who, 'stomp', t2, true); rig.startPulse(0.8, 1, 0.8 + anger); }
-      const lifted = planted ? (state === 'stomp' ? hump(0.05, 0.6, 1.6, 2.1, st) : hump(0.05, 0.6, C.tricks.scratch - 0.8, C.tricks.scratch - 0.1, st)) : 0;
+      for (let i = 0; i < 2; i++) { const l = legs.L[i]; if (l.driven) continue; /* the fight has this foot */ const up1 = planted && i === foot && st > 0.55 && hurtT < 0 && mute < 1 && (state === 'stomp' ? st < 1.65 : T > 0.7); if (up1 !== l.hold) { l.hold = up1; if (up1) l.hy = l.hzo = l.hp = 0; }
+        if (up1 && state === 'stomp') { const u = hump(0.55, 1.25, 1.55, 1.68, st); l.hy = 0.34 * hipH * u * s; l.hzo = 0.12 * hipH * u * s; l.hp = 0.3 * u; }
+        else if (up1) { const w = (st - 0.55) * 4.4; l.hzo = (0.05 - 0.2 * Math.cos(w)) * hipH * 0.7 * s * -1; l.hy = (0.03 + 0.12 * Math.max(0, Math.sin(w + Math.PI))) * hipH * s; l.hp = 0.3 + 0.3 * Math.sin(w); if (Math.floor(w / TAU) > Math.floor((w - 4.4 * dt) / TAU)) kit.say(who, 'dig', l.pos, false); }
+        if (up1) { l.hy *= live; l.hp *= live; l.hzo *= live; } }
+      if (!on && state === 'stomp' && said < 1 && st > 1.8) { said = 1; heave.v -= 2.4; crouch.v -= 1.2; hP.v += 1; t2.copy(legs.L[foot].pos); kit.say(who, 'stomp', t2, true); rig.startPulse(0.8, 1, 0.8 + anger); }
+      const lifted = ease(0, planted ? live * (state === 'stomp' ? hump(0.05, 0.6, 1.6, 2.1, st) : hump(0.05, 0.6, C.tricks.scratch - 0.8, C.tricks.scratch - 0.1, st)) : 0, dt);
       // ---- feet, then the body on them
       if (stagger > 0.2) for (const l of legs.L) if (l.swing) l.dur = Math.min(l.dur, 0.4); // a slow walking step becomes a catch step
       if (!legs.moving && legs.settled()) for (const l of legs.L) if (l.reach > 1.004 && !l.hold && !planted) { legs.begin(l, 0.36); break; } // pushed further than the leg is long: that foot comes along at once
-      legs.update(dt, a); a.y = damp(a.y, legs.meanY(), 3.2, dt);
+      legs.update(dt, a); // backing off, shoves and turns on the spot are stepped out there
+      // a lifting or landing leg keeps its stance length and only then shortens to the swing's: no knee snap at either end
+      let fold = planted ? 0.68 : 0.84;
+      for (let i = 0; i < 2; i++) { const l = legs.L[i]; if (l.driven) fold = Math.min(fold, r0[i] * 0.995) - 0.16 * smooth(0, 0.3 * hipH * s, l.lift); else if (!l.swing) { if (!l.hold) r0[i] = l.reach || 0.84; } else if (!planted) fold = Math.min(fold, lerp(Math.min(0.84, r0[i] * 0.995), 0.84, smooth(0, 0.45, l.u) * (1 - smooth(0.6, 1, l.u)))); } // both can be in the air at once: the more stretched-out limit would snap the other knee
+      legs.cfg.minLen = fold;
+      for (const l of legs.L) if (l.swing) l.nrm.lerp(legs.normal(l.to, under), smooth(0.45, 1, l.u)).normalize(); // the sole meets the slope in the air: no flick and no toe skid on landing
+      // start: the weight drops and rocks forward; stop: it runs on a little and settles back
+      const moving = Math.abs(a.speed) > 0.2;
+      if (state === 'walk' && st - dt <= 0 && a.speed < 0.05) { crouch.v -= 0.7; tip.v -= 0.3; hP.v += 0.6; }
+      if (going && !moving && hurtT < 0) { tip.v += 0.35; heave.v -= 0.6; hP.v += 0.5; for (let i = 0; i < 4; i++) tP[i].v -= 0.25; }
+      going = moving;
+      a.y = damp(a.y, legs.meanY(), 3.2, dt);
       const e = 1.6 * s, y1 = groundY(a.x + Math.sin(a.yaw) * e, a.z + Math.cos(a.yaw) * e) ?? a.y, y0 = groundY(a.x - Math.sin(a.yaw) * e, a.z - Math.cos(a.yaw) * e) ?? a.y; slope = damp(slope, -Math.atan2(y1 - y0, 2 * e) * 0.55, 1.6, dt);
-      let sd = 0; for (const l of legs.L) if (l.swing) sd += (l.hx > 0 ? -1 : 1) * Math.sin(Math.PI * l.u); if (planted) sd = lifted * (foot ? 1.7 : -1.7); // over the leg that carries
-      gait = damp(gait, smooth(0.1, 0.8, a.speed), 2.5, dt); const f = legs.phase, bob = Math.cos((f - legs.duty / 2) * 2 * TAU) * gait;
+      let sd = 0; for (const l of legs.L) if (l.swing) sd += (l.hx > 0 ? -1 : 1) * Math.sin(Math.PI * l.u); if (lifted > 0) sd = lifted * (foot ? 1.7 : -1.7); // over the leg that carries
+      gait = damp(gait, smooth(0.1, 0.8, Math.abs(a.speed)), 2.5, dt); const f = legs.phase, bob = Math.cos((f - legs.duty / 2) * 2 * TAU) * gait;
       spring(sway, sd, 3.4, 0.62, dt); spring(heave, 0, 6.5, 0.32, dt); spring(crouch, 0, 5.2, 0.42, dt); spring(roll, 0, 5, 0.4, dt); spring(tip, 0, 5, 0.45, dt); spring(shX, 0, 5.4, 0.42, dt); spring(shZ, 0, 5.4, 0.45, dt); spring(twist, 0, 4.4, 0.4, dt);
       // ---- roar: fill the chest, load, then all of it forward and held
-      let inh = 0, thr = 0, coil = 0; if (roarT >= 0) { roarT += dt * roarV * (hurtT >= 0 && roarT < 1 ? 1.45 : 1); const r = roarT; inh = hump(0, 0.8, 1, 2.6, r); coil = hump(0, 0.75, 0.9, 1.35, r); thr = hump(0.85, 1.3, 2.9, 3.9, r); if (!roared && r > 0.95) { roared = true; heave.v -= 0.7; cry(C.roar); if (wet) splash(true); } if (r > 4) { roarT = -1; if (state === C.roar) set('look', 2 + R() * 2); } }
+      let inh = 0, thr = 0, coil = 0; if (roarT >= 0) { roarT += dt * roarV * (hurtT >= 0 && roarT < 1 ? 1.45 : 1); const r = roarT; inh = hump(0, 0.8, 1, 2.6, r); coil = hump(0, 0.75, 0.9, 1.35, r); thr = hump(0.85, 1.3, 2.9, 3.9, r); inh *= live; coil *= live; thr *= live; if (!on && !roared && r > 0.95) { roared = true; heave.v -= 0.7; cry(C.roar); if (wet) splash(true); } if (r > 4) { roarT = -1; if (state === C.roar) set('look', 2 + R() * 2); } }
+      inh = ease(1, inh, dt); coil = ease(2, coil, dt); thr = ease(3, thr, dt);
       const quake = thr * Math.sin(t * 26) * (0.7 + 0.5 * anger);
       // ---- small acts
-      const yawn = state === 'yawn' ? hump(0.4, 1.3, 2.3, 3.1, st) : 0, shk = state === 'shake' ? hump(0.35, 0.8, 1.7, 2.6, st) : 0, wetS = Math.sin(st * 17) * shk, dip = state === 'dip' ? hump(0.2, 1.6, 3.6, 3.85, st) : 0, up = state === 'dip' ? hump(3.6, 3.95, 4.5, 5.6, st) : 0;
-      growl = damp(growl, 0, 0.7, dt); const snarl = Math.max(growl, state === 'growl' || state === 'hiss' ? hump(0.1, 0.6, 1.9, 2.6, st) : 0); shiver = damp(shiver, state === 'shiver' && T > 0.8 ? 1 : 0, 2.5, dt);
+      const yawn = ease(4, state === 'yawn' ? live * hump(0.4, 1.3, 2.3, 3.1, st) : 0, dt), shk = ease(5, state === 'shake' ? live * hump(0.35, 0.8, 1.7, 2.6, st) : 0, dt), wetS = Math.sin(t * 17) * shk, dip = ease(6, state === 'dip' ? live * hump(0.2, 1.6, 3.6, 3.85, st) : 0, dt), up = ease(7, state === 'dip' ? live * hump(3.6, 3.95, 4.5, 5.6, st) : 0, dt);
+      growl = damp(growl, 0, 0.7, dt); const snarl = ease(8, live * Math.max(growl, state === 'growl' || state === 'hiss' ? hump(0.1, 0.6, 1.9, 2.6, st) : 0), dt); shiver = damp(shiver, !on && state === 'shiver' && T > 0.8 ? 1 : 0, on ? 9 : 2.5, dt); if (on) said = 9; // no more cries from the dropped trick
       if (state === 'yawn' && said < 1 && st > 0.7) { said = 1; cry('yawn'); }
       if (state === 'shake' && said < 2 && st > 0.6 + said * 0.7) { said++; if (wet) { splash(said < 2); kit.say(who, 'splash', t2, false); } else if (said < 2) kit.chat(who, C.grumble, headPos(rig, t2)); }
       if (state === 'dip') { if (said < 1 && st > 1.45) { said = 1; if (wet) splash(false); } if (said < 2 && st > 3.68) { said = 2; heave.v += 0.5; cry('snap'); if (wet) splash(true); } }
       if ((state === 'growl' || state === 'hiss') && said < 1 && st > 0.3) { said = 1; cry(state); } if (state === 'shiver' && said < 1 && st > 1.2) { said = 1; kit.chat(who, 'hiss', headPos(rig, t2)); }
       if (state === 'sniff' && said < 3 && st > 1.3 + said * 1.05) { said++; kit.chat(who, 'sniff', headPos(rig, t2)); }
-      const nose = Math.max(dip, state === 'sniff' ? hump(0.1, 1.5, C.tricks.sniff - 1.3, C.tricks.sniff, st) * (delay < 0 && follow < 2.5 ? 0.35 : 1) : 0); low = damp(low, nose, nose > low ? 2.6 : state === 'dip' ? 9 : 2, dt);
+      const nose = Math.max(dip, state === 'sniff' ? live * hump(0.1, 1.5, C.tricks.sniff - 1.3, C.tricks.sniff, st) * (delay < 0 && follow < 2.5 ? 0.35 : 1) : 0); low = damp(low, nose, nose > low ? 2.6 : state === 'dip' ? 9 : 2, dt);
       // ---- hips
-      breathPh += dt * (1.25 + 1.5 * anger + 0.5 * gait); const breath = Math.sin(breathPh), root = rig.c.root, H = B.hips, h0 = rig.rp.hips;
+      breathPh += dt * (1.25 + 1.5 * anger + 0.5 * gait + 1.6 * fire); const breath = Math.sin(breathPh), root = rig.c.root, H = B.hips, h0 = rig.rp.hips;
       const drop = -legs.drop / s - hipH * (0.03 + 0.17 * low + 0.1 * thr + 0.05 * coil + 0.05 * snarl + 0.03 * lifted) + crouch.x * 0.45 + heave.x * 0.5 + bob * 0.02 * hipH + breath * 0.012 * hipH * 0.5;
       root.position.set(a.x, a.y, a.z); root.rotation.set(0, a.yaw, 0);
       H.position.set(h0.x + sway.x * 0.06 * hipH + shX.x + wetS * 0.05, h0.y + drop, h0.z - 0.16 * low - 0.28 * coil + 0.2 * thr - 0.12 * snarl + shZ.x);
@@ -182,8 +209,8 @@ function giant(kit, C) {
       const cP = GR[3] * kG - 0.05 * inh + 0.06 * thr; rig.rot('chest', cP, gz.y * 0.1, -wetS * 0.08 + shiver * 0.012 * Math.sin(t * 31 - 1)); rig.breathe(0.012 * (1 + anger) * breath + 0.06 * inh * (1 - 0.6 * thr) + 0.03 * yawn);
       // ---- eyes: the arrow first, then the noise, now and then the archer
       eyeT -= dt; if (eyeT < 0) { eye = eye ? 0 : 1; eyeT = eye ? 2.5 + R() * 2.5 : 4 + R() * 6; }
-      let has = false, k = 1.4; if (delay < 0 || hurtT >= 0) { if (world.arrowOn) { gaze.lerp(world.arrow, 1 - Math.exp(-5 * dt)); has = true; k = 3; } else if (alarm > 0) { gaze.lerp(noise, 1 - Math.exp(-6 * dt)); has = true; k = 2.4; } else if (world.riding && a.speed < 2) { gaze.lerp(ctx.camera.position, 1 - Math.exp(-3 * dt)); has = true; } else if (eye || hurtT >= 0) { gaze.lerp(h.id === (ctx.station ? 1 : 0) ? kit.archerPos() : world.view, 1 - Math.exp(-2.5 * dt)); has = true; } }
-      if (has) { lookAngles(rig, a.yaw, gaze, LA); if (Math.abs(LA.y) > 2.5) has = false; } // behind its back: does not break its neck
+      let has = false, k = 1.4; if (on && d.gaze > 0) { gaze.lerp(d.look, 1 - Math.exp(-7 * dt)); has = true; k = 4.5; } else if (delay < 0 || hurtT >= 0) { if (world.arrowOn) { gaze.lerp(world.arrow, 1 - Math.exp(-5 * dt)); has = true; k = 3; } else if (alarm > 0) { gaze.lerp(noise, 1 - Math.exp(-6 * dt)); has = true; k = 2.4; } else if (world.riding && a.speed < 2) { gaze.lerp(ctx.camera.position, 1 - Math.exp(-3 * dt)); has = true; } else if (eye || hurtT >= 0) { gaze.lerp(h.id === (ctx.station | 0) ? kit.archerPos() : world.view, 1 - Math.exp(-2.5 * dt)); has = true; } }
+      if (has) { lookAngles(rig, a.yaw, gaze, LA); if (on) { LA.y *= d.gaze; LA.p *= d.gaze; } if (Math.abs(LA.y) > 2.5) has = false; } // behind its back: does not break its neck
       const calmK = (1 - 0.85 * low) * (1 - 0.7 * thr), wl = Math.sin(t * 0.37) * 0.42 + Math.sin(t * 0.21 + 2) * 0.3; // slow search left and right
       gz.y = damp(gz.y, ((has ? clamp(LA.y, -1.25, 1.25) : wl * (state === 'look' ? 1 : 0.4) + a.yawRate * 1.6) + (state === 'sniff' ? 0.3 * Math.sin(st * 1.3) / 0.15 * low * 0.3 : 0)) * calmK, k, dt); gz.p = damp(gz.p, has ? clamp(LA.p, -0.6, 0.6) : C.level + 0.05 * Math.sin(t * 0.33), k, dt);
       // ---- neck: each joint a softer spring than the one before
@@ -202,7 +229,7 @@ function giant(kit, C) {
         spring(tY[i], -a.yawRate * (0.35 + 0.16 * i) + Math.sin(t * 0.7 - i * 0.65) * (0.03 + 0.016 * i) - sway.x * (0.05 + 0.025 * i) - twist.x * 0.4 + wetS * (0.1 + 0.06 * i) + (i ? 0.7 + 0.3 * i : 0.6) * anger * 0.13 * Math.sin(t * 2.3 - i * 0.7) + lash * 0.1, w, 0.44, dt);
         spring(tP[i], (i ? 0.02 : -hp * 0.75) - heave.x * 0.05 * (1 + i) + (i ? 0.04 : 0.02) * coil - (i ? 0.05 : 0.08) * thr + 0.02 * Math.sin(t * 0.5 - i * 0.7) + C.tail, w, 0.45, dt); rig.rot('tail' + (i + 1), tP[i].x, tY[i].x, shiver * 0.01 * Math.sin(t * 31 - i)); }
       root.updateMatrixWorld(true); legs.solve(dt, a.yaw);
-      rig.skin(dt, R, Math.max(thr * 0.35, yawn * 0.95, shk * 0.9, yelp * 0.9, snarl * 0.3, wet ? dip * 0.6 : 0)); rig.glow.value += anger * (0.35 + 0.25 * Math.sin(breathPh)) + shiver * (0.5 + 0.35 * Math.sin(t * 9)) + thr * (0.3 + 1.1 * anger); // skin() writes glow anew every step
+      rig.skin(dt, R, Math.max(thr * 0.35, yawn * 0.95, shk * 0.9, yelp * 0.9, snarl * 0.3, wet ? dip * 0.6 : 0)); rig.glow.value += anger * (0.35 + 0.25 * Math.sin(breathPh)) + shiver * (0.5 + 0.35 * Math.sin(t * 9)) + thr * (0.3 + 1.1 * anger) + fire * (0.5 + 0.25 * Math.sin(breathPh)); // skin() writes glow anew every step
     },
   };
   me.CHEST = Math.max(0, me.SPH.findIndex((q) => q[0] === 'chest')); me.reset(); return me;

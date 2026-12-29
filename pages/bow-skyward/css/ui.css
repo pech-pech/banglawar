@@ -289,3 +289,17 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 /* three menu buttons in a row */
 .sk-pair.sk-trio, .sk-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .sk-trio .sk-btn.sk-primary { min-width: 0; padding: 8px 2px; font-size: 17px; letter-spacing: 0.08em; }
+
+/* ---------- sky grab: HUD out, cinematic bars in (ui.js sets .sk-grab, scene.js the classes on #sk-bars) ---------- */
+.sk-hud, .sk-pops, #hatch-hud { transition: opacity 0.2s; }
+.sk-grab .sk-hud, .sk-grab .sk-pops, .sk-grab #hatch-hud { opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0s 0.2s; }
+.sk-grab .sk-hud *, .sk-grab #hatch-hud * { pointer-events: none !important; } /* a tap means skip, also during the fade */
+#sk-bars { --bar: clamp(40px, 9vh, 84px); position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#sk-bars i { position: absolute; left: 0; right: 0; background: #0B0A1A; visibility: hidden; transition: transform 0.35s ease-in-out, visibility 0s 0.35s; }
+#sk-bars i:first-child { top: 0; height: calc(var(--bar) + env(safe-area-inset-top)); transform: translateY(-100%); }
+#sk-bars i:nth-child(2) { bottom: 0; height: calc(var(--bar) + env(safe-area-inset-bottom)); transform: translateY(100%); }
+#sk-bars.on i { transform: none; visibility: visible; transition: transform 0.35s ease-in-out; }
+#sk-bars span { position: absolute; left: 0; right: 0; bottom: env(safe-area-inset-bottom); line-height: var(--bar); text-align: center; font-size: 13px; letter-spacing: 0.14em; color: var(--soft); opacity: 0; transition: opacity 0.25s; }
+#sk-bars.on.tip span { opacity: 1; }
+.sk-screen #sk-bars { display: none; }
+.sk-reduced #sk-bars i { transition-duration: 0s; }

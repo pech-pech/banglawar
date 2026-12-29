@@ -8,14 +8,14 @@ import { DRAW_PX, pullToAim, solveShot } from '../play.js';
 
 const FILES = { // written out in full: the packer must see them
   rules: () => import('./rules.js'), pose: () => import('../fly/flypose.js'), bodies: () => import('./bodies.js'), bake: () => import('./crowdbody.js'),
-  wander: () => import('./wander.js'), flock: () => import('./flock.js'), crowd: () => import('./crowd.js'), birth: () => import('./birth.js'),
+  wander: () => import('./wander.js'), flock: () => import('./flock.js'), crowd: () => import('./crowd.js'), birth: () => import('./birth.js'), fight: () => import('./hatchfight.js'),
   egg: () => import('./egg.js'), mini: () => import('./mini.js'), hud: () => import('./hatchhud.js'),
 };
 export const HATCH_STATES = ['hatch-egg', 'hatch-crack', 'hatch-mini', 'hatch-aim', 'hatch-born', 'hatch-flyer', 'hatch-grow', 'hatch-crowd', 'hatch-night'];
 const ASLEEP = ['dinos', 'hunt'], MUTE = new Set(ASLEEP), EMPTY = Object.freeze([]);
 const HATCHING = 0.6, GLOW = 0.35, EARLY = 0.15, D2R = Math.PI / 180, IDLE = pullToAim(DRAW_PX).pitch * D2R;
 const frame = () => new Promise((r) => { let done = false; const f = () => { if (!done) { done = true; r(); } }; requestAnimationFrame(() => setTimeout(f, 0)); setTimeout(f, 60); });
-const zero = () => ({ eggs: 0, newEggs: 0, shots: 0, born: {}, flyers: 0, grows: 0, capDrops: 0, slowDrops: 0, beacons: 0 });
+const zero = () => ({ eggs: 0, newEggs: 0, shots: 0, born: {}, flyers: 0, grows: 0, capDrops: 0, slowDrops: 0, beacons: 0, flung: 0 });
 
 export async function createHatch(ctx, onProgress = () => {}) {
   const { scene, api, bus } = ctx, tw = ctx.tw, parts = {}, failed = [], logged = new Set(), roots = [], timing = {}, t00 = performance.now();
@@ -42,6 +42,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
     ['bodies', 'Meeting the dinosaurs', (m) => m.createBodies(ctx, mods.pose)],
     ['crowd', 'Teaching them to walk', async (m) => { const baked = await mods.bake.buildCrowdBodies(ctx, mods.pose, frame); crowdKinds = baked.kinds; return m.createCrowd(ctx, baked, { wander: safe('wander', () => mods.wander.createWander(ctx)), flock: safe('flock', () => mods.flock.createFlock(ctx)), rules }); }],
     ['birth', 'Gathering the sparks', (m) => m.createBirth(ctx, { bodies: parts.bodies, crowd: parts.crowd })],
+    ['fight', 'Painting the bravest', (m) => m.createHatchFight(ctx, { crowd: parts.crowd, bodies: parts.bodies, pose: mods.pose, rules, remove: flung })],
     ['egg', 'Painting the eggs', (m) => m.createEgg(ctx)],
     ['mini', 'Tickling the little ones', (m) => m.createMini(ctx, parts.bodies)],
     ['hud', 'Almost there', (m) => m.createHatchHud(ctx)],
@@ -133,6 +134,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
   }
   function track() { if (!follow) return; if (follow.id !== followId || follow.dying) { follow = null; return; } const m = follow.air ? 0 : (crowdKinds?.[follow.kind]?.mid || 0) * (follow.sc || 1); shotAt.pos.set(follow.x + Math.sin(follow.yaw) * m, follow.y + (follow.air ? 0 : (follow.h || 2) * 0.45), follow.z + Math.cos(follow.yaw) * m); } // the middle of the body, not the feet
   function dropAll(ids, why) { for (let i = 0; i < ids.length; i++) { call('crowd', 'drop', ids[i]); stats[why]++; } }
+  function flung(id) { if (queue.remove(id)) stats.flung++; call('crowd', 'remove', id); } // the pterosaur threw it into the clouds: its place is free for a new egg
   function place(kind, look, L, vel) { // into the crowd, not shown yet
     const st = ISLANDS[ctx.station || 0].station, o = { paint: kind, look, x: L.x, z: L.z, vel };
     if (L.land) Object.assign(o, { kind, air: false, y: L.y, yaw: Math.atan2(st.x - L.x, st.z - L.z) + 0.55, islet: L.islet, wade: L.wade }); // looks towards the archer, a little from the side
@@ -198,7 +200,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
   }
   function leave() {
     if (!S.on) return;
-    held = true; follow = null; settleBirth(); call('hud', 'show', false); call('mini', 'hide'); call('egg', 'hide');
+    held = true; follow = null; safe('fight.reset', () => api.fight?.reset?.()); call('fight', 'reset'); settleBirth(); call('hud', 'show', false); call('mini', 'hide'); call('egg', 'hide');
     safe('armory', () => { if (api.armory?.picking) api.armory.pick(false); });
     safe('play', () => { api.play?.menu?.(); api.play?.setStation?.(kept.station); }); // still with the adapters: the hunt does not notice. Menu first: the turn to the next dinosaur then waits for the hunt
     if (S.phase !== 'drop') S.n++; // the next visit starts with a fresh egg
@@ -210,13 +212,14 @@ export async function createHatch(ctx, onProgress = () => {}) {
     ctx.pause(false); if (ctx.state !== 'menu') { ctx.state = 'menu'; bus.emit('state', { s: 'menu' }); }
     safe('cam', () => api.cam?.set?.('menu', { cut: true }));
   }
-  function clear() { follow = null; call('birth', 'reset'); call('crowd', 'clear'); queue = rules.createQueue({ cap: capNow() }); }
+  function clear() { follow = null; safe('fight.reset', () => api.fight?.reset?.()); call('fight', 'reset'); call('birth', 'reset'); call('crowd', 'clear'); queue = rules.createQueue({ cap: capNow() }); }
 
   function update(dt) {
     if (!S.on) return; const rdt = ctx.rdt;
     if (!held) { flow(rdt); guard(); }
     moveSpot(rdt);
-    call('crowd', 'update', dt); call('birth', 'update', dt); track(); call('egg', 'update', rdt); call('mini', 'update', rdt); call('hud', 'update', rdt);
+    call('fight', 'update', dt); call('crowd', 'update', dt); call('birth', 'update', dt); // fight first: the crowd then draws its shadow in the new place, or takes the animal back on this very frame
+    track(); call('egg', 'update', rdt); call('mini', 'update', rdt); call('hud', 'update', rdt);
   }
   function setTier(q) { if (S.on) for (const k in parts) call(k, 'setTier', q); }
   const report = () => ({ on: S.on, seed: eggSeed, n: S.n, phase: S.phase, kind: S.kind, count: queue.count, cap: capNow(), ...stats, born: { ...stats.born }, failed: failed.slice(), build: timing });
@@ -277,7 +280,7 @@ export async function createHatch(ctx, onProgress = () => {}) {
 
   timing.total = Math.round(performance.now() - t00);
   return {
-    get on() { return S.on; }, get armed() { return armed(); }, enter, leave, update, setTier, report, clear, goto: go, states: () => HATCH_STATES.slice(), tap, newEgg, landed, struck, warm, crowd, parts, failed,
+    get on() { return S.on; }, get armed() { return armed(); }, enter, leave, update, setTier, report, clear, goto: go, states: () => HATCH_STATES.slice(), tap, newEgg, landed, struck, warm, crowd, parts, failed, get fightHost() { return parts.fight?.host || null; },
     debug: { roots, timing, mods, rules, spawn, fill, get queue() { return queue; }, meter },
   };
 }

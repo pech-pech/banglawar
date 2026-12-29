@@ -1,4 +1,5 @@
 # Skyward: 3D bow showcase. CONTRACT (slice 1: 2 islands, 3 dinos)
+Dinosaur fights, sky grab and animation polish (slice 7): see CONTRACT-FIGHT.md.
 
 ## M's words and picks (this is the spec, outranks everything below)
 "Use this concept and make a visually spectacular game that highlights your game making abilities. It should be a showcase of technical possibilities. Browser based game only. Playable on the phone. Full 3d." + "Add dinosaurs in the game."

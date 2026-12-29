@@ -7,35 +7,42 @@ import { SPOTS } from './kinds.js';
 import { HORN } from './shape-horn.js';
 import { PLATE } from './shape-plate.js';
 import { V, damp, wrap, hump, UP, sp, spring, Rig, Legs, headPos, lookAngles, LA, dangle, makeGhost, HIT, t1, t2, q3 } from './dinorig.js';
+import { makeDrive, clearDrive, hang, undrive, unhang, forget, keepPose } from './drive.js';
 
-const BL = 0, FL = 1, BR = 2, FR = 3;
+const BL = 0, FL = 1, BR = 2, FR = 3, NL = V();
+const WISH = ['hp', 'hr', 'hy', 'low', 'x', 'nk', 'head', 'gy', 'hr2', 'jaw', 'tw', 'tp', 'ts', 'lid', 'shake']; // trick wishes that fade out when a fight takes over
 
 // The shared planner only walks forward. These two also turn on the spot and back off, so feet follow the signed speed and the turn.
 class QuadLegs extends Legs {
   update(dt, a) {
-    const c = this.cfg, s = this.rig.s, g = Math.abs(a.speed) + Math.abs(a.yawRate) * c.arm, v = g / Math.sqrt(s), stride = (c.stride0 + c.stride1 * v) * s * (a.speed < -0.05 ? 0.75 : 1), fx = Math.sin(a.yaw), fz = Math.cos(a.yaw), dir = a.speed < 0 ? -1 : 1;
+    const c = this.cfg, s = this.rig.s, fx = Math.sin(a.yaw), fz = Math.cos(a.yaw), sx = a.sx || 0, sz = a.sz || 0, shove = Math.hypot(sx, sz), vx = fx * a.speed + sx, vz = fz * a.speed + sz, sp0 = Math.hypot(vx, vz), g = sp0 + Math.abs(a.yawRate) * c.arm, v = g / Math.sqrt(s), stride = (c.stride0 + c.stride1 * v) * s * (a.speed < -0.05 || shove > 0.2 ? 0.75 : 1), dir = a.speed < 0 ? -1 : 1, ux = sp0 > 0.05 ? vx / sp0 : fx * dir, uz = sp0 > 0.05 ? vz / sp0 : fz * dir; // u = the way the body really travels
+    this.a = a; undrive(this.rig); if (unhang(this.rig)) { a.y = groundY(a.x, a.z) ?? a.y; this.reset(a); } // put down again: the feet go under the body
+    const D = this.rig.drive; for (const l of this.L) { // a foot the fight lifts, as in Legs.update
+      const q = D && D.k > 0.02 && D.lift[l.n], up = q ? q[0] * D.k : 0, fw = q ? q[1] * D.k : 0;
+      if (Math.abs(up) > 0.01 || Math.abs(fw) > 0.02) { l.hold = l.driven = true; l.hy = Math.max(0, up) * s; l.hzo = fw * s; l.hp = 0.5 * smooth(0, 0.4 * (l.a + l.b), up); } else if (l.driven) l.hold = l.driven = false;
+    }
     this.duty = lerp(c.dutyWalk, c.dutyRun, smooth(c.vWalk, c.vRun, v)); this.freq = g / stride;
     const trot = 0.25 * smooth(c.vWalk, c.vRun, v); this.L[FL].off = 0.75 - trot; this.L[FR].off = 0.25 - trot; // walk: one foot after the other. Trot: diagonal pairs
-    this.vx = fx * a.speed; this.vz = fz * a.speed; const was = this.moving; this.moving = g > c.vMin;
+    this.vx = vx; this.vz = vz; const was = this.moving; this.moving = g > c.vMin;
     if (this.moving && !was) { // the foot left furthest behind goes first
-      let best = this.L[0], bz = 1e9; for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, t1); const d = ((l.pos.x - t1.x) * fx + (l.pos.z - t1.z) * fz) * dir; if (d < bz && !l.swing && !l.hold) { bz = d; best = l; } }
+      let best = this.L[0], bz = 1e9; for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, t1); const d = (l.pos.x - t1.x) * ux + (l.pos.z - t1.z) * uz; if (d < bz && !l.swing && !l.hold) { bz = d; best = l; } }
       this.phase = this.duty - best.off + 0.001; this.phase -= Math.floor(this.phase);
     }
     if (this.moving) { this.phase += this.freq * dt; this.phase -= Math.floor(this.phase); }
     let up = 0; for (const l of this.L) if (l.swing || l.hold) up++;
     const stance = this.moving ? Math.min(1.3, this.duty / this.freq) : 0; // capped: at a crawl the next print must not run ahead
-    if (!this.moving && !up) { // standing: one tidy step at a time
+    if (!this.moving && !up && !this.lying) { // standing: one tidy step at a time
       let w = null, wd = c.settle * s; for (const l of this.L) { this.home(l, a.x, a.z, a.yaw, t1); const d = Math.hypot(l.pos.x - t1.x, l.pos.z - t1.z) + Math.abs(wrap(a.yaw - l.yaw)) * c.settle * s * 0.9; if (d > wd) { wd = d; w = l; } }
       if (w) { this.begin(w, c.settleDur); up++; }
     }
     for (const l of this.L) {
       if (l.hold) { this.home(l, a.x + fx * l.hzo, a.z + fz * l.hzo, a.yaw, t1); l.pos.x = damp(l.pos.x, t1.x, 14, dt); l.pos.z = damp(l.pos.z, t1.z, 14, dt); this.ground(l.pos, a.y); l.lift = damp(l.lift, l.hy, 18, dt); l.pitch = damp(l.pitch, l.hp, 14, dt); l.yaw = a.yaw; l.swing = false; continue; }
       if (!l.swing) {
-        l.lift = Math.max(0, l.lift - 6 * dt * s); const f = (this.phase + l.off) % 1; let pt = 0;
+        l.lift = Math.max(0, l.lift - (0.8 + 8 * l.lift / s) * dt * s); const f = (this.phase + l.off) % 1; let pt = 0;
         if (this.moving) {
-          this.home(l, a.x, a.z, a.yaw, t1); const off = Math.hypot(t1.x - l.pos.x, t1.z - l.pos.z), back = (t1.x - l.pos.x) * fx + (t1.z - l.pos.z) * fz;
-          pt = c.toeOff * smooth(0.5, 1, f / this.duty) * clamp(back / (0.3 * stride), 0, 1); // heel peels off while the toe stays
-          const late = off > stride * this.duty * 0.5 + c.over * s || l.reach > 1.02 && back * dir > 0;
+          this.home(l, a.x, a.z, a.yaw, t1); const off = Math.hypot(t1.x - l.pos.x, t1.z - l.pos.z), back = (t1.x - l.pos.x) * ux + (t1.z - l.pos.z) * uz;
+          pt = c.toeOff * smooth(0.5, 1, f / this.duty) * clamp(back * dir / (0.3 * stride), 0, 1); // heel peels off while the toe stays
+          const late = off > stride * this.duty * 0.5 + c.over * s || l.reach > 1.02 && back > 0;
           if (up < (l.reach > 1.02 ? 3 : 2) && (f >= this.duty && f < 0.97 || late)) { this.begin(l, Math.min(c.maxDur, (1 - this.duty) / this.freq)); up++; } // two feet stay down, one only when a leg has run out
         }
         l.pitch = damp(l.pitch, pt, 16, dt);
@@ -43,27 +50,28 @@ class QuadLegs extends Legs {
       if (l.swing) {
         if (this.moving) l.dur = Math.min(l.dur, Math.max(0.16, (1 - this.duty) / this.freq * 1.15));
         l.u = Math.min(1, l.u + dt / l.dur); const rem = (1 - l.u) * l.dur + stance * 0.5, y2 = a.yaw + a.yawRate * rem * 0.85;
-        if (l.u < 0.9 || !l.to.y) { this.home(l, a.x + Math.sin(y2) * a.speed * rem, a.z + Math.cos(y2) * a.speed * rem, y2, l.to); this.ground(l.to, l.from.y); }
+        if (l.u < 0.9 || !l.to.y) { this.home(l, a.x + (Math.sin(y2) * a.speed + sx) * rem, a.z + (Math.cos(y2) * a.speed + sz) * rem, y2, l.to); this.ground(l.to, l.from.y); }
         const e = l.u * l.u * (3 - 2 * l.u);
-        l.pos.lerpVectors(l.from, l.to, e); l.yaw = l.yaw0 + wrap(y2 - l.yaw0) * e; l.lift = (c.lift0 + c.lift1 * v) * s * Math.sin(Math.PI * Math.pow(l.u, 0.8)); l.nrm.lerp(UP, Math.min(1, dt * 12)).normalize();
-        l.pitch = damp(l.pitch, l.u < 0.45 ? c.curl * (0.35 + 0.65 * Math.min(1, v / c.vRun)) * dir : l.u < 0.9 ? -c.reachUp * dir : 0, 16, dt);
+        l.pos.lerpVectors(l.from, l.to, e); l.yaw = l.yaw0 + wrap(y2 - l.yaw0) * e; const w = Math.max(0, Math.sin(Math.PI * Math.pow(l.u, 0.8))); l.lift = (c.lift0 + c.lift1 * v) * s * w * Math.sqrt(w); // soft off the ground and soft down
+        l.nrm.lerp(l.u < 0.55 ? UP : this.normal(l.to, NL), Math.min(1, dt * 12)).normalize(); // the sole meets the slope before it lands
+        l.pitch = damp(l.pitch, l.u < 0.45 ? c.curl * (0.35 + 0.65 * Math.min(1, v / c.vRun)) * smooth(0, 0.3, l.u) * dir : l.u < 0.9 ? -c.reachUp * dir : 0, 13, dt);
         if (l.u >= 1) { l.swing = false; l.lift = 0; l.pitch = Math.min(0, l.pitch); l.pos.copy(l.to); this.normal(l.pos, l.nrm); if (this.onStep) this.onStep(l, a); }
       }
     }
   }
   // Sinks the body just before a planted leg would run out of length, so no heel has to pop up in a jerk.
   solve(dt, yaw) {
-    const s = this.rig.s; let over = -9; for (const l of this.L) { // a foot in the air counts for the place it is about to land on
-      if (l.hold || l.swing && l.u < 0.45) continue; const p = t1.setFromMatrixPosition(l.up.matrixWorld), T = t2; if (l.swing) { const r = (1 - l.u) * l.dur; T.copy(l.to); T.y += l.sole * s; p.x += this.vx * r; p.z += this.vz * r; } else this.ankle(l, l.pitch, T);
-      const m = (l.a + l.b) * s * 0.965, r = Math.min(m * 0.6, Math.hypot(p.x - T.x, p.z - T.z)); over = Math.max(over, p.y - T.y - Math.sqrt(m * m - r * r)); }
-    this.give = clamp(damp(this.give, this.give + over, over > 0 ? 34 : 2.2, dt), 0, lerp(0.3, 0.13, smooth(1, 2, Math.hypot(this.vx, this.vz))) * (this.L[0].a + this.L[0].b) * s); // in a trot the heels roll instead
+    const s = this.rig.s, D = this.rig.drive, low = D && D.k > 0 ? (D.hy - D.squash * 0.12 * this.rig.rest.hips.y) * D.k * s : 0; let over = -9; for (const l of this.L) { // a foot in the air counts for the place it is about to land on
+      if (l.hold || l.swing && l.u < 0.2) continue; const p = t1.setFromMatrixPosition(l.up.matrixWorld), T = t2; p.y += low; if (l.swing) { const r = (1 - l.u) * l.dur; T.copy(l.to); T.y += l.sole * s; p.x += this.vx * r; p.z += this.vz * r; } else this.ankle(l, l.pitch, T);
+      const m = (l.a + l.b) * s * 0.965, r = Math.min(m * 0.6, Math.hypot(p.x - T.x, p.z - T.z)); let e = p.y - T.y - Math.sqrt(m * m - r * r); if (l.swing && e > 0) e *= smooth(0.2, 0.85, l.u); over = Math.max(over, e); }
+    this.give = clamp(damp(this.give, this.give + over, over > 0 ? 18 : 2.2, dt), 0, lerp(0.3, 0.13, smooth(1, 2, Math.hypot(this.vx, this.vz))) * (this.L[0].a + this.L[0].b) * s); // in a trot the heels roll instead
     super.solve(dt, yaw);
   }
 }
 
 // ================================================================ the shared body
 function quad(kit, K) {
-  const { ctx, world } = kit, rig = kit.make(K.shape, 1, K.who, K.bound), B = rig.B, s = rig.s, rest = rig.rest, ext = rig.extent, R = kit.stream((sd) => sd + K.seed), H = rest.BLUp.y;
+  const { ctx, world } = kit, rig = kit.make(K.shape, 1, K.who, K.bound), B = rig.B, s = rig.s, rest = rig.rest, ext = rig.extent, R = kit.stream((sd) => sd + K.seed), H = rest.BLUp.y, d = rig.drive = makeDrive();
   const arm = Math.hypot(rest.FLFt.x, Math.max(Math.abs(rest.FLFt.z), Math.abs(rest.BLFt.z)));
   const legs = new QuadLegs(rig, ['BL', 'FL', 'BR', 'FR'], [0, 0.75, 0.5, 0.25], { pole: [1, -1, 1, -1], arm, stride0: 0.44 * H, stride1: 0.24 * H, dutyWalk: 0.72, dutyRun: 0.54, vWalk: 1.2, vRun: 2.3, vMin: 0.09, settle: 0.14 * H, settleDur: K.stepT, maxDur: 0.95, over: 0.12 * H, lift0: 0.1 * H, lift1: 0.015 * H, toeOff: 0.3, curl: 0.5, reachUp: 0.14, maxRoll: 0.45, minLen: 0.52 });
   const a = { x: 0, z: 0, y: 0, yaw: 0, yawRate: 0, speed: 0, hop: 0 }, gh = makeGhost(), goal = V(), gaze = V(), at = V(), fear = V(), dir = { x: 0, z: 0 }, dart = { y: 0, p: 0, t: 0 }, spotAt = { x: 0, z: 0 };
@@ -77,8 +85,9 @@ function quad(kit, K) {
   const base = new Float32Array(7), P = {}, M = {}, L = legs.L, NS = [0.14, 0.27, 0.27];
   // q = the mind, shared with the character
   const q = { kit, K, rig, B, a, legs, L, R, H, P, M, goal, fear, belly, state: 'idle', st: 0, T: 0, u: -1, said: false, n: 0, foot: FL, side: 1, look: 0, cry: 0, last: '', swing: 0, swingT: 0, dt: 0 };
-  let delay = 0, follow = 9, graze = 0, lie = 0, bodyPitch = 0, bodyRoll = 0, dip = 0, stuck = 0, flash = 0, gait = 0, seen = false, squat = 0;
-  const home = () => kit.home(), mark = () => { const m = SPOTS[K.who][home().id ? 1 : 0]; spotAt.x = m[0]; spotAt.z = m[1]; return spotAt; };
+  let delay = 0, follow = 9, graze = 0, lie = 0, bodyPitch = 0, bodyRoll = 0, dip = 0, stuck = 0, flash = 0, gait = 0, seen = false, squat = 0, wasOn = false, fade = 0, wind = 0, rolling = 0;
+  const last0 = new Float32Array(WISH.length);
+  const home = () => kit.home(), mark = () => { const m = SPOTS[K.who][home().id]; spotAt.x = m[0]; spotAt.z = m[1]; return spotAt; };
   const set = q.set = (n, T) => { q.state = n; q.st = 0; q.T = T; q.u = -1; q.said = false; q.n = 0; };
   const say = q.say = (call, pos) => kit.say(K.who, call, pos || headPos(rig, at), true), chat = q.chat = (call) => kit.chat(K.who, call, headPos(rig, at));
   q.thud = (pos, call, k = 1) => { heave.v -= 1.1 * k; at.copy(pos); say(call, at); say('dig', at); }; // 'dig' = the dust
@@ -87,7 +96,7 @@ function quad(kit, K) {
   q.tailTip = (out) => { out.set(0, tipY * 0.5, tipZ).applyMatrix4(B['tail' + TN].matrixWorld); const g = groundY(out.x, out.z); if (g !== null && out.y < g + 0.4) out.y = g; return out; };
   // Room for the whole length: nothing hard at x,z.
   const room = q.room = (x, z, pad) => { const h = home(); if (!kit.dry(h, x, z)) return false; for (const p of h.posts) if (p.hard && Math.hypot(x - p.x, z - p.z) < p.hard + pad) return false; return true; };
-  const calm = () => !gh.on && (q.state === 'idle' || q.state === 'graze' || q.state === 'walk' || q.state === 'rest' || q.state === 'sit');
+  const calm = () => !gh.on && !d.on && (q.state === 'idle' || q.state === 'graze' || q.state === 'walk' || q.state === 'rest' || q.state === 'sit');
   const fresh = q.fresh = () => { let ok = false; for (let i = 0; i < 6 && !ok; i++) { kit.spot(K.who, R, goal, K.body); ok = Math.hypot(goal.x - a.x, goal.z - a.z) > 2.5; } return ok; };
   const place = () => { // side on to the archer, nose and tail clear of trees
     const st = home().st; for (let i = 0; i < 14; i++) { kit.spot(K.who, R, a, K.body); a.yaw = Math.atan2(st.x - a.x, st.z - a.z) + (R() < 0.5 ? 1 : -1) * (1.25 + R() * 0.45); const sx = Math.sin(a.yaw), cz = Math.cos(a.yaw); if (room(a.x + sx * K.nose, a.z + cz * K.nose, 0.9) && room(a.x - sx * K.back, a.z - cz * K.back, 0.6)) break; }
@@ -95,7 +104,7 @@ function quad(kit, K) {
   };
   const trick = (n) => { const t = K.tricks[n]; if (!t) return false; q.last = n; q.foot = R() < 0.5 ? FL : FR; q.side = R() < 0.5 ? -1 : 1; set(n, t[1]); K.start?.(q, n); return true; };
   const next = () => {
-    const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), m = mark(), far = Math.hypot(a.x - m.x, a.z - m.z) > SPOTS[K.who][home().id ? 1 : 0][2] + 2;
+    const night = ctx.U ? ctx.U.uNight.value : 0, r = R(), m = mark(), far = Math.hypot(a.x - m.x, a.z - m.z) > SPOTS[K.who][home().id][2] + 2;
     if (night > 0.55 && r < (q.state === 'rest' ? 0.85 : 0.35) && !far) return set('rest', 12 + R() * 12);
     if (!far && R() < 0.5 * kit.fun()) { let w = 0; for (const n in K.tricks) if (n !== q.last) w += K.tricks[n][0]; w *= R(); for (const n in K.tricks) if (n !== q.last && (w -= K.tricks[n][0]) <= 0) { trick(n); return; } } // never the same trick twice running
     if (far || r < 0.3) { if (fresh()) return set('walk', 24); }
@@ -105,23 +114,25 @@ function quad(kit, K) {
   legs.onStep = (l) => { heave.v -= 0.16 + 0.18 * Math.abs(a.speed); if (ctx.camera ? l.pos.distanceTo(ctx.camera.position) < 80 : true) kit.emit('step', K.who, l.pos, false); }; // admin default: small steps, a big one shakes the camera while aiming
 
   const me = {
-    who: K.who, kind: K.who, rig, a, legs, gh, r: K.r, body: K.body, SPH: K.SPH, CHEST: K.CHEST, calm, trick, get state() { return gh.on ? 'ghost' : q.state; },
+    who: K.who, kind: K.who, rig, a, legs, gh, drive: d, r: K.r, body: K.body, SPH: K.SPH, CHEST: K.CHEST, calm, trick, get state() { return gh.on ? 'ghost' : q.state; },
     reset() {
       gh.on = gh.back = false; gh.k = 0; rig.c.setGhost?.(0); rig.c.setFlash?.(0); rig.c.root.scale.setScalar(s); for (const v of springs) v.x = v.v = 0; for (const l of L) { l.hold = l.swing = false; l.to.y = 0; l.hy = l.hzo = l.hp = 0; }
       a.yawRate = a.speed = a.hop = 0; q.u = -1; q.n = q.cry = q.look = q.swing = q.swingT = 0; q.said = false; q.last = ''; q.side = 1; q.foot = FL; delay = graze = lie = bodyPitch = bodyRoll = dip = stuck = flash = gait = squat = 0; follow = 9; seen = false; dart.y = dart.p = dart.t = 0;
       legs.phase = legs.drop = legs.give = legs.freq = 0; legs.moving = false; rig.pulseT = -1; rig.pulseN = 0; rig.glowBoost = 0; rig.lid = 0; rig.blinkT = 1;
+      forget(rig); clearDrive(d); wasOn = false; fade = wind = rolling = 0; a.sx = a.sz = 0; legs.lying = false;
       place(); legs.reset(a); goal.set(a.x, 0, a.z); gaze.set(a.x + Math.sin(a.yaw) * 9, a.y + 1.5, a.z + Math.cos(a.yaw) * 9); set(R() < 0.6 ? 'graze' : 'idle', 3 + R() * 5);
     },
     ghost() {
       if (gh.on) return false;
+      clearDrive(d); keepPose(rig); wasOn = false; a.sx = a.sz = 0; legs.lying = false;
       Object.assign(gh, { on: true, back: false, t: 0, x: a.x, z: a.z, y: a.y, ph: R() * TAU, dir: R() < 0.5 ? -1 : 1, flip: -1, nextFlip: 9 + R() * 9, nextCall: 9 + R() * 10, cry: 0, gig: 0, kind: R() * 3 | 0 }); gh.lift.x = 0; gh.lift.v = 2.6; gh.sq.x = 0; gh.sq.v = gh.kind === 1 ? -6 : 5; gh.lean.x = 0; gh.lean.v = -3;
       for (const l of L) l.hold = l.swing = false; a.speed = 0; graze = lie = flash = 0; rig.c.setFlash?.(0); rig.startPulse(0.9, 3, 1.2); return true;
     },
-    hurt(pos, left) { if (gh.on) return; flash = 1; rig.startPulse(0.7 / (1 + 0.3 * Math.max(0, 3 - left)), 2, 1.6); this.startle(pos, 0); heave.v -= 1; q.cry = 1; say(K.cry); },
-    startle(p, d = 0) { if (gh.on || q.state === 'startle' && q.st < 1.2) return; fear.copy(p); delay = d; set('startle', d + 12); q.side = R() < 0.5 ? -1 : 1; q.foot = R() < 0.5 ? FL : FR; }, // the character ends it
-    glance(d = 0) { if (gh.on) return; delay = d; follow = 0; if (q.state === 'graze') set('idle', 2.4 + R() * 2); if (q.state === 'idle') q.look = 1; },
-    touch() { if (gh.on) return; rig.startPulse(1.1, 2, 1); q.side = R() < 0.5 ? -1 : 1; set('curious', 6); q.look = 1; q.cry = 0.7; say(K.soft); },
-    voice(n) { if (gh.on || !calm()) return false; const t = K.voices[n]; if (t && q.state !== 'walk' && q.state !== 'rest') return trick(t); q.cry = 0.8; say(n || K.soft); return true; },
+    hurt(pos, left) { if (gh.on) return; clearDrive(d); wasOn = false; flash = 1; rig.startPulse(0.7 / (1 + 0.3 * Math.max(0, 3 - left)), 2, 1.6); this.startle(pos, 0); heave.v -= 1; q.cry = 1; say(K.cry); },
+    startle(p, dl = 0) { if (gh.on || d.on || q.state === 'startle' && q.st < 1.2) return; fear.copy(p); delay = dl; set('startle', dl + 12); q.side = R() < 0.5 ? -1 : 1; q.foot = R() < 0.5 ? FL : FR; }, // the character ends it
+    glance(dl = 0) { if (gh.on || d.on) return; delay = dl; follow = 0; if (q.state === 'graze') set('idle', 2.4 + R() * 2); if (q.state === 'idle') q.look = 1; },
+    touch() { if (gh.on || d.on) return; rig.startPulse(1.1, 2, 1); q.side = R() < 0.5 ? -1 : 1; set('curious', 6); q.look = 1; q.cry = 0.7; say(K.soft); },
+    voice(n) { if (!calm()) return false; const t = K.voices[n]; if (t && q.state !== 'walk' && q.state !== 'rest') return trick(t); q.cry = 0.8; say(n || K.soft); return true; },
     force(n, t, x, z) { if (n === 'ghost') return this.ghost(); if (n === 'startle') { if (x === undefined) { const p = kit.archerPos(); x = p.x; z = p.z; } at.set(x, a.y + 1, z); return this.startle(at, 0); } if (K.tricks[n]) { trick(n); if (t) q.T = t; } else { set(n, t || 8); if (n === 'walk' && x === undefined) fresh(); } if (x !== undefined) goal.set(x, 0, z); },
 
     float(dt, t) { // hangs in the air like something under water, a little lower and slower than the runners
@@ -150,44 +161,57 @@ function quad(kit, K) {
 
     step(dt, t) {
       if (gh.on) { this.float(dt, t); return; }
+      if (d.carried) { hang(rig, legs, d, dt, t); return; }
+      const on = d.on;
+      if (on !== wasOn) { wasOn = on; if (on) { fade = 0.3; q.look = q.swing = 0; delay = -1; set('idle', 0); } else { q.look = 1; set('idle', 2.5); } } // the fight takes over, or hands back to a quiet look round
       const h = home(), x0 = q.state; q.dt = dt; delay -= dt; follow += dt; q.T -= dt; if (delay < 0 || x0 !== 'startle') q.st += dt; // a startle waits for its delay
       if (world.arrowOn && !seen) { seen = true; if (delay < 0) delay = 0.25 + R() * 0.3; } else if (!world.arrowOn) seen = false;
       // ---- brain
       M.v = M.turn = 0; M.acc = 1.4; M.max = K.turn; M.go = false;
       P.hp = P.hr = P.hy = P.low = P.x = P.nk = P.head = P.gy = P.hr2 = P.jaw = P.tw = P.tp = P.ts = P.lid = P.shake = 0; P.see = 1; P.w = 1; P.tw0 = 0;
       for (const l of L) l.hold = false;
-      if (q.state === 'walk') { if (this.toGoal(K.walk) < 0.9 || q.T < 0) { q.look = R() < 0.4 ? 1 : 0; if (R() < 0.6) set('graze', 6 + R() * 8); else set('idle', 2 + R() * 3); } }
+      if (on) { // tricks fade out, legs do as told
+        if (fade > 0) { fade = Math.max(0, fade - dt); for (let i = 0; i < WISH.length; i++) P[WISH[i]] = last0[i] * fade / 0.3; }
+        P.w = 1.4; M.acc = K.acc; M.v = clamp(d.v, -1, 1.6 * K.run); M.turn = clamp(d.turn, -2.5, 2.5);
+      } else if (q.state === 'walk') { if (this.toGoal(K.walk) < 0.9 || q.T < 0) { q.look = R() < 0.4 ? 1 : 0; if (R() < 0.6) set('graze', 6 + R() * 8); else set('idle', 2 + R() * 3); } }
       else if (q.state === 'startle' && delay >= 0) P.see = 1;
       else K.brain(q, dt, t);
-      if (q.T < 0) next();
+      if (!on) { for (let i = 0; i < WISH.length; i++) last0[i] = P[WISH[i]]; if (q.T < 0) next(); }
       if (M.go) { const l = Math.hypot(M.x, M.z) || 1; dir.x = M.x / l; dir.z = M.z / l; kit.steer(me, dir, K.body); const w = wrap(Math.atan2(dir.x, dir.z) - a.yaw); M.turn = clamp(w * 1.6, -M.max, M.max); M.v *= Math.max(0.12, smooth(1.5, 0.35, Math.abs(w))); }
+      // ---- get up before walking off; a start winds up first
+      legs.lying = lie > 0.15 || low.x > 0.25;
+      if (lie > 0.12 || !on && q.state !== 'startle' && low.x > 0.2) M.v = M.turn = 0;
+      if (!M.v) wind = 0; else if (!on && !a.speed && q.state !== 'startle' && (wind += dt) < 0.3) { M.v = 0; P.hp -= 0.035; P.low += 0.03 * H; P.head -= 0.1; }
       // ---- stop short of rim, water, trunks, the archer and other animals. Turning on the spot always works
       const way = (M.v || a.speed) < 0 ? -1 : 1, reach = way > 0 ? K.nose : K.back * 0.8, sx = Math.sin(a.yaw) * way, cz = Math.cos(a.yaw) * way, ax = a.x + sx * reach, az = a.z + cz * reach;
-      let block = !room(ax, az, 0.7) || kit.front(h, a.z) < 11.5 && cz * h.f < 0;
-      if (!block && (M.v || a.speed)) for (const o of kit.others(me)) { if (o.gh && o.gh.on) continue; const dx = o.a.x - a.x, dz = o.a.z - a.z, d = Math.hypot(dx, dz); if (d < K.body + Math.min(o.r || 1, 3) * 0.9 && dx * sx + dz * cz > 0) { block = true; break; } }
+      let block = !on && (!room(ax, az, 0.7) || kit.front(h, a.z) < 11.5 && cz * h.f < 0); // the fight picks its own ground
+      if (!on && !block && (M.v || a.speed)) for (const o of kit.others(me)) { if (o.gh && o.gh.on) continue; const dx = o.a.x - a.x, dz = o.a.z - a.z, d = Math.hypot(dx, dz); if (d < K.body + Math.min(o.r || 1, 3) * 0.9 && dx * sx + dz * cz > 0) { block = true; break; } }
       if (block) { M.v = 0; M.acc = 4; stuck += dt; if (stuck > 2.5 && q.state === 'walk') { stuck = 0; q.T = 0; } } else stuck = 0;
       a.speed += clamp(M.v - a.speed, -M.acc * dt, M.acc * dt); if (!M.v && Math.abs(a.speed) < 0.02) a.speed = 0;
-      a.yawRate = damp(a.yawRate, M.turn, 3.2, dt); if (!M.turn && Math.abs(a.yawRate) < 0.004) a.yawRate = 0; a.yaw += a.yawRate * dt; a.x += Math.sin(a.yaw) * a.speed * dt; a.z += Math.cos(a.yaw) * a.speed * dt;
+      a.yawRate = damp(a.yawRate, M.turn, 3.2, dt); if (!M.turn && Math.abs(a.yawRate) < 0.004) a.yawRate = 0; a.yaw += a.yawRate * dt; a.sx = on ? d.sx : 0; a.sz = on ? d.sz : 0; const px = a.x, pz = a.z; a.x += (Math.sin(a.yaw) * a.speed + a.sx) * dt; a.z += (Math.cos(a.yaw) * a.speed + a.sz) * dt;
+      if (on && groundY(a.x, a.z) === null) { a.x = px; a.z = pz; a.speed = a.sx = a.sz = 0; } // never off the rim
       legs.update(dt, a);
+      if (a.speed) rolling = a.speed; else if (rolling) { heave.v -= 0.25 * Math.min(1, Math.abs(rolling)); hipP.v += 0.14 * rolling; headP.v += 0.6 * rolling; rolling = 0; } // the weight runs on after a stop
       // ---- the body rides on the feet
       const back = (L[BL].pos.y + L[BR].pos.y) / 2, front = (L[FL].pos.y + L[FR].pos.y) / 2, len = Math.abs(L[FL].hz - L[BL].hz) || 2, wide = Math.abs(L[FL].hx - L[FR].hx) + 0.6; a.y = damp(a.y, (back + front) / 2, 5, dt);
       let side = 0; for (const l of L) if (l.swing) side += (l.hx > 0 ? -1 : 1) * Math.sin(Math.PI * l.u); else if (l.hold) side += (l.hx > 0 ? -1 : 1) * 0.9;
-      const mv = smooth(0.1, 0.7, Math.abs(a.speed) + Math.abs(a.yawRate) * 0.6), trot = smooth(1.3, 2.2, a.speed), breath = Math.sin(t * 1.35 + K.seed), f = legs.phase; gait = damp(gait, mv, 5, dt);
+      const gs = Math.hypot(legs.vx, legs.vz), mv = smooth(0.1, 0.7, gs + Math.abs(a.yawRate) * 0.6), trot = smooth(1.3, 2.2, a.speed), breath = Math.sin(t * 1.35 + K.seed), f = legs.phase; gait = damp(gait, mv, 5, dt);
       spring(sway, side * (1 - 0.6 * trot), 4.5, 0.7, dt); spring(heave, 0, 9, 0.4, dt);
       bodyPitch = damp(bodyPitch, -Math.atan2(front - back, len) * 0.95, 4, dt); bodyRoll = damp(bodyRoll, Math.atan2((L[BL].pos.y + L[FL].pos.y - L[BR].pos.y - L[FR].pos.y) / 2, wide) * 0.5, 4, dt); dip = damp(dip, (back - front) / 2 * 0.95, 4, dt);
       const pause = Math.sin(q.st * 0.62 + K.seed) > 0.8 || world.arrowOn && delay < 0 ? 0.3 : 1; // head up now and then, and for every arrow
-      graze = damp(graze, q.state === 'graze' && a.speed < 0.3 ? pause : 0, q.state === 'startle' ? 7 : 1.9, dt); lie = damp(lie, q.state === 'rest' ? 1 : 0, q.state === 'startle' ? 5 : 1.1, dt);
+      graze = damp(graze, q.state === 'graze' && a.speed < 0.3 ? pause : 0, on || q.state === 'startle' ? 7 : 1.9, dt); lie = damp(lie, q.state === 'rest' ? 1 : 0, on || q.state === 'startle' ? 6 : 1.1, dt);
       const bob = Math.cos((f - legs.duty / 2) * 2 * TAU) * gait * lerp(0.008, 0.03, trot) * H, sh = Math.sin(t * 23) * P.shake;
       spring(hipP, bodyPitch + P.hp + bob * 0.05 - lie * 0.02, 5 * P.w, 0.75, dt); spring(hipR, bodyRoll + sway.x * 0.035 + P.hr, 6, 0.7, dt); spring(hipY, P.hy, 6, 0.7, dt); spring(low, P.low + lie * (belly - 0.04), 4 * P.w, 0.85, dt); spring(shift, P.x + sway.x * 0.05 * H, 6, 0.8, dt);
-      const half = legs.moving ? Math.min(0.6 * leg0, 0.5 * legs.duty * Math.abs(a.speed) / Math.max(legs.freq, 0.2) / s + 0.1 * H * mv) : 0; squat = damp(squat, leg0 - Math.sqrt(leg0 * leg0 - half * half), 5, dt); // long strides need a lower body
+      const half = legs.moving ? Math.min(0.6 * leg0, 0.5 * legs.duty * gs / Math.max(legs.freq, 0.2) / s + 0.1 * H * mv) : 0; squat = damp(squat, leg0 - Math.sqrt(leg0 * leg0 - half * half), 5, dt); // long strides need a lower body
       const root = rig.c.root, p0 = rig.rp.hips, sink = -sink0 - squat - (legs.drop + legs.give) / s - Math.max(0, low.x) + dip / s + heave.x * 0.5 + bob + breath * 0.008 * (1 + lie * 2); root.position.set(a.x, a.y, a.z); root.rotation.set(0, a.yaw, 0); B.hips.position.set(p0.x + shift.x, p0.y + sink, p0.z);
       // ---- where to look: arrow, fright, rider, ring that was hit, archer, or just about
-      let has = false; const tight = world.arrowOn && delay < 0 && follow < 60;
-      if (delay < 0) {
+      let has = false; const tight = !on && world.arrowOn && delay < 0 && follow < 60;
+      if (on) { if (d.gaze > 0) { gaze.copy(d.look); has = true; } }
+      else if (delay < 0) {
         if (q.state === 'startle') { gaze.set(fear.x, a.y + 1.2, fear.z); has = true; } else if (tight) { gaze.lerp(world.arrow, 1 - Math.exp(-9 * dt)); has = true; } else if (world.riding && ctx.camera) { gaze.copy(ctx.camera.position); has = true; }
         else if (world.spotT < 2.5) { gaze.copy(world.spot); has = true; } else if (q.look && (q.state === 'idle' || q.state === 'curious' || q.state === 'sit')) { gaze.copy(kit.archerPos()); has = true; }
       }
-      if (has) { lookAngles(rig, a.yaw, gaze, LA); dart.y = clamp(LA.y, -K.gaze, K.gaze) * (1 - 0.6 * smooth(2.2, 3.1, Math.abs(LA.y))); dart.p = clamp(LA.p, -0.5, 0.5); dart.t = 0.6; }
+      if (has) { lookAngles(rig, a.yaw, gaze, LA); dart.y = clamp(LA.y, -K.gaze, K.gaze) * (1 - 0.6 * smooth(2.2, 3.1, Math.abs(LA.y))); dart.p = clamp(LA.p, -0.5, 0.5); if (on) { dart.y *= d.gaze; dart.p *= d.gaze; } dart.t = 0.6; }
       else if ((dart.t -= dt) < 0) { dart.t = 1.2 + R() * 2.6; dart.y = (R() - 0.5) * (q.state === 'idle' || q.state === 'sit' ? 1.7 : 0.6); dart.p = (R() - 0.4) * 0.22; }
       const gy = dart.y * P.see * (1 - graze * 0.85) * (1 - lie * 0.4) + P.gy + a.yawRate * 0.3, gp = dart.p * P.see + P.head + lie * 0.14;
       // ---- neck: solved so the mouth meets the grass, whatever slope and body do
@@ -200,7 +224,7 @@ function quad(kit, K) {
       const tilt = q.state === 'curious' ? q.side * 0.34 * Math.sin(q.st * 1.5) * smooth(0, 0.6, q.st) : 0;
       spring(headP, gp + P.nk * 0.55 - nod * 0.8, nw * 1.15, 0.62, dt); spring(headY, gy, nw * 1.1, 0.64, dt); spring(headR, tilt + P.hr2 + sh * 0.55 - hipR.x * 0.7, (P.shake ? 26 : 6.5) * (P.shake ? 1 : P.w), P.shake ? 0.9 : 0.62, dt);
       const kh = Math.min(1, graze * 1.2); rig.rot('head', clamp(lerp(headP.x, K.headAbs + nib * 0.12, kh) - sumP, K.headMin, K.headMax), clamp(headY.x - sumY, -0.55, 0.55), headR.x);
-      q.cry = damp(q.cry, 0, 1.6, dt); const chew = graze > 0.05 && pause < 1 ? Math.max(0, Math.sin(t * 6.5)) * 0.09 : 0; spring(jaw, 0.008 + P.jaw + q.cry * 0.36 + nib * 0.2 + chew, 15, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
+      q.cry = damp(q.cry, 0, 1.6, dt); const chew = graze > 0.05 && pause < 1 ? Math.max(0, Math.sin(t * 6.5)) * 0.09 : 0; spring(jaw, 0.008 + P.jaw + q.cry * 0.36 + nib * 0.2 + chew + 0.016 * Math.max(0, breath) * (1 - graze), 15, 0.7, dt); rig.rot('jaw', Math.max(0, jaw.x));
       // ---- tail: lags every turn, swings when told, never sinks into the ground
       for (let i = 0; i < TN; i++) {
         const w = (4.4 - i * 0.35) * (1 + P.ts); spring(tY[i], P.tw0 * 0.3 - a.yawRate * (0.3 + 0.12 * i) + Math.sin(t * 0.85 - i * 0.7) * (0.035 + 0.02 * i) - sway.x * 0.05 + sh * 0.12 + P.tw * Math.sin(q.swingT - i * 0.5) * (0.8 + 0.16 * i), w, 0.5, dt);
@@ -228,7 +252,7 @@ const face = (q, yaw, rate) => { const w = wrap(yaw - q.a.yaw); q.M.turn = clamp
 // ================================================================ HORN-FACE: proud, heavy in front, all bluff
 export function createHorn(kit) {
   return quad(kit, {
-    shape: HORN, who: 'horn', seed: 211, bound: [0, 1.7, -0.2, 4.6], r: 3, body: 2.3, nose: 3.1, back: 3.2, tail: 3, stepT: 0.42, walk: 1.05, turn: 0.75, over: 2, stampCall: 'stamp', cry: 'bellow', soft: 'snort',
+    shape: HORN, who: 'horn', seed: 211, bound: [0, 1.7, -0.2, 4.6], r: 3, body: 2.3, nose: 3.1, back: 3.2, tail: 3, stepT: 0.42, walk: 1.05, run: 2.6, acc: 3, turn: 0.75, over: 2, stampCall: 'stamp', cry: 'bellow', soft: 'snort',
     GR: [0.1, 0.03, 0.05, 0.34, 0.42, 0.34, 0], headAbs: 0.5, headMin: -0.42, headMax: 0.85, gaze: 1.15, nod: 0.045,
     SPH: [['hips', 0.95], ['spine2', 1.05], ['chest', 0.95], ['head', 0.85], ['tail1', 0.5]], CHEST: 2,
     tricks: { paw: [0.24, 4.6], bluff: [0.22, 9], frill: [0.22, 3.4], scratch: [0.18, 5], snort: [0.14, 2.2], bellow: [0.12, 3] }, voices: { snort: 'snort', bellow: 'bellow', stamp: 'paw' },
@@ -274,7 +298,7 @@ function toss(q, u, call = 'snort') { if (u < 0) return; const P = q.P, up = hum
 // ================================================================ PLATE-BACK: slow, dreamy, a dangerous tail
 export function createPlate(kit) {
   return quad(kit, {
-    shape: PLATE, who: 'plate', seed: 223, bound: [0, 2, -0.6, 5.6], r: 3.4, body: 2.5, nose: 3.4, back: 4.3, tail: 4, stepT: 0.55, walk: 0.72, turn: 0.5, over: 2.2, stampCall: 'thump', cry: 'rumble', soft: 'rumble',
+    shape: PLATE, who: 'plate', seed: 223, bound: [0, 2, -0.6, 5.6], r: 3.4, body: 2.5, nose: 3.4, back: 4.3, tail: 4, stepT: 0.55, walk: 0.72, run: 1.4, acc: 2, turn: 0.5, over: 2.2, stampCall: 'thump', cry: 'rumble', soft: 'rumble',
     GR: [0.06, 0.03, 0.05, 0.2, 0.26, 0.2, 0], headAbs: 0.75, headMin: -0.6, headMax: 0.9, gaze: 1.35, nod: 0.03,
     SPH: [['hips', 1.25], ['spine2', 1.15], ['chest', 0.9], ['head', 0.6], ['tail1', 0.75], ['tail3', 0.5]], CHEST: 1,
     tricks: { wave: [0.28, 6], swish: [0.24, 5.4], sit: [0.2, 15], around: [0.16, 8], shiver: [0.12, 3.2] }, voices: { rumble: 'wave', swish: 'swish', thump: 'swish' },

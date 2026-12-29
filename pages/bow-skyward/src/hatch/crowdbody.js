@@ -1,14 +1,20 @@
 // Skyward HATCH mode: the light bodies of the crowd (maker BAKE). Same tech as fly/flydinos.js:
-// the walk of pose() is baked into a small vertex texture (10 steps + 2 standing poses, xyz + packed normal) and every
+// the walk of pose() is baked into a small vertex texture (12 steps + 4 standing poses, xyz + packed normal) and every
 // animal of a kind reads its own moment from it, so one InstancedMesh draws all of them.
+// Between frames the shader draws a smooth curve (no speed kinks; the last step runs into the first), and on top of the
+// frames it breathes (timed by aAnim.z) and steps round when it turns on the spot.
 //
 // buildCrowdBodies(ctx, pose, pause) -> { kinds: { kind: { geoNear, geoFar, material, stride, modelH, len, mid, tall, trisNear, trisFar, chest } },
-//   makeMesh(kind, far, cap) -> { mesh, aAnim, aTint, aGlow }, paintOf(kind, paint, look, rnd, out) -> { tint, glow, stripes, crest } }
+//   makeMesh(kind, far, cap) -> { mesh, aAnim, aTint, aGlow, aTurn }, paintOf(kind, paint, look, rnd, out) -> { tint, glow, stripes, crest } }
 // Model units, facing +Z, feet at y = 0: instance scale = height in metres / modelH (1 = the natural size).
 // Skin: the full body's own material (sculpt.js skinMaterial), so the swap after a birth does not show.
 // Per instance: aAnim = (phase 0..1, standing blend 0..1 [flyer: glide], which standing pose 0..1, fade 0..1),
 //   aTint = (tint rgb, crest), aGlow = (glow rgb, stripes). Write what paintOf gives, unchanged: for the flyer,
 //   `stripes` is a paint code (see paintOf) and a painted flyer's `tint` is the paint's base colour.
+// OPTIONAL, one more number per animal: aTurn (1 float per instance) = how fast this animal is turning now, yaw rate in
+//   rad/s, signed, + = to its left (wander's item.m.wr). Write aTurn.array[i] and set aTurn.needsUpdate, like aAnim.
+//   Standing animals then lift and plant their feet as they turn (the step timing comes from the yaw in instanceMatrix,
+//   the number only says how much). Never written (all 0) = no turn steps, everything else works.
 import { ART as RULES } from './rules.js';
 import * as THREE from '../../vendor/three.module.js';
 import { makeCreature, prepareCreatures, skinMaterial } from '../sculpt.js';
@@ -25,7 +31,7 @@ const ART = Object.fromEntries(Object.entries(RULES).map(([k, a]) => [k, [a.base
 const SHAPES = { longneck: LONGNECK, runner: RUNNER, flyer: FLYER, horn: HORN, plate: PLATE, rex: REX, spino: SPINO, raptor: RAPTOR };
 const KIND = Object.keys(ART);
 const LOOKS_TALL = { flyer: 2.7 }; // seen height / modelH (beating wings)
-const WALK = 10, FRAMES = 12, TEXW = 256, NEAR_TRIS = 4600, FAR_TRIS = 1500;
+const WALK = 12, STAND = 4, FRAMES = WALK + STAND, TURN_STEPS = 8, TEXW = 256, NEAR_TRIS = 4600, FAR_TRIS = 1500;
 
 /* ---------------------------------------------------------------- fewer triangles: half-edge collapse with quadrics, keeps the points themselves */
 function simplify(P, N, tag, src, target) {
@@ -114,20 +120,28 @@ function bakeKind(kind, ctx, pose) {
   const n = order.length + feet.v.length, take = (a, k) => { const o = new Float32Array(n * k); order.forEach((from, i) => { for (let q = 0; q < k; q++) o[i * k + q] = a.array[from * a.itemSize + q]; }); feet.v.forEach((f, j) => { for (let q = 0; q < k; q++) o[(order.length + j) * k + q] = a === A.position ? f.p[q] : a === A.normal ? f.n[q] : a.array[(a === A.color ? f.tone : f.like) * a.itemSize + q]; }); return o; };
   const P = take(A.position, 3), N = take(A.normal, 3), C = take(A.color, 3), aux = take(A.skAux, 4), mk = take(A.mark, 1), bd = take(A.body, 1), sI = take(A.skinIndex, 4), sW = take(A.skinWeight, 4);
   for (const [i, from] of feet.dull) if (from !== null) for (let q = 0; q < 3; q++) C[i * 3 + q] += (A.color.array[from * A.color.itemSize + q] * 0.7 - C[i * 3 + q]) * 0.85;
-  const crest = names.indexOf('crest'), tag = new Int16Array(n), hc = new Float32Array(n);
-  for (let i = 0; i < n; i++) { tag[i] = sI[i * 4]; hc[i] = crest >= 0 && sI[i * 4] === crest && sW[i * 4] > 0.5 ? 1 : 0; }
+  // hdC per point: crest, leg (how much of a step it takes; + hind left and front right, - the other pair), chest (breath)
+  const crest = names.indexOf('crest'), tag = new Int16Array(n), hc = new Float32Array(n * 3);
+  const step = names.map((s) => { const m = kind !== 'flyer' && /^([FB])([LR])(Up|Lo|Ft)$/.exec(s); return m ? ((m[1] === 'B') === (m[2] === 'L') ? 1 : -1) * { Up: 0.2, Lo: 0.65, Ft: 1 }[m[3]] : 0; });
+  const lung = names.map((s) => ({ chest: 1, spine2: 0.8, spine1: 0.45, neck1: 0.25, hips: 0.2 })[s] || 0);
+  for (let i = 0; i < n; i++) {
+    tag[i] = sI[i * 4]; hc[i * 3] = crest >= 0 && sI[i * 4] === crest && sW[i * 4] > 0.5 ? 1 : 0;
+    for (let q = 0; q < 4; q++) { const w = sW[i * 4 + q], b = sI[i * 4 + q]; hc[i * 3 + 1] += w * step[b]; hc[i * 3 + 2] += w * lung[b]; }
+  }
   g.computeBoundingBox(); const box = g.boundingBox, mscale = clamp(14 / (box.max.z - box.min.z), 1.3, 7); // mark size of a painted body, as in bodies.js
   const near = Uint16Array.from(feet.ix.length / 3 > NEAR_TRIS ? simplify(P, N, tag, feet.ix, NEAR_TRIS) : feet.ix);
   const far = Uint16Array.from(simplify(P, N, tag, near, FAR_TRIS));
 
-  // the walk, frame by frame
+  // the walk, frame by frame, then the standing poses
   const rows = Math.ceil(n / TEXW), data = new Float32Array(TEXW * rows * FRAMES * 4), bones = c.mesh.skeleton.bones, inv = c.mesh.skeleton.boneInverses, mats = bones.map(() => new THREE.Matrix4());
   const rest = pose?.restOf ? pose.restOf(c) : null, o = { walk: 1, t: 0, look: { yaw: 0, pitch: 0 }, roar: 0, flinch: 0, dangle: 0 };
   const fly = kind === 'flyer', chest = new THREE.Vector3(); c.root.updateMatrixWorld(true);
   (c.bones.chest || c.bones.hips).getWorldPosition(chest);
   for (let f = 0; f < FRAMES; f++) {
-    const idle = f - WALK; o.walk = idle < 0 ? 1 : 0; // the two standing poses: one grazes (+ pitch = nose down), one looks round. The flyer glides.
-    o.look.yaw = idle === 1 ? 0.7 : idle === 0 ? -0.35 : 0; o.look.pitch = idle === 0 ? (fly ? 0.15 : 0.55) : idle === 1 ? -0.2 : 0;
+    // standing: one slow look round, read along aAnim.z: grazing (+ pitch = nose down), head half up to one side, level, high to the other.
+    // The first and last are the ends birth.js eases its full body into. The flyer glides.
+    const idle = f - WALK; o.walk = idle < 0 ? 1 : 0;
+    o.look.yaw = idle < 0 ? 0 : [-0.35, -0.45, 0.3, 0.7][idle]; o.look.pitch = idle < 0 ? 0 : [fly ? 0.15 : 0.55, fly ? 0.05 : 0.2, -0.08, -0.2][idle];
     if (rest && pose.pose) { try { pose.pose(kind, c.bones, rest, idle < 0 ? f / WALK : 0.2, o); } catch (e) { if (!f) console.error('[skyward] crowd pose failed', kind, e); } }
     c.root.updateMatrixWorld(true); for (let b = 0; b < bones.length; b++) mats[b].multiplyMatrices(bones[b].matrixWorld, inv[b]);
     for (let i = 0; i < n; i++) {
@@ -144,24 +158,48 @@ function bakeKind(kind, ctx, pose) {
   const head = shape.bones.find((b) => b.name === 'head').pos, eye = shape.eye.pos.map((v, i) => v + head[i]);
   let lo = 1e9, hi = -1e9; for (let i = 0; i < n; i++) { lo = Math.min(lo, P[i * 3 + 2]); hi = Math.max(hi, P[i * 3 + 2]); }
   c.dispose();
-  return { shape, near, far, tex, rows, pos: P, nor: N, col: C, mk, bd, aux, hc, mscale, eye: new THREE.Vector4(Math.abs(eye[0]), eye[1], eye[2], shape.eye.r), chest: chest.toArray(), len: hi - lo, mid: (hi + lo) / 2 };
+  return { shape, near, far, tex, rows, pos: P, nor: N, col: C, mk, bd, aux, hc, mscale, lift: shape.height * 0.055, slow: shape.height > 2.5 ? 1 : 0, eye: new THREE.Vector4(Math.abs(eye[0]), eye[1], eye[2], shape.eye.r), chest: chest.toArray(), len: hi - lo, mid: (hi + lo) / 2 };
 }
 
 /* ---------------------------------------------------------------- material */
 const VERT_HEAD = /* glsl */`#include <common>
-uniform highp sampler2D hdTex; uniform float hdRows, hdH; uniform vec2 hdPx;
-attribute vec4 aAnim; attribute vec4 aTint; attribute vec4 aGlow; attribute float hdC;
+uniform highp sampler2D hdTex; uniform float hdRows, hdH, hdLift, hdSlow; uniform vec2 hdPx; uniform vec3 hdChest;
+attribute vec4 aAnim; attribute vec4 aTint; attribute vec4 aGlow; attribute vec3 hdC; attribute float aTurn;
 varying highp vec3 hP; varying vec4 hI; varying vec4 hG; varying vec3 hT; varying float hFar;
-highp vec4 hdAt(float f){ int i = gl_VertexID; return texelFetch(hdTex, ivec2(i % ${TEXW}, i / ${TEXW} + int(f + 0.5) * int(hdRows + 0.5)), 0); }
-vec3 hdN(highp float w){ highp float z = floor(w / 65536.0), y = floor((w - z * 65536.0) / 256.0); return vec3(w - z * 65536.0 - y * 256.0, y, z) / 127.5 - 1.0; }`;
+highp vec4 hdAt(int f){ int i = gl_VertexID; return texelFetch(hdTex, ivec2(i % ${TEXW}, i / ${TEXW} + f * int(hdRows + 0.5)), 0); }
+vec3 hdN(highp float w){ highp float z = floor(w / 65536.0), y = floor((w - z * 65536.0) / 256.0); return vec3(w - z * 65536.0 - y * 256.0, y, z) / 127.5 - 1.0; }
+// Catmull-Rom: from b to c, leaving each frame at the speed it was reached
+vec3 hdCR(vec3 a, vec3 b, vec3 c, vec3 d, float t){ return b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a))); }`;
 const VERT_NORMAL = /* glsl */`
-float hf = fract(aAnim.x) * ${WALK}.0, h0 = min(floor(hf), ${WALK - 1}.0), h1 = mod(h0 + 1.0, ${WALK}.0); hf -= h0;
-highp vec4 ha = hdAt(h0), hb = hdAt(h1);
-vec3 hPos = mix(ha.xyz, hb.xyz, hf), objectNormal = mix(hdN(ha.w), hdN(hb.w), hf);
-if (aAnim.y > 0.001) { float k = clamp(aAnim.y, 0.0, 1.0); highp vec4 hc = hdAt(${WALK}.0), hd = hdAt(${WALK + 1}.0); hPos = mix(hPos, mix(hc.xyz, hd.xyz, aAnim.z), k); objectNormal = mix(objectNormal, mix(hdN(hc.w), hdN(hd.w), aAnim.z), k); }`;
+float hStand = clamp(aAnim.y, 0.0, 1.0);
+highp vec3 hPos = vec3(0.0); vec3 objectNormal = vec3(0.0);
+if (hStand < 0.999) { // the walk, a loop
+  float f = fract(aAnim.x) * ${WALK}.0, t = fract(f); int i = int(f);
+  highp vec4 a = hdAt((i + ${WALK - 1}) % ${WALK}), b = hdAt(i % ${WALK}), c = hdAt((i + 1) % ${WALK}), d = hdAt((i + 2) % ${WALK});
+  hPos = hdCR(a.xyz, b.xyz, c.xyz, d.xyz, t); objectNormal = mix(hdN(b.w), hdN(c.w), t);
+}
+if (hStand > 0.001) { // the look round, there and back
+  float f = clamp(aAnim.z, 0.0, 1.0) * ${STAND - 1}.0; int i = min(int(f), ${STAND - 2}); float t = f - float(i);
+  highp vec4 a = hdAt(${WALK} + max(i - 1, 0)), b = hdAt(${WALK} + i), c = hdAt(${WALK + 1} + i), d = hdAt(${WALK} + min(i + 2, ${STAND - 1}));
+  float k = hStand < 0.999 ? hStand : 1.0;
+  hPos = mix(hPos, hdCR(a.xyz, b.xyz, c.xyz, d.xyz, t), k); objectNormal = mix(objectNormal, mix(hdN(b.w), hdN(c.w), t), k);
+}
+{ // breath: aAnim.z swings once in 7 s and has its own start for every animal; small ones take two breaths in that time
+  float s = (aAnim.z - 0.5) / 0.49, br = mix(2.0 * s * s - 1.0, s, hdSlow);
+  hPos.xy += (hPos.xy - hdChest.xy) * hdC.z * br * 0.04 * (0.35 + 0.65 * hStand);
+}
+float hTurn = smoothstep(0.03, 0.35, abs(aTurn)) * hStand;
+if (hTurn > 0.001) { // turning on the spot: one pair of feet stays where it is on the ground while the other is lifted round
+  float cyc = atan(instanceMatrix[2].x, instanceMatrix[2].z) * ${TURN_STEPS}.0 / 6.2831853, leg = abs(hdC.y);
+  float p = fract(cyc + (hdC.y < 0.0 ? 0.5 : 0.0)), u = clamp(p * 2.0 - 1.0, 0.0, 1.0);
+  float th = (p < 0.5 ? 0.25 - p : -0.25 + 0.5 * u * u * (3.0 - 2.0 * u)) * 6.2831853 / ${TURN_STEPS}.0 * leg * hTurn, cs = cos(th), sn = sin(th);
+  hPos = vec3(cs * hPos.x + sn * hPos.z, hPos.y + sin(3.14159265 * u) * leg * hTurn * hdLift, cs * hPos.z - sn * hPos.x);
+  objectNormal.xz = vec2(cs * objectNormal.x + sn * objectNormal.z, cs * objectNormal.z - sn * objectNormal.x);
+  hPos.x += sin(6.2831853 * fract(cyc)) * (1.0 - leg) * hTurn * hdLift * 0.2; // weight over the feet that carry
+}`;
 const VERT_POS = /* glsl */`vec3 transformed = hPos;
 hP = position; hI = aAnim; hG = aGlow; hT = aTint.rgb;
-if (hdC > 0.5 && aTint.a < 0.5) transformed = vec3(0.0, -1000.0, 0.0);`;
+if (hdC.x > 0.5 && aTint.a < 0.5) transformed = vec3(0.0, -1000.0, 0.0);`;
 const VERT_END = /* glsl */`#include <project_vertex>
 { float px = hdH * length(instanceMatrix[1].xyz) * hdPx.x / max(0.1, -mvPosition.z); hFar = 1.0 - smoothstep(16.0, 90.0, px); }`;
 /* The truth is the full body: this IS its skin material (sculpt.js), with the baked walk under it. On top, only:
@@ -202,6 +240,7 @@ function crowdMaterial(ctx, K, shared, low) {
   const L = { scale: 1, stripes: 20, width: 0.35, spots: 0, ink: [0.05, 0.12, 0.16], ...look };
   const looks = [0, 1, 2].map((i) => ({ ...L, ...(K.kind === 'raptor' ? RAPTOR_LOOKS[i].look : null) }));
   const uni = { ...shared, hdTex: { value: K.tex }, hdRows: { value: K.rows }, hdH: { value: K.shape.height * (LOOKS_TALL[K.kind] || 1) }, hdEye: { value: K.eye }, hdIris: { value: new THREE.Color(...K.shape.eye.iris) }, hdMS: { value: K.mscale },
+    hdChest: { value: new THREE.Vector3(...K.chest) }, hdLift: { value: K.lift }, hdSlow: { value: K.slow },
     hdPat: { value: looks.map((l) => new THREE.Vector4(l.stripes, l.width, l.spots, l.scale)) }, hdInk: { value: looks.map((l) => new THREE.Color(...l.ink)) } };
   mat.onBeforeCompile = (s, r) => {
     skin.call(mat, s, r); Object.assign(s.uniforms, uni); if (low) s.uniforms.skLow = shared.one;
@@ -230,7 +269,7 @@ export async function buildCrowdBodies(ctx, pose, pause) {
   for (const kind of KIND) {
     await rest();
     const K = bakeKind(kind, ctx, pose); K.kind = kind;
-    const at = (a, k) => new THREE.BufferAttribute(a, k), base = { position: at(K.pos, 3), normal: at(K.nor, 3), color: at(K.col, 3), mark: at(K.mk, 1), body: at(K.bd, 1), skAux: at(K.aux, 4), hdC: at(K.hc, 1) };
+    const at = (a, k) => new THREE.BufferAttribute(a, k), base = { position: at(K.pos, 3), normal: at(K.nor, 3), color: at(K.col, 3), mark: at(K.mk, 1), body: at(K.bd, 1), skAux: at(K.aux, 4), hdC: at(K.hc, 3) };
     const geo = (ix) => { const g = new THREE.BufferGeometry(); for (const k in base) g.setAttribute(k, base[k]); g.setIndex(new THREE.BufferAttribute(ix, 1)); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6); return g; };
     parts[kind] = base;
     kinds[kind] = { geoNear: geo(K.near), geoFar: geo(K.far), material: crowdMaterial(ctx, K, shared, false), materialFar: crowdMaterial(ctx, K, shared, true), stride: Math.abs(pose?.STRIDE?.[kind] || 0) || K.shape.height * 0.8,
@@ -243,8 +282,8 @@ export async function buildCrowdBodies(ctx, pose, pause) {
     const K = kinds[kind], from = far ? K.geoFar : K.geoNear, g = new THREE.BufferGeometry();
     for (const k in parts[kind]) g.setAttribute(k, parts[kind][k]);
     g.setIndex(from.index); g.boundingSphere = from.boundingSphere;
-    const attr = (name) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
-    const out = { mesh: null, aAnim: attr('aAnim'), aTint: attr('aTint'), aGlow: attr('aGlow') };
+    const attr = (name, size = 4) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(cap * size), size); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(name, a); return a; };
+    const out = { mesh: null, aAnim: attr('aAnim'), aTint: attr('aTint'), aGlow: attr('aGlow'), aTurn: attr('aTurn', 1) };
     const m = out.mesh = new THREE.InstancedMesh(g, far || ctx.tier === 0 ? K.materialFar : K.material, cap); m.name = `hatch-${far ? 'far' : 'near'}-${kind}`;
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; m.count = 0; m.visible = false; m.onBeforeRender = sized;
     return out;

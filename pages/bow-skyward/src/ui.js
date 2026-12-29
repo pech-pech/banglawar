@@ -90,7 +90,9 @@ export function createUI(ctx) {
   const barFill = el('i');
   const loadLabel = el('p', { text: 'Loading', role: 'status' });
   const loading = el('div', { class: 'sk-load' }, el('h1', { class: 'sk-title', text: 'Skyward' }), el('div', { class: 'sk-bar' }, barFill), loadLabel);
-  root.append(hud, pops, loading, overlay, veil);
+  // Sky grab: cinematic bars and the skip line. scene.js finds it and sets `on`, then `tip`; screens and the veil cover it.
+  const bars = el('div', { id: 'sk-bars', 'aria-hidden': 'true' }, el('i'), el('i'), el('span', { text: 'Tap to skip' }));
+  root.append(hud, pops, bars, loading, overlay, veil);
 
   const huntText = el('b', { text: '0/3' });
   const huntChip = el('div', { class: 'sk-chip sk-hunt', role: 'img', 'aria-label': 'Dinosaurs hit' }, el('span', { class: 'sk-hunt-ic', html: GHOST }), huntText);
@@ -278,6 +280,7 @@ export function createUI(ctx) {
   on('weapon', () => { drawWeapon(); if (!picker.hidden) renderPicker(); });
   on('state', (e) => {
     const s = e?.s ?? e?.state ?? ctx.state;
+    root.classList.toggle('sk-grab', s === 'grab'); // both HUDs fade out for the pterosaur
     if (s === 'menu' && !screen) show('menu');
     else if (s !== 'menu' && (screen === 'menu' || screen === 'how' || (s === 'fly' && screen === 'load' && booted))) hide();
   });
@@ -388,7 +391,7 @@ export function createUI(ctx) {
       el('ol', null,
         el('li', { text: 'Drag down, then let go to let fly.' + (big > 1 ? ` The two biggest need ${big} hits.` : '') }),
         el('li', { text: 'Swipe left or right to look around.' }),
-        el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one.' }),
+        el('li', { text: 'Hit a dinosaur and it turns into a ghost. The pointer shows the next one. Big ones fight when they meet.' }),
         el('li', { text: 'After 3 ghosts the beacon rises. Hit it to fly to the other island.' })),
       // one block for both, so the wide two column layout in ui.css keeps one place for the extra modes
       el('section', { style: 'display: flex; flex-direction: column; gap: inherit' },
@@ -549,7 +552,7 @@ export function createUI(ctx) {
       weapon: armory() ? `${armory().def.id}/${armory().look.name}` : 'bow',
       stats: { fps: st.fps, p95: st.p95, tier: st.tier ?? ctx.tier, pr: st.pr, gpu: st.gpu, calls: st.calls, tris: st.tris, load: st.load, screen: [innerWidth, innerHeight], dpr: devicePixelRatio },
       settings: { quality: S.quality, day: ctx.day, dayAuto: S.dayAuto, sound: S.sound, reduced: ctx.reduced },
-      session: { ...session, ...(played || {}) }, shots, tweaksChanged: changed(),
+      session: { ...session, ...(played || {}) }, fight: ctx.api?.fight?.report?.(), shots, tweaksChanged: changed(),
       mix: { play: ctx.mixPlay | 0, visits: ctx.api?.dinos?.mixes || [] }, kinds,
     });
   }
@@ -613,6 +616,7 @@ export function createUI(ctx) {
     if (screen) return;
     if (flying() || hatching()) { hud.hidden = true; return; } // flyhud.js draws the flight, hatchhud.js the eggs
     hud.hidden = false;
+    if (ctx.state === 'grab') return; // left as it was, so it fades as one piece
     const H = ctx.api?.hunt; if (H) { text(huntText, Math.min(H.hits, H.need) + '/' + H.need); huntChip.classList.toggle('sk-bull', H.open); }
     const want = !!tw('showFps');
     fps.hidden = !want;

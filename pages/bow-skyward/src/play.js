@@ -128,6 +128,7 @@ export function createPlay(ctx) {
   let state = null, acc = 0, flown = 0, slow = false, impT = 0, impHold = 0, impSlow = 0, lastRt = null, held = null, freeze = false, arcOn = false, shot = null, ride = null;
   let felt = null;                                                              // what the last dinosaur made of the arrow: 'ghost' | 'hurt'
   let turnDue = false, turnR = 0, turnV = 0;                                    // auto turn to the next target: what is left to turn, and its speed
+  let pausedBy = null, pausedT = 0;                                             // a short scene has the camera ('grab'): no input but a tap to skip
   let placed = -1, ptr = null;                                                               // {id,x0,y0,x,y,gain,draw,moved,t0,early,hist}
 
   // ----- helpers
@@ -174,6 +175,17 @@ export function createPlay(ctx) {
     want.pitch = IDLE; want.power = 0; held = null;
     setState('aim'); api().cam?.set?.('aim', { cut }); faceNext();
     if (ptr) { rebase(ptr); }                                                   // a thumb already down starts drawing at once
+  }
+  // A scene takes over: only from a quiet aim view. A thumb on the glass, a pull or a turn to the next target blocks it. The aim is not touched.
+  const still = () => state === 'aim' && !held && !ptr && Math.abs(turnR) < 0.01 && !api().armory?.picking;
+  function pauseFor(name) {
+    if (!still()) return false;
+    pausedBy = name; pausedT = 0; want.power = 0; arc(false); setState(name); return true;
+  }
+  function resume(d = {}) {
+    if (!pausedBy || state !== pausedBy) return false;
+    pausedBy = null; ctx.timeScale = 1; setState('aim'); api().cam?.set?.('aim', d);
+    if (ptr) rebase(ptr); return true;                                          // a thumb already down starts drawing at once
   }
   // After a hit or a landing the view turns to the next target. A miss keeps the player's own aim.
   function faceNext() {
@@ -386,6 +398,7 @@ export function createPlay(ctx) {
     if (state === 'flight') { prepFlight(); cutTo = true; for (let i = 0; i < 1300 && state === 'flight'; i++) stepFlight(); cutTo = false; if (state === 'impact') { impSlow = Math.min(impSlow, 0.25); if (!H() && typeof shot?.res !== 'number' && !['dino', 'ghost', 'hurt'].includes(shot?.res)) toAim(); } }
     else if (state === 'impact') { if (!H() || impT > 0.25) toAim(); }           // hatch: the tap that skipped does not skip the birth too
     else if (state === 'ride' && ride) endRide(true);
+    else if (state === pausedBy) { api().fight?.skip?.(); resume(); }            // skip() ends the scene, resume() is the safety net
   }
 
   // ----- input
@@ -474,6 +487,7 @@ export function createPlay(ctx) {
     } else if (state === 'flight') updateFlight(dt);
     else if (state === 'impact') { impT += rdt; if (impT > impSlow) ctx.timeScale = 1; if (impT > impHold && !freeze) toAim(); }
     else if (state === 'ride' && ride) updateRide(rdt);
+    else if (state === pausedBy) { pausedT += rdt; if (pausedT > 40 || (pausedT > 0.5 && !api().fight?.scene)) resume(); } // the scene is gone without a word: give the game back
 
     for (let i = timers.length - 1; i >= 0; i--) if ((timers[i].t -= dt) <= 0) {
       const T = timers.splice(i, 1)[0];
@@ -519,7 +533,8 @@ export function createPlay(ctx) {
 
   return {
     aim, arrow, stats, shots,
-    get slow() { return slow; }, get ride() { return ride; }, get drawing() { return !!(held || ptr?.draw); },
+    get slow() { return slow; }, get ride() { return ride; }, get drawing() { return !!(held || ptr?.draw); }, get still() { return still(); },
+    pauseFor, resume,
     predict, start, menu: () => toMenu(), skip, goto, solve,
     fire: (yawDeg, pitchDeg, power = 1) => { if (state !== 'aim') toAim(true); fire(yawDeg * D2R, pitchDeg * D2R, clamp(power, 0.05, 1)); },
     setStation(i) { toStation(i ? 1 : 0); if (state !== 'menu') toAim(true); },

@@ -1,1 +1,1 @@
-{ "entries": ["main", "bake-worker"], "lazy": ["fly", "hatch"], "world": ["layout", "atmos", "terrain", "flora", "sculpt", "shapekit", "dinoshapes", "shape-horn", "shape-plate", "shape-rex", "shape-spino", "shape-raptor", "bake", "bake-jobs"] }
+{ "entries": ["main", "bake-worker"], "lazy": ["fly", "hatch", "fight"], "world": ["layout", "atmos", "terrain", "flora", "sculpt", "shapekit", "dinoshapes", "shape-horn", "shape-plate", "shape-rex", "shape-spino", "shape-raptor", "bake", "bake-jobs"] }
