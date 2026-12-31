@@ -114,14 +114,18 @@ export function createSettings(ctx) {
 
   function game() {
     const s = save(), sec = section('Game');
-    const snd = btn(s.sound ? 'Sound: on' : 'Sound: off', () => { s.sound = !s.sound; ctx.audio?.setOn?.(s.sound); saveChanged(); }, s.sound ? 'on' : '');
-    snd.id = 'set-sound';
-    const vol = el('input');
-    Object.assign(vol, { type: 'range', min: 0, max: 1, step: 0.05, value: s.vol, id: 'set-vol' });
-    vol.setAttribute('aria-label', 'Volume');
-    vol.addEventListener('input', () => { s.vol = +vol.value; ctx.audio?.setVol?.(s.vol); });
-    vol.addEventListener('change', persist);
-    row(sec, snd, vol);
+    const sound = (id, name, key, volKey, volId, setOn, setVol) => { // mute button + volume slider
+      const b = btn(`${name}: ${s[key] ? 'on' : 'off'}`, () => { s[key] = !s[key]; ctx.audio?.[setOn]?.(s[key]); saveChanged(); }, s[key] ? 'on' : '');
+      b.id = id;
+      const vol = el('input');
+      Object.assign(vol, { type: 'range', min: 0, max: 1, step: 0.05, value: s[volKey], id: volId });
+      vol.setAttribute('aria-label', name + ' volume');
+      vol.addEventListener('input', () => { s[volKey] = +vol.value; ctx.audio?.[setVol]?.(s[volKey]); });
+      vol.addEventListener('change', persist);
+      row(sec, b, vol);
+    };
+    sound('set-music', 'Music', 'music', 'musicVol', 'set-music-vol', 'setMusicOn', 'setMusicVol');
+    sound('set-sound', 'Sound', 'sound', 'vol', 'set-vol', 'setOn', 'setVol');
     choice(sec, 'Reduced motion', [[null, 'Phone setting'], [true, 'On'], [false, 'Off']], s.reduced, (v) => {
       s.reduced = v;
       saveChanged();

@@ -4,7 +4,7 @@ export const KEY = 'candle-duel-3d-v1';
 
 export const defaults = () => ({
   v: 1, bank: 0, unlocked: ['tidelash'], spell: 'tidelash', mode: 'movie', readUpTo: 7, topic: 'general',
-  rivalStep: 1, sound: true, vol: 0.8, reduced: null, memory: { seen: {}, missed: {} }, tweaks: {}, presets: {},
+  rivalStep: 1, sound: true, vol: 0.8, music: true, musicVol: 0.6, reduced: null, memory: { seen: {}, missed: {} }, tweaks: {}, presets: {},
   wins: 0, losses: 0, draws: 0, hintDone: false, spinN: 0,
 });
 /** The one live save object (ctx.save). load() fills it in place. */
@@ -29,8 +29,8 @@ export function repair(s) {
   out.readUpTo = int(s.readUpTo, 1, 7, d.readUpTo);
   if (typeof s.topic === 'string' && s.topic) out.topic = s.topic;
   out.rivalStep = int(s.rivalStep, 1, 5, d.rivalStep);
-  for (const k of ['sound', 'hintDone']) if (typeof s[k] === 'boolean') out[k] = s[k];
-  if (Number.isFinite(s.vol)) out.vol = Math.min(1, Math.max(0, s.vol));
+  for (const k of ['sound', 'music', 'hintDone']) if (typeof s[k] === 'boolean') out[k] = s[k];
+  for (const k of ['vol', 'musicVol']) if (Number.isFinite(s[k])) out[k] = Math.min(1, Math.max(0, s[k]));
   if (typeof s.reduced === 'boolean') out.reduced = s.reduced;
   if (isObj(s.memory)) out.memory = { seen: Object.fromEntries(safe(s.memory.seen)), missed: Object.fromEntries(safe(s.memory.missed)) };
   out.tweaks = numbers(s.tweaks);

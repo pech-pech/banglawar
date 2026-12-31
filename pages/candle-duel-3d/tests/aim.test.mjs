@@ -11,7 +11,7 @@ const aim = (s, startX, startY, dx, dy) => pullToAim({ dx, dy, startX, startY, w
 test('the arc lands on the target within 1 cm', () => {
   for (const [w, h] of SIZES) {
     const s = stageFor(w, h), from = s.at(w - 100, h - 150, 2);
-    for (const u of [-1, -1 / 3, 1 / 3, 1]) for (const v of [-1, 0, 1]) {
+    for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
       const p = s.demPx(u, v), to = s.at(p.x, p.y, D_BACK);
       const a = arcTo(from, to, cfg.boltSpeed, cfg.gravity);
       const end = arcPoint(from, a, cfg.gravity, a.T, {});
@@ -39,7 +39,7 @@ test('every Dementor slot is reachable from any start point with room', () => {
   for (const [w, h] of SIZES) {
     const s = stageFor(w, h);
     for (let startX = 8; startX <= w - 8; startX += (w - 16) / 8) for (let startY = 110; startY <= h - 76; startY += 40) {
-      for (const u of [-1.05, -1, -1 / 3, 1 / 3, 1, 1.05]) for (const v of [-1, 0, 1]) {
+      for (const u of [-1.05, -1, 0, 1, 1.05]) for (const v of [-1, 0, 1]) {
         const p = s.demPx(u, v), dx = (p.x - startX) / cfg.aimSensX;
         let lo = 0, hi = h - 4 - startY;                        // py falls as the pull grows
         for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (aim(s, startX, startY, dx, m).py > p.y) lo = m; else hi = m; }
@@ -61,4 +61,10 @@ test('release under pullMin cancels, and power and height run one way', () => {
   let last = Infinity;
   for (let dy = 0; dy <= 170; dy += 2) { const r = aim(s, 200, 300, 0, dy); assert.ok(r.py <= last); last = r.py; }
   assert.ok(Math.abs(last - (s.demY - 0.6 * s.demH)) < 0.5);
+});
+
+test('the height knots: under the chest, the body band, over the hoods', () => {
+  const s = stageFor(475, 638);
+  const at = power => (aim(s, 200, 300, 0, power * cfg.pullMax).py - s.demY) / s.demH;
+  for (const [power, y] of [[cfg.pullMin, 0.55], [0.55, 0.3], [0.92, -0.3], [1, -0.6]]) assert.ok(Math.abs(at(power) - y) < 1e-6, `${power}: ${at(power)}`);
 });

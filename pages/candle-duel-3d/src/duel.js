@@ -4,7 +4,8 @@ import { E, QUESTIONS, RIVALS, TOPICS, GENERAL, DEFAULTS as OLD } from './bank.j
 import { createChoreo } from './choreo.js';
 import { addWin } from './spellbank.js';
 
-export const CORD = ['#4fb3ff', '#ff9a3c', '#6fe08a', '#ff6fb1'];
+export const CORD = ['#4fb3ff', '#ff9a3c', '#6fe08a']; // board k colour
+const N = 3; // Dementors, boards and answers on screen
 const INTRO = 0.9, AUTO_NEXT = 2.8, GUARD = 0.4;
 // used only for keys ctx.cfg does not have
 const BASE = { rivalAimSec: 1.5, demScale1: 1, demScale2: 0.85, demScale3: 0.7 };
@@ -55,18 +56,17 @@ export function createDuel(ctx) {
 
   function place() {
     const s = choreo.slots;
-    for (let i = 0; i < 4; i++) ctx.dementors.place(i, s[i].u, s[i].v, scale);
+    for (let i = 0; i < N; i++) ctx.dementors.place(i, s[i].u, s[i].v, scale);
   }
 
-  function highlight(k, mode) { ctx.boards.highlight(k, mode); ctx.cords.highlight(k, mode); }
+  function highlight(k, mode) { ctx.boards.highlight(k, mode); }
 
   // everything in the 3D scene back to rest
   function clearStage() {
     ctx.wand.enabled = false;
     ctx.flight.clear();
-    for (let k = 0; k < 4; k++) highlight(k, null);
+    for (let k = 0; k < N; k++) highlight(k, null);
     ctx.boards.show(false);
-    ctx.cords.show(false);
     ctx.dementors.reset();
     ctx.candles.setLit(1);
     ctx.hud.frost(false);
@@ -121,31 +121,32 @@ export function createDuel(ctx) {
     if (!q) { finish(); return; } // pool too small
     used.add(q.id);
     const sh = E.shuffleAnswers(q, rnd);
+    const drop = 1 + Math.floor(ownRnd() * N); // one of the 3 wrong answers stays off
+    const order = sh.order.filter(a => a !== drop);
     const limit = c.timerSec + E.readTime(q, c);
     cq = Object.assign({}, c, { timerSec: limit, rivalStep: st.rivalStep });
     const ra = E.rivalAnswer(q, cq, rnd);
     const aimed = ra.tSec + c.rivalAimSec;
     rv = { correct: ra.correct && aimed < limit, tSec: Math.min(limit, aimed) };
 
-    const owner = [0, 1, 2, 3];
-    for (let i = 3; i > 0; i--) {
+    const owner = [0, 1, 2];
+    for (let i = N - 1; i > 0; i--) {
       const j = Math.floor(ownRnd() * (i + 1));
       const x = owner[i]; owner[i] = owner[j]; owner[j] = x;
     }
-    Object.assign(st, { phase: 'intro', n, q, order: sh.order, correctPos: sh.correctPos, owner, t: 0, limit });
+    Object.assign(st, { phase: 'intro', n, q, order, correctPos: order.indexOf(0), owner, t: 0, limit });
     clock = 0; casts = 0; misses = 0; rivalShown = false;
     scale = c['demScale' + rampOf(n)];
     choreo = createChoreo({ rnd: E.rng(mix(st.seed, n)), cfg: c, ramp: rampOf(n) });
 
     ctx.wand.enabled = false;
     ctx.dementors.reset();
-    for (let k = 0; k < 4; k++) highlight(k, null);
-    ctx.boards.set(sh.order.map(a => q.a[a]));
-    for (let k = 0; k < 4; k++) ctx.cords.bind(k, owner[k]);
+    for (let k = 0; k < N; k++) highlight(k, null);
+    ctx.boards.set(order.map(a => q.a[a]));
+    for (let k = 0; k < N; k++) ctx.boards.bind(k, owner[k]);
     place();
-    for (let i = 0; i < 4; i++) ctx.dementors.rise(i, i * 0.08);
+    for (let i = 0; i < N; i++) ctx.dementors.rise(i, i * 0.08);
     ctx.boards.show(true);
-    ctx.cords.show(true);
     lit = ctx.candles.count;
     ctx.candles.setLit(1);
     ctx.hud.question({ n, total: 7, text: q.q, mult: n === 7 ? st.pMult : 1 });
@@ -185,11 +186,10 @@ export function createDuel(ctx) {
     hintOff();
 
     const good = st.owner[st.correctPos];
-    for (let k = 0; k < 4; k++) highlight(k, k === st.correctPos ? 'right' : 'dim');
+    for (let k = 0; k < N; k++) highlight(k, k === st.correctPos ? 'right' : 'dim');
     if (right) {
       ctx.dementors.dissolve(i);
-      for (let j = 0; j < 4; j++) if (j !== i) ctx.dementors.flee(j);
-      ctx.cords.show(false); // admin default: nothing left to tie to
+      for (let j = 0; j < N; j++) if (j !== i) ctx.dementors.flee(j);
     } else {
       if (timeout) ctx.flight.clear();
       else { ctx.dementors.lunge(i); ctx.hud.frost(true); }

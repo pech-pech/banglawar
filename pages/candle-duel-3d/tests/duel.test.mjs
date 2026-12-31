@@ -25,14 +25,14 @@ function rig({ save = freshSave(), cfg = {}, record = true } = {}) {
   for (const n of ['question', 'answer', 'candleout', 'wager', 'end']) bus.on(n, d => { if (record) events.push([n, d]); });
   const ctx = {
     cfg: Object.assign({}, DEFAULTS, cfg), save, bus, persist() {}, spells: SPELLS, rnd: () => 0.5,
-    candles: stub('candles', { count: 12 }), dementors: stub('dementors'), boards: stub('boards'), cords: stub('cords'),
+    candles: stub('candles', { count: 12 }), dementors: stub('dementors'), boards: stub('boards'), // no cords facade: touching it throws
     wand: stub('wand', { enabled: false }), flight: stub('flight', { active: false }), hud: stub('hud'), home: stub('home')
   };
   const duel = createDuel(ctx);
   const run = (sec, dt = 0.05) => { for (let i = 0, n = Math.round(sec / dt); i < n; i++) duel.update(dt); };
   const s = () => duel.state;
   const right = () => s().owner[s().correctPos];
-  const wrong = () => s().owner[(s().correctPos + 1) % 4];
+  const wrong = () => s().owner[(s().correctPos + 1) % 3];
   const toPlay = () => { run(1); assert.equal(s().phase, 'play'); };
   const hit = i => { bus.emit('cast', { spell: 'tidelash', power: 0.8 }); return ctx.flight.onHit(i, {}); };
   const tap = () => { run(0.5); last['hud.result'][0].onNext(); };
@@ -113,7 +113,7 @@ test('right hit: dissolve, others flee, goes on by itself after 2.8 s', () => {
   assert.equal(r.duel.isRight(i), true);
   assert.equal(r.hit(i), true);
   assert.deepEqual(r.last['dementors.dissolve'], [i]);
-  assert.equal(r.calls.filter(c => c[0] === 'dementors.flee').length, 3);
+  assert.equal(r.calls.filter(c => c[0] === 'dementors.flee').length, 2);
   r.run(2.6); assert.equal(r.s().phase, 'resolve');
   r.run(0.3); assert.equal(r.s().n, 2); assert.equal(r.s().phase, 'intro');
 });
@@ -159,7 +159,7 @@ test('quit mid-duel is clean, old callbacks do nothing', () => {
   const card = r.last['hud.result'][0];
   r.duel.quit();
   assert.equal(r.s().phase, 'idle'); assert.equal(r.ctx.wand.enabled, false);
-  assert.deepEqual(r.last['boards.show'], [false]); assert.deepEqual(r.last['cords.show'], [false]);
+  assert.deepEqual(r.last['boards.show'], [false]);
   assert.ok(r.last['flight.clear'] && r.last['hud.hide'] && r.last['dementors.reset']);
   const n = r.calls.length;
   r.run(30); card.onNext(); assert.equal(r.ctx.flight.onHit(0), false);
@@ -208,17 +208,34 @@ test('ask() swaps in a given question without moving the count', () => {
   assert.equal(r.s().n, 1); assert.equal(r.s().q.id, QUESTIONS[0].id); assert.equal(r.s().phase, 'intro');
 });
 
-test('memory marks questions seen and missed; cords and boards match the answers', () => {
+test('memory marks questions seen and missed; boards match the answers', () => {
   const r = rig(); r.duel.start(6);
   const q = r.s().q;
   assert.deepEqual(r.last['boards.set'][0], r.s().order.map(a => q.a[a]));
   assert.equal(r.last['boards.set'][0][r.s().correctPos], q.a[0]);
-  assert.deepEqual(r.calls.filter(c => c[0] === 'cords.bind').map(c => c[2]), r.s().owner);
+  assert.deepEqual(r.calls.filter(c => c[0] === 'boards.bind').map(c => c.slice(1)), r.s().owner.map((i, k) => [k, i]));
   r.answer('wrong');
   assert.ok(r.ctx.save.memory.seen[q.id] && r.ctx.save.memory.missed[q.id]);
   r.tap(); const q2 = r.s().q; r.answer('right');
   assert.ok(r.ctx.save.memory.seen[q2.id] && !r.ctx.save.memory.missed[q2.id]);
   assert.ok(QUESTIONS.length > 400 && OLD.basePts === 60);
+});
+
+test('three answers: right + 2 of the 3 wrong, every slot and every drop happens', () => {
+  const at = new Set(), dropped = new Set(), tied = new Set();
+  const r = rig({ record: true });
+  for (let seed = 1; seed <= 200; seed++) {
+    r.duel.start(seed);
+    const { q, order, correctPos, owner } = r.s();
+    assert.equal(order.length, 3); assert.equal(new Set(order).size, 3);
+    assert.equal(order[correctPos], 0);
+    assert.deepEqual([...owner].sort(), [0, 1, 2]);
+    assert.deepEqual(r.last['boards.set'][0], order.map(a => q.a[a]));
+    at.add(correctPos); tied.add(owner.join()); dropped.add([1, 2, 3].find(a => !order.includes(a)));
+  }
+  assert.deepEqual([at.size, dropped.size, tied.size], [3, 3, 6]);
+  assert.equal(r.calls.filter(c => c[0] === 'dementors.rise').length, 600);
+  assert.ok(r.calls.filter(c => c[0] === 'dementors.place').every(c => c[1] < 3));
 });
 
 test('bot table', { skip: process.env.BOT === '0' }, () => {
@@ -234,8 +251,8 @@ test('bot table', { skip: process.env.BOT === '0' }, () => {
         while (r.s().phase !== 'end') {
           if (r.s().phase === 'wager') { r.run(0.5, 0.1); r.duel.go({ mult: 1 }); continue; }
           r.run(1, 0.1); r.run(8, 0.1);
-          const ok = p() < acc, k = 1 + Math.floor(p() * 3);
-          r.ctx.flight.onHit(r.s().owner[(r.s().correctPos + (ok ? 0 : k)) % 4]);
+          const ok = p() < acc, k = 1 + Math.floor(p() * 2);
+          r.ctx.flight.onHit(r.s().owner[(r.s().correctPos + (ok ? 0 : k)) % 3]);
           r.run(0.5, 0.1); r.duel.next();
         }
         if (r.s().result === 'win') { wins++; pts += r.ctx.save.bank; }

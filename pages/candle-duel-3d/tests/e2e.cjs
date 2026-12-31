@@ -104,7 +104,6 @@ async function check(name, fn) {
       hook(c.dementors, 'place', (i, u, v, s) => { spy.place[i] = { u, v, s }; });
       hook(c.dementors, 'reveal', (i) => spy.reveal.push(i));
       hook(c.boards, 'highlight', (k, m) => spy.hi.push(['board', k, m]));
-      hook(c.cords, 'highlight', (k, m) => spy.hi.push(['cord', k, m]));
       hook(c.hud, 'wager', (o) => { spy.wager = o; });
     });
   }
@@ -165,21 +164,14 @@ async function check(name, fn) {
   const tapText = async (roots, re) => { assert.ok(await findBtn(roots, re), `no visible button ${re} in ${roots}`); await tapEl('[data-e2e="1"]'); };
   const shown = (sel) => ev((sel) => { const e = document.querySelector(sel); if (!e) return false; const b = e.getBoundingClientRect(), s = getComputedStyle(e); return !!(b.width && b.height) && s.visibility !== 'hidden' && s.display !== 'none' && +s.opacity > 0.05; }, sel);
 
-  /** layout() boxes as {x,y,w,h} with x,y the centre, whatever convention main.js chose (boards checked against stage). */
+  /** layout() boxes as {x,y,w,h} with x,y the centre (contract cd3d-2). boards[k] is answer k, dems[i] is Dementor i. */
   const layout = () => ev(() => {
-    const L = window.__test.layout(), stage = window.__test.ctx.stage;
-    const raw = (b) => {
-      if (Array.isArray(b)) return { x: b[0], y: b[1], w: b[2], h: b[3] };
-      if (b.x0 !== undefined) return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, w: b.x1 - b.x0, h: b.y1 - b.y0, c: true };
-      if (b.left !== undefined) { const w = b.width ?? b.w ?? b.right - b.left, h = b.height ?? b.h ?? b.bottom - b.top; return { x: b.left + w / 2, y: b.top + h / 2, w, h, c: true }; }
-      return { x: b.x, y: b.y, w: b.w ?? b.width, h: b.h ?? b.height };
-    };
-    const B = (L.boards || []).map(raw), D = (L.dementors || L.dems || []).map(raw);
-    const s = stage.boards[0], b = B[0];
-    const corner = b && !b.c && Math.hypot(b.x + b.w / 2 - s.x, b.y + b.h / 2 - s.y) < Math.hypot(b.x - s.x, b.y - s.y);
-    const fix = (q) => (corner && !q.c ? { x: q.x + q.w / 2, y: q.y + q.h / 2, w: q.w, h: q.h } : { x: q.x, y: q.y, w: q.w, h: q.h });
-    return { boards: B.map(fix), dems: D.map((q) => ({ x: q.x, y: q.y, w: q.w, h: q.h })) };
+    const L = window.__test.layout();
+    const box = (q) => ({ x: q.x, y: q.y, w: q.w, h: q.h });
+    return { boards: (L.boards || []).map(box), dems: (L.dementors || []).map(box), top: L.top };
   });
+  const over = (a, b) => Math.abs(a.x - b.x) * 2 < a.w + b.w - 2 && Math.abs(a.y - b.y) * 2 < a.h + b.h - 2;
+  const onScreen = (b, w, h) => b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= w && b.y - b.h / 2 >= 0 && b.y + b.h / 2 <= h;
 
   const START = { x: 210, y: 470 }; // finger goes down here; the pull goes down
   /** The drag that puts the aim on screen point (tx,ty), solved with the game's own aim.js. */
@@ -228,7 +220,7 @@ async function check(name, fn) {
     assert.fail(`castAt(${i}) never landed`);
   }
   const rightI = (s) => s.owner[s.correctPos];
-  const wrongI = (s) => s.owner[(s.correctPos + 1) % 4];
+  const wrongI = (s) => s.owner[(s.correctPos + 1) % 3];
   /** Leave the result card: its own timer, a tap, or its Next button. */
   async function next(from) {
     await step(0.6); await sleep(450);
@@ -336,19 +328,22 @@ async function check(name, fn) {
     assert.ok((await st()).pScore > s.pScore, 'points for the right one');
   });
 
-  await check('board: a cast at an answer board does nothing', async () => {
+  await check('board: a cast at a chest board hits the Dementor it hangs from', async () => {
     await stillQ1();
-    const s = await st(), b = await ev((k) => { const b = window.__test.ctx.stage.boards[k]; return { x: b.x, y: b.y }; }, s.correctPos);
+    const s = await st(), i = rightI(s), b = (await layout()).boards[s.correctPos];
     await pullCast(b.x, b.y);
-    assert.strictEqual((await logged('hit')).length, 0, 'a board must not count');
-    const a = await st();
-    assert.deepStrictEqual([a.phase, a.n, a.pScore], ['play', s.n, s.pScore]);
+    const hits = await logged('hit');
+    assert.strictEqual(hits.length, 1, `no hit (misses ${(await logged('miss')).length})`);
+    assert.strictEqual(hits[0].i, i);
+    assert.ok((await st()).pScore > s.pScore, 'points for the right one');
   });
 
   await check('miss: a clean miss between two Dementors costs no points, next cast still counts', async () => {
     await stillQ1();
     const s = await st(), D = (await layout()).dems.slice().sort((a, b) => a.x - b.x);
-    await pullCast((D[1].x + D[2].x) / 2, (D[1].y + D[2].y) / 2);
+    // bodies are wide: the gap is between two hoods, not at body height
+    const demH = await ev(() => window.__test.ctx.stage.demH);
+    await pullCast((D[1].x + D[2].x) / 2, Math.min(D[1].y, D[2].y) - 0.42 * demH);
     assert.strictEqual((await logged('miss')).length, 1); assert.strictEqual((await logged('hit')).length, 0);
     const a = await st();
     assert.deepStrictEqual([a.phase, a.n, a.pScore], ['play', s.n, s.pScore]);
@@ -383,7 +378,7 @@ async function check(name, fn) {
     const s = await st();
     await castAt(wrongI(s)); await step(1.5);
     const spy = await ev(() => ({ hi: window.__spy.hi, reveal: window.__spy.reveal }));
-    for (const what of ['board', 'cord']) assert.ok(spy.hi.some(([w, k, m]) => w === what && k === s.correctPos && m === 'right'), `right ${what} not lit`);
+    assert.ok(spy.hi.some(([w, k, m]) => w === 'board' && k === s.correctPos && m === 'right'), 'right board not lit');
     assert.ok(spy.reveal.includes(rightI(s)), 'right Dementor not revealed');
     await step(5);
     const a = await st();
@@ -457,7 +452,7 @@ async function check(name, fn) {
     assert.ok(s.pScore >= 7 * 60);
     assert.strictEqual(d.bank, 100 + s.pScore); assert.strictEqual(d.wins, 1);
     const want = [1, 0.85, 0.85, 0.85, 0.85, 0.7, 0.7];
-    seen.forEach((sc, k) => assert.ok(sc.length === 4 && sc.every((x) => Math.abs(x - want[k]) < 0.001), `Q${k + 1} sizes ${sc} want ${want[k]}`));
+    seen.forEach((sc, k) => assert.ok(sc.length === 3 && sc.every((x) => Math.abs(x - want[k]) < 0.001), `Q${k + 1} sizes ${sc} want ${want[k]}`));
     await tapText('#over,#hud', /spell|unlock/);
     await step(0.3);
     assert.ok(await shown('#home'), 'spell screen not shown');
@@ -500,22 +495,42 @@ async function check(name, fn) {
     assert.ok(dist[0] > 0.5 && dist[1] > dist[0] * 1.15 && dist[2] > dist[1] * 1.15, `travel in 10 s: ${dist.map((d) => d.toFixed(1))}`);
   });
 
-  await check('layout: boards on screen, never under Dementors at 475x638, 344x882, 882x704', async () => {
+  await check('layout: 3 chest boards on their Dementors, on screen, apart at rest (475x638, 344x882, 882x704)', async () => {
     for (const [w, h] of [[475, 638], [344, 882], [882, 704]]) {
-      await open({}, { w, h }); await goto('duel-q7'); await toPlay();
-      for (let n = 0; n < 16; n++) {
-        await step(0.5);
-        const { boards, dems } = await layout(), at = `${w}x${h} sample ${n}`;
-        assert.strictEqual(boards.length, 4, at); assert.strictEqual(dems.length, 4, at);
-        const over = (a, b) => Math.abs(a.x - b.x) * 2 < a.w + b.w - 2 && Math.abs(a.y - b.y) * 2 < a.h + b.h - 2;
-        boards.forEach((b, k) => {
-          assert.ok(b.x - b.w / 2 >= 0 && b.x + b.w / 2 <= w && b.y - b.h / 2 >= 0 && b.y + b.h / 2 <= h, `${at}: board ${k} off screen ${JSON.stringify(b)}`);
-          dems.forEach((d, i) => assert.ok(!over(b, d), `${at}: board ${k} under Dementor ${i}`));
-          boards.forEach((c, j) => assert.ok(j <= k || !over(b, c), `${at}: boards ${k} and ${j} overlap`));
-        });
-        dems.forEach((d, i) => assert.ok(d.x > 0 && d.x < w && d.y > 0 && d.y < h, `${at}: Dementor ${i} off screen`));
+      for (const name of ['duel-q1', 'duel-q7']) {
+        await open({}, { w, h });
+        await cfg({ swapEvery1: 60, swapEvery2: 60, swapEvery3: 60 });
+        await goto(name); await toPlay(); await step(4);
+        const { owner } = await st();
+        assert.deepStrictEqual([...owner].sort(), [0, 1, 2], 'owner is a permutation of 0..2');
+        for (let n = 0; n < 12; n++) {
+          await step(0.5);
+          const { boards, dems } = await layout(), at = `${w}x${h} ${name} sample ${n}`;
+          assert.strictEqual(boards.length, 3, at); assert.strictEqual(dems.length, 3, at);
+          boards.forEach((b, k) => {
+            assert.ok(onScreen(b, w, h), `${at}: board ${k} off screen ${JSON.stringify(b)}`);
+            assert.ok(over(b, dems[owner[k]]), `${at}: board ${k} not on its Dementor ${owner[k]} ${JSON.stringify([b, dems[owner[k]]])}`);
+            boards.forEach((c, j) => assert.ok(j <= k || !over(b, c), `${at}: boards ${k} and ${j} overlap`));
+          });
+          dems.forEach((d, i) => assert.ok(d.x > 0 && d.x < w && d.y > 0 && d.y < h, `${at}: Dementor ${i} off screen`));
+        }
       }
     }
+  });
+
+  await check('layout: big Dementors, big question font, no cords at question 1', async () => {
+    await stillQ1();
+    const r = await ev(() => {
+      const c = window.__test.ctx;
+      return {
+        dem: [0, 1, 2].map((i) => c.dementors.neck(i, {}).h / innerHeight),
+        font: parseFloat(getComputedStyle(document.querySelector('.hud-qt')).fontSize),
+        cords: c.cords !== undefined && c.cords !== null,
+      };
+    });
+    assert.ok(r.dem.every((f) => f >= 0.44 && f <= 0.49), `Dementor height / screen ${r.dem.map((f) => f.toFixed(3))}, want about .45-.48`);
+    assert.ok(r.font >= 22, `question font ${r.font}px`);
+    assert.ok(!r.cords, 'ctx.cords still there');
   });
 
   await check('layout: no hood under the question panel, 1 to 4 lines, highest swing', async () => {
@@ -528,16 +543,17 @@ async function check(name, fn) {
           c.boards.resize(); c.dementors.resize();
           const out = { panel: q.getBoundingClientRect().bottom, lines: Math.round(document.querySelector('.hud-qt').getBoundingClientRect().height / 20) };
           const upd = c.duel.update; c.duel.update = () => {}; // hold the swing at its top
-          for (let n = 0; n < 60; n++) { for (let i = 0; i < 4; i++) c.dementors.place(i, -1 + i * 2 / 3, -1, 1); c.dementors.update(1 / 60, n / 60); }
-          const box = [0, 1, 2, 3].map((i) => ({ ...c.dementors.boxPx(i, {}) }));
+          for (let n = 0; n < 60; n++) { for (let i = 0; i < 3; i++) c.dementors.place(i, i - 1, -1, 1); c.dementors.update(1 / 60, n / 60); c.boards.update(1 / 60, n / 60); }
+          const box = [0, 1, 2].map((i) => ({ ...c.dementors.boxPx(i, {}) }));
+          const plaques = [0, 1, 2].map((k) => ({ ...c.boards.box(k, {}) }));
           c.duel.update = upd;
           out.hood = Math.min(...box.map((b) => b.y - b.h / 2));
-          out.row = c.stage.demY + c.stage.demH / 2; out.board = Math.min(...c.stage.boards.map((b) => b.y - b.h / 2)); out.low = Math.max(...c.stage.boards.map((b) => b.y + b.h / 2));
+          out.board = Math.min(...plaques.map((b) => b.y - b.h / 2)); out.low = Math.max(...plaques.map((b) => b.y + b.h / 2));
           return out;
         }, text);
         const at = `${w}x${h} ${JSON.stringify(r)}`;
         assert.ok(r.hood >= r.panel + 4, 'hood under the panel ' + at);
-        assert.ok(r.board - r.row >= 69.9 && r.low <= h - 4, 'boards ' + at);
+        assert.ok(r.board >= r.panel + 4 && r.low <= h - 4, 'boards ' + at);
       }
     }
   });

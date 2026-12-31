@@ -2,20 +2,15 @@
 export const EDGE_PX = 4, ROOM_MIN = 24; // any start with this much glass below it reaches full power (admin default)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
-// Power knots: board row -> lower edge of the Dementor band -> upper edge -> 0.6 demH above the row.
-const P1 = 0.55, P2 = 0.92, BAND = 0.4, OVER = 0.6;
+// Power knots, in demH below (+) / above (-) the row centre: under the chest -> band bottom -> band top -> over the hoods.
+const P1 = 0.55, P2 = 0.92, LOW = 0.55, BAND = 0.3, OVER = 0.6;
 
 // A stroke started low is geared up so full power still fits above the bottom edge.
 export function strokeGain(startY, h, pullMax) { return Math.max(1, pullMax / Math.max(ROOM_MIN, h - startY - EDGE_PX)); }
 
-function boardRow(stage) {
-  const b = stage.boards; let s = 0, n = 0;
-  if (b) for (let i = 0; i < b.length; i++) if (b[i] && Number.isFinite(b[i].y)) { s += b[i].y; n++; }
-  return n ? s / n : stage.h * 0.625;
-}
 export function aimY(power, stage, pullMin = 0) {
-  const low = boardRow(stage), a = stage.demY + BAND * stage.demH, b = stage.demY - BAND * stage.demH;
-  const p0 = Math.min(pullMin, P1 - 0.1); // the weakest cast that leaves the wand aims at the boards
+  const low = stage.demY + LOW * stage.demH, a = stage.demY + BAND * stage.demH, b = stage.demY - BAND * stage.demH;
+  const p0 = Math.min(pullMin, P1 - 0.1); // the weakest cast that leaves the wand
   if (power <= P1) return lerp(low, a, clamp((power - p0) / (P1 - p0), 0, 1));
   if (power <= P2) return lerp(a, b, (power - P1) / (P2 - P1));
   return lerp(b, stage.demY - OVER * stage.demH, (power - P2) / (1 - P2));

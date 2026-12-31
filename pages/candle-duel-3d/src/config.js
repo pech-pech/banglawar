@@ -1,5 +1,5 @@
 // Tweak values for Candle Duel 3D (owner: shell). Pure data and maths: no three, no DOM, runs in node.
-export const BUILD = 'cd3d-1';
+export const BUILD = 'cd3d-2';
 export const SPELL_IDS = ['tidelash', 'emberlance', 'frostneedle', 'stormfork', 'galeknife', 'stonefang',
   'thornwhip', 'dawnspear', 'duskveil', 'starpin', 'prismshard', 'moonwisp'];
 
@@ -56,10 +56,14 @@ export const TWEAKS = [
   T('carouselSec', 'Unlock carousel (s)', 'Points', 1, 8, 0.2, 3.6),
   T('candleCount', 'Candles', 'Look', 0, 12, 1, 12),
   T('mist', 'Mist amount', 'Look', 0, 2, 0.1, 1),
-  T('cordGlow', 'Cord glow', 'Look', 0, 2, 0.1, 1),
+  T('loopGlow', 'Neck loop glow', 'Look', 0, 2, 0.1, 1),
+  T('questionFontPx', 'Question text size (px)', 'Look', 16, 30, 1, 22),
   T('shake', 'Camera shake', 'Look', 0, 2, 0.1, 1),
   T('quality', 'Quality (-1 auto, 0 best, 3 lowest)', 'Look', -1, 3, 1, -1),
   T('showFps', 'Show fps (0/1)', 'Look', 0, 1, 1, 0),
+  T('musicVol', 'Music level', 'Sound', 0, 2, 0.1, 1), // admin default: scales the Settings slider
+  T('sfxVol', 'Effects level', 'Sound', 0, 2, 0.1, 1),
+  T('tensionFrom', 'Tense music from question (8 = never)', 'Sound', 1, 8, 1, 6),
 ];
 export const DEFAULTS = Object.freeze(Object.fromEntries(TWEAKS.map((t) => [t.key, t.def])));
 const BY = new Map(TWEAKS.map((t) => [t.key, t]));

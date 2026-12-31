@@ -1,5 +1,6 @@
-// audio.js - all Candle Duel sounds, synthesised in code (no samples, no music).
-// createAudio(ctx) listens to the bus itself. Chain: voices -> compressor -> volume -> soft ceiling -> out.
+// audio.js - all Candle Duel sounds, synthesised in code (no samples).
+// createAudio(ctx) listens to the bus itself. SFX: voices -> compressor -> volume -> soft ceiling -> out.
+// Music: notes -> per-track gain -> music volume -> soft ceiling. Themes are public-domain pieces (admin default).
 // Never throws: with no WebAudio every call is a silent no-op.
 
 const MAXV = 24;            // live source nodes
@@ -154,21 +155,44 @@ const HIT = {
 
 const UI = {
   tap(k) { k.tone({ f0: 760, f1: 520, dur: 0.06, pk: 0.24 }); },
-  miss(k) { k.noise({ ft: 'bandpass', f0: 1800, f1: 320, q: 2, dur: 0.38, pk: 0.24, att: 0.12 }); },
+  miss(k) { // soft splash
+    k.noise({ ft: 'lowpass', f0: 2600, f1: 400, dur: 0.4, pk: 0.2, att: 0.03 });
+    k.tone({ f0: 620, f1: 1100, t: 0.14, dur: 0.07, pk: 0.06 });
+    k.tone({ f0: 480, f1: 860, t: 0.25, dur: 0.08, pk: 0.04 });
+  },
   puff(k) {
     k.noise({ ft: 'lowpass', f0: 1100, f1: 180, dur: 0.16, pk: 0.42, att: 0.012 });
     k.tone({ f0: 150, f1: 70, dur: 0.08, pk: 0.13 });
   },
-  breath(k) { // cold breath
-    k.noise({ ft: 'bandpass', f0: 1500, f1: 280, q: 3, dur: 1.5, pk: 0.42, att: 0.45 });
-    k.noise({ ft: 'highpass', f0: 5200, f1: 2600, dur: 1.2, pk: 0.07, att: 0.4 });
-    k.tone({ f0: 82, f1: 64, dur: 1.4, pk: 0.14, att: 0.3 });
-    k.tone({ f0: 87, f1: 67, dur: 1.4, pk: 0.14, att: 0.3 });
+  breath(k) { // wrong: a short soft sigh (not a scream), then a frost crack
+    k.noise({ ft: 'bandpass', f0: 900, f1: 340, q: 4, dur: 0.85, pk: 0.26, att: 0.25 });
+    k.tone({ f0: 392, f1: 294, dur: 0.8, pk: 0.07, att: 0.22, vib: 6, vibHz: 5 });
+    k.tone({ f0: 196, f1: 147, dur: 0.8, pk: 0.06, att: 0.22 });
+    k.noise({ ft: 'highpass', f0: 3200, t: 0.55, dur: 0.04, pk: 0.3 });
+    k.noise({ ft: 'bandpass', f0: 4800, q: 5, t: 0.62, dur: 0.03, pk: 0.22 });
+    k.noise({ ft: 'highpass', f0: 5600, t: 0.7, dur: 0.07, pk: 0.14 });
   },
-  chime(k) {
+  chime(k) { // right: bright chime + the Dementor's dissolve hiss
     k.tone({ f0: 1046.5, dur: 0.4, pk: 0.19 });
     k.tone({ f0: 1568, t: 0.11, dur: 0.55, pk: 0.19 });
     k.tone({ f0: 2093, t: 0.11, dur: 0.25, pk: 0.05 });
+    k.noise({ ft: 'highpass', f0: 2600, f1: 7000, t: 0.08, dur: 0.8, pk: 0.09, att: 0.15 });
+  },
+  question(k) { // two soft harp-like notes going up
+    k.tone({ type: 'triangle', f0: 493.88, dur: 0.5, pk: 0.1, lp: 3000 });
+    k.tone({ type: 'triangle', f0: 659.25, t: 0.14, dur: 0.7, pk: 0.1, lp: 3000 });
+  },
+  rival(k) { // rival scores: two low muted plucks
+    k.tone({ type: 'triangle', f0: 329.63, dur: 0.22, pk: 0.13, lp: 1400 });
+    k.tone({ type: 'triangle', f0: 246.94, t: 0.16, dur: 0.35, pk: 0.13, lp: 1400 });
+  },
+  heart(k) { // last 3 candles
+    k.tone({ f0: 92, f1: 52, dur: 0.13, pk: 0.34, att: 0.012 });
+    k.tone({ f0: 80, f1: 48, t: 0.19, dur: 0.14, pk: 0.24, att: 0.012 });
+  },
+  harp(k, o) { // aim: one note of the glide, o.f = Hz
+    k.tone({ type: 'triangle', f0: o.f, dur: 0.7, pk: 0.085, att: 0.006, lp: 3200 });
+    k.tone({ f0: o.f * 2, dur: 0.3, pk: 0.018 });
   },
   tick(k, o) { // carousel hop, o.n = hop number
     const f = 520 * Math.pow(2, Math.min(o.n || 0, 28) / 14);
@@ -182,18 +206,17 @@ const UI = {
     k.noise({ ft: 'highpass', f0: 6000, t: 0.36, dur: 0.6, pk: 0.09, att: 0.05 });
     [2637, 3136, 4186].forEach((f, i) => k.tone({ f0: f, t: 0.55 + i * 0.09, dur: 0.2, pk: 0.05 }));
   },
-  win(k) {
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
-      const d = i === 3 ? 1.1 : 0.24;
-      k.tone({ type: 'triangle', f0: f, t: i * 0.16, dur: d, pk: 0.21, lp: 3800 });
-      k.tone({ f0: f * 2, t: i * 0.16, dur: d * 0.6, pk: 0.05 });
+  win(k) { // the Sugar Plum phrase turned major (admin default)
+    [[80, 0, .25], [76, .17, .25], [80, .34, .25], [78, .51, .25], [75, .68, .25], [78, .85, .25], [76, 1.02, 1.3]].forEach(n => {
+      k.tone({ f0: hz(n[0]), t: n[1], dur: n[2] + 0.25, pk: 0.17 });
+      k.tone({ f0: hz(n[0]) * 4, t: n[1], dur: 0.12, pk: 0.025 });
     });
-    k.tone({ f0: 783.99, t: 0.48, dur: 1.1, pk: 0.09 });
-    k.tone({ f0: 261.63, t: 0.48, dur: 1.1, pk: 0.13 });
+    [52, 59, 68].forEach(m => k.tone({ type: 'triangle', f0: hz(m), t: 1.02, dur: 1.3, pk: 0.09, lp: 2500 }));
   },
-  lose(k) {
-    [440, 392, 311.13].forEach((f, i) => k.tone({ type: 'triangle', f0: f, f1: i === 2 ? f * 0.96 : f, t: i * 0.32, dur: i === 2 ? 0.8 : 0.36, pk: 0.19, lp: 1700, att: 0.02 }));
-    k.tone({ f0: 110, f1: 98, t: 0.64, dur: 0.85, pk: 0.14, att: 0.03 });
+  lose(k) { // the same phrase falling, soft
+    [[67, 0, .3], [64, .24, .3], [67, .48, .3], [66, .72, .3], [63, .96, .3], [60, 1.2, .35], [59, 1.5, 1.2]].forEach(n =>
+      k.tone({ type: 'triangle', f0: hz(n[0]), t: n[1], dur: n[2] + 0.2, pk: 0.11, lp: 1800, att: 0.02 }));
+    k.tone({ f0: hz(40), t: 1.5, dur: 1.2, pk: 0.08, att: 0.05 });
   },
   draw(k) {
     k.tone({ type: 'triangle', f0: 392, dur: 0.48, pk: 0.18, lp: 2400, att: 0.02 });
@@ -207,10 +230,59 @@ const UI = {
   }
 };
 
-const PRI = { tap: 1, tick: 1, puff: 1, miss: 2, breath: 3, chime: 3, unlock: 3, win: 3, lose: 3, draw: 3, wager: 3 };
+const PRI = { tap: 1, tick: 1, puff: 1, miss: 2, breath: 3, chime: 3, unlock: 3, win: 3, lose: 3, draw: 3, wager: 3,
+  question: 2, rival: 2, heart: 3, harp: 3 };
 export const CUES = [
-  ...SPELL_IDS.map(id => 'cast:' + id), ...SPELL_IDS.map(id => 'hit:' + id), ...Object.keys(UI), 'charge'
+  ...SPELL_IDS.map(id => 'cast:' + id), ...SPELL_IDS.map(id => 'hit:' + id), ...Object.keys(UI)
 ];
+
+// ---- music. Notes typed in from memory of the public-domain scores, not checked against a score (admin default).
+// "C#5:.5" = note:beats, "E3+G3:1" = chord, "r:1" = rest.
+const SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+function midi(n) { return SEMI[n[0]] + (n[1] === '#' ? 1 : 0) + 12 * (+n[n.length - 1] + 1); }
+function hz(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+function build(bpm, pent, layers) {
+  const ev = [];
+  let len = 0;
+  layers.forEach(([inst, vel, seq]) => {
+    let b = 0;
+    seq.trim().split(/\s+/).forEach(tok => {
+      const [n, d] = tok.split(':');
+      if (n !== 'r') n.split('+').forEach(x => ev.push([b, inst, midi(x), +d, vel]));
+      b += +d;
+    });
+    len = Math.max(len, b);
+  });
+  ev.sort((a, b) => a[0] - b[0]);
+  return { bpm, len, ev, pent };
+}
+const times = (str, n) => Array(n).fill(str).join(' ');
+const oom = (bass, chord) => `${bass}:.5 ${chord}:.5`;
+const EM = oom('E2', 'G3+B3+E4'), EM5 = oom('B2', 'G3+B3+E4'), B7 = oom('B2', 'F#3+A3+D#4'), AM = oom('A2', 'A3+C4+E4');
+const PLUM_BASS = [EM, EM5, EM, EM5, /* intro */ EM, B7, AM, EM, EM, AM, B7, EM].join(' ');
+const PLUM_TUNE = 'r:8 ' +
+  'G5:.5 E5:.5 G5:.5 F#5:.5 D#5:.5 E5:.5 D5:.25 D5:.25 D5:.5 C#5:.25 C#5:.25 C#5:.5 C5:.25 C5:.25 C5:.5 B4:.5 E5:.5 C5:.25 E5:.25 B4:.5 ' +
+  'G5:.5 E5:.5 G5:.5 F#5:.5 C5:.5 B4:.5 G5:.25 G5:.25 G5:.5 F#5:.25 F#5:.25 F#5:.5 E5:.25 E5:.25 E5:.5 D#5:.5 F#5:.5 E5:1';
+const ripple = notes => notes.split(' ').map(n => n + ':.25').join(' ');
+const SEA_AM = times(ripple('A5 E5 C5 A4'), 4), SEA_E = times(ripple('G#5 E5 D5 B4'), 4), SEA_F = times(ripple('A5 F5 C5 A4'), 4);
+const KING_TUNE = 'B3:.5 C#4:.5 D4:.5 E4:.5 F#4:.5 D4:.5 F#4:1 F4:.5 C#4:.5 F4:1 E4:.5 C4:.5 E4:1 ' +
+  'B3:.5 C#4:.5 D4:.5 E4:.5 F#4:.5 D4:.5 F#4:.5 B4:.5 A4:.5 F#4:.5 D4:.5 F#4:.5 A4:2';
+const E_PENT = [64, 67, 69, 71, 74, 76, 79, 81, 83, 86, 88]; // 11 harp steps per key
+export const TRACKS = {
+  home: build(66, [64, 67, 69, 72, 74, 76, 79, 81, 84, 86, 88], [ // Saint-Saens, Aquarium
+    ['harp', 0.035, [SEA_AM, SEA_E, SEA_AM, SEA_E, SEA_F, SEA_E, SEA_AM, SEA_E].join(' ')],
+    ['strings', 0.03, 'E5:1 F5:.5 E5:.5 D#5:.5 E5:.5 C5:1 B4:1 A4:1 G#4:2 E5:1 F5:.5 E5:.5 D#5:.5 E5:.5 D5:1 C5:1 B4:3 r:16'],
+    ['strings', 0.018, 'A3+E4:4 E3+D4:4 A3+E4:4 E3+D4:4 F3+C4:4 E3+D4:4 A3+E4:4 E3+D4:4']
+  ]),
+  plum: build(88, E_PENT, [ // Tchaikovsky, Dance of the Sugar Plum Fairy
+    ['celesta', 0.085, PLUM_TUNE],
+    ['pizz', 0.055, PLUM_BASS]
+  ]),
+  hall: build(96, [66, 69, 71, 74, 76, 78, 81, 83, 86, 88, 90], [ // Grieg, In the Hall of the Mountain King
+    ['pizz', 0.07, KING_TUNE],
+    ['pizz', 0.05, times('B2:1 F#3:1', 8)]
+  ])
+};
 
 function ceilingCurve() { // straight up to 0.7, then bends; can never pass 0.92
   const n = 2049, c = new Float32Array(n);
@@ -226,7 +298,9 @@ export function createAudio(ctx) {
   const save = (ctx && ctx.save) || {};
   let on = save.sound !== false, vol = save.vol == null ? 0.8 : clamp01(save.vol);
   let ac = null, tried = false, input = null, master = null, noiseBuf = null;
-  let voices = [], hum = null, lastCharge = 0, lastSpell = null;
+  let voices = [], lastSpell = null, aimStep = -1;
+  let musicOn = save.music !== false, musicVol = save.musicVol == null ? 0.6 : clamp01(save.musicVol);
+  let musicOut = null, song = null, mixM = 1, mixS = 1, rivalSeen = 0;
   let ticks = 0, lastTick = -10;
   const lastPlay = {};
   let seed = 0x5eed1234;
@@ -251,14 +325,25 @@ export function createAudio(ctx) {
       input = ac.createDynamicsCompressor();
       input.threshold.value = -9; input.knee.value = 6; input.ratio.value = 14;
       input.attack.value = 0.003; input.release.value = 0.18;
-      master = ac.createGain(); master.gain.value = on ? vol : 0;
+      master = ac.createGain(); master.gain.value = sfxLevel();
       const ceil = ac.createWaveShaper(); ceil.curve = ceilingCurve();
       input.connect(master); master.connect(ceil); ceil.connect(ac.destination);
+      musicOut = ac.createGain(); musicOut.gain.value = musicLevel(); musicOut.connect(ceil);
       noiseBuf = ac.createBuffer(1, Math.floor(ac.sampleRate), ac.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = rnd() * 2 - 1;
-    } catch (e) { ac = input = master = noiseBuf = null; }
+    } catch (e) { ac = input = master = musicOut = noiseBuf = null; }
     return ac;
+  }
+
+  function sfxLevel() { return on ? Math.min(1, vol * mixS) : 0; }
+  function musicLevel() { return musicOn ? Math.min(1.5, musicVol * mixM) : 0; }
+  function levels() {
+    try {
+      if (!ac) return;
+      master.gain.setTargetAtTime(sfxLevel(), ac.currentTime, 0.02);
+      musicOut.gain.setTargetAtTime(musicLevel(), ac.currentTime, 0.05);
+    } catch (e) {}
   }
 
   function unlock() { // runs inside a user gesture
@@ -365,67 +450,101 @@ export function createAudio(ctx) {
     } catch (e) { return false; }
   }
 
-  // ---- charge hum
-  function humStop() {
-    if (!hum) return;
-    const h = hum; hum = null;
-    try {
-      const t = ac.currentTime;
-      h.gain.gain.cancelScheduledValues(t);
-      h.gain.gain.setTargetAtTime(0, t, 0.02);
-      h.srcs.forEach(s => s.stop(t + 0.15));
-      voices = voices.filter(v => h.srcs.indexOf(v.src) < 0);
-    } catch (e) {}
-  }
+  // ---- aim: soft harp glide up a pentatonic scale in the music's key; stops at full pull
   function charge(power) {
     try {
       power = clamp01(power);
-      if (!power || !live()) { humStop(); return; }
-      const t = ac.currentTime;
-      if (!hum) {
-        const gain = ac.createGain(), lp = ac.createBiquadFilter(), srcs = [];
-        gain.gain.value = 0; lp.type = 'lowpass'; lp.Q.value = 4; lp.frequency.value = 400;
-        lp.connect(gain); gain.connect(input);
-        [['sawtooth', 1], ['triangle', 1.5], ['sine', 2.01]].forEach(d => {
-          if (!claim(3)) return;
-          const s = ac.createOscillator();
-          s.type = d[0]; s.frequency.value = 110 * d[1]; s.connect(lp); s.start(t);
-          voices.push({ src: s, gain, end: Infinity, pri: 3 });
-          srcs.push(s);
-          s.onended = () => { try { s.disconnect(); if (s === srcs[0]) { lp.disconnect(); gain.disconnect(); } } catch (e) {} };
-        });
-        hum = { gain, lp, srcs, mul: [1, 1.5, 2.01] };
-      }
-      lastCharge = t;
-      const f = 110 * Math.pow(2, power * 1.6), level = 0.02 + 0.045 * power;
-      hum.srcs.forEach((s, i) => s.frequency.setTargetAtTime(f * hum.mul[i], t, 0.03));
-      hum.lp.frequency.setTargetAtTime(400 + 2600 * power, t, 0.03);
-      const p = hum.gain.gain;
-      p.cancelScheduledValues(t);
-      p.setTargetAtTime(level, t, 0.04);
-      p.setTargetAtTime(0, t + 0.35, 0.06); // fades by itself if the charge events stop
+      if (!power || !live()) { aimStep = -1; return; }
+      const scale = TRACKS[song ? song.name : 'plum'].pent, top = scale.length - 1;
+      const step = Math.min(top, Math.floor(power * top + 0.02));
+      if (step > aimStep) {
+        const from = Math.max(aimStep + 1, step - 3); // a fast flick still sounds as a short roll
+        for (let i = from; i <= step; i++) {
+          delete lastPlay.harp;
+          play('harp', { f: hz(scale[i]), delay: (i - from) * 0.045 });
+        }
+        aimStep = step;
+      } else if (step < aimStep - 1) aimStep = step; // eased off: may climb again (no flutter)
     } catch (e) {}
+  }
+
+  // ---- music
+  function note(inst, m, t, sec, vel, out) {
+    const f = hz(m);
+    const voice = (type, freq, pk, att, dur, lp, cents) => {
+      const s = ac.createOscillator(), g = envelope(t, dur, pk, att);
+      s.type = type; s.frequency.setValueAtTime(freq, t);
+      if (cents) s.detune.setValueAtTime(cents, t);
+      let fl = null;
+      if (lp) { fl = ac.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = lp; s.connect(fl); fl.connect(g); }
+      else s.connect(g);
+      g.connect(out);
+      s.onended = () => { try { s.disconnect(); g.disconnect(); if (fl) fl.disconnect(); } catch (e) {} };
+      s.start(t); s.stop(t + dur + 0.04);
+    };
+    if (inst === 'celesta') { voice('sine', f, vel, 0.004, 1.1, 0, 0); voice('sine', f * 4, vel * 0.18, 0.003, 0.18, 0, 0); }
+    else if (inst === 'harp') voice('triangle', f, vel, 0.008, 0.9, 2600, 0);
+    else if (inst === 'pizz') voice('triangle', f, vel, 0.005, 0.24, 1500, 0);
+    else { // soft strings
+      const dur = sec + 0.3;
+      voice('sawtooth', f, vel * 0.6, Math.min(0.35, sec * 0.5), dur, 1300, -6);
+      voice('sawtooth', f, vel * 0.6, Math.min(0.35, sec * 0.5), dur, 1300, 6);
+    }
+  }
+  function songStop() {
+    if (!song) return;
+    const g = song.gain; song = null;
+    try {
+      g.gain.setTargetAtTime(0, ac.currentTime, 0.12);
+      if (G.setTimeout) G.setTimeout(() => { try { g.disconnect(); } catch (e) {} }, 900);
+    } catch (e) {}
+  }
+  function wanted() { // which theme fits the screen now
+    const d = ctx && ctx.duel && ctx.duel.state;
+    if (!d || !d.phase || d.phase === 'idle') return 'home';
+    if (d.phase === 'end') return null; // the win / lose sting has the floor
+    const from = (ctx.cfg && ctx.cfg.tensionFrom) || 6;
+    return d.n >= from ? 'hall' : 'plum';
+  }
+  function music() { // schedules a third of a second ahead; called every frame
+    if (!ac || hidden()) return;
+    const name = musicLevel() > 0 ? wanted() : null;
+    if (song && song.name !== name) songStop();
+    if (!name) return;
+    const now = ac.currentTime;
+    if (!song) {
+      const gain = ac.createGain();
+      gain.gain.value = 0; gain.gain.setTargetAtTime(1, now, 0.25); gain.connect(musicOut);
+      song = { name, gain, i: 0, at: now + 0.1, start: now };
+    }
+    const tr = TRACKS[name];
+    if (song.at < now - 0.2) song.at = now + 0.05; // after a stall: carry on, no burst of old notes
+    for (let guard = 0; guard < 64 && song.at < now + 0.35; guard++) {
+      const e = tr.ev[song.i];
+      const bpm = name === 'hall' ? tr.bpm + Math.min(44, (now - song.start) * 0.5) : tr.bpm; // the King speeds up a little
+      const spb = 60 / bpm;
+      note(e[1], e[2], Math.max(song.at, now), e[3] * spb, e[4], song.gain);
+      song.i = (song.i + 1) % tr.ev.length;
+      const next = song.i ? tr.ev[song.i][0] : tr.len + tr.ev[0][0];
+      song.at += (next - e[0]) * spb;
+    }
   }
 
   function stopAll() {
     if (!ac) return;
-    humStop();
+    aimStep = -1;
     voices.forEach(kill);
     voices = [];
   }
 
   function setOn(b) {
     on = !!b;
-    try {
-      if (!ac) return;
-      if (!on) stopAll();
-      master.gain.setTargetAtTime(on ? vol : 0, ac.currentTime, 0.02);
-    } catch (e) {}
+    if (!on) stopAll();
+    levels();
   }
-  function setVol(v) {
-    vol = clamp01(v);
-    try { if (ac && on) master.gain.setTargetAtTime(vol, ac.currentTime, 0.02); } catch (e) {}
-  }
+  function setVol(v) { vol = clamp01(v); levels(); }
+  function setMusicOn(b) { musicOn = !!b; if (!musicOn) songStop(); levels(); }
+  function setMusicVol(v) { musicVol = clamp01(v); levels(); }
 
   // ---- wiring
   function spellId(s) {
@@ -439,7 +558,7 @@ export function createAudio(ctx) {
   if (bus && bus.on) {
     const listen = (name, fn) => bus.on(name, d => { try { fn(d || {}); } catch (e) {} });
     listen('cast', d => {
-      humStop();
+      aimStep = -1;
       lastSpell = spellId(d.spell == null ? save.spell : d.spell);
       const p = d.power == null ? 1 : clamp01(d.power);
       play('cast:' + lastSpell, { gain: 0.75 + 0.25 * p, pitch: 0.94 + 0.1 * p });
@@ -450,7 +569,11 @@ export function createAudio(ctx) {
       if (d.right) play('chime', { delay: 0.3 });
       else play('breath', { delay: d.timeout ? 0 : 0.2, gain: d.timeout ? 0.75 : 1 });
     });
-    listen('candleout', () => play('puff'));
+    listen('candleout', d => {
+      play('puff');
+      if (d.k > 0 && d.k <= 3) play('heart', { delay: 0.12 });
+    });
+    listen('question', () => play('question', { delay: 0.1 }));
     listen('wager', () => play('wager'));
     listen('end', d => {
       const r = String(d.result || '').toLowerCase();
@@ -468,21 +591,35 @@ export function createAudio(ctx) {
     listen('charge', d => charge(d.power));
   }
 
+  function suspend() {
+    try { if (!ac) return; stopAll(); songStop(); if (ac.suspend) quiet(ac.suspend()); } catch (e) {}
+  }
+  function resume() {
+    try { if (ac && !hidden() && ac.resume) quiet(ac.resume()); } catch (e) {}
+  }
+
+  function update() {
+    try {
+      const cfg = (ctx && ctx.cfg) || {};
+      const m = cfg.musicVol == null ? 1 : cfg.musicVol, x = cfg.sfxVol == null ? 1 : cfg.sfxVol;
+      if (m !== mixM || x !== mixS) { mixM = m; mixS = x; levels(); }
+      const d = ctx && ctx.duel && ctx.duel.state; // no bus event for the rival, so watch the score
+      const score = (d && d.rScore) || 0;
+      if (score > rivalSeen) play('rival', { delay: 1.1 });
+      rivalSeen = score;
+      music();
+    } catch (e) {}
+  }
+
   try {
     if (G.addEventListener) ['pointerdown', 'pointerup', 'touchend', 'keydown'].forEach(n => G.addEventListener(n, unlock, { capture: true, passive: true }));
-    if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', () => {
-      try {
-        if (!ac) return;
-        if (hidden()) { stopAll(); if (ac.suspend) quiet(ac.suspend()); }
-        else if (ac.resume) quiet(ac.resume());
-      } catch (e) {}
-    });
+    if (doc && doc.addEventListener) doc.addEventListener('visibilitychange', () => { if (hidden()) suspend(); else resume(); });
   } catch (e) {}
 
   return {
-    setOn, setVol, play, unlock,
+    setOn, setVol, setMusicOn, setMusicVol, play, unlock, suspend, resume, update,
     voices() { if (!ac) return 0; const t = ac.currentTime; return voices.filter(v => v.end > t).length; },
-    resize() {},
-    update() { if (hum && ac && ac.currentTime - lastCharge > 0.5) humStop(); }
+    track() { return song ? song.name : null; },
+    resize() {}
   };
 }

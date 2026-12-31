@@ -9,7 +9,6 @@ import { createQuality } from './quality.js';
 import { createCandles } from './candles.js';
 import { createDementors } from './dementor.js';
 import { createBoards } from './boards.js';
-import { createCords } from './cords.js';
 import { createWand } from './wand.js';
 import { createFlight } from './flight.js';
 import { createFx } from './fxkit.js';
@@ -56,7 +55,6 @@ ctx.scene3 = createScene3(ctx, scene);
 ctx.candles = createCandles(ctx, scene);
 ctx.dementors = createDementors(ctx, scene);
 ctx.boards = createBoards(ctx, scene);
-ctx.cords = createCords(ctx, scene);
 ctx.fx = createFx(ctx, scene);
 ctx.flight = createFlight(ctx, scene);
 ctx.wand = createWand(ctx, scene);
@@ -77,7 +75,7 @@ function resize(force) {
   camera.aspect = w / h; camera.updateProjectionMatrix();
   renderer.setSize(w, h, false);
   ctx.hud.resize?.(); syncTop();
-  for (const k of ['scene3', 'candles', 'dementors', 'boards', 'cords', 'fx', 'flight', 'wand', 'home', 'settings']) ctx[k].resize?.();
+  for (const k of ['scene3', 'candles', 'dementors', 'boards', 'fx', 'flight', 'wand', 'home', 'settings']) ctx[k].resize?.();
 }
 // the question panel grows with its text; the Dementor row and the boards follow its bottom edge
 let lastTop = -1;
@@ -86,7 +84,7 @@ function syncTop() {
   const px = ctx.hud.topPx();
   if (px > 0 && Math.abs(px - lastTop) > 0.5) {
     lastTop = px; ctx.stage.setTop(px);
-    for (const k of ['candles', 'dementors', 'boards', 'cords', 'wand']) ctx[k].resize?.();
+    for (const k of ['candles', 'dementors', 'boards', 'wand']) ctx[k].resize?.();
   }
 }
 ctx.resize = () => resize(true);
@@ -110,7 +108,7 @@ ctx.bus.on('question', (e) => { ctx.wand.show(true); syncTop(); if (e.n === 1) r
 let T = 0, paused = false;
 const broken = new Set(); // one broken part never stops the game
 const run = (name, fn) => { try { fn(); } catch (e) { if (!broken.has(name)) { broken.add(name); console.error('part failed: ' + name, e); } } };
-const PARTS = ['scene3', 'candles', 'dementors', 'boards', 'cords', 'wand', 'flight', 'fx', 'hud', 'home', 'audio'];
+const PARTS = ['scene3', 'candles', 'dementors', 'boards', 'wand', 'flight', 'fx', 'hud', 'home', 'audio'];
 const calls = PARTS.map((k) => [k, () => ctx[k].update?.(stepDt, T)]);
 let stepDt = 0;
 const duelStep = () => ctx.duel.update(stepDt);
@@ -145,7 +143,7 @@ const st = () => ctx.duel.state;
 const rightDem = () => st().owner[st().correctPos];
 const demPoint = (i) => { const c = ctx.dementors.chest(i, new THREE.Vector3()); return c; };
 const until = (ok, maxSec = 60) => { for (let n = maxSec * 60; n > 0 && !ok(); n--) tick(1 / 60); return ok(); };
-const hitNow = (right) => { const r = rightDem(), i = right ? r : (r + 1) % 4; ctx.flight.clear(); ctx.flight.onHit(i, demPoint(i)); };
+const hitNow = (right) => { const r = rightDem(), i = right ? r : (r + 1) % 3; ctx.flight.clear(); ctx.flight.onHit(i, demPoint(i)); };
 const next = () => { for (let n = 0; n < 40; n++) tick(1 / 60); ctx.duel.next(); };
 // plays on to question n (1..7); win = answers right
 function playTo(n, win = true, stop = 'play') {
@@ -178,7 +176,7 @@ async function goto(name) {
     else {
       if (name === 'duel-long') ctx.duel.ask?.(QUESTIONS.reduce((a, b) => (weight(b) > weight(a) ? b : a)));
       playTo(1);
-      if (name === 'right' || name === 'wrong') { step(0.6); for (let n = 0; n < 6 && st().phase === 'play'; n++) { castAt((rightDem() + (name === 'right' ? 0 : 1)) % 4); until(() => !ctx.flight.active, 3); } if (st().phase === 'play') hitNow(name === 'right'); }
+      if (name === 'right' || name === 'wrong') { step(0.6); for (let n = 0; n < 6 && st().phase === 'play'; n++) { castAt((rightDem() + (name === 'right' ? 0 : 1)) % 3); until(() => !ctx.flight.active, 3); } if (st().phase === 'play') hitNow(name === 'right'); }
       if (name === 'timeout') until(() => st().phase === 'resolve', 60);
     }
     step(name.startsWith('duel') ? 1.2 : 0.9);
@@ -204,7 +202,7 @@ function castAt(i) {
 }
 function layout() { // px boxes, x,y = centre
   const d = [], b = [];
-  for (let i = 0; i < 4; i++) { d.push({ ...ctx.dementors.boxPx(i, {}) }); const s = ctx.stage.boards[i]; b.push({ x: s.x, y: s.y, w: s.w, h: s.h }); }
+  for (let i = 0; i < 3; i++) { d.push({ ...ctx.dementors.boxPx(i, {}) }); b.push({ ...ctx.boards.box(i, {}) }); }
   return { dementors: d, boards: b, top: ctx.stage.top };
 }
 
