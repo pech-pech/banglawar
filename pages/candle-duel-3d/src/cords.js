@@ -1,8 +1,10 @@
 // The four tether cords (contract section 5). ONE ribbon mesh for all four (1 draw call) + one mote batch.
 // Premultiplied-alpha blending lets a single fragment be both solid (core, dark rim) and additive (glow).
+// A cord hides behind every Dementor that stands in front of its own (their outlines are shader uniforms).
 // Triangles are drawn cord 0..3, so who is on top at a crossing never changes.
 import * as THREE from '../vendor/three.module.js';
 import { createBatch, SHAPE } from './gfx.js';
+import { demShape, SHAPE_GLSL } from './dementor.js';
 
 const CORD = ['#4fb3ff', '#ff9a3c', '#6fe08a', '#ff6fb1']; // contract section 3
 const N = 80, NB = 68;                                    // points per cord; NB of them curve, rest drop straight
@@ -12,15 +14,19 @@ const L1 = [0.46, 0.56, 0.38, 0.50], L2 = [0.42, 0.34, 0.52, 0.46]; // different
 const VERT = `
 attribute vec3 aInfo; attribute vec3 aColor; attribute float aK;
 uniform vec4 uState[4];
-varying vec3 vInfo, vColor; varying vec4 vState;
+uniform float uAsp;
+varying vec3 vInfo, vColor; varying vec4 vState; varying vec2 vP;
 void main(){
   vInfo=aInfo; vColor=aColor; vState=uState[int(aK+0.5)];
   gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);
+  vP=gl_Position.xy/gl_Position.w*vec2(uAsp,1.0);
 }`;
-// vInfo = side(-1..1), t along cord, length in px.  vState = alpha, lit, dim, unused
+// vInfo = side(-1..1), t along cord, length in px.  vState = alpha, lit, dim, rank of its Dementor
 const FRAG = `
 uniform float uTime, uGlow, uGrow, uRim;
-varying vec3 vInfo, vColor; varying vec4 vState;
+uniform vec4 uBody[4], uPose[4]; // x, y, height (half screens), solid | lean, trail, rank
+varying vec3 vInfo, vColor; varying vec4 vState; varying vec2 vP;
+${SHAPE_GLSL}
 void main(){
   float side=vInfo.x, q=abs(side), len=vInfo.z, lit=vState.y, dim=vState.z;
   float thick=uRim*(1.0+0.28*lit-0.18*dim);
@@ -36,6 +42,9 @@ void main(){
   float pulse=1.0+lit*(0.9+0.5*sin(uTime*7.0));
   float g=pow(max(0.0,1.0-q),1.8)*0.7*uGlow*pulse*(1.0-0.75*dim);
   float vis=vState.x*(1.0-smoothstep(uGrow-0.04,uGrow,vInfo.y));
+  for(int j=0;j<4;j++) if(uPose[j].z<vState.w-0.5)
+    vis*=1.0-uBody[j].w*smoothstep(-0.012,0.012,demShape((vP-uBody[j].xy)/uBody[j].z,uPose[j].x,uPose[j].y));
+  if(vis<0.004) discard;
   gl_FragColor=vec4(core,1.0);
   #include <colorspace_fragment>
   vec3 halo=linearToOutputTexel(vec4(c,1.0)).rgb*g;
@@ -70,7 +79,9 @@ export function createCords(ctx, scene) {
   geo.setAttribute('aK', new THREE.BufferAttribute(ids, 1));
   geo.setIndex(new THREE.BufferAttribute(index, 1));
   const state = [0, 1, 2, 3].map(() => new THREE.Vector4(1, 0, 0, 0));
-  const uni = { uState: { value: state }, uTime: { value: 0 }, uGlow: { value: 1 }, uGrow: { value: 0 }, uRim: { value: 0.4 } };
+  const uni = { uState: { value: state }, uTime: { value: 0 }, uGlow: { value: 1 }, uGrow: { value: 0 }, uRim: { value: 0.4 }, uAsp: { value: 1 },
+    uBody: { value: state.map(() => new THREE.Vector4(0, 0, 1, 0)) }, uPose: { value: state.map(() => new THREE.Vector4()) } };
+  const views = state.map(() => ({ x: 0, y: 0, h: 1, lean: 0, vx: 0, rank: 0, solid: 0, tied: true }));
   const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
     uniforms: uni, vertexShader: VERT, fragmentShader: FRAG,
     transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false, side: THREE.DoubleSide,
@@ -87,7 +98,7 @@ export function createCords(ctx, scene) {
     return [r, 0.05 + 0.13 * r, (rnd() < 0.5 ? -1 : 1) * (5 + 9 * rnd()), 2 + 3.2 * r * r, r * 6.283][i % 5];
   });
 
-  const owner = [0, 1, 2, 3], mode = [null, null, null, null];
+  const owner = [0, 1, 2, 3], mode = [null, null, null, null], tie = [1, 1, 1, 1];
   const bx = new Float32Array(N + 1), by = new Float32Array(N + 1);                       // bare curve
   const px = [0, 1, 2, 3].map(() => new Float32Array(N + 1)), py = px.map(() => new Float32Array(N + 1)); // with wave
   const depthA = new Float32Array(4), depthB = new Float32Array(4);
@@ -128,7 +139,7 @@ export function createCords(ctx, scene) {
       if (i > 0 && i < nb) {
         const u = i / nb, e = Math.sin(Math.PI * u);
         const w = amp * e * e * (Math.sin(u * 7 - time * 1.6 + k * 1.7) + 0.22 * Math.sin(u * 13 + time * 2.1 + k));
-        const tx = bx[i + 1] - bx[i - 1], ty = by[i + 1] - by[i - 1], l = Math.hypot(tx, ty) || 1;
+        const tx = bx[i + 1] - bx[i - 1], ty = by[i + 1] - by[i - 1], l = Math.sqrt(tx * tx + ty * ty) || 1;
         x -= ty / l * w; y += tx / l * w;
       }
       X[i] = x; Y[i] = y;
@@ -137,9 +148,9 @@ export function createCords(ctx, scene) {
     let len = 0;
     for (let i = 0; i <= N; i++) {
       const i0 = i ? i - 1 : 0, i1 = i < N ? i + 1 : N;
-      const tx = X[i1] - X[i0], ty = Y[i1] - Y[i0], l = Math.hypot(tx, ty) || 1;
+      const tx = X[i1] - X[i0], ty = Y[i1] - Y[i0], l = Math.sqrt(tx * tx + ty * ty) || 1;
       const nx = -ty / l * half, ny = tx / l * half;
-      if (i) len += Math.hypot(X[i] - X[i - 1], Y[i] - Y[i - 1]);
+      if (i) { const lx = X[i] - X[i - 1], ly = Y[i] - Y[i - 1]; len += Math.sqrt(lx * lx + ly * ly); }
       const d = dA + (dB - dA) * i / N, o = (k * ROW + i * 2) * 3;
       stage.at(X[i] - nx, Y[i] - ny, d, v);
       pos[o] = v.x; pos[o + 1] = v.y; pos[o + 2] = v.z;
@@ -149,11 +160,24 @@ export function createCords(ctx, scene) {
     }
   }
 
+  // 1 = in the open, 0 = behind a Dementor that stands in front of cord k's own
+  function seen(k, x, y) {
+    const me = views[owner[k]].rank;
+    let a = 1;
+    for (let j = 0; j < 4; j++) {
+      const o = views[j];
+      if (o.rank < me && o.solid > 0) a *= 1 - o.solid * Math.min(1, Math.max(0, 0.5 + demShape((x - o.px) / o.ph, (o.py - y) / o.ph, o.lean, o.vx) / 0.05));
+    }
+    return a;
+  }
+
   function mote(k, t, side, size, a, color, shape) {
     const f = t * N, i = Math.min(N - 1, f | 0), m = f - i, X = px[k], Y = py[k];
-    const tx = X[i + 1] - X[i], ty = Y[i + 1] - Y[i], l = Math.hypot(tx, ty) || 1;
+    const tx = X[i + 1] - X[i], ty = Y[i + 1] - Y[i], l = Math.sqrt(tx * tx + ty * ty) || 1;
     const d = depthA[k] + (depthB[k] - depthA[k]) * t;
-    stage.at(X[i] + tx * m - ty / l * side, Y[i] + ty * m + tx / l * side, d, v);
+    const mx = X[i] + tx * m - ty / l * side, my = Y[i] + ty * m + tx / l * side;
+    a *= seen(k, mx, my); if (a < 0.01) return;
+    stage.at(mx, my, d, v);
     const s = size / stage.ppu(d);
     batch.push(v.x, v.y, v.z, s, s, 0, color, a, shape);
   }
@@ -170,11 +194,22 @@ export function createCords(ctx, scene) {
     uni.uTime.value = time; uni.uGlow.value = glow; uni.uGrow.value = grow;
     const many = Math.round(MOTES * [1, 0.75, 0.5, 0.35][ctx.q || 0] * (ctx.reduced ? 0.5 : 1));
     const ease = Math.min(1, dt * 9);
+    uni.uAsp.value = stage.w / stage.h;
+    for (let i = 0; i < 4; i++) {
+      const o = views[i];
+      if (ctx.dementors.view) ctx.dementors.view(i, o);
+      const p = stage.toPx(o.x, o.y, -16, sa);
+      o.px = p.x; o.py = p.y; o.ph = o.h * stage.ppu(16);
+      const f = 2 / stage.h;
+      uni.uBody.value[i].set((p.x - stage.w / 2) * f, 1 - p.y * f, o.ph * f, o.solid);
+      uni.uPose.value[i].set(o.lean, o.vx, o.rank, 0);
+    }
     for (let k = 0; k < 4; k++) {
       const s = state[k];
       s.y += ((mode[k] === 'right' ? 1 : 0) - s.y) * ease;
       s.z += ((mode[k] === 'dim' ? 1 : 0) - s.z) * ease;
-      s.x = alpha * (1 - 0.68 * s.z);
+      tie[k] += ((views[owner[k]].tied ? 1 : 0) - tie[k]) * ease;  // a Dementor that left takes its cord along
+      s.x = alpha * tie[k] * (1 - 0.68 * s.z); s.w = views[owner[k]].rank;
       build(k, scale);
     }
     posA.needsUpdate = true; infoA.needsUpdate = true;
@@ -196,10 +231,10 @@ export function createCords(ctx, scene) {
   }
 
   return {
-    bind(k, i) { if (k >= 0 && k < 4) { owner[k] = i; mode[k] = null; } },
+    bind(k, i) { if (k >= 0 && k < 4) { owner[k] = i; mode[k] = null; ctx.dementors.setTint?.(i, CORD[k]); } },
     show(on) {
       on = !!on;
-      if (on && !shown) { grow = 0; mode.fill(null); state.forEach(s => s.set(1, 0, 0, 0)); }
+      if (on && !shown) { grow = 0; mode.fill(null); tie.fill(1); state.forEach(s => s.set(1, 0, 0, 0)); }
       shown = on;
     },
     highlight(k, m) { if (k >= 0 && k < 4) mode[k] = m || null; },

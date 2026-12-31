@@ -101,7 +101,7 @@ export default {
           core = kit.ribbon({ c0: '#ffffff', c1: '#ffcf50', w: 0.17, len: 26 });
         }
         if (!has) { has = true; lx = x; ly = y; lz = z; beam.clear(); core.clear(); }
-        const d = Math.hypot(x - lx, y - ly, z - lz);
+        const d = Math.sqrt((x - lx) ** 2 + (y - ly) ** 2 + (z - lz) ** 2);
         lx = x; ly = y; lz = z; acc += d;
         beam.push(x, y, z); core.push(x, y, z);
         let guard = 0;

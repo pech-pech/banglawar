@@ -1,12 +1,12 @@
 // Pure aim maths (no three, no DOM). Drag-pull: put a finger down anywhere, pull down to charge, release to cast.
-export const GAIN_MAX = 2.4, EDGE_PX = 4;
+export const EDGE_PX = 4, ROOM_MIN = 24; // any start with this much glass below it reaches full power (admin default)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 // Power knots: board row -> lower edge of the Dementor band -> upper edge -> 0.6 demH above the row.
 const P1 = 0.55, P2 = 0.92, BAND = 0.4, OVER = 0.6;
 
 // A stroke started low is geared up so full power still fits above the bottom edge.
-export function strokeGain(startY, h, pullMax) { return clamp(pullMax / Math.max(1, h - startY - EDGE_PX), 1, GAIN_MAX); }
+export function strokeGain(startY, h, pullMax) { return Math.max(1, pullMax / Math.max(ROOM_MIN, h - startY - EDGE_PX)); }
 
 function boardRow(stage) {
   const b = stage.boards; let s = 0, n = 0;

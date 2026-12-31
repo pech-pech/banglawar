@@ -153,6 +153,7 @@ export function createHome(ctx) {
   function hop(i) {
     const sp = spinning, id = sp.roll.order[i], o = tiles.get(id), color = byId.get(id).color;
     if (sp.at && !reduced()) {                              // glow trail where the outline just was
+      wrap.querySelector('.trail')?.remove();               // one afterimage at a time
       const ghost = document.createElement('div');
       ghost.className = 'trail';
       place(ghost, sp.at.el);

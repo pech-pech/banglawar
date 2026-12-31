@@ -6,7 +6,26 @@ const D = 16;                    // back plane (stage.D_BACK)
 const UNIT = 3.35;               // model units in one Dementor height
 const MID = 0.1;                 // model y of the body centre
 const CHEST = -0.17;             // cord tie, in heights from the centre
-const T_RISE = 0.85, T_DIS = 0.95, T_FLEE = 0.75, T_LUNGE = 1.1;
+const T_RISE = 0.85, T_DIS = 0.95, T_FLEE = 0.6, T_LUNGE = 1.1;
+
+// The body's outline, shared by hitTest, the cords' shader (cords.js) and its motes.
+// x, y = offset from the body centre in Dementor heights, already un-leaned; vx = sideways speed (hem trail).
+export const SHAPE_GLSL = `
+float demShape(vec2 p,float lean,float vx){
+ float c=cos(lean),s=sin(lean); p=vec2(p.x*c+p.y*s,p.y*c-p.x*s);
+ float w=smoothstep(.02,-.5,p.y); p.x+=vx*w*w*.19;
+ float hood=1.-length((p-vec2(0.,.355))/vec2(.145,.155));
+ float half_=.30*sqrt(clamp((.27-p.y)/.17,0.,1.))+.015*w;
+ float robe=min(half_-abs(p.x),p.y+.47);
+ return max(hood*.14,robe);
+}`;
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+export function demShape(x, y, lean, vx) {
+  const c = Math.cos(lean), s = Math.sin(lean), py = y * c - x * s, w = sstep(0.02, -0.5, py), px = x * c + y * s + vx * w * w * 0.19;
+  const hood = 1 - Math.sqrt(px * px / 0.021025 + (py - 0.355) * (py - 0.355) / 0.024025);
+  const half = 0.30 * Math.sqrt(Math.min(1, Math.max(0, (0.27 - py) / 0.17))) + 0.015 * w;
+  return Math.max(hood * 0.14, Math.min(half - Math.abs(px), py + 0.47));   // > 0 inside
+}
 
 /* ---------- shared geometry ---------- */
 function buildBody() {
@@ -127,8 +146,8 @@ void main(){
 }`;
 
 const BODY_FS = `
-uniform float uT,uSeed,uDis,uOp,uReveal,uFlare; uniform vec3 uEdge;
-uniform vec3 cCore,cVeil,cCold,cWarm,cHaze,cVoid,cLip;
+uniform float uT,uSeed,uDis,uOp,uReveal,uFlare,uFront,uBack; uniform vec3 uEdge,uTint;
+uniform vec3 cRim,cCore,cVeil,cCold,cWarm,cHaze,cVoid,cLip;
 varying vec2 vU; varying vec3 vN,vV,vP; varying vec2 vI;
 ${NOISE}
 void main(){
@@ -143,7 +162,7 @@ void main(){
   vec2 q=(vU-.5)*2.; float r=length(q);
   float lip=smoothstep(.66,.88,r)*(1.-smoothstep(.9,1.,r))*smoothstep(-.05,.85,q.y);
   c=mix(cVoid,cLip*(.8+.25*sin(uT*2.3+uSeed*5.)),lip*(.85+uFlare*.5));
-  c+=cWarm*uReveal*smoothstep(.45,1.,r);
+  c+=uTint*uReveal*smoothstep(.45,1.,r);
   al=1.-smoothstep(.9,1.,r);
  } else {
   float x=vU.x*6.2832;
@@ -154,8 +173,12 @@ void main(){
   vec3 rim=mix(cCold,cWarm,warm);
   c=(part>.5&&part<1.5?cVeil:cCore)*(.45+fold*1.15);
   c+=rim*f*(.35+.65*fold)*(1.+uFlare*.6);
-  c+=cWarm*uReveal*(f*1.9+.05);
+  c+=uTint*uReveal*(f*2.2+.06);
+  // while two overlap: the front one gets a crisp pale edge, the rear one sinks into the haze
+  float e2=1.-abs(dot(N,normalize(vV)));
+  c+=cRim*uFront*(smoothstep(.62,.95,e2)*.75+f*.35)*(part<1.5?1.:.55);
   c=mix(c,cHaze,smoothstep(.55,1.,t)*.2);
+  c=mix(c,cHaze*1.15,uBack*.55);
   // ragged, drifting tatters
   float low=smoothstep(part>2.5?.3:.66,1.,t);
   float tear=vn(vec2(vU.x*(part<1.5?30.:11.)+uSeed*3.,t*5.-uT*.55));
@@ -175,14 +198,14 @@ void main(){
 
 const SMOKE_VS = `
 attribute vec4 aSeed;
-uniform float uT,uSeed,uOp,uPuff,uStretch,uReveal; uniform vec2 uVel;
+uniform float uT,uSeed,uOp,uPuff,uStretch,uReveal,uFront; uniform vec2 uVel; uniform vec3 uTint;
 varying vec2 vQ; varying vec3 vC; varying vec2 vA; varying float vS;
-uniform vec3 cHalo,cWisp,cWarm,cWispLit;
+uniform vec3 cHalo,cWisp,cWispLit;
 void main(){
  vec2 q=position.xy; vQ=q; vec3 p; vec2 sz; vS=aSeed.y*17.+uSeed*5.;
  if(aSeed.x<.5){
   p=vec3(0.,.05,-.75); sz=vec2(1.75,2.25);
-  vC=mix(cHalo,cWarm,uReveal*.8); vA=vec2((.36+uReveal*.5)*uOp,0.);
+  vC=mix(mix(cHalo,uTint,min(1.,uReveal)),vec3(.62,.55,.95),uFront*.5); vA=vec2((.36+uReveal*.6+uFront*.2)*uOp,0.);
  } else {
   float c=fract(uT*(.2+.11*fract(aSeed.y*7.))+aSeed.y+uSeed);
   float x=aSeed.z*(.6+c*.7)+sin(uT*1.3+aSeed.y*9.+c*4.)*.22-uVel.x*c*1.1;
@@ -224,18 +247,19 @@ export function createDementors(ctx, scene) {
     const u = {
       uT: { value: 0 }, uSeed: { value: i * 0.271 + 0.13 }, uVel: { value: new THREE.Vector2() },
       uReach: { value: 0 }, uStretch: { value: 0 }, uAmp: { value: 1 }, uDis: { value: 0 }, uOp: { value: 1 },
-      uReveal: { value: 0 }, uFlare: { value: 0 }, uPuff: { value: 0 }, uEdge: col('#4fb3ff')
+      uReveal: { value: 0 }, uFlare: { value: 0 }, uPuff: { value: 0 }, uEdge: col('#4fb3ff'),
+      uFront: { value: 0 }, uBack: { value: 0 }, uTint: col('#ff9440')
     };
     const body = new THREE.Mesh(bodyGeo, new THREE.ShaderMaterial({
       uniforms: Object.assign({
         cCore: col('#0a0814'), cVeil: col('#19112b'), cCold: col('#948ce8'), cWarm: col('#ff9440'),
-        cHaze: col('#261844'), cVoid: col('#010002'), cLip: col('#c98458')
+        cHaze: col('#261844'), cRim: col('#d9ccff'), cVoid: col('#010002'), cLip: col('#c98458')
       }, u),
       vertexShader: BODY_VS, fragmentShader: BODY_FS, transparent: true, side: THREE.DoubleSide,
       depthWrite: true, fog: false, toneMapped: false
     }));
     const smoke = new THREE.Mesh(smokeGeo, new THREE.ShaderMaterial({
-      uniforms: Object.assign({ cHalo: col('#7a58b8'), cWisp: col('#0c0716'), cWarm: col('#ff9a50'), cWispLit: col('#8a6cc4') }, u),
+      uniforms: Object.assign({ cHalo: col('#7a58b8'), cWisp: col('#0c0716'), cWispLit: col('#8a6cc4') }, u),
       vertexShader: SMOKE_VS, fragmentShader: SMOKE_FS, transparent: true, depthWrite: false, fog: false, toneMapped: false,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor
     }));
@@ -245,7 +269,7 @@ export function createDementors(ctx, scene) {
     smoke.scale.setScalar(1 / UNIT); smoke.position.y = -MID / UNIT;
     pose.add(body, smoke); group.add(pose); group.visible = false; scene.add(group);
     return {
-      i, group, pose, body, smoke, u,
+      i, group, pose, body, smoke, u, rank: i, front: 0, back: 0,
       st: 'hidden', t: 0, rev: -1, uu: 0, vv: 0, scale: 1, placed: false,
       x: 0, y: 2.2, h: 3, lastX: 0, lastY: 0, moved: false, vx: 0, vy: 0, lean: 0, tip: 0,
       fx: 0, fy: 0, fz: 0          // start point of a lunge or flight
@@ -259,14 +283,40 @@ export function createDementors(ctx, scene) {
     d.x = wp.x; d.y = wp.y; d.h = s.demH * d.scale / s.ppu(D);
   }
   // drawn just behind the back plane (same screen place and size): bursts at D stay in front,
-  // and each wraith has its own depth so crossings never z-fight
-  const depthK = i => (D + 0.7 + i * 0.9) / D;
+  // and each wraith has its own depth (by rank, 0 = nearest) so crossings never z-fight
+  const depthK = i => (D + 0.7 + list[i].rank * 0.9) / D;
+
+  // Who is in front: the one passing low. Neighbours in the order only trade while their bodies are apart,
+  // so nobody ever pops through another in the middle of a crossing.
+  const row = list.slice();      // front to back
+  const apart = (a, b) => Math.abs(a.x - b.x) > 0.52 * Math.max(a.h, b.h);
+  function sortRow() {
+    for (let n = 0; n < 3; n++) for (let j = 0; j < 3; j++) {
+      const a = row[j], b = row[j + 1];
+      if (b.vv - a.vv > 0.004 && apart(a, b)) { row[j] = b; row[j + 1] = a; }
+    }
+    for (let j = 0; j < 4; j++) row[j].rank = j;
+  }
+  const live = d => d.st === 'idle' || d.st === 'rise';
+  // how much each one covers, or is covered by, another (0..1)
+  function overlaps(dt) {
+    const k = 1 - Math.exp(-dt * 16);
+    for (const d of list) {
+      let f = 0, b = 0;
+      if (live(d)) for (const o of list) if (o !== d && live(o)) {
+        const h = Math.max(d.h, o.h), c = smooth((0.74 - Math.abs(d.x - o.x) / h) / 0.16) * smooth((1.05 - Math.abs(d.y - o.y) / h) / 0.15);
+        if (d.rank < o.rank) f = Math.max(f, c); else b = Math.max(b, c);
+      }
+      d.front += (f - d.front) * k; d.back += (b - d.back) * k;
+      d.u.uFront.value = d.front; d.u.uBack.value = d.back;
+    }
+  }
 
   function apply(d) {
     const g = d.group, k = depthK(d.i), H = d.h;
     let x = d.x * k, y = 2.2 + (d.y - 2.2) * k, z = -D * k, h = H * k, sy = 1, rx = 0;
     const u = d.u;
-    let op = 1, dis = 0, reach = 0, stretch = 0, puff = 0, flare = 0, order = 5;
+    let op = 1, dis = 0, reach = 0, stretch = 0, puff = 0, flare = 0, order = 5 + (3 - d.rank) * 1.5;
     if (d.st === 'rise') {
       const p = clamp01(d.t / T_RISE), e = 1 - Math.pow(1 - p, 3);
       y -= (1 - e) * h * 0.6; dis = (1 - smooth(p * 1.15)) * 0.9; puff = 1 - smooth(p); op = smooth(p * 2.5);
@@ -276,10 +326,11 @@ export function createDementors(ctx, scene) {
       dis = 0.02 + p * 1.02; puff = p * 0.8; y += p * p * h * 0.1; reach = smooth(p * 3) * 0.6; flare = 1 - p;
       op = 1 - smooth((p - 0.8) / 0.2);
     } else if (d.st === 'flee') {
-      const p = clamp01(d.t / T_FLEE), e = p * p * p;
-      const dip = Math.sin(clamp01(p * 3) * Math.PI) * h * 0.1;
-      x = d.fx * (1 + e * 0.35); y = d.fy - dip + e * 9; z = d.fz - e * 5;
-      stretch = smooth(p * 1.6); sy = 1 + 0.55 * stretch; op = 1 - smooth((p - 0.55) / 0.45); reach = -0.15 * stretch;
+      const p = clamp01(d.t / T_FLEE), e = p * p;
+      const dip = Math.sin(clamp01(p * 3) * Math.PI) * h * 0.05;
+      // back into the dark and a little apart, gone before they reach the question panel
+      x = d.fx * (1 + e * 0.5); y = d.fy - dip + e * h * 0.35; z = d.fz - e * 14;
+      stretch = 0.3 * smooth(p * 1.6); sy = 1 + 0.2 * stretch; op = 1 - smooth((p - 0.12) / 0.6); reach = -0.5 * stretch;
     } else if (d.st === 'lunge') {
       const p = clamp01(d.t / T_LUNGE);
       const back = Math.sin(clamp01(p / 0.22) * Math.PI) * 1.2;   // short wind-up, then the rush
@@ -291,7 +342,7 @@ export function createDementors(ctx, scene) {
     }
     g.position.set(x, y, z); g.scale.set(h, h * sy, h);
     d.pose.rotation.set(rx, 0, d.lean);
-    d.body.renderOrder = order; d.smoke.renderOrder = order + 1;
+    d.body.renderOrder = order; d.smoke.renderOrder = order + 0.7;
     u.uDis.value = dis; u.uOp.value = op; u.uReach.value = reach; u.uStretch.value = stretch;
     u.uPuff.value = puff; u.uFlare.value = flare;
   }
@@ -308,11 +359,11 @@ export function createDementors(ctx, scene) {
     place(i, uu, vv, scale = 1) {
       const d = list[i]; d.uu = uu; d.vv = vv; d.scale = scale; d.placed = true;
       if (d.st === 'flee' || d.st === 'lunge' || d.st === 'dissolve') return;
-      locate(d); apply(d);
+      locate(d); if (i === 3) sortRow(); apply(d);
     },
     rise(i, delay = 0) {
       const d = list[i];
-      d.st = 'wait'; d.t = -delay; d.rev = -1; d.u.uReveal.value = 0;
+      d.st = 'wait'; d.t = -delay; d.front = d.back = 0; d.rev = -1; d.u.uReveal.value = 0;
       d.moved = false; d.vx = d.vy = d.lean = 0; d.group.visible = false;
       if (d.placed) locate(d);
     },
@@ -324,7 +375,17 @@ export function createDementors(ctx, scene) {
     },
     flee(i) { start(i, 'flee'); },
     lunge(i) { const d = start(i, 'lunge'); if (d) d.rev = -1; },
-    reveal(i) { list[i].rev = 0; },
+    // color is optional: without it the glow takes the colour of the cord tied here (cords.bind sets it)
+    reveal(i, color) { if (color) list[i].u.uTint.value.set(color); list[i].rev = 0; },
+    setTint(i, color) { list[i].u.uTint.value.set(color); },
+    // what the cords need to hide behind this body: centre on the back plane, size, lean, hem trail, rank (0 = front)
+    view(i, out) {
+      const d = list[i], k = depthK(i), g = d.group.position;
+      out.x = g.x / k; out.y = 2.2 + (g.y - 2.2) / k; out.h = d.h; out.lean = d.lean; out.vx = d.vx; out.rank = d.rank;
+      out.solid = d.group.visible && live(d) ? d.u.uOp.value * (1 - d.u.uDis.value) : 0;
+      out.tied = d.st !== 'lunge' && d.st !== 'gone';
+      return out;
+    },
     reset() {
       for (const d of list) {
         d.st = 'hidden'; d.t = 0; d.rev = -1; d.u.uReveal.value = 0; d.group.visible = false;
@@ -341,9 +402,13 @@ export function createDementors(ctx, scene) {
     },
     // x, y, rExtra in world units on the back plane
     hitTest(x, y, rExtra = 0) {
+      const hits = d => d.st === 'idle' || (d.st === 'rise' && d.t > T_RISE * 0.55);
+      for (const d of row) {     // front to back: what you see is what you hit
+        if (hits(d) && demShape((x - d.x) / d.h, (y - d.y) / d.h, d.lean, d.vx) > 0) return d.i;
+      }
       let best = -1, bd = 1;
       for (const d of list) {
-        if (!(d.st === 'idle' || (d.st === 'rise' && d.t > T_RISE * 0.55))) continue;
+        if (!hits(d)) continue;
         const nx = (x - d.x) / (0.30 * d.h + rExtra), ny = (y - d.y) / (0.46 * d.h + rExtra);
         const q = nx * nx + ny * ny;
         if (q <= bd) { bd = q; best = d.i; }
@@ -360,6 +425,7 @@ export function createDementors(ctx, scene) {
     resize() { for (const d of list) if (d.placed) { locate(d); d.moved = false; apply(d); } },
     update(dt, t) {
       time = t === undefined ? time + dt : t;
+      sortRow(); overlaps(dt);
       for (const d of list) {
         if (d.st === 'hidden' || d.st === 'gone') continue;
         d.t += dt;

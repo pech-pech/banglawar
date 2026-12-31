@@ -11,7 +11,7 @@ const MAX_ADD=900, MAX_NOR=300, RINGS=24;
 // particle record
 const X=0,Y=1,Z=2,VX=3,VY=4,VZ=5,AGE=6,LIFE=7,S0=8,S1=9,SX=10,R0=11,G0=12,B0=13,R1=14,G1=15,B1=16,A0=17,A1=18,SH=19,GR=20,DRAG=21,ROT=22,SPIN=23,ALN=24,STRIDE=25;
 
-const tmpC=new THREE.Color(), colCache=new Map(), WHITE=new THREE.Color(1,1,1);
+const colCache=new Map(), WHITE=new THREE.Color(1,1,1);
 function col(c){
   if(c===undefined||c===null) return WHITE;
   if(c.isColor) return c;
@@ -42,8 +42,10 @@ function createPool(max,batch){
       }
       this.draw();
     },
+    // writes the batch arrays itself: no boxed arguments, no allocation
     draw(){
-      batch.clear();
+      const P=batch.P, S=batch.S, C=batch.C, H=batch.H;
+      let m=0;
       for(let i=0;i<n;i++){
         const o=i*STRIDE; if(d[o+AGE]<0) continue;
         const p=Math.min(1,d[o+AGE]/d[o+LIFE]);
@@ -54,9 +56,15 @@ function createPool(max,batch){
           if(vx*vx+vy*vy>1e-8) rot+=Math.atan2(vy,vx);
           w=s*d[o+SX];
         } else if(d[o+SX]!==1) w=s*d[o+SX];
-        tmpC.setRGB(d[o+R0]+(d[o+R1]-d[o+R0])*p, d[o+G0]+(d[o+G1]-d[o+G0])*p, d[o+B0]+(d[o+B1]-d[o+B0])*p);
-        batch.push(d[o+X],d[o+Y],d[o+Z],w,s,rot,tmpC,d[o+A0]+(d[o+A1]-d[o+A0])*p,d[o+SH]);
+        const m3=m*3, m4=m*4;
+        P[m3]=d[o+X]; P[m3+1]=d[o+Y]; P[m3+2]=d[o+Z];
+        S[m3]=w; S[m3+1]=s; S[m3+2]=rot;
+        C[m4]=d[o+R0]+(d[o+R1]-d[o+R0])*p; C[m4+1]=d[o+G0]+(d[o+G1]-d[o+G0])*p; C[m4+2]=d[o+B0]+(d[o+B1]-d[o+B0])*p;
+        C[m4+3]=d[o+A0]+(d[o+A1]-d[o+A0])*p;
+        H[m]=d[o+SH];
+        m++;
       }
+      batch.n=m;
       batch.commit();
     },
   };
@@ -120,7 +128,7 @@ export function createFx(ctx,scene){
       const dx=q[u]-q[v], dy=q[u+1]-q[v+1], dz=q[u+2]-q[v+2];
       const ex=-x, ey=CAM_Y-y, ez=-z;
       let cx=dy*ez-dz*ey, cy=dz*ex-dx*ez, cz=dx*ey-dy*ex;
-      const len=Math.hypot(cx,cy,cz);
+      const len=Math.sqrt(cx*cx+cy*cy+cz*cz);
       if(len>1e-6){ cx/=len; cy/=len; cz/=len; sx=cx; sy=cy; } else { cx=sx; cy=sy; cz=0; }
       const t=j/(n-1), half=q[o+3]*0.5*(1-t*0.9);
       P[i*6]=x-cx*half; P[i*6+1]=y-cy*half; P[i*6+2]=z-cz*half;

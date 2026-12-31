@@ -38,9 +38,9 @@
 #home .spinning .tile.hop canvas { opacity:1; }
 #home .spinning .home-chips { opacity:.4; }
 #home .ring, #home .trail { position:absolute; left:0; top:0; pointer-events:none; border-radius:13px; z-index:3; }
-#home .ring { border:3px solid #fff; box-shadow:0 0 6px 2px #fff,0 0 22px 8px var(--sc),inset 0 0 18px 4px var(--sc); transition:transform 45ms linear; }
+#home .ring { border:3px solid #fff; box-shadow:0 0 6px 2px #fff,0 0 12px 3px var(--sc),inset 0 0 18px 4px var(--sc); transition:transform 45ms linear; }
 #home .ring.beat { animation:h-beat .24s ease-out; }
-#home .trail { border:3px solid var(--sc); box-shadow:0 0 18px 6px var(--sc),inset 0 0 14px var(--sc); animation:h-trail .5s ease-out forwards; }
+#home .trail { border:3px solid var(--sc); box-shadow:0 0 8px 1px var(--sc),inset 0 0 14px var(--sc); animation:h-trail .5s ease-out forwards; }
 @keyframes h-beat { from { scale:1.09; } to { scale:1; } }
 @keyframes h-trail { from { opacity:.85; } to { opacity:0; scale:.94; } }
 

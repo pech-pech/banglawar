@@ -190,6 +190,7 @@ export function createBatch(max,{additive=true,order=0,depthTest=false}={}){
   const mk=(name,n)=>{ const a=new THREE.InstancedBufferAttribute(new Float32Array(max*n),n); a.setUsage(THREE.DynamicDrawUsage); geo.setAttribute(name,a); return a; };
   const pos=mk('iPos',3), size=mk('iSize',3), col=mk('iColor',4), shp=mk('iShape',1);
   const attrs=[pos,size,col,shp];
+  const ranges=attrs.map(()=>({start:0,count:0})); // reused: commit() allocates nothing
   geo.instanceCount=0;
   const mat=new THREE.ShaderMaterial({
     uniforms:{map:{value:atlasTexture()}}, vertexShader:VERT, fragmentShader:FRAG,
@@ -200,7 +201,7 @@ export function createBatch(max,{additive=true,order=0,depthTest=false}={}){
   mesh.frustumCulled=false; mesh.renderOrder=order; mesh.visible=false;
   const P=pos.array,S=size.array,C=col.array,H=shp.array;
   const batch={
-    mesh, n:0, max,
+    mesh, n:0, max, P, S, C, H, // raw arrays: a hot caller may write them itself, then set n
     clear(){ batch.n=0; },
     push(x,y,z,w,h,rot,color,alpha,shape){
       const i=batch.n; if(i>=max) return;
@@ -215,7 +216,7 @@ export function createBatch(max,{additive=true,order=0,depthTest=false}={}){
       const n=batch.n;
       geo.instanceCount=n; mesh.visible=n>0;
       if(!n) return;
-      for(let k=0;k<4;k++){ const a=attrs[k]; a.clearUpdateRanges(); a.addUpdateRange(0,n*a.itemSize); a.needsUpdate=true; }
+      for(let k=0;k<4;k++){ const a=attrs[k], r=ranges[k]; r.count=n*a.itemSize; a.updateRanges[0]=r; a.needsUpdate=true; }
     },
   };
   return batch;

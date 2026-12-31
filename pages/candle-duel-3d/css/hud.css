@@ -1,7 +1,7 @@
 /* HUD, result panel, frost, wager and end overlays. Needs base.css. */
 .hud-top{position:absolute;top:calc(6px + var(--sat));left:calc(8px + var(--sal));right:calc(8px + var(--sar));
   max-width:900px;margin:0 auto;height:48px;display:flex;align-items:center;justify-content:space-between;gap:4px}
-.hud-pl{display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 0}
+.hud-pl{display:flex;align-items:center;gap:7px;min-width:0;flex:1 1 0;text-shadow:0 0 3px var(--night),0 0 6px var(--night),0 0 10px var(--night)}
 .hud-pl.r{flex-direction:row-reverse;text-align:right}
 .hud-av{flex:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;
   font-size:12px;color:#fff;border:1px solid var(--gold);background:#2b5c8a;box-shadow:inset 0 0 8px rgba(0,0,0,.45)}
@@ -44,12 +44,14 @@
 .hud-res .go{margin-top:3px;font-size:12px;letter-spacing:1.5px;color:var(--gold)}
 @keyframes hud-up{from{transform:translateY(16px);opacity:0}}
 
-.hud-frost{position:absolute;inset:0;opacity:0;transition:opacity .35s ease-out;pointer-events:none;overflow:hidden}
+.hud-frost{position:absolute;inset:0;opacity:0;transition:opacity .35s ease-out;pointer-events:none;overflow:hidden;
+  /* no ice behind the names and scores */
+  -webkit-mask-image:linear-gradient(transparent calc(56px + var(--sat)),#000 calc(120px + var(--sat)));mask-image:linear-gradient(transparent calc(56px + var(--sat)),#000 calc(120px + var(--sat)))}
 .hud-frost.on{opacity:1;transition-duration:.12s}
 .hud-frost div{position:absolute;inset:0;background:radial-gradient(ellipse 75% 70% at 50% 50%,transparent 58%,rgba(160,205,255,.22) 82%,rgba(220,240,255,.55) 100%)}
 .hud-frost svg{position:absolute;width:38vmin;height:38vmin;stroke:rgba(225,242,255,.5);fill:none;stroke-width:1.1;stroke-linecap:round}
-.hud-frost svg:nth-of-type(1){left:0;top:0}
-.hud-frost svg:nth-of-type(2){right:0;top:0;transform:scaleX(-1)}
+.hud-frost svg:nth-of-type(1){left:0;top:calc(56px + var(--sat))}
+.hud-frost svg:nth-of-type(2){right:0;top:calc(56px + var(--sat));transform:scaleX(-1)}
 .hud-frost svg:nth-of-type(3){left:0;bottom:0;transform:scaleY(-1)}
 .hud-frost svg:nth-of-type(4){right:0;bottom:0;transform:scale(-1)}
 

@@ -193,8 +193,11 @@ const weight = (q) => (q.q || q.text || '').length;
 
 // a real cast at Dementor i, leading it: fly the arc in the head, then aim where the Dementor will be
 function castAt(i) {
-  const from = ctx.wand.tip(new THREE.Vector3()), before = demPoint(i); tick(1 / 60);
-  const to = demPoint(i), v = to.clone().sub(before).multiplyScalar(60);
+  const from = ctx.wand.tip(new THREE.Vector3()), v = new THREE.Vector3(); let to = demPoint(i);
+  for (let n = 0; n < 90; n++) { // like a player: wait for a calm moment, at most 1.5 s
+    const before = to; tick(1 / 60); to = demPoint(i); v.copy(to).sub(before).multiplyScalar(60);
+    if (n && v.length() < 1) break;
+  }
   const T0 = from.distanceTo(to) / ctx.cfg.boltSpeed;
   to.x += v.x * T0; to.y += v.y * T0; to.z = -D_BACK;
   if (ctx.flight.cast(from, to, 0.75)) ctx.bus.emit('cast', { spell: save.spell, power: 0.75 });

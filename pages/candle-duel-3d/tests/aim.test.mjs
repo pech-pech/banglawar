@@ -26,10 +26,11 @@ test('the arc lands on the target within 1 cm', () => {
 test('a stroke started low still reaches full power above the bottom edge', () => {
   for (const [w, h] of SIZES) {
     const s = stageFor(w, h);
-    for (let startY = h - 76; startY > h * 0.3; startY -= 7) {
+    for (let startY = h - 30; startY > h * 0.3; startY -= 7) {
       assert.equal(aim(s, w / 2, startY, 0, h - 4 - startY).power, 1, `startY ${startY}`);
       const g = strokeGain(startY, h, cfg.pullMax);
-      assert.ok(g >= 1 && g <= 2.4);
+      assert.ok(g >= 1);
+      if (startY <= h - 110) assert.ok(g <= 1.7, `too twitchy from ${startY}: ${g}`);
     }
   }
 });

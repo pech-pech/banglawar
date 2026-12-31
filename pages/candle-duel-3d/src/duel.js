@@ -253,14 +253,16 @@ export function createDuel(ctx) {
     ctx.hud.end({
       result: st.result, you: st.pScore, rival: st.rScore, right: st.log.filter(r => r.pRight).length,
       log: st.log, gain: save.bank - bank0, bank: save.bank,
-      onSpells: leave(() => {
-        const o = { fromWin: st.result === 'win' };
-        if (ctx.goHome) ctx.goHome(o); // main.js: also clears effects
-        else { quit(); if (ctx.home) ctx.home.show(o); }
-      }),
-      onAgain: leave(() => start())
+      onSpells: leave(toSpells),
+      onAgain: leave(toSpells) // every new game starts on the spell screen, also after a loss or draw
     });
     emit('end', { result: st.result });
+  }
+
+  function toSpells() {
+    const o = { fromWin: st.result === 'win' };
+    if (ctx.goHome) ctx.goHome(o); // main.js: also clears effects
+    else { quit(); if (ctx.home) ctx.home.show(o); }
   }
 
   // safe to call at any time, also before the first duel

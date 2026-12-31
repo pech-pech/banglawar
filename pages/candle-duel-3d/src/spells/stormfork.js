@@ -18,7 +18,7 @@ function jagMesh(THREE, maxSeg) {
   let v = 0;
   function quad(x0, y0, z0, x1, y1, z1, w0, w1, c, a) {
     let nx = y0 - y1, ny = x1 - x0;
-    let l = Math.hypot(nx, ny);
+    let l = Math.sqrt(nx * nx + ny * ny);
     if (l < 1e-4) { nx = 1; ny = 0; l = 1; }
     nx /= l; ny /= l;
     const put = (x, y, z) => {
@@ -40,7 +40,7 @@ function jagMesh(THREE, maxSeg) {
     // jagged stroke from p0 to p1 in n pieces, zig-zagging left and right; width tapers to the far end
     path(rnd, x0, y0, z0, x1, y1, z1, n, jag, w, a, taper = 0.75) {
       let dx = y0 - y1, dy = x1 - x0;
-      const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+      const l = Math.sqrt(dx * dx + dy * dy) || 1; dx /= l; dy /= l;
       let px = x0, py = y0, pz = z0;
       for (let i = 1; i <= n; i++) {
         const f = i / n, j = i === n ? 0 : (i % 2 ? 1 : -1) * (0.45 + rnd() * 0.55) * jag;
@@ -102,7 +102,7 @@ function create(kit) {
 
   // a line piece made of one stretched dot; offsets are in bolt units (kit multiplies them by k)
   function line(x, y, z, x0, y0, x1, y1, th, life, c) {
-    const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 0.01;
+    const dx = x1 - x0, dy = y1 - y0, len = Math.sqrt(dx * dx + dy * dy) || 0.01;
     kit.emit({ x, y, z, ox: (x0 + x1) / 2, oy: (y0 + y1) / 2, vx: dx / len * 0.001, vy: dy / len * 0.001, vz: 0,
       life, s0: th, s1: th * 0.6, sx: (len * 1.35) / th, c0: c, c1: DEEP, a0: 1, a1: 0, shape: SHAPE.dot, align: true });
   }

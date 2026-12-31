@@ -475,6 +475,10 @@ async function check(name, fn) {
     assert.ok(s.pScore > 0, 'had points to lose');
     assert.strictEqual(d.bank, 100);
     assert.match(await ev(() => document.querySelector('#over').textContent), /you lose|you lost/i, 'end card does not say you lost');
+    await sleep(600); await step(0.6);
+    await tapEl('#btn-end'); await step(0.3);
+    assert.ok(await shown('#home'), 'Play again must open the spell screen, not a new duel');
+    assert.strictEqual((await st()).phase, 'idle');
   });
 
   await check('ramp: slow, then weave, then fast', async () => {

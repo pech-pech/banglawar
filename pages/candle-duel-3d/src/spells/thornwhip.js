@@ -132,10 +132,10 @@ export default {
         }
         if (!has) { has = true; lx = x; ly = y; lz = z; vineA.clear(); vineB.clear(); }
         const x0 = lx, y0 = ly, z0 = lz;
-        const dx = x - lx, dy = y - ly, dz = z - lz, d = Math.hypot(dx, dy, dz);
+        const dx = x - lx, dy = y - ly, dz = z - lz, d = Math.sqrt(dx * dx + dy * dy + dz * dz);
         lx = x; ly = y; lz = z;
         // screen-plane sideways direction of travel
-        const l = Math.hypot(dx, dy) || 1, nx = d ? -dy / l : 1, ny = d ? dx / l : 0;
+        const l = Math.sqrt(dx * dx + dy * dy) || 1, nx = d ? -dy / l : 1, ny = d ? dx / l : 0;
         let a = 0;
         for (let i = 1; i <= 3; i++) { // substeps keep the vine's waves round at bolt speed
           const q = i / 3, px = x0 + dx * q, py = y0 + dy * q, pz = z0 + dz * q;
