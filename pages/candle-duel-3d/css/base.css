@@ -1,0 +1,38 @@
+/* Candle Duel 3D: shared look. Loaded first; home.css, hud.css, sheet.css build on it. */
+:root{
+  --gold:#c9a45c; --gold-hi:#ffe3a0; --ink:#ece6d4; --ink-dim:#b9b0c4;
+  --night:#0b0716; --glass:linear-gradient(rgba(28,18,40,.86),rgba(13,8,22,.88));
+  --line:rgba(201,164,92,.6); --glow:0 0 14px rgba(255,207,112,.55);
+  --sat:env(safe-area-inset-top,0px); --sar:env(safe-area-inset-right,0px);
+  --sab:env(safe-area-inset-bottom,0px); --sal:env(safe-area-inset-left,0px);
+}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--night);color:var(--ink);
+  font-family:Georgia,'Times New Roman',serif;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#gl{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none;z-index:0}
+#flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:1}
+#ui{position:fixed;inset:0;z-index:2;pointer-events:none}
+#hud,#home,#over,#sheet{position:absolute;inset:0;pointer-events:none}
+#hud{z-index:1} #home{z-index:2} #over{z-index:3} #sheet{z-index:4}
+#home>*,#over>*,#sheet>*{pointer-events:auto}
+.toast{position:fixed;left:50%;bottom:calc(16px + var(--sab));transform:translateX(-50%);z-index:10;
+  max-width:calc(100% - 24px);padding:10px 16px;font-size:14px;text-align:center;pointer-events:none;
+  background:var(--glass);border:1px solid var(--line);border-radius:6px}
+
+.glass{background:var(--glass);border:1px solid var(--line);border-radius:8px}
+.btn{font:inherit;font-size:16px;color:var(--ink);min-height:48px;min-width:48px;padding:8px 18px;border-radius:8px;
+  border:1px solid var(--line);background:var(--glass);cursor:pointer;touch-action:manipulation;pointer-events:auto;line-height:1.2}
+.btn:active{transform:scale(.97)}
+.btn:focus-visible,.chip:focus-visible{outline:2px solid var(--gold-hi);outline-offset:2px}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.pri{min-height:56px;font-size:19px;color:#241503;border-color:var(--gold-hi);font-weight:bold;
+  background:linear-gradient(#f6dc97,#c49a4c);box-shadow:var(--glow)}
+.btn.ghost{background:transparent}
+.chip{font:inherit;font-size:14px;color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:48px;padding:6px 14px;border-radius:24px;border:1px solid var(--line);background:var(--glass);line-height:1.2;touch-action:manipulation}
+button.chip{cursor:pointer;pointer-events:auto}
+.chip.on{border-color:var(--gold-hi);box-shadow:var(--glow);color:var(--gold-hi)}
+/* one layer at a time: what lies behind a card or the settings sheet is neither seen through it nor reachable */
+#ui:has(#over>.ov) #hud,#ui:has(#sheet:not([hidden])) :is(#hud,#home,#over){visibility:hidden}
