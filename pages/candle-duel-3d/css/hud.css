@@ -17,11 +17,11 @@
   max-width:720px;margin:0 auto;padding:4px 10px 10px;text-align:center}
 .hud-q small{display:block;font-size:12px;letter-spacing:2px;color:var(--gold);line-height:1.4}
 .hud-q small i{font-style:normal;color:var(--gold-hi);letter-spacing:0;margin-left:8px}
-.hud-qt{font-size:17px;line-height:1.25;min-height:2.5em;display:flex;align-items:center;justify-content:center;text-wrap:balance;overflow-wrap:anywhere}
+.hud-qt{font-size:22px;line-height:1.25;min-height:2.5em;display:flex;align-items:center;justify-content:center;text-wrap:balance;overflow-wrap:anywhere}
 .hud-bar{position:absolute;left:10px;right:10px;bottom:4px;height:3px;background:rgba(201,164,92,.2);border-radius:2px}
 .hud-bar i{display:block;height:3px;transform-origin:left;background:linear-gradient(90deg,#8d6f35,#ffe3a0);box-shadow:0 0 6px #ffcf70;border-radius:2px}
 .hud-bar.low i{background:#ff9a5c;box-shadow:0 0 7px #ff7a3c}
-@media (max-width:380px){.hud-qt{font-size:16px}.hud-av{width:32px;height:32px}.hud-pl{gap:5px}.hud-pl em{margin:0 3px}}
+@media (max-width:380px){.hud-av{width:32px;height:32px}.hud-pl{gap:5px}.hud-pl em{margin:0 3px}}
 
 .hud-foot{position:absolute;left:calc(8px + var(--sal));bottom:calc(8px + var(--sab));display:flex;flex-direction:column;align-items:flex-start;gap:5px}
 .hud-spell{display:flex;align-items:center;gap:7px;padding:5px 12px 5px 10px;font-size:13px;border-radius:14px}

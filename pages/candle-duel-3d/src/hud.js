@@ -1,6 +1,7 @@
 // In-duel DOM: scores, question, timer bar, spell chip, result panel, frost, wager and end overlays.
 const GENERAL = { id: 'general', label: 'General' };
 const TAP_GUARD = 400, END_GUARD = 500;
+const Q_FONT = 22, Q_FLOOR = 18, Q_LINE = 1.25; // Q_LINE = line-height of .hud-qt in hud.css
 
 function el(tag, cls, parent, text) {
   const e = document.createElement(tag);
@@ -85,9 +86,20 @@ export function createHud(ctx) {
   let overlay = null;  // wager or end node
   let countRaf = 0, lastTop = 136, lastFill = -1;
   let fpsFrames = 0, fpsFrom = 0;
+  let qWant = 0;       // question size the text was last fitted for
   root.hidden = true;
 
   function tapSound() { ctx.bus && ctx.bus.emit('tap', {}); }
+
+  /* ---- question text ---- */
+  const wantedFont = () => ctx.cfg?.questionFontPx ?? Q_FONT;
+  // up to 3 lines at the tweaked size; smaller (never under 18) only if it would need a 4th
+  function fitQuestion() {
+    qWant = wantedFont();
+    let size = qWant;
+    qText.style.fontSize = size + 'px';
+    while (size > Q_FLOOR && Math.round(qText.offsetHeight / (size * Q_LINE)) > 3) qText.style.fontSize = --size + 'px';
+  }
 
   /* ---- result panel ---- */
   let downOk = false;
@@ -105,10 +117,14 @@ export function createHud(ctx) {
   // keep the panel under the lowest board; shrink type if the fact is long
   function fitResult() {
     if (!res) return;
-    const st = ctx.stage, h = root.clientHeight;
+    const h = root.clientHeight;
     if (!h) return;
-    let low = h * 0.73;
-    if (st && st.boards && st.boards.length && st.boards[0].h) low = Math.max(...st.boards.map((b) => b.y + b.h / 2));
+    let low = 0;
+    for (let k = 0; k < 3 && ctx.boards?.box; k++) {
+      const b = ctx.boards.box(k, {});
+      if (b && b.h > 0) low = Math.max(low, b.y + b.h / 2);
+    }
+    if (!low) low = h * 0.73; // admin default
     const room = Math.max(110, h - low - 14);
     const n = res.node;
     n.style.maxHeight = room + 'px';
@@ -247,6 +263,7 @@ export function createHud(ctx) {
       qNum.textContent = `Q${n} / ${total}`;
       if (mult > 1) el('i', '', qNum, `wager x${mult}`);
       qText.textContent = text;
+      fitQuestion();
     },
     time(frac) {
       const f = Math.max(0, Math.min(1, frac));
@@ -276,8 +293,9 @@ export function createHud(ctx) {
       if (r.height) lastTop = Math.ceil(r.bottom);
       return lastTop;
     },
-    resize() { fitResult(); },
+    resize() { fitQuestion(); fitResult(); },
     update() {
+      if (qWant && wantedFont() !== qWant && !root.hidden) fitQuestion(); // tweak moved mid-duel
       const show = !!(ctx.cfg && ctx.cfg.showFps);
       if (fpsEl.hidden === show) { fpsEl.hidden = !show; fpsFrames = 0; fpsFrom = 0; }
       if (!show) return;

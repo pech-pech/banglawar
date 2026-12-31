@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { TWEAKS, DEFAULTS, makeCfg, diffs, applyCfg, clampTweak, isDev } from '../src/config.js';
+import { BUILD, TWEAKS, DEFAULTS, makeCfg, diffs, applyCfg, clampTweak, isDev } from '../src/config.js';
 import { KEY, data, load, persist, repair, defaults } from '../src/save.js';
 
 // every default survives its own clamp/snap, keys unique
@@ -14,6 +14,11 @@ assert.deepEqual(diffs(applyCfg(cfg, {})), {});
 assert.equal(cfg.rivalStep, 3);
 assert.equal(isDev(cfg), false);
 assert.equal(clampTweak('timerSec', ''), undefined);
+assert.equal(BUILD, 'cd3d-2');
+assert.deepEqual([DEFAULTS.questionFontPx, DEFAULTS.loopGlow, 'cordGlow' in DEFAULTS], [22, 1, false]);
+assert.deepEqual([clampTweak('questionFontPx', 3), clampTweak('questionFontPx', 99)], [16, 30]);
+assert.deepEqual(diffs(makeCfg({ cordGlow: 2 })), {}); // an old save's cord tweak is ignored
+assert.ok(!TWEAKS.some((t) => /cord|4 (boards|answers|dementors)|four/i.test(t.label)));
 
 // no localStorage, broken JSON, throwing storage: never throws
 assert.deepEqual(load(), defaults());

@@ -146,3 +146,37 @@ Look: candleCount 12, mist 1, cordGlow 1, shake 1, quality -1, showFps 0.
 
 ## 10. Test hook (`main.js`)
 `window.__test = { ready:Promise, states(), goto(name), seed(n), ctx, step(sec) /*advance fixed 1/60 steps without raf*/, castAt(i) /*fires a real cast at Dementor i, leading it*/, layout() /*px boxes of Dementors and boards*/ }`. States: `home home-rich home-spin duel-q1 duel-q3 duel-q7 duel-long right wrong timeout wager win lose settings`. `goto` is seeded and settles at once. Load with `?hold=1` stops the raf loop (tests drive `step`).
+
+# cd3d-2 change contract (2026-12-31). Wins over everything above.
+
+Ticket: `/mnt/project-files/games-design/trivia/2026-12-31-3d-remake/TICKET-cd3d-2.md` (M's words). Look: `.../mockups/mockup-D1-bigrow-slate.png` + `.html`.
+
+## Shared facts
+- THREE Dementors, boards, answers (`N=3`). No cords: delete `src/cords.js`, `ctx.cords`. Colours `CORD=['#4fb3ff','#ff9a3c','#6fe08a']` (board k colour).
+- `stage`: `demH = min(.47*h, .62*w, 460)` at scale 1 (475x638: ~295 px). `vAmp = max(46, .16*demH)`.
+  `demY = top + .5*demH + vAmp + 4` (body centre). `demPx(u,v)`: `x = w/2 + u*.33*w`, `y = demY + v*vAmp`.
+  `boardW = min(150, .275*w)` (475: 130), `boardH = round(boardW*.52)`. `stage.boards` is REMOVED.
+- `choreo`: `slots` x3, homes u = -1,0,1, hover v = [.1,-.25,.3] (slightly different heights). v always within -1..1. Swaps: one goes over (v -> -1), one under (v -> +1), never two swaps at once, ramps 1-2 neighbours only, ramp 3 any pair. Weave/speeds as before. |u| <= 1.05.
+- Size ramp `demScale1/2/3` = 1/.85/.7 applies to body height only. Boards keep boardW at every ramp.
+- `dementors`: 3. `place/rise/dissolve/flee/lunge/reveal/reset/chest/hitTest/boxPx` as before.
+  NEW `neck(i,out)` -> `{x,y,h,lean,a}`: screen px of the neck point (about .22*h above body centre) on the DRAWN body (bob, flee, lunge included), h = drawn body height in px, lean radians, a = visibility 0..1.
+  `view`/`setTint` may go. Rim light or lighter hem so lower cloaks do not melt into the dark water.
+- `boards`: `set(texts[3])`, `bind(k,i)` (board k hangs from Dementor i), `show(on)`, `highlight(k,mode)`, `box(k,out)` -> px `{x,y,w,h}` of the plaque (centre), `resize()`, `update(dt,t)`.
+  Each frame reads `ctx.dementors.neck(i)`. Short glowing neck loop (V with curved top, mockup) in colour k from the neck down to the plaque's top corners; plaque centre about .24*h below the neck (chest). Moves, leans, sways with its Dementor; during lunge may grow (cap 1.4) and fades with it.
+  Plaque: dark slate, rivets, glowing light engraved text, thin frame colour k. ONE font size for all three, fitted to the longest answer (13..22 css px), wrap to 2 lines before shrinking, 3 lines only at the floor. `cfg.loopGlow` (0..2) scales the loop glow.
+- `aim`: no board row. Lowest cast lands below the chest (demY+.55*demH); power .55-.92 sweeps demY+.3*demH -> demY-.3*demH; full power demY-.6*demH.
+- Duel: answers = right + 2 of the 3 wrong, chosen by the seeded RNG; `order` length 3 (0 = right), `correctPos` = order.indexOf(0), `owner` = permutation of 0..2; call `ctx.boards.bind(k,owner[k])`. Rival numbers unchanged.
+- Question text: tweak `questionFontPx` (16..30, def 22), up to 3 lines at 475x638, panel grows downward (`hud.topPx()` follows). Only shrink (not below 18) if it would need a 4th line.
+- Config: `BUILD='cd3d-2'`; `cordGlow` becomes `loopGlow`; add `questionFontPx`; no tweak label mentions cords or 4.
+- `__test.layout()` -> `{dementors:[3 boxPx], boards:[3 boards.box], top}`.
+- Must still work: wand + 12 spells, spell screen, bank, carousel, rival race, candle timer, Tweaks, presets, Copy report, PWA.
+
+## Owners (cd3d-2). Touch only your files. No git. Never ask; guess and write `// admin default`.
+| Maker | Files |
+|---|---|
+| layout | src/stage.js, src/choreo.js, src/aim.js, src/candles.js, tests/stage.test.mjs, tests/choreo.test.mjs, tests/aim.test.mjs |
+| boards | src/boards.js (delete src/cords.js) |
+| dementor | src/dementor.js |
+| duel-ui | src/duel.js, src/hud.js, css/hud.css, src/config.js, src/settings.js, tests/duel.test.mjs, tests/save.test.mjs |
+| tests | tests/e2e.cjs |
+| integrator (after makers) | src/main.js, dist/, this file, everything else, final checks |

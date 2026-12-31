@@ -6,30 +6,28 @@ import { createBatch, SHAPE } from './gfx.js';
 const MAX = 12;
 const WAX_H = 0.42;
 // Index order = who dies LAST (outer/near first). setCount(n) keeps the first n.
-// zone 0 = water below the boards (fy 0..1 down it), 1 = strip between Dementor row and boards.
-// [zone, fx of screen width, fy, depth]
+// [fx of screen width, fy down the free water under the Dementors, depth]
 const SPOTS = [
-  [0, 0.05, 0.14, 8.6], [0, 0.955, 0.04, 9], [0, 0.13, 0.55, 8], [0, 0.62, 0.82, 7.5], [0, 0.25, 0.90, 7.6],
-  [0, 0.40, 0.52, 9], [0, 0.69, 0.40, 10.5], [1, 0.035, 0.5, 16], [1, 0.965, 0.3, 16], [0, 0.28, 0.10, 12],
-  [0, 0.52, 0.16, 13], [1, 0.50, 0.6, 16]
+  [0.05, 0.14, 8.6], [0.955, 0.04, 9], [0.13, 0.55, 8], [0.62, 0.82, 7.5], [0.25, 0.90, 7.6],
+  [0.40, 0.52, 9], [0.69, 0.40, 10.5], [0.035, 0.3, 16], [0.965, 0.3, 16], [0.28, 0.10, 12],
+  [0.52, 0.16, 13], [0.50, 0.05, 16]
 ];
 
-// Pure placement: screen px centre of each wax stick plus a size factor s. Never over a board or the Dementor row.
-export function candleSpots(stage, out = SPOTS.map(() => ({ px: 0, py: 0, d: 0, s: 1, zone: 0 }))) {
-  const { w, h, boards } = stage;
-  let low = 0, high = h;
-  for (const b of boards) { low = Math.max(low, b.y + b.h / 2); high = Math.min(high, b.y - b.h / 2); }
-  low += 6; high -= 6;                                   // room for board bob
-  const rowBottom = stage.demY + 0.82 * stage.demH + 2;  // lowest a swapping Dementor reaches
+// Pure placement: screen px centre of each wax stick plus a size factor s. The Dementors and their chest
+// boards fill the screen's middle, so candles stay under the lowest hem; only a candle wholly beside the
+// row (wide screens) may sit higher.
+export function candleSpots(stage, out = SPOTS.map(() => ({ px: 0, py: 0, d: 0, s: 1 }))) {
+  const { w, h, demH, demY, vAmp } = stage;
+  const hem = demY + vAmp + 0.47 * demH + 2;             // lowest a swapping Dementor reaches
+  const reach = 0.33 * 1.05 * w + 0.3 * demH;            // half width the row can cover
   for (let i = 0; i < SPOTS.length; i++) {
-    const [zone, fx, fy, d] = SPOTS[i], o = out[i], u = stage.ppu(d);
-    o.zone = zone; o.d = d; o.px = fx * w;
-    const room = zone ? high - rowBottom : h - 8 - low;
-    o.s = Math.max(0, Math.min(1, room / ((zone ? 0.68 : 0.8) * u)));
-    const top = 0.45 * u * o.s, foot = 0.21 * u * o.s;   // flame above centre, wax below
-    const from = (zone ? rowBottom : low) + top;
-    let to = zone ? high - foot : h - 22 - foot;
-    if (!zone && o.px < 150) to = Math.min(to, h - 56 - foot); // spell chip sits bottom left
+    const [fx, fy, d] = SPOTS[i], o = out[i], u = stage.ppu(d);
+    o.d = d; o.px = fx * w;
+    const floor = Math.abs(o.px - w / 2) - 0.065 * u > reach ? demY : hem;
+    const bottom = o.px < 150 ? h - 56 : h - 22;         // spell chip sits bottom left
+    o.s = Math.max(0, Math.min(1, (bottom - floor) / (0.8 * u)));
+    const from = floor + 0.45 * u * o.s;                 // flame above centre
+    const to = bottom - 0.21 * u * o.s;                  // wax below
     o.py = from + Math.max(0, to - from) * fy;
   }
   return out;
@@ -71,7 +69,7 @@ export function createCandles(ctx, scene) {
   const order = [];                                      // instance slot -> candle, far first
   let n = MAX, frac = 1, key = '', time = 0;
 
-  const layoutKey = () => { const b = stage.boards; return `${stage.w},${stage.h},${stage.top},${b[0].y},${b[1].y}`; };
+  const layoutKey = () => `${stage.w},${stage.h},${stage.top}`;
   function resize() {
     key = layoutKey();
     candleSpots(stage, spots);
@@ -116,7 +114,7 @@ export function createCandles(ctx, scene) {
       const f = c.flame;
       if (f > 0.001) {
         const sway = calm ? 0 : Math.sin(t * 6.1 + ph * 2) * 0.012 * s, q = s * f;
-        const far = sp.zone ? 0.55 : 1;                  // small halos in the strip so the row stays dark
+        const far = sp.d >= 16 ? 0.55 : 1;               // small halos on the far ones
         glow.push(x, fy, z, 2.2 * q * far, 2.2 * q * far, 0, WIDE, 0.22 * f * fl, SHAPE.glow);
         glow.push(x, fy, z, 0.72 * q, 0.72 * q, 0, HALO, 0.68 * f * fl, SHAPE.glow);
         glow.push(x + sway, fy + 0.01 * s * fl, z, 0.18 * q, 0.34 * q * fl, 0, CORE, 1, SHAPE.glow);
